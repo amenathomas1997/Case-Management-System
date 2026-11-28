@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import org.casemanagement.app.Api
 import org.casemanagement.app.ApiException
 import org.casemanagement.app.BuildConfig
+import org.casemanagement.app.MicrosoftSignIn
 import org.casemanagement.app.ServerAddress
 import org.json.JSONObject
 
@@ -56,12 +57,20 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var linkError by remember { mutableStateOf<String?>(null) }
     // 4.36.0: whether the website signs in with Microsoft (said to such staff: how to get a password).
-    // Asked of the server in use; with an address still to be typed, only once it is the kept one.
-    val askable = !asksForServer || (api.storedServer.isNotBlank() && ServerAddress.same(server, api.storedServer, BuildConfig.DEBUG))
-    var options by remember { mutableStateOf<JSONObject?>(null) }
-    LaunchedEffect(askable, awaitingCode) {
-        options = if (askable && !awaitingCode) try { api.call("sign_in_options") } catch (e: ApiException) { null } else null
+    // 4.39.0: asked of any address as typed (once typing pauses), as on the iPhone, and used only while
+    // the address is still exactly the one it came from; with no address to type, of the server in use.
+    val optionsFor = if (asksForServer) ServerAddress.apiUrl(server, BuildConfig.DEBUG) else api.base
+    var optionsReply by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    LaunchedEffect(optionsFor, awaitingCode) {
+        if (optionsFor == null || awaitingCode) { optionsReply = null; return@LaunchedEffect }
+        if (optionsReply?.first == optionsFor) return@LaunchedEffect
+        if (asksForServer) kotlinx.coroutines.delay(700)
+        val r = if (asksForServer) api.signInOptions(optionsFor) else try { api.call("sign_in_options") } catch (e: ApiException) { null }
+        optionsReply = r?.let { optionsFor to it }
     }
+    val options = optionsReply?.takeIf { it.first == optionsFor }?.second
+    // 4.39.0: what the different-server question goes on to: Sign in with Microsoft, or the password step.
+    var switchForMicrosoft by remember { mutableStateOf(false) }
     fun openOnSite(path: String) {
         val apiUrl = if (asksForServer) ServerAddress.apiUrl(server, BuildConfig.DEBUG) else api.base
         val url = apiUrl?.let { org.casemanagement.app.sitePage(it, path) }
@@ -70,6 +79,48 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
     }
 
     fun host() = ServerAddress.host(api.base)
+
+    // 4.39.0: Sign in with Microsoft, through the website (see MicrosoftSignIn).
+    val microsoftFocus = remember { FocusRequester() }
+    fun startMicrosoft() {
+        error = null
+        val apiUrl = if (asksForServer) ServerAddress.apiUrl(server, BuildConfig.DEBUG) else api.base
+        if (apiUrl == null) {
+            error = "Enter your organisation's web address, such as cms.example.org. It must be a secure (https) address."
+            return
+        }
+        if (asksForServer) {
+            // As the password step: signing in to another server removes what is waiting to send, said first.
+            val waiting = api.unsentOnPhone
+            if (api.isOtherServer(server) && waiting > 0 && !ServerAddress.same(server, agreedServer, BuildConfig.DEBUG)) {
+                switchForMicrosoft = true; askSwitch = waiting
+                return
+            }
+        }
+        val verifier = MicrosoftSignIn.newVerifier()
+        val state = MicrosoftSignIn.newState()
+        val url = MicrosoftSignIn.startUrl(apiUrl, BuildConfig.SSO_SCHEME, MicrosoftSignIn.challenge(verifier), state)
+        MicrosoftSignIn.pending = MicrosoftSignIn.Pending(verifier, state, if (asksForServer) server.trim() else "")
+        MicrosoftSignIn.leftApp = false
+        if (url == null || !openSignInBrowser(context, url)) {
+            MicrosoftSignIn.clear()
+            error = "No browser on this phone can open the website."
+        }
+    }
+    // The exchange runs in the app's scope (MicrosoftSignIn.received); its outcome arrives here.
+    val signingIn = busy || MicrosoftSignIn.exchanging
+    val failure = MicrosoftSignIn.failure
+    LaunchedEffect(failure) { if (failure != null) { error = failure; MicrosoftSignIn.failure = null } }
+    val view = androidx.compose.ui.platform.LocalView.current
+    val announceStart = MicrosoftSignIn.announceStart
+    LaunchedEffect(announceStart) {
+        if (announceStart) { MicrosoftSignIn.announceStart = false; @Suppress("DEPRECATION") view.announceForAccessibility("Signing in…") }
+    }
+    // A cancel says nothing; focus goes back to the button, once.
+    val focusButton = MicrosoftSignIn.focusButton
+    LaunchedEffect(focusButton) {
+        if (focusButton) { MicrosoftSignIn.focusButton = false; try { microsoftFocus.requestFocus() } catch (e: IllegalStateException) { } }
+    }
 
     suspend fun passwordStep(resend: Boolean) {
         if (password.isEmpty()) {
@@ -88,7 +139,7 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
                 // Signing in to another server removes what is waiting to send: said first, with how much.
                 val waiting = api.unsentOnPhone
                 if (api.isOtherServer(server) && waiting > 0 && !ServerAddress.same(server, agreedServer, BuildConfig.DEBUG)) {
-                    askSwitch = waiting
+                    switchForMicrosoft = false; askSwitch = waiting
                     return
                 }
                 // Nothing is removed yet: only once signing in to it has worked (4.27.0).
@@ -150,8 +201,12 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
                 Field("Email", email, { email = it }, keyboard = KeyboardType.Email, required = true, autofill = Fill.Email)
                 Field("Password", password, { password = it }, password = true, required = true, autofill = Fill.Password)
                 ErrorText(error)
-                PrimaryButton("Continue", busy = busy, missing = stillNeeded(missingNames("Your organisation's web address" to (asksForServer && server.isBlank()), "Email" to email.isBlank(), "Password" to password.isEmpty()))) { scope.launch { passwordStep(false) } }
+                PrimaryButton("Continue", busy = signingIn, missing = stillNeeded(missingNames("Your organisation's web address" to (asksForServer && server.isBlank()), "Email" to email.isBlank(), "Password" to password.isEmpty()))) { scope.launch { passwordStep(false) } }
                 if (!asksForServer) Text("Signing in to ${host()}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                // 4.39.0: as on the website's sign-in page, below the password sign-in.
+                if (microsoftButtonShown(options) && signInLinksShown(asksForServer, server, BuildConfig.DEBUG)) {
+                    SecondaryButton("Sign in with Microsoft", modifier = Modifier.focusRequester(microsoftFocus), enabled = !signingIn) { startMicrosoft() }
+                }
                 // 4.36.0: the website's sign-in help, as the iPhone's.
                 if (signInLinksShown(asksForServer, server, BuildConfig.DEBUG)) {
                     SecondaryButton("Forgot your password? Reset it on the website") { openOnSite("forgot.php") }
@@ -170,7 +225,7 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
                             "Signing in to a different server removes ${if (n == 1) "it" else "them"} from this phone, and ${if (n == 1) "it is" else "they are"} lost. " +
                             "To keep ${if (n == 1) "it" else "them"}, choose Cancel, sign in to $before and let ${if (n == 1) "it" else "them"} send first.",
                         "Remove ${if (n == 1) "it" else "them"} and continue",
-                        { agreedServer = server; scope.launch { passwordStep(false) } }, { askSwitch = null })
+                        { agreedServer = server; if (switchForMicrosoft) startMicrosoft() else scope.launch { passwordStep(false) } }, { askSwitch = null })
                 }
                 if (leaving) Confirm("Sign in as someone else?", (api.unsentSignaturesWarning ?: "") + " Documents prepared to sign on this phone are removed.", "Sign in as someone else",
                     { api.abandonReauth() }, { leaving = false })
@@ -197,4 +252,15 @@ fun loginCodeHelp(emailSent: Boolean, totpAvailable: Boolean, totpRequired: Bool
     !emailSent -> "The code email could not be sent. Enter the code from your authenticator app."
     totpAvailable -> "Enter the 6-digit code we emailed you (it works for $minutes minutes), or the code from your authenticator app."
     else -> "Enter the 6-digit code we emailed you. It works for $minutes minutes."
+}
+
+/**
+ * 4.39.0: opens the website's Microsoft sign-in in a Custom Tab (the phone's browser shown over the
+ * app), or the default browser when none offers one. False when no browser can open it.
+ */
+fun openSignInBrowser(context: android.content.Context, url: String): Boolean = try {
+    androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, android.net.Uri.parse(url))
+    true
+} catch (e: android.content.ActivityNotFoundException) {
+    false
 }

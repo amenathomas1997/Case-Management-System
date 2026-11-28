@@ -91,6 +91,7 @@ function account_change_password(array $user, $current, $new, $confirm, bool $ac
         // is often a response to suspected compromise).
         // A phone reported lost keeps its row until it confirms the wipe (4.27.0).
         db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL')->execute([$user['id']]);
+        sso_codes_revoke((int)$user['id']);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
         db()->prepare('DELETE FROM passkeys WHERE user_id = ?')->execute([$user['id']]);
         db()->prepare('UPDATE login_otps SET consumed = 1 WHERE user_id = ?')->execute([$user['id']]);
         // A reset link emailed before this change must not be able to undo it.

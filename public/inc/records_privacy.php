@@ -608,6 +608,7 @@ function app_device_action(int $tokenId, int $userId, bool $lost, int $actor, st
         $u->execute([$tokenId, $userId]);
     }
     if ($u->rowCount() !== 1) return false;
+    sso_codes_revoke($userId);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
     audit($actor, $lost ? 'user.device_lost' : 'user.device_signout', 'user', $userId, 'app session #' . $tokenId . $via);
     return true;
 }

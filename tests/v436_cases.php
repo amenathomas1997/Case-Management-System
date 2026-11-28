@@ -294,7 +294,8 @@ $db->exec("DELETE FROM staff_availability WHERE user_id=$u436");
 check($st === 200 && $d === ['ok' => true, 'microsoft' => false], 'R7: sign_in_options without a token answers {ok, microsoft: false} and nothing else');
 $db->exec("INSERT INTO settings(name,value) VALUES ('entra_enabled','1'),('entra_tenant_id','v436-tenant'),('entra_client_id','v436-client') ON DUPLICATE KEY UPDATE value=VALUES(value)");
 [$st, $d] = $req436('GET', 'sign_in_options', [], [], '');
-check($st === 200 && $d === ['ok' => true, 'microsoft' => true], 'R7: with Microsoft sign-in set up, microsoft is true (no setting is sent)');
+// microsoft_app: 4.39.0 (Sign in with Microsoft in the apps, tests/v439_cases.php).
+check($st === 200 && $d === ['ok' => true, 'microsoft' => true, 'microsoft_app' => true], 'R7: with Microsoft sign-in set up, microsoft is true (no setting is sent)');
 $db->exec("DELETE FROM settings WHERE name IN ('entra_enabled','entra_tenant_id','entra_client_id')");
 [$st] = $req436('GET', 'dashboard', [], [], '');
 check($st === 401, 'R7: every other action still needs a token');

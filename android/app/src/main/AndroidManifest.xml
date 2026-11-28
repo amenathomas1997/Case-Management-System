@@ -33,5 +33,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- 4.39.0: Sign in with Microsoft returns here (<app id>://sso?code=...&state=...); it hands the
+             answer to MainActivity and closes, showing nothing. -->
+        <activity
+            android:name=".MicrosoftCallbackActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${ssoScheme}" android:host="sso" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

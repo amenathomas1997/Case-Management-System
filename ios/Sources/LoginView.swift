@@ -46,6 +46,8 @@ struct LoginView: View {
         let prepared: Int
         let from: String
         let to: URL
+        /// 4.39.0: asked before Sign in with Microsoft, which goes on with that once agreed.
+        var microsoft = false
 
         /// "2 offline entries, 1 draft and 1 document prepared to sign", naming only what is there.
         var what: String {
@@ -59,6 +61,25 @@ struct LoginView: View {
     /// Whether the website offers Sign in with Microsoft (sign_in_options, 4.36.0): such a person
     /// may have no password here, so the sign-in step says how to get one. False when unknown.
     @State private var microsoftOnWebsite = false
+    /// 4.39.0: the server also takes Sign in with Microsoft from the app (sign_in_options says
+    /// microsoft_app). An older server leaves this false and keeps the 4.36.0 line.
+    @State private var microsoftInApp = false
+    @State private var microsoftBusy = false
+    /// 4.39.0: the pending Microsoft sign-in, kept in memory only and cleared after one use.
+    @State private var pendingVerifier: String?
+    @State private var pendingState: String?
+    @State private var microsoftBrowser = MicrosoftBrowser()
+    @AccessibilityFocusState private var microsoftButtonFocused: Bool
+    /// 4.39.0 review (I5): the typed address the sign-in options were read for (a build that
+    /// asks for the server); the button waits until they are read for the address now typed.
+    @State private var optionsAddress: String?
+    /// The options on screen belong to the server signing in now.
+    private var optionsCurrent: Bool { !asksForServer || optionsAddress == serverAddress }
+    /// 4.39.0: the Microsoft button, only when the server takes it from the app, for this
+    /// address, and (I6) this app's id is one the server accepts.
+    private var showsMicrosoftButton: Bool {
+        microsoftInApp && optionsCurrent && MicrosoftSignIn.appIdIsValid(MicrosoftSignIn.appId)
+    }
     // Keyboard and VoiceOver focus for the code field, so the step change isn't silent.
     @FocusState private var codeFieldFocused: Bool
     @AccessibilityFocusState private var codeFieldVoiceOverFocused: Bool
@@ -161,16 +182,28 @@ struct LoginView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
                         .onBrandLabel()
-                        .disabled(busy || email.isEmpty || password.isEmpty)
+                        .disabled(busy || microsoftBusy || email.isEmpty || password.isEmpty)
                         .accessibilityLabel("Continue")
                         .accessibilityValue(busy ? "Signing in" : "")
+                        // 4.39.0: below the password sign-in, as on the website's sign-in page.
+                        if showsMicrosoftButton {
+                            Button(action: { Task { await signInWithMicrosoft() } }) {
+                                BusyLabel(title: "Sign in with Microsoft", busy: microsoftBusy)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .disabled(busy || microsoftBusy)
+                            .accessibilityLabel("Sign in with Microsoft")
+                            .accessibilityValue(microsoftBusy ? "Signing in" : "")
+                            .accessibilityFocused($microsoftButtonFocused)
+                        }
                         Link(destination: URL(string: "forgot.php", relativeTo: API.base)!.absoluteURL) {
                             Text("Forgot your password? Reset it on the website")
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityHint("Opens the website in Safari.")
-                        if microsoftOnWebsite {
+                        if microsoftOnWebsite && optionsCurrent && !showsMicrosoftButton {
                             Text("Signed in with Microsoft on the website? Set a password with Forgot your password first.")
                                 .font(.callout)
                                 .multilineTextAlignment(.center)
@@ -271,7 +304,15 @@ struct LoginView: View {
                    presenting: serverChange) { change in
                 Button("Sign in to \(change.to.host ?? "the new server")", role: .destructive) {
                     confirmedServer = change.to.absoluteString
-                    Task { await login() }
+                    Task {
+                        if change.microsoft {
+                            // The sign-in sheet opens once this question has gone.
+                            try? await Task.sleep(nanoseconds: 500_000_000)
+                            await signInWithMicrosoft()
+                        } else {
+                            await login()
+                        }
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { change in
@@ -312,14 +353,19 @@ struct LoginView: View {
     /// Sent with no account (no token goes to a server only typed so far), to the typed server
     /// in a build that asks for one, else to the app's server.
     private func loadSignInOptions() async {
-        struct SignInOptions: Decodable { let ok: Bool; let microsoft: Bool }
+        struct SignInOptions: Decodable {
+            let ok: Bool; let microsoft: Bool
+            /// 4.39.0 servers only.
+            let microsoftApp: Bool?
+            enum CodingKeys: String, CodingKey { case ok, microsoft, microsoftApp = "microsoft_app" }
+        }
         let target = asksForServer ? API.apiURL(fromAddress: serverAddress) : API.base
         guard let target, var parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else {
-            microsoftOnWebsite = false
+            microsoftOnWebsite = false; microsoftInApp = false
             return
         }
         parts.queryItems = [URLQueryItem(name: "action", value: "sign_in_options")]
-        guard let url = parts.url else { microsoftOnWebsite = false; return }
+        guard let url = parts.url else { microsoftOnWebsite = false; microsoftInApp = false; return }
         var request = URLRequest(url: url)
         API.identifyApp(&request)
         request.timeoutInterval = 15
@@ -329,6 +375,8 @@ struct LoginView: View {
         guard !asksForServer || typed == serverAddress else { return }
         let options = data.flatMap { try? JSONDecoder().decode(SignInOptions.self, from: $0) }
         microsoftOnWebsite = options?.ok == true && options?.microsoft == true
+        microsoftInApp = microsoftOnWebsite && options?.microsoftApp == true
+        optionsAddress = typed
     }
 
     private func apply(_ step: LoginStep) {
@@ -355,15 +403,15 @@ struct LoginView: View {
         }
     }
 
-    private func login() async {
-        busy = true; error = nil
-        api.sessionNotice = nil
+    /// The typed server, made the app's server before signing in (a build that asks for one).
+    /// False when it is not valid or the person is first asked about offline entries.
+    /// Shared by the password sign-in and (4.39.0) Sign in with Microsoft.
+    private func useTypedServer(microsoft: Bool) -> Bool {
         if asksForServer {
             // Kept before signing in, since every request goes to it; checked first (https only).
             guard let next = API.apiURL(fromAddress: serverAddress) else {
-                busy = false
                 error = "Enter your organisation's web address, such as cms.example.org. It must be a secure (https) address."
-                return
+                return false
             }
             // Entries saved for another server are removed only once this sign-in works, and
             // only after the person agreed (4.27.0).
@@ -373,14 +421,20 @@ struct LoginView: View {
             let change = ServerChange(entries: waiting, drafts: differs ? DraftStore.countAllAccounts() : 0,
                                       prepared: differs ? PreparedSignatures.countAllAccounts() : 0,
                                       from: URL(string: UserDefaults.standard.string(forKey: API.dataServerKey) ?? "")?.host ?? API.base.host ?? "the previous server",
-                                      to: next)
+                                      to: next, microsoft: microsoft)
             if change.total > 0, confirmedServer != next.absoluteString {
-                busy = false
                 serverChange = change
-                return
+                return false
             }
             api.switchServer(to: serverAddress)
         }
+        return true
+    }
+
+    private func login() async {
+        busy = true; error = nil
+        api.sessionNotice = nil
+        guard useTypedServer(microsoft: false) else { busy = false; return }
         // Said and shown: the person hears which server gets their password.
         announce(asksForServer ? "Signing in to \(API.base.host ?? "your organisation")" : "Signing in")
         do {
@@ -431,6 +485,87 @@ struct LoginView: View {
             self.error = error.localizedDescription
         }
         busy = false
+    }
+
+    /// 4.39.0: Sign in with Microsoft. The website's sso.php signs in with Microsoft in the
+    /// system sign-in sheet and comes back to this app with a one-time code, redeemed with
+    /// sso_exchange and this sign-in's verifier; the token then goes where verify's goes.
+    private func signInWithMicrosoft() async {
+        // 4.39.0 review (I1): one sign-in at a time (a double tap, or the offline-entries
+        // question answered while one is open). Busy first; every early return clears it.
+        guard !microsoftBusy, !busy else { return }
+        microsoftBusy = true
+        error = nil
+        api.sessionNotice = nil
+        // I5, I6: only for the address the options were read for, and an app id the server takes.
+        guard showsMicrosoftButton else { microsoftBusy = false; return }
+        guard useTypedServer(microsoft: true) else { microsoftBusy = false; return }
+        let appId = MicrosoftSignIn.appId
+        guard let verifier = MicrosoftSignIn.makeVerifier(), let state = MicrosoftSignIn.makeState(),
+              let start = MicrosoftSignIn.startURL(website: API.base, appId: appId,
+                                                   challenge: MicrosoftSignIn.challenge(for: verifier), state: state) else {
+            microsoftBusy = false
+            showMicrosoftError("Sign in with Microsoft could not start. Try again.")
+            return
+        }
+        pendingVerifier = verifier
+        pendingState = state
+        // I2: cleared now, so setting it after a cancel is a change VoiceOver follows.
+        microsoftButtonFocused = false
+        let outcome = await microsoftBrowser.open(start, scheme: appId)
+        // One use: whatever came back, this pending sign-in is over. The answer is checked
+        // against this call's own state, not what the screen holds now.
+        let wasPending = pendingState == state && pendingVerifier == verifier
+        pendingVerifier = nil
+        pendingState = nil
+        switch outcome {
+        case .cancelled:
+            microsoftCancelled()
+        case .failed:
+            microsoftBusy = false
+            showMicrosoftError("Sign in with Microsoft could not start. Try again.")
+        case .returned(let url):
+            // I4: not this sign-in's answer, or no code: as if closed.
+            guard wasPending, let code = MicrosoftSignIn.callbackCode(url, appId: appId, pendingState: state) else {
+                microsoftCancelled()
+                return
+            }
+            announce("Signing in")
+            do {
+                let result: VerifyResult = try await api.call("sso_exchange", body: [
+                    "code": code, "code_verifier": verifier, "device_name": API.deviceName])
+                microsoftBusy = false
+                // As after verify: the same account after an expired session carries on where
+                // it was; otherwise RootView moves to (fresh) main tabs.
+                api.finishSignIn(token: result.token, userId: result.userId, name: result.name)
+            } catch {
+                microsoftBusy = false
+                // The server's own reason (for example no account here, or "You chose not to
+                // sign in to the app."), or the network message.
+                showMicrosoftError(error.localizedDescription)
+            }
+        }
+    }
+
+    /// 4.39.0: the sheet was closed (or gave nothing back): nothing is said; VoiceOver goes
+    /// back to the button once the sheet has gone.
+    private func microsoftCancelled() {
+        microsoftBusy = false
+        Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            microsoftButtonFocused = true
+        }
+    }
+
+    /// 4.39.0 review (I3): shown once the sheet has gone, so VoiceOver hears it. The banner is
+    /// cleared first, so the same message again appears (and is said) again.
+    private func showMicrosoftError(_ message: String) {
+        error = nil
+        Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !microsoftBusy else { return }
+            error = message
+        }
     }
 }
 

@@ -42,6 +42,16 @@ android {
         buildConfigField("String", "SPOKEN_NAME", quoted(cms("spokenName")))
         buildConfigField("String", "SIGNIN_TITLE", quoted(cms("signinTitle")))
         resValue("string", "app_name", resString(cms("displayName")))
+        // 4.39.0: Sign in with Microsoft returns to <app id>://sso (lower-case, as the website requires).
+        val ssoScheme = cms("appId").lowercase()
+        // The website refuses any other app id (sso.php), so a build that could never sign in with Microsoft stops here.
+        if (ssoScheme.length > 100 || !Regex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$").matches(ssoScheme)) {
+            throw GradleException("cms.appId (gradle.properties or private.properties) cannot be used: in lower case it must match ^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+\$ " +
+                "(letters, digits and hyphens in parts joined by dots, starting with a letter; no underscores) and be at most 100 characters, " +
+                "or Sign in with Microsoft cannot return to the app.")
+        }
+        manifestPlaceholders["ssoScheme"] = ssoScheme
+        buildConfigField("String", "SSO_SCHEME", quoted(ssoScheme))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -94,6 +104,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.biometric:biometric:1.1.0")
+    // 4.39.0: Sign in with Microsoft opens in a Custom Tab.
+    implementation("androidx.browser:browser:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

@@ -67,6 +67,24 @@ CREATE TABLE `api_tokens` (
   CONSTRAINT `api_tokens_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `api_sso_codes`;
+CREATE TABLE `api_sso_codes` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `code_hash` char(64) NOT NULL,
+  `challenge` char(43) NOT NULL,
+  `user_id` int(10) unsigned DEFAULT NULL,
+  `entra_oid` varchar(64) DEFAULT NULL,
+  `message` varchar(500) DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `expires_at` datetime NOT NULL,
+  `used_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `code_hash` (`code_hash`),
+  KEY `expires_at` (`expires_at`),
+  KEY `created_at` (`created_at`),
+  KEY `user_id` (`user_id`),
+  CONSTRAINT `fk_ssocode_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 DROP TABLE IF EXISTS `assessment_instrument_items`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
@@ -1665,6 +1683,7 @@ CREATE TABLE `users` (
   `calendar_kind` varchar(20) DEFAULT NULL,
   `office_id` int(10) unsigned DEFAULT NULL,
   `session_epoch` int(11) NOT NULL DEFAULT 0,
+  `api_revoked_at` datetime DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_office` (`office_id`),
   UNIQUE KEY `email` (`email`),

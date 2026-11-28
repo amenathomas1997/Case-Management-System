@@ -124,6 +124,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->prepare('UPDATE users SET name = ?, email = ?, role = ?, group_id = ?, weekly_hours = ?, is_active = ?'
                 . ($clearOid ? ', entra_oid = NULL' : '') . ' WHERE id = ?')
                 ->execute([$name, $email, $role, $gid, $hours, $active, $uid]);
+            // 4.39.0: a Microsoft link removed with the email takes the app's unredeemed sign-in codes with it.
+            if ($clearOid) sso_codes_revoke($uid);
             // Their office (4.22.0), when the organisation uses offices.
             // One closed since the form was opened keeps what is stored rather than clearing it.
             $officeU = array_key_exists('office_id', $_POST) ? office_input($_POST['office_id'], isset($target['office_id']) ? (int)$target['office_id'] : null) : null;
@@ -155,6 +157,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $offersWithdrawn = 0;
         if (!$active) {
             db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL')->execute([$uid]);
+            sso_codes_revoke((int)$uid);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
             // Times still offered with them on clients' requests are withdrawn (4.29.0): a client
             // could otherwise confirm a session with an account nobody uses.
             $offersWithdrawn = offer_withdraw_for_staff($uid, $name . '\'s account was switched off');
@@ -208,6 +211,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pk->execute([$uid]);
             $app = db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL');
             $app->execute([$uid]);
+            sso_codes_revoke((int)$uid);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
             db()->commit();
             // Sessions started with the removed methods end too (4.27.0).
             $browsersEnded = user_session_epoch_bump($uid);
@@ -254,6 +258,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['revoke_app'])) {
         $d = db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL');
         $d->execute([$uid]);
+        sso_codes_revoke((int)$uid);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
         audit($user['id'], 'user.revoke_app', 'user', $uid, $d->rowCount() . ' app session(s)');
         flash('Signed ' . $target['name'] . ' out of the mobile app everywhere (' . $d->rowCount() . ' session(s)).');
         redirect('users.php?id=' . $uid);

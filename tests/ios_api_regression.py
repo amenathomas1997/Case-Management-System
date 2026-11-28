@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.38.0"') == 2 and project_yml.count('CURRENT_PROJECT_VERSION: "69"') == 2,
-             'the app and widget are version 4.38.0 (69)')
+static_check(project_yml.count('MARKETING_VERSION: "4.39.0"') == 2 and project_yml.count('CURRENT_PROJECT_VERSION: "70"') == 2,
+             'the app and widget are version 4.39.0 (70)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -911,7 +911,7 @@ static_check(announced_once(swift_func(availability, 'private func add() async {
 # R7: sign-in help.
 api_auth_at = api_php.index('Authentication for everything else') if 'Authentication for everything else' in api_php else -1
 static_check('parts.queryItems = [URLQueryItem(name: "action", value: "sign_in_options")]' in login_swift
-             and 'struct SignInOptions: Decodable { let ok: Bool; let microsoft: Bool }' in login_swift
+             and 'struct SignInOptions: Decodable {\n            let ok: Bool; let microsoft: Bool' in login_swift
              and 'microsoftOnWebsite = options?.ok == true && options?.microsoft == true' in login_swift
              and 'Authorization' not in swift_func(login_swift, 'private func loadSignInOptions() async {')
              and '"Signed in with Microsoft on the website? Set a password with Forgot your password first."' in login_swift
@@ -2571,3 +2571,131 @@ with tempfile.TemporaryDirectory(prefix='cms-swift-tests-') as tmp:
     # The queue sits in a folder of its own, which the test makes read-only for a moment.
     (path / 'queue').mkdir()
     subprocess.run([str(path / 'tests')], env={**os.environ, 'CMS_QUEUE_TEST_PATH': str(path / 'queue' / 'queue.json')}, check=True)
+
+# 4.39.0: Sign in with Microsoft in the iPhone app (plan-4390 items 1, 2, 8; RFC 8252 with PKCE).
+ms_swift = swift_sources['MicrosoftSignIn.swift']
+ms_login = swift_func(login_swift, 'private func signInWithMicrosoft() async {')
+static_check('ASWebAuthenticationSession(url: url, callbackURLScheme: scheme)' in ms_swift
+             and 'session.prefersEphemeralWebBrowserSession = true' in ms_swift
+             and 'session.presentationContextProvider = self' in ms_swift
+             and 'ASWebAuthenticationPresentationContextProviding' in ms_swift
+             and 'func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor' in ms_swift
+             and 'isKeyWindow' in ms_swift,
+             '4.39.0: the Microsoft sign-in opens an ephemeral ASWebAuthenticationSession with a presentation context (the key window)')
+static_check('(Bundle.main.bundleIdentifier ?? "").lowercased()' in ms_swift and 'Private.xcconfig' not in ms_swift
+             and 'microsoftBrowser.open(start, scheme: appId)' in ms_login,
+             '4.39.0: the app id and callback scheme are the bundle id, lower-cased, read at run time')
+static_check('SecRandomCopyBytes(kSecRandomDefault' in ms_swift and 'SHA256.hash(data: Data(verifier.utf8))' in ms_swift
+             and '.replacingOccurrences(of: "+", with: "-")' in ms_swift and '.replacingOccurrences(of: "/", with: "_")' in ms_swift
+             and '.replacingOccurrences(of: "=", with: "")' in ms_swift and 'import CryptoKit' in ms_swift,
+             '4.39.0: the verifier is random (SecRandomCopyBytes) and the challenge is base64url(SHA-256) without padding')
+static_check('url.scheme?.lowercased() == appId' in ms_swift and 'url.host == "sso"' in ms_swift
+             and '$0.name == "state" })?.value == pendingState' in ms_swift and 'guard let pendingState, !pendingState.isEmpty' in ms_swift
+             and 'guard wasPending, let code = MicrosoftSignIn.callbackCode(url, appId: appId, pendingState: state) else {\n                microsoftCancelled()' in ms_login,
+             '4.39.0: the return address must be this app, host sso, with the pending state; anything else is ignored')
+static_check('api.call("sso_exchange", body: [' in ms_login and '"code": code, "code_verifier": verifier, "device_name": API.deviceName' in ms_login
+             and 'let result: VerifyResult = try await api.call("sso_exchange"' in ms_login
+             and 'api.finishSignIn(token: result.token, userId: result.userId, name: result.name)' in ms_login
+             and 'api.finishSignIn(token: result.token, userId: result.userId, name: result.name)' in swift_func(login_swift, 'private func verify() async {'),
+             '4.39.0: sso_exchange sends code, verifier and device name, and a success goes on exactly as verify does')
+static_check(ms_login.index('pendingVerifier = nil') < ms_login.index('switch outcome')
+             and ms_login.index('pendingState = nil') < ms_login.index('switch outcome'),
+             '4.39.0: the verifier and state are cleared after one use or a cancel')
+cancel_part = between(ms_login, 'case .cancelled:', 'case .failed:')
+ms_cancelled = swift_func(login_swift, 'private func microsoftCancelled() {')
+static_check('microsoftCancelled()' in cancel_part and 'error' not in cancel_part + ms_cancelled and 'announce(' not in cancel_part + ms_cancelled
+             and 'microsoftButtonFocused = true' in ms_cancelled and 'Task.sleep' in ms_cancelled
+             and '.accessibilityFocused($microsoftButtonFocused)' in login_swift
+             # I2: cleared before the sheet opens, so setting it after a cancel is a change.
+             and ms_login.index('microsoftButtonFocused = false') < ms_login.index('microsoftBrowser.open('),
+             '4.39.0: closing the sign-in sheet says nothing and puts VoiceOver back on the Microsoft button')
+static_check('showMicrosoftError(error.localizedDescription)' in ms_login[ms_login.index('case .returned(let url):'):]
+             and announced_once(ms_login),
+             '4.39.0: a refusal or network failure goes into the screen\'s one error banner, said once')
+ms_button = between(login_swift, 'if showsMicrosoftButton {', '.accessibilityFocused($microsoftButtonFocused)')
+static_check('BusyLabel(title: "Sign in with Microsoft", busy: microsoftBusy)' in ms_button and '.buttonStyle(.bordered)' in ms_button
+             and '.accessibilityLabel("Sign in with Microsoft")' in ms_button and 'accessibilityHint' not in ms_button
+             and login_swift.index('BusyLabel(title: "Continue"') < login_swift.index('if showsMicrosoftButton {') < login_swift.index('Forgot your password? Reset it')
+             and 'if microsoftOnWebsite && optionsCurrent && !showsMicrosoftButton {' in login_swift
+             and 'microsoftInApp = microsoftOnWebsite && options?.microsoftApp == true' in login_swift
+             and 'case ok, microsoft, microsoftApp = "microsoft_app"' in login_swift,
+             '4.39.0: the button shows below the password sign-in only when sign_in_options says microsoft_app; the 4.36.0 line otherwise')
+static_check('action != "sso_exchange"' in between(api_swift, 'action != "login", action != "verify"', 'try await waitForSignIn()'),
+             '4.39.0: a refused sso_exchange (401) is its own refusal, not an expired session to sign in again for')
+static_check('useTypedServer(microsoft: true)' in ms_login and 'useTypedServer(microsoft: false)' in swift_func(login_swift, 'private func login() async {')
+             and 'if change.microsoft {' in login_swift,
+             '4.39.0: a build that asks for the server checks it (and asks about offline entries) before Microsoft too')
+# 4.39.0 review fixes (I1-I6).
+ms_error = swift_func(login_swift, 'private func showMicrosoftError(_ message: String) {')
+static_check(ms_login.startswith('private func signInWithMicrosoft() async {\n        // 4.39.0 review (I1)')
+             and ms_login.index('guard !microsoftBusy, !busy else { return }') < ms_login.index('microsoftBusy = true') < ms_login.index('error = nil')
+             # Every return before the sheet opens (after the first guard) clears busy first.
+             and all('microsoftBusy = false' in '\n'.join(pre[max(0, k - 2):k + 1])
+                     for pre in [ms_login.split('\n')[:ms_login.split('\n').index('        pendingVerifier = verifier')]]
+                     for k, line in enumerate(pre) if 'return' in line and not line.strip().startswith('//') and 'guard !microsoftBusy, !busy' not in line)
+             and 'guard showsMicrosoftButton else { microsoftBusy = false; return }' in ms_login
+             and 'guard useTypedServer(microsoft: true) else { microsoftBusy = false; return }' in ms_login
+             and 'let wasPending = pendingState == state && pendingVerifier == verifier' in ms_login
+             and 'expectedState' not in ms_login
+             and 'guard session == nil else { return .failed }' in ms_swift,
+             'I1: one Microsoft sign-in at a time (busy set first and cleared on every early return), checked against its own state; one sheet at a time')
+static_check('error = nil' in ms_error and 'Task.sleep(nanoseconds: 500_000_000)' in ms_error
+             and ms_error.index('error = nil') < ms_error.index('Task.sleep') < ms_error.index('error = message')
+             and ms_login.count('showMicrosoftError(') == 3 and 'self.error =' not in ms_login and '\n            error = "' not in ms_login,
+             'I3: a Microsoft error is shown after the sheet has gone, and the same message again is said again')
+static_check('guard wasPending, let code = MicrosoftSignIn.callbackCode(' in ms_login,
+             'I4: an answer with no usable code is treated as closing the sheet')
+load_opts = swift_func(login_swift, 'private func loadSignInOptions() async {')
+static_check('private var optionsCurrent: Bool { !asksForServer || optionsAddress == serverAddress }' in login_swift
+             and 'optionsAddress = typed' in load_opts and load_opts.index('guard !asksForServer || typed == serverAddress else { return }') < load_opts.index('optionsAddress = typed')
+             and 'microsoftInApp && optionsCurrent && MicrosoftSignIn.appIdIsValid(MicrosoftSignIn.appId)' in login_swift,
+             'I5: the Microsoft button waits until the options are read for the address now typed')
+static_check('id.count <= 100 && id.range(of: #"^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$"#, options: .regularExpression) != nil' in ms_swift,
+             'I6: the app id is checked against the server\'s pattern; one it refuses gets the 4.36.0 line instead of the button')
+
+# verify is an `if ($action === 'verify')` block before the token check; sso_exchange sits next to it.
+exch_at = api_php.find("$action === 'sso_exchange'")
+if exch_at >= 0 or "case 'sso_exchange':" in api_php:
+    exch = api_php[exch_at:api_php.index('\n}\n', exch_at)] if exch_at >= 0 else api_case('sso_exchange')
+    static_check(all("'%s'" % k in exch for k in ('code', 'code_verifier', 'device_name'))
+                 and all("'%s' =>" % k in exch for k in ('token', 'name', 'role', 'user_id')),
+                 '4.39.0: sso_exchange reads code, code_verifier and device_name and answers as verify does')
+    static_check("'microsoft_app'" in api_php, '4.39.0: sign_in_options can say microsoft_app')
+else:
+    print('SKIP: 4.39.0 sso_exchange is not in public/api.php yet (server part)')
+
+run439 = between(ms_swift, 'enum MicrosoftSignIn {', '\n/// The system sign-in sheet.') + \
+    r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+check(MicrosoftSignIn.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+      "PKCE: the challenge matches RFC 7636 appendix B")
+let v1 = MicrosoftSignIn.makeVerifier()!, v2 = MicrosoftSignIn.makeVerifier()!
+let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+check(v1.count == 64 && v1.allSatisfy { allowed.contains($0) } && v1 != v2 && MicrosoftSignIn.challenge(for: v1).count == 43,
+      "PKCE: a verifier is 64 allowed characters, new each time, with a 43-character challenge")
+let st = MicrosoftSignIn.makeState()!
+check(st.count == 32 && st.allSatisfy { "0123456789abcdef".contains($0) }, "PKCE: the state is 32 hex characters")
+let start = MicrosoftSignIn.startURL(website: URL(string: "https://cms.example.test/cms/")!, appId: "org.example.cms", challenge: "c", state: st)!
+check(start.absoluteString == "https://cms.example.test/cms/sso.php?start=1&app=org.example.cms&app_challenge=c&app_state=" + st,
+      "the sign-in starts at the website's sso.php with the app id, challenge and state")
+let id = "org.example.cms"
+check(MicrosoftSignIn.callbackCode(URL(string: "org.example.cms://sso?code=abc&state=" + st)!, appId: id, pendingState: st) == "abc",
+      "the pending sign-in's answer gives its code")
+check(MicrosoftSignIn.callbackCode(URL(string: "org.example.other://sso?code=abc&state=" + st)!, appId: id, pendingState: st) == nil
+      && MicrosoftSignIn.callbackCode(URL(string: "org.example.cms://other?code=abc&state=" + st)!, appId: id, pendingState: st) == nil
+      && MicrosoftSignIn.callbackCode(URL(string: "org.example.cms://sso?code=abc&state=0000")!, appId: id, pendingState: st) == nil
+      && MicrosoftSignIn.callbackCode(URL(string: "org.example.cms://sso?code=abc&state=" + st)!, appId: id, pendingState: nil) == nil
+      && MicrosoftSignIn.callbackCode(URL(string: "org.example.cms://sso?state=" + st)!, appId: id, pendingState: st) == nil,
+      "a wrong scheme, wrong host, wrong state, no pending sign-in or no code is ignored")
+check(MicrosoftSignIn.appIdIsValid("org.example.cms") && MicrosoftSignIn.appIdIsValid("org.my-agency.cms") && MicrosoftSignIn.appIdIsValid("a.b")
+      && !MicrosoftSignIn.appIdIsValid("org") && !MicrosoftSignIn.appIdIsValid("Org.example.cms") && !MicrosoftSignIn.appIdIsValid("1org.example")
+      && !MicrosoftSignIn.appIdIsValid("org.example_cms.app") && !MicrosoftSignIn.appIdIsValid("org." + String(repeating: "a", count: 97)),
+      "I6: the app id follows the server's pattern, at most 100 characters")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-439-') as tmp439:
+    (Path(tmp439) / 'main.swift').write_text('import Foundation\nimport CryptoKit\n' + run439)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(tmp439) / 'm'), str(Path(tmp439) / 'main.swift'), '-o', str(Path(tmp439) / 't')], check=True)
+    run = subprocess.run([str(Path(tmp439) / 't')], capture_output=True, text=True)
+    print(run.stdout, end='')
+    static_check(run.returncode == 0, '4.39.0: the PKCE pair, start address and return check run as the app runs them')
+

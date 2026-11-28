@@ -47,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $fieldErrs) {
     db()->prepare('INSERT INTO login_attempts (ip, email, success) VALUES (?,?,0)')->execute([$ip, $lkey]);
     $attemptRow = (int)db()->lastInsertId();
     $rl = db()->prepare("SELECT COALESCE(SUM(email IN (?, ?) AND ip = ?), 0) AS here, COALESCE(SUM(email IN (?, ?)), 0) AS anywhere,
-        COALESCE(SUM(ip = ? AND email NOT LIKE 'reauth:%' AND email NOT LIKE 'verify:%' AND email NOT LIKE 'vrc-fail-%'), 0) AS by_ip
+        COALESCE(SUM(ip = ? AND email NOT LIKE 'reauth:%' AND email NOT LIKE 'verify:%' AND email NOT LIKE 'vrc-fail-%' AND email NOT LIKE 'sso-code:%' AND email NOT LIKE 'sso-issue:%'), 0) AS by_ip
         FROM login_attempts WHERE success = 0 AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE) AND (email IN (?, ?) OR ip = ?)");
     $rl->execute([$lkey, $email, $ip, $lkey, $email, $ip, $lkey, $email, $ip]);
     $fails = $rl->fetch();

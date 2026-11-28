@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.39.0' => [
+        'Sign in with Microsoft in the phone apps, as on the website. The app opens Microsoft\'s own sign-in page, Microsoft asks for your password and your organisation\'s own checks, and the website hands the sign-in back to the app that started it. Nothing changes in the Microsoft setup.',
+        'The website\'s rules apply in the app too: a deactivated account, someone outside your organisation and a browser handed to a client are refused with the website\'s own words.',
+    ],
     '4.38.0' => [
         'Billing in the phone apps, as on the website: invoices with paging, filters by agency, month, number or client, what is owed and past due, unbilled work, marking several drafts submitted at once, and each invoice opened as an accessible page; the outstanding summary by agency.',
         'Also in the apps: incoming authorization emails (read, start the track, or dismiss), booking several sessions at once with a preview, making the Zoom or Teams link while booking, the counselor portal, contracts (budget, close or reopen, notes, removing entries), access bookings, utilization with the website\'s periods, service profitability, data quality and the documentation audit.',

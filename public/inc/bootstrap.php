@@ -126,9 +126,9 @@ header_remove('X-Powered-By');
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
-// Inline styles/handlers are part of the templates, hence 'unsafe-inline';
-// everything else is locked to this origin.
-header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+// The policy text is csp_policy() in inc/security.php (4.39.0: kept in one place, since the phone
+// app's confirmation page in sso.php sends it with its own app scheme added to form-action).
+header('Content-Security-Policy: ' . csp_policy());
 
 function redirect(string $path): never { header('Location: ' . $path); exit; }
 

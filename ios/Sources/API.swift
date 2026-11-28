@@ -1906,7 +1906,9 @@ final class API: ObservableObject {
             }
             guard token == sessionToken else { throw APIError.server("Your account changed. Please reload this screen.") }
             if API.isRedirect(response) { throw APIError.server(API.redirectRefused) }
+            // 4.39.0: sso_exchange is a sign-in too: its 401 is the refusal, not an expired session.
             if let http = response as? HTTPURLResponse, http.statusCode == 401, action != "login", action != "verify",
+               action != "sso_exchange",
                resent < 2, try await waitForSignIn() {
                 resent += 1
                 continue

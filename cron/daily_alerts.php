@@ -457,6 +457,13 @@ try {
 } catch (Throwable $e) {
     error_log('daily_alerts: could not prune login_attempts (' . get_class($e) . ' ' . $e->getCode() . ')');
 }
+// 4.39.0: the phone apps' one-time Microsoft sign-in codes last 2 minutes; a day later they are
+// of no use to anyone (the audit log keeps who signed in).
+try {
+    db()->exec('DELETE FROM api_sso_codes WHERE created_at < DATE_SUB(NOW(), INTERVAL 1 DAY)');
+} catch (Throwable $e) {
+    error_log('daily_alerts: could not prune api_sso_codes (' . get_class($e) . ' ' . $e->getCode() . ')'); // mig_4.39.0 not run yet
+}
 
 // Overdue equipment loans — listed daily while outstanding (these need chasing)
 $overdueLoans = !$digestDue ? [] : db()->query("SELECT e.name, e.serial, c.name AS client_name, l.due_date

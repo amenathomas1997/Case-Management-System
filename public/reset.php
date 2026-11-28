@@ -53,6 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // attacker-enrolled passkey can't outlive the reset.
         // A phone reported lost keeps its row until it confirms the wipe (4.27.0).
         db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL')->execute([$row['user_id']]);
+        sso_codes_revoke((int)$row['user_id']);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
         $pkDel = db()->prepare('DELETE FROM passkeys WHERE user_id = ?');
         $pkDel->execute([$row['user_id']]);
         db()->prepare('UPDATE login_otps SET consumed = 1 WHERE user_id = ?')->execute([$row['user_id']]);

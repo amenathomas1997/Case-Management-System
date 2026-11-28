@@ -382,7 +382,7 @@ $action = (string)($_GET['action'] ?? '');
 $rawInput = (string)file_get_contents('php://input');
 $inputDeferred = strlen($rawInput) > API_ANON_BODY_BYTES;
 // Signing in never needs a large body.
-if ($inputDeferred && in_array($action, ['login', 'verify'], true)) fail('That request is too large.', 413);
+if ($inputDeferred && in_array($action, ['login', 'verify', 'sso_exchange'], true)) fail('That request is too large.', 413);
 $input = $inputDeferred ? [] : api_decode_input($rawInput);
 if (!$inputDeferred) $rawInput = '';
 $ip = client_ip();
@@ -413,7 +413,7 @@ if ($action === 'login') {
     // second step ('verify:'), password re-checks and counselor-portal codes have limits of
     // their own and do not use up the address's budget.
     $rl = db()->prepare("SELECT COALESCE(SUM(email IN (?, ?) AND ip = ?), 0) AS here, COALESCE(SUM(email IN (?, ?)), 0) AS anywhere,
-        COALESCE(SUM(ip = ? AND email NOT LIKE 'reauth:%' AND email NOT LIKE 'verify:%' AND email NOT LIKE 'vrc-fail-%'), 0) AS by_ip
+        COALESCE(SUM(ip = ? AND email NOT LIKE 'reauth:%' AND email NOT LIKE 'verify:%' AND email NOT LIKE 'vrc-fail-%' AND email NOT LIKE 'sso-code:%' AND email NOT LIKE 'sso-issue:%'), 0) AS by_ip
         FROM login_attempts WHERE success = 0 AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE) AND (email IN (?, ?) OR ip = ?)");
     $rl->execute([$lkey, $email, $ip, $lkey, $email, $ip, $lkey, $email, $ip]);
     $fails = $rl->fetch();
@@ -615,11 +615,66 @@ if ($action === 'verify') {
     out(['ok' => true, 'token' => $token, 'name' => $user['name'], 'role' => $user['role'], 'user_id' => (int)$user['id']]);
 }
 
+/* ---------- Unauthenticated: Microsoft sign-in from the app (4.39.0) ----------
+   sso.php ends a sign-in the app started with a one-time code (inc/security.php
+   sso_finish_app). The code is redeemed here once, by the app holding the PKCE verifier whose
+   SHA-256 the sign-in started with. No second-step code: Microsoft applied the organisation's
+   own MFA, as on the website. */
+if ($action === 'sso_exchange') {
+    $ssoCode = is_string($input['code'] ?? null) ? $input['code'] : '';
+    $ssoVerifier = is_string($input['code_verifier'] ?? null) ? $input['code_verifier'] : '';
+    // A value of the wrong shape cannot be a code this server made: refused untested, unrecorded.
+    if (!preg_match('/^[a-f0-9]{64}$/D', $ssoCode) || !preg_match('/^[A-Za-z0-9._~-]{43,128}$/D', $ssoVerifier)) fail(SSO_APP_CODE_REFUSED_MSG, 401);
+    // Recorded as a failure before it is counted or tried (as login), so tries sent in parallel
+    // cannot all see room under the limit. Its own bucket: it never uses up the address's
+    // password sign-in budget (by_ip in login excludes 'sso-code:').
+    $skey = 'sso-code:' . $ip;
+    db()->prepare('INSERT INTO login_attempts (ip, email, success) VALUES (?,?,0)')->execute([$ip, $skey]);
+    $ssoTry = (int)db()->lastInsertId();
+    $rl = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE email = ? AND success = 0 AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)');
+    $rl->execute([$skey]);
+    if ((int)$rl->fetchColumn() > 20) {   // 20 tries, this one included
+        db()->prepare('DELETE FROM login_attempts WHERE id = ?')->execute([$ssoTry]);
+        fail('Too many tries. Wait 15 minutes and try again.', 429);
+    }
+    // Claimed before the verifier is checked, so each code gets exactly one try, even in parallel.
+    $codeHash = hash('sha256', $ssoCode);
+    $claim = db()->prepare('UPDATE api_sso_codes SET used_at = NOW() WHERE code_hash = ? AND used_at IS NULL AND expires_at > NOW()');
+    $claim->execute([$codeHash]);
+    if ($claim->rowCount() !== 1) fail(SSO_APP_CODE_REFUSED_MSG, 401);
+    $sq = db()->prepare('SELECT challenge, user_id, entra_oid, message FROM api_sso_codes WHERE code_hash = ?');
+    $sq->execute([$codeHash]);
+    $ssoRow = $sq->fetch();
+    if (!$ssoRow || !hash_equals((string)$ssoRow['challenge'], sso_pkce_challenge($ssoVerifier))) fail(SSO_APP_CODE_REFUSED_MSG, 401);
+    db()->prepare('DELETE FROM login_attempts WHERE id = ?')->execute([$ssoTry]);
+    // The website's own reason the sign-in was refused (for example no account here).
+    if ($ssoRow['user_id'] === null) fail((string)($ssoRow['message'] ?? SSO_APP_CODE_REFUSED_MSG), 401);
+    if (entra_cfg() === null) fail('Microsoft sign-in is not enabled on this system.', 401);
+    $u = db()->prepare('SELECT * FROM users WHERE id = ? AND is_active = 1');
+    $u->execute([(int)$ssoRow['user_id']]);
+    $user = $u->fetch();
+    if (!$user) fail('The account here for this Microsoft account has been deactivated. Ask an administrator if you need access.', 401);
+    // The account must still hold the Microsoft identity that signed in (an email change or an
+    // administrator's unlink since then ends it).
+    if (!is_string($ssoRow['entra_oid']) || $ssoRow['entra_oid'] === '' || !hash_equals(strtolower($ssoRow['entra_oid']), strtolower((string)($user['entra_oid'] ?? '')))) fail(SSO_APP_CODE_REFUSED_MSG, 401);
+    // The token exactly as verify issues it: 30 days, the phone's name, verify's reply plus the email.
+    $token = bin2hex(random_bytes(32));
+    $deviceName = mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', is_string($input['device_name'] ?? null) ? $input['device_name'] : '') ?? ''), 0, 120);
+    db()->prepare('INSERT INTO api_tokens (user_id, token_hash, expires_at, device_name) VALUES (?,?, DATE_ADD(NOW(), INTERVAL 30 DAY), ?)')
+        ->execute([$user['id'], hash('sha256', $token), $deviceName !== '' ? $deviceName : null]);
+    audit((int)$user['id'], 'login', 'user', (int)$user['id'], 'mobile app sign-in with Microsoft' . ($deviceName !== '' ? ' (' . $deviceName . ')' : ''));
+    // email: the app typed none, and keeps it for its sign-back-in screen.
+    out(['ok' => true, 'token' => $token, 'name' => $user['name'], 'role' => $user['role'], 'user_id' => (int)$user['id'], 'email' => (string)$user['email']]);
+}
+
 /* ---------- Unauthenticated: what the sign-in screen can say (4.36.0) ----------
    Whether Microsoft sign-in is set up, so the app can tell someone who signs in with Microsoft
    on the website how to get a password. login.php shows the same fact to anyone; no account is read. */
 if ($action === 'sign_in_options') {
-    out(['ok' => true, 'microsoft' => entra_cfg() !== null]);
+    $msOn = entra_cfg() !== null;
+    // microsoft_app (4.39.0): the app may offer Sign in with Microsoft (sso_exchange); an older
+    // server leaves it out, so the app keeps the hint to set a password.
+    out(['ok' => true, 'microsoft' => $msOn] + ($msOn ? ['microsoft_app' => true] : []));
 }
 
 /* ---------- Authentication for everything else ---------- */

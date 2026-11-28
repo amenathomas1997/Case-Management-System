@@ -490,6 +490,25 @@ class Api(context: Context) {
         }
 
     /**
+     * 4.39.0: sign_in_options of [apiUrl] (an address typed on Sign in, not yet kept): no session is
+     * sent and nothing is kept. Null when it does not answer as a server of this system.
+     */
+    suspend fun signInOptions(apiUrl: String): JSONObject? = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("$apiUrl?action=sign_in_options").openConnection() as HttpURLConnection)
+            conn.instanceFollowRedirects = false
+            try {
+                conn.connectTimeout = 15_000; conn.readTimeout = 20_000
+                conn.setRequestProperty("X-App-Version", APP_VERSION)
+                conn.setRequestProperty("Accept", "application/json")
+                if (conn.responseCode != 200) return@withContext null
+                val json = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                json.takeIf { it.optBoolean("ok") }
+            } finally { conn.disconnect() }
+        } catch (e: Exception) { null }
+    }
+
+    /**
      * Sends one action with the current session. A refused session (401) returns to Sign in,
      * saying why; a phone reported lost removes what the app keeps here and signs out.
      */
@@ -506,7 +525,8 @@ class Api(context: Context) {
             wipeThisPhone()
             throw ApiException(json.optString("error").ifEmpty { "This phone was reported lost, so the app removed what it kept here and signed out." }, 401)
         }
-        if (status == 401 && action != "login" && action != "verify") {
+        // 4.39.0: sso_exchange is a sign-in too; its 401 is the reason it did not work.
+        if (status == 401 && action != "login" && action != "verify" && action != "sso_exchange") {
             expireSession()
             throw ApiException("Your session ended, so this was not saved. Sign in again (the form stays as it is), then save again.", 401)
         }

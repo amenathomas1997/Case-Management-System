@@ -181,6 +181,118 @@ function sso_fresh_auth_ok(array $claims, int $startedAt): bool {
     return $at >= $startedAt - 300 && $at <= time() + 300;
 }
 
+/** The site's Content-Security-Policy (inc/bootstrap.php sends it on every page). Inline styles and
+ *  handlers are part of the templates, hence 'unsafe-inline'; everything else is locked to this
+ *  origin. $formAction (4.39.0) adds one source to form-action: only the phone app's confirmation
+ *  page in sso.php passes its own validated app scheme ("org.example.cms:"), because a form's
+ *  redirect to the app is checked against form-action. */
+function csp_policy(string $formAction = ''): string {
+    return "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+        . ($formAction !== '' ? ' ' . $formAction : '') . "; frame-ancestors 'none'";
+}
+
+/* ---- 4.39.0: Microsoft sign-in for the phone apps (RFC 8252: system browser, PKCE, one-time code) ----
+   Microsoft still returns to sso.php. A sign-in the app started ends in the app: a refusal at once
+   with a one-time code carrying the website's message, a success only after the person confirms on
+   a page in the browser (so a link someone else made cannot hand their sign-in to another app).
+   The code is redeemed once, by the holder of the PKCE verifier (api.php action=sso_exchange).
+   No website session is started. The website path is unchanged when no app sign-in is pending. */
+const SSO_APP_MAX_AGE = 900;          // from the app's start to Microsoft's reply
+const SSO_APP_CONFIRM_MAX_AGE = 300;  // from Microsoft's reply to Continue on the confirmation page
+const SSO_APP_CODE_MINUTES = 2;
+const SSO_APP_ISSUE_LIMIT = 30;       // codes made per address in 15 minutes
+const SSO_APP_LINK_BAD_MSG = 'This sign-in link from the app is not valid. Close this page and try again from the app.';
+const SSO_APP_TOO_LONG_MSG = 'That sign-in took too long. Close this page and try again from the app.';
+const SSO_APP_NO_PASSWORD_MSG = 'Microsoft did not ask for your password, so the app was not signed in. Try again.';
+const SSO_APP_CANCELLED_MSG = 'You chose not to sign in to the app.';
+const SSO_APP_CODE_REFUSED_MSG = 'That Microsoft sign-in has expired or was already used. Sign in with Microsoft again.';
+const SSO_APP_TOO_MANY_MSG = 'Too many tries. Wait 15 minutes and try again.';
+const SSO_APP_ACCESS_CHANGED_MSG = 'Your access to the app changed while you were signing in. Close this page and try again from the app.';
+
+/** The app's start parameters, checked: [scheme, challenge, state], or null when any is not valid.
+ *  The scheme is the app id and goes into a Location header, so it is held to a strict shape: two
+ *  or more dot-joined parts of lower-case letters, digits and hyphens (no underscore, which a URL
+ *  scheme cannot hold), so it can never be http, https, javascript, data, file or web+. */
+function sso_app_params($app, $challenge, $state): ?array {
+    if (!is_string($app) || !is_string($challenge) || !is_string($state)) return null;
+    if (strlen($app) > 100 || !preg_match('/^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/D', $app)) return null;
+    if (!preg_match('/^[A-Za-z0-9_-]{43}$/D', $challenge) || !preg_match('/^[a-f0-9]{32}$/D', $state)) return null;
+    return ['scheme' => $app, 'challenge' => $challenge, 'state' => $state];
+}
+
+/** The app sign-in this browser started, if it is still fresh. A stale one is dropped (sso.php
+ *  then refuses the reply: it never becomes a website sign-in). */
+function sso_app_pending(): ?array {
+    $a = $_SESSION['sso_app'] ?? null;
+    if (!is_array($a)) return null;
+    if ((int)($a['at'] ?? 0) < time() - SSO_APP_MAX_AGE || sso_app_params($a['scheme'] ?? null, $a['challenge'] ?? null, $a['state'] ?? null) === null) {
+        unset($_SESSION['sso_app']);
+        return null;
+    }
+    return $a;
+}
+
+/** Ends this browser's Microsoft sign-in state, after any app-mode outcome. */
+function sso_app_clear(): void {
+    unset($_SESSION['sso_app'], $_SESSION['sso_app_confirm'], $_SESSION['sso_state'], $_SESSION['sso_nonce'], $_SESSION['sso_fresh']);
+}
+
+/** base64url(SHA-256(verifier)) without padding: the PKCE S256 challenge. */
+function sso_pkce_challenge(string $verifier): string {
+    return rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+}
+
+/** Codes not yet redeemed for a user end whenever their phone sessions are ended, and the time is
+ *  kept (users.api_revoked_at), so a confirmation page already open cannot hand out a new one. */
+function sso_codes_revoke(int $userId): void {
+    try {
+        db()->prepare('DELETE FROM api_sso_codes WHERE user_id = ? AND used_at IS NULL')->execute([$userId]);
+        db()->prepare('UPDATE users SET api_revoked_at = NOW() WHERE id = ?')->execute([$userId]);
+    } catch (PDOException $e) {
+        // mig_4.39.0 not run yet (no table: 42S02, no column: 42S22): there are no codes to end.
+        if (!in_array((string)$e->getCode(), ['42S02', '42S22'], true)) throw $e;
+    }
+}
+
+/** Ends an app sign-in: a one-time code for $user (with the Microsoft $oid it signed in with), or
+ *  carrying the website's own $message, then back to the app. Only the code's SHA-256 is stored.
+ *  At most SSO_APP_ISSUE_LIMIT codes per address in 15 minutes. */
+function sso_finish_app(array $app, ?array $user, ?string $message, ?string $oid = null, int $status = 302): never {
+    sso_app_clear();
+    $ip = client_ip();
+    db()->prepare('INSERT INTO login_attempts (ip, email, success) VALUES (?,?,1)')->execute([$ip, 'sso-issue:' . $ip]);
+    $issueRow = (int)db()->lastInsertId();
+    $n = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE email = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)');
+    $n->execute(['sso-issue:' . $ip]);
+    if ((int)$n->fetchColumn() > SSO_APP_ISSUE_LIMIT) {
+        db()->prepare('DELETE FROM login_attempts WHERE id = ?')->execute([$issueRow]);
+        flash(SSO_APP_TOO_MANY_MSG, 'error');
+        redirect('login.php');
+    }
+    $code = bin2hex(random_bytes(32));
+    db()->prepare('INSERT INTO api_sso_codes (code_hash, challenge, user_id, entra_oid, message, expires_at) VALUES (?,?,?,?,?, DATE_ADD(NOW(), INTERVAL ' . SSO_APP_CODE_MINUTES . ' MINUTE))')
+        ->execute([hash('sha256', $code), $app['challenge'], $user ? (int)$user['id'] : null, $user ? $oid : null, $user ? null : mb_substr((string)$message, 0, 500)]);
+    if ($user) audit((int)$user['id'], 'login.sso_app_code', 'user', (int)$user['id'], 'phone app sign-in with Microsoft confirmed; code issued');
+    $to = $app['scheme'] . '://sso?' . http_build_query(['code' => $code, 'state' => $app['state']]);
+    header('Location: ' . $to, true, $status);
+    header('Content-Type: text/html; charset=utf-8');
+    // For a browser that does not follow a redirect to an app.
+    $href = htmlspecialchars($to, ENT_QUOTES, 'UTF-8');
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Return to the app</title></head>'
+        . '<body><main><p><a href="' . $href . '">Return to the app</a></p></main></body></html>';
+    exit;
+}
+
+/** A failed Microsoft sign-in. $genuine: the reply carried this browser's own state (a real
+ *  reply to its sign-in); only then does an app sign-in get a code with the message. Otherwise
+ *  the website's flash and redirect, as before 4.39.0. */
+function sso_fail(string $message, string $to = 'login.php', bool $genuine = true): never {
+    $app = $genuine ? sso_app_pending() : null;
+    if ($app !== null) sso_finish_app($app, null, $message);
+    flash($message, 'error');
+    redirect($to);
+}
+
 /**
  * The address a request came from, for per-address limits (4.27.0). The
  * X-Forwarded-For header is used only when config 'trust_proxy' is on AND the

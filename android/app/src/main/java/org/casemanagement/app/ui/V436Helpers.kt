@@ -218,8 +218,15 @@ const val MICROSOFT_LINE = "Signed in with Microsoft on the website? Set a passw
 fun signInLinksShown(asksForServer: Boolean, server: String, allowDevHttp: Boolean = false): Boolean =
     !asksForServer || org.casemanagement.app.ServerAddress.apiUrl(server, allowDevHttp) != null
 
-/** The Microsoft line, when sign_in_options says the website signs in with Microsoft. */
-fun microsoftLine(reply: JSONObject?): String? = if (reply?.optBoolean("microsoft") == true) MICROSOFT_LINE else null
+/**
+ * The Microsoft line, when sign_in_options says the website signs in with Microsoft and the server
+ * cannot sign the app in with Microsoft itself (4.39.0: a 4.38.0 or older server).
+ */
+fun microsoftLine(reply: JSONObject?): String? =
+    if (reply?.optBoolean("microsoft") == true && !microsoftButtonShown(reply)) MICROSOFT_LINE else null
+
+/** 4.39.0: the "Sign in with Microsoft" button, when the server says the apps can use it. */
+fun microsoftButtonShown(reply: JSONObject?): Boolean = reply?.optBoolean("microsoft_app") == true
 
 /** The code as typed: digits only, at most 6. */
 fun codeInput(typed: String): String = typed.filter { it.isDigit() }.take(6)

@@ -79,7 +79,8 @@ const STAGING_SCRUB_KEEP = [
 // 4.27.0: the QuickBooks connection and each staff member's Zoom or Microsoft meeting
 // connection hold the production companies' and accounts' tokens.
 const STAGING_SCRUB_EMPTY = ['api_tokens', 'passkeys', 'portal_tokens', 'vrc_tokens', 'password_resets', 'login_otps', 'login_attempts', 'sent_alerts',
-    'qbo_connection', 'meeting_accounts'];
+    'qbo_connection', 'meeting_accounts',
+    'api_sso_codes'];   // 4.39.0: the phone apps' one-time Microsoft sign-in codes
 
 // Settings removed (4.27.0): every stored secret and provider account stays in production.
 // Every Settings value of kind 'secret' (CONFIG_OVERRIDES in public/inc/settings_admin.php)

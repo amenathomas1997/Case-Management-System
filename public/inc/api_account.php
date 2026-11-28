@@ -33,6 +33,7 @@ function api_account_reauth(int $userId, $password, string $wrong): ?string {
     if ($r === 'lockout') {
         audit($userId, 'reauth.lockout', 'user', $userId, 'signed out after 5 wrong passwords in 15 minutes (mobile app)');
         db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL')->execute([$userId]);
+        sso_codes_revoke((int)$userId);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
         // 403, not 401: the app replays a request after a 401 sign-in, which would resend
         // the wrong password. Its tokens are gone, so the next request asks for sign-in.
         fail(API_REAUTH_SIGNED_OUT_MSG, 403);
@@ -228,6 +229,7 @@ switch ($action) {
         if ($pwErr !== null) api_account_refused(['errors' => ['password' => $pwErr]]);
         $del = db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL');
         $del->execute([$userId]);
+        sso_codes_revoke((int)$userId);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
         api_totp_pending_clear($userId);
         $ended = $del->rowCount();
         audit($userId, 'api.logout_all', 'user', $userId, $ended . ' app session(s) ended');

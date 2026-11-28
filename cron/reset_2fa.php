@@ -86,6 +86,7 @@ try {
     // A phone reported lost keeps its row until it has wiped itself (as on the Users page).
     $app = db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL');
     $app->execute([$uid]);
+    sso_codes_revoke((int)$uid);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
     $lock = db()->prepare('DELETE FROM login_attempts WHERE success = 0 AND email IN (?, ?, ?, ?)');
     $lock->execute(['login:' . $email, $email, 'verify:' . $email, 'reauth:' . $email]);
     db()->commit();
