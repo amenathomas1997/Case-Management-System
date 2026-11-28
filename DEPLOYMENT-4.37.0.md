@@ -101,7 +101,7 @@ The new API actions are in inc/api_437.php. The API's own copies of the recommen
 
 ## Published (not deployed)
 
-2026-11-19, after CI passed all three jobs on b3b84e9. The GitHub release v4.37.0 (latest, not a pre-release) carries:
+2026-11-19, after CI passed all three jobs on 172052b. The GitHub release v4.37.0 (latest, not a pre-release) carries:
 - the install bundle, built from a clean checkout of the tag, including the seven new shared files
 - the signed update package: 360 files, verified
 

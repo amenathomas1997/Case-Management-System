@@ -104,13 +104,13 @@ The new API actions are in inc/api_438.php.
 
 ## Published (not deployed)
 
-2026-11-20, from tag v4.38.0 (2e5b9cd). The push waited about 19 hours because this Mac could not reach GitHub.
+2026-11-20, from tag v4.38.0 (ec01d44). The push waited about 19 hours because this Mac could not reach GitHub.
 
 **A fix after the first CI run:**
-- CI's first run on af01530 failed one check, T3 in tests/v438_cases.php.
+- CI's first run on 453f945 failed one check, T3 in tests/v438_cases.php.
 - The cause: the outstanding summary sorted only by amount owed, so two agencies owing the same amount could come back in a different order on each query.
 - invoice_aging() now sorts ties by agency name, so the invoices page and both apps list them in the same order.
-- The full suite then passed twice locally (3,484 checks), and CI passed all three jobs on 2e5b9cd.
+- The full suite then passed twice locally (3,484 checks), and CI passed all three jobs on ec01d44.
 
 **The GitHub release v4.38.0 (latest, not a pre-release) carries:**
 - the install bundle, built from a clean checkout of the tag

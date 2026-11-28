@@ -80,7 +80,7 @@ The new API actions are in inc/api_435.php:
 
 ## Published (not deployed)
 
-2026-11-19, after CI passed all three jobs on 60cc40d. The GitHub release v4.35.0 (latest, not a pre-release) carries:
+2026-11-19, after CI passed all three jobs on aeb6ea0. The GitHub release v4.35.0 (latest, not a pre-release) carries:
 - the install bundle, built from a clean checkout of the tag, including the five new shared files
 - the signed update package: 347 files, verified
 

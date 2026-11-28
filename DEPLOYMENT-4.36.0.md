@@ -100,7 +100,7 @@ The new API actions are in inc/api_436.php. The API's own copies for compliance,
 
 ## Published (not deployed)
 
-2026-11-19, after CI passed all three jobs on 3c1c342. The Android job's first attempt stopped before building because GitHub limited the CI machine's downloads; the rerun passed. The GitHub release v4.36.0 (latest, not a pre-release) carries:
+2026-11-19, after CI passed all three jobs on c1a2bae. The Android job's first attempt stopped before building because GitHub limited the CI machine's downloads; the rerun passed. The GitHub release v4.36.0 (latest, not a pre-release) carries:
 - the install bundle, built from a clean checkout of the tag, including the six new shared files
 - the signed update package: 353 files, verified
 

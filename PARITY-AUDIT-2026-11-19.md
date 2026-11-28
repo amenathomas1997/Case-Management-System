@@ -43,7 +43,7 @@ Each part below has a summary table and numbered findings, with file and line ev
 
 ## Parity audit 1: clients and intake
 
-Read-only comparison of the website (public/*.php), the app API (public/api.php, inc/api_parity.php, inc/api_425.php), the iPhone app (ios/Sources) and the Android app (android/app/src/main/java/org/casemanagement/app). Line numbers are from the tree at commit de7d9b8.
+Read-only comparison of the website (public/*.php), the app API (public/api.php, inc/api_parity.php, inc/api_425.php), the iPhone app (ios/Sources) and the Android app (android/app/src/main/java/org/casemanagement/app). Line numbers are from the tree at commit f5a11e4.
 
 Abbreviations: W = website, A = API, I = iPhone, D = Android.
 
@@ -1051,7 +1051,7 @@ Severity: **Low.**
 
 ## Parity audit 4: services, equipment and staff-written reports
 
-Read-only comparison of the website (public/*.php), the app API (public/api.php, public/inc/at_api.php) and the two apps (ios/Sources, android/.../app). Line numbers are from the tree at commit de7d9b8.
+Read-only comparison of the website (public/*.php), the app API (public/api.php, public/inc/at_api.php) and the two apps (ios/Sources, android/.../app). Line numbers are from the tree at commit f5a11e4.
 
 Paths are shortened: `A/` = `android/app/src/main/java/org/casemanagement/app/`, `I/` = `ios/Sources/`.
 

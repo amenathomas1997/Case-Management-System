@@ -26,7 +26,7 @@ Web 4.33.0. The phone apps stay at 4.32.0: the iPhone app's source carries one f
 - **Test the connection** on My Account names the account or calendar and the number of busy times in the next 7 days.
 - **One HTTP helper** (meeting_http) serves Zoom, Microsoft, Google and CalDAV, now returning the raw body and response headers too, with a test hook.
 - **Wording:** notices say "your calendar" rather than "Outlook" for the other kinds; the help page's calendar section covers the three kinds.
-- **iPhone app, Generate structured note** (commit 6a05807, found by the maintainer on 2026-11-18): the button in the Add note sheet was dimmed until the separate "Paste raw notes here" box had text, so a rough note typed or dictated into the Note box could never be generated: no request, no spinner, no error. The app now generates from the raw-notes box when it has text, otherwise from the note as typed, as the website does; the button is dimmed only while generating; with nothing to work from it says so. Server side, ai_generate_case_note() refuses a provider reply that held no section text instead of answering with four empty sections. The app source kit (inc/appkit/app-source.zip) is rebuilt to match. The iPhone app's version is not bumped here: building and shipping the app is the owner's step.
+- **iPhone app, Generate structured note** (commit 92757d8, found by the maintainer on 2026-11-18): the button in the Add note sheet was dimmed until the separate "Paste raw notes here" box had text, so a rough note typed or dictated into the Note box could never be generated: no request, no spinner, no error. The app now generates from the raw-notes box when it has text, otherwise from the note as typed, as the website does; the button is dimmed only while generating; with nothing to work from it says so. Server side, ai_generate_case_note() refuses a provider reply that held no section text instead of answering with four empty sections. The app source kit (inc/appkit/app-source.zip) is rebuilt to match. The iPhone app's version is not bumped here: building and shipping the app is the owner's step.
 
 **Tests**
 - tests/v433_calendar_cases.php (run by full_schema), each kind against a stand-in service with every request recorded:
@@ -52,10 +52,14 @@ The iPhone fix's own checks (the iOS suite, 100 checks, and the Xcode simulator 
 
 ## Published (not deployed)
 
-2026-11-18, after CI passed all three jobs on d9bfad0 (PHP 8.1 and MariaDB suites, the iOS simulator build, the Android build). The GitHub release v4.33.0 (latest, not a pre-release) carries:
+2026-11-18, after CI passed all three jobs on 35c352e (PHP 8.1 and MariaDB suites, the iOS simulator build, the Android build). The GitHub release v4.33.0 (latest, not a pre-release) carries:
 - the install bundle, built from a clean checkout of the tag (423 files)
 - the signed update package: 338 files, two of them new (inc/calendar_kinds.php and the 4.33.0 migration), nothing removed; verified with the signing key, verified again with the public key built into the updater sites already run, and verified a third time after downloading it back from the release.
 
 **Not rehearsed:** unlike 4.32.0 and 4.32.1, the update was not installed with the previous updater onto a copy of a 4.32.1 site before publishing. The migration itself was exercised by full_schema (a 3.0.7 database brought to 4.33.0, and every migration run again on an up-to-date one).
 
 The live site stays as it is until an administrator installs it with Software update.
+
+## History note (2026-11-28)
+
+The commits from 2026-11-18 onward were rewritten to take a former name out of the "Why" line above. Only that line changed: every release from 4.34.0 to 4.39.0 has exactly the same files as before, and the published packages are unchanged. The commit IDs in these notes are the new ones.

@@ -119,7 +119,7 @@ Web 4.34.0, iPhone app 4.34.0 (build 65), Android app 4.34.0 (version code 18). 
 
 ## Published (not deployed)
 
-2026-11-19, after CI passed all three jobs on 84f1aa7. The GitHub release v4.34.0 (latest, not a pre-release) carries:
+2026-11-19, after CI passed all three jobs on 324d77e. The GitHub release v4.34.0 (latest, not a pre-release) carries:
 - the install bundle, built from a clean checkout of the tag, including the four new shared files
 - the signed update package: 342 files, verified
 

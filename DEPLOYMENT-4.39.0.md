@@ -38,7 +38,7 @@ Web 4.39.0, iPhone app 4.39.0 (build 70), Android app 4.39.0 (version code 23). 
 
 ## Published (not deployed)
 
-2026-11-28, from tag v4.39.0 (2432fde), after CI passed all three jobs.
+2026-11-28, from tag v4.39.0 (bdc6a94), after CI passed all three jobs.
 
 **Before publishing**
 - Three reviews (website security, iPhone, Android), then a second security review of the fixes.
