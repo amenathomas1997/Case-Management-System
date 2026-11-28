@@ -35,3 +35,27 @@ Web 4.39.0, iPhone app 4.39.0 (build 70), Android app 4.39.0 (version code 23). 
 - Android: V439Test (secret and challenge, the callback checks, the cancel logic, the manifest and build wiring).
 
 **Not tested:** a live sign-in against a real Microsoft tenant on a real phone. That needs the organisation's own Entra account. Try it once after installing.
+
+## Published (not deployed)
+
+2026-11-28, from tag v4.39.0 (2432fde), after CI passed all three jobs.
+
+**Before publishing**
+- Three reviews (website security, iPhone, Android), then a second security review of the fixes.
+- The second review caught that the website's Content Security Policy would have blocked "Continue to the app". The confirmation page now allows its own app's scheme, and a check in Chromium confirmed the old policy blocks the hand-over and the new one lets it through.
+- The full suite passed: 3,590 checks, the browser check on 400 pages, the iPhone build with 0 warnings, and the Android build, tests and lint.
+
+**The GitHub release v4.39.0 (latest, not a pre-release) carries:**
+- the install bundle, built from a clean checkout of the tag
+- the signed update package: 367 files, including the migration, signature verified
+- Neither package has private files or former brand text.
+
+**Rehearsed:** installed with the 4.38.0 updater onto a copy of a 4.38.0 site.
+- The signature verified, the plan showed no problems, and the backup was made first.
+- The database change applied (api_sso_codes and users.api_revoked_at; schema 4.39.0), and 17 files were replaced.
+- The sign-in page then served 4.39.0.
+- On that test layout the updater asked for the cron files to be copied by hand. The release notes say so for sites set up the same way.
+
+**Still to try:** one real Microsoft sign-in from each phone app, against the organisation's own Microsoft account, after installing.
+
+The live site stays as it is until an administrator installs it with Software update. The 4.39.0 phone apps are built from this tag.
