@@ -527,6 +527,8 @@ struct TaskEditSheet: View {
     @State private var error: String?
     @State private var askingDiscard = false
     @State private var started = false
+    /// The date box's unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     private var draftKey: String { existing.map { "task-\($0.id)" } ?? "task-new" }
 
@@ -550,7 +552,7 @@ struct TaskEditSheet: View {
                     TextField("Details", text: $details, axis: .vertical).lineLimit(2...6)
                 }
                 Section {
-                    OptionalDayField(title: "Due date", text: $due)
+                    TypedDateField("Due date", day: $due, entries: typed, allowsEmpty: true)
                     if canLinkClient {
                         NewRecordClientPicker(title: "Client (optional)", noneLabel: "None",
                                               linkedId: existing?.clientId, linkedName: existing?.clientName, selection: $clientId)
@@ -612,6 +614,7 @@ struct TaskEditSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { showFormError("The task needs a title: say what needs doing.", in: &error, field: "What needs doing"); return }
         busy = true; error = nil

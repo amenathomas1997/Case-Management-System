@@ -491,6 +491,8 @@ struct BulkSubmitInvoicesSheet: View {
     @State private var confirming = false
     @State private var error: String?
     @State private var idem = IdemKey()
+    /// The date box's unreadable text, which the button refuses before asking (4.43.0).
+    @State private var typed = TypedEntries()
 
     var body: some View {
         NavigationStack {
@@ -508,10 +510,11 @@ struct BulkSubmitInvoicesSheet: View {
                     Text("Draft invoices").font(.headline).foregroundStyle(.primary).textCase(nil).accessibilityAddTraits(.isHeader)
                 }
                 Section {
-                    DatePicker("Date they were sent", selection: $sentOn, in: ...Date(), displayedComponents: .date)
-                        .errorField("Date they were sent")
+                    TypedDateField("Date they were sent", date: $sentOn, entries: typed, latest: Date())
                     Button(busy ? "Saving…" : "Mark the chosen invoices submitted") {
-                        if chosen.isEmpty {
+                        if typed.refuses(&error) {
+                            return
+                        } else if chosen.isEmpty {
                             showFormError("Tick at least one draft invoice.", in: &error, field: "Draft invoices")
                         } else {
                             confirming = true
@@ -584,6 +587,7 @@ struct SubmitInvoiceSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var idem = IdemKey()
+    @State private var typed = TypedEntries()
 
     private var earliest: Date {
         APIDate.strictDay(String(invoice.createdAt.prefix(10))).map { min($0, Date()) } ?? Calendar.current.startOfDay(for: Date())
@@ -593,8 +597,7 @@ struct SubmitInvoiceSheet: View {
         NavigationStack {
             ErrorFocusForm(inNavigationStack: true, error: error) {
                 Text("Mark invoice \(invoice.invoiceNumber) as submitted to the funder? Its due date is set from the payment terms.")
-                DatePicker("Date submitted", selection: $submittedOn, in: earliest...Date(), displayedComponents: .date)
-                    .errorField("Date submitted")
+                TypedDateField("Date submitted", date: $submittedOn, entries: typed, earliest: earliest, latest: Date())
             }
             .navigationTitle("Mark submitted")
             .navigationBarTitleDisplayMode(.inline)
@@ -608,6 +611,7 @@ struct SubmitInvoiceSheet: View {
     }
 
     private func submit() async {
+        if typed.refuses(&error) { return }
         busy = true; error = nil
         struct Reply: Decodable { let submittedOn: String?; let dueDate: String? }
         var body: [String: Any] = ["id": invoice.id, "submitted_on": APIDate.day(submittedOn)]

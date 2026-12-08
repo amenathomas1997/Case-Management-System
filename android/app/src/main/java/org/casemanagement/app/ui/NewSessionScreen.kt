@@ -117,8 +117,8 @@ fun NewSessionScreen(api: Api, nav: NavHostController) {
             val own = tracks.filter { it.optInt("client_id").toString() == client }
             if (own.isNotEmpty()) Choice("Training track", track, listOf("0" to "None") + own.map { it.optInt("id").toString() to it.optString("title") }, error = fieldErrors["track"]) { track = it; changed() }
             if (staff.isNotEmpty()) Choice("Instructor", who, staff.map { it.optInt("id").toString() to it.optString("name") }) { who = it; changed() }
-            Field("Date", date, { date = it; changed() }, hint = "year-month-day", error = fieldErrors["date"], required = true)
-            Field("Start time", time, { time = it; changed() }, hint = "such as 2:30 PM", error = fieldErrors["time"], required = true)
+            DateField("Session date", date, { date = it; changed() }, required = true, range = DateRange.years(2000, currentYear() + 5), error = fieldErrors["date"])
+            TimeField("Session time", time, { time = it; changed() }, required = true, error = fieldErrors["time"])
             Field("Length in hours", duration, { duration = it; changed() }, hint = "such as 1.5", keyboard = KeyboardType.Decimal, error = fieldErrors["duration"], required = true)
             Field("Repeat weekly for this many weeks", weeks, { weeks = it; changed() }, hint = "1 for a single session", keyboard = KeyboardType.Number, error = fieldErrors["weeks"], required = usePattern == "weekly")
             if (patterns.isNotEmpty()) {
@@ -132,8 +132,9 @@ fun NewSessionScreen(api: Api, nav: NavHostController) {
                             Tick(label, d in days, error = if (n == 0) fieldErrors["plan_days"] else null) { on -> planDays = org.casemanagement.app.idsToText(if (on) days + d else days - d); changed() }
                         }
                     }
-                    if (pattern == "days") Field("Last date", planUntil, { planUntil = it; changed() }, hint = "year-month-day; or a number of weeks in Repeat weekly", error = fieldErrors["plan_until"])
-                    if (pattern == "dates") Field("Dates, one per line", planDates, { planDates = it; changed() }, hint = "2026-11-03, or 2026-11-03 2:30 PM", singleLine = false, minLines = 4, error = fieldErrors["plan_dates"])
+                    if (pattern == "days") DateField("Last date", planUntil, { planUntil = it; changed() }, extra = "or leave empty and give a number of weeks in Repeat weekly", error = fieldErrors["plan_until"])
+                    // 4.43.0: each line a date as typed elsewhere, with a time if wanted; sent as the server's 2026-11-03 14:30.
+                    if (pattern == "dates") Field("Dates, one per line", planDates, { planDates = it; changed() }, hint = "month/day/year, such as 11/03/2026, or with a time, 11/03/2026 2:30 PM", singleLine = false, minLines = 4, error = fieldErrors["plan_dates"])
                 }
             }
             Tick("Remote or telepractice session", remote) { remote = it; changed() }
@@ -162,13 +163,14 @@ fun NewSessionScreen(api: Api, nav: NavHostController) {
                 val t = time24(time); val d = number(duration); val w = weeks.trim().toIntOrNull()
                 fieldErrors = listOfNotNull(
                     if (client.isEmpty()) "client" to "Choose a client." else null,
-                    if (!DAY.matches(date.trim())) "date" to "Enter the date as year-month-day, such as ${today()}." else null,
-                    if (t == null) "time" to "Enter the start time, such as 2:30 PM." else null,
+                    if (!DAY.matches(date.trim())) "date" to "Session date: enter a date such as ${showDate(today())}." else null,
+                    if (t == null) "time" to "Session time: enter a time such as 2:30 PM." else null,
                     if (d == null || d < 0.25 || d > 12) "duration" to "Enter a length from 0.25 to 12 hours." else null,
                     // The website's own sentences (session_plan.php); a last date stands in for the weeks.
                     if ((usePattern == "weekly" || (usePattern == "days" && planUntil.isBlank())) && (w == null || w !in weeksRange(usePattern))) "weeks" to weeksError(usePattern) else null,
                     if ((usePattern == "days" || usePattern == "fill") && days.isEmpty()) "plan_days" to PLAN_NO_DAYS else null,
-                    if (usePattern == "dates" && planDates.isBlank()) "plan_dates" to PLAN_NO_DATES else null,
+                    if (usePattern == "dates" && planDates.isBlank()) "plan_dates" to PLAN_NO_DATES
+                    else if (usePattern == "dates") typedDateLines(planDates).second?.let { "plan_dates" to it } else null,
                     if (remote && (providers.isNullOrEmpty() || meetingMake.isEmpty()) && link.isNotBlank() && !link.trim().startsWith("https://")) "link" to "The meeting link must start with https://." else null,
                 ).toMap()
                 error = errorSummary(fieldErrors.values)
@@ -185,7 +187,7 @@ fun NewSessionScreen(api: Api, nav: NavHostController) {
                         if (approved) warningsHash?.let { b.put("authorization_ack_hash", it) }
                         // Only with a server that offers plans (booking_options); the preview's hash once ticked.
                         if (patterns.isNotEmpty()) {
-                            val plan = planBody(usePattern, days, planUntil, planDates, if (planOk) preview?.hash else null)
+                            val plan = planBody(usePattern, days, planUntil, typedDateLines(planDates).first?.joinToString("\n") ?: planDates, if (planOk) preview?.hash else null)
                             plan.keys().forEach { k -> b.put(k, plan.get(k)) }
                         }
                         val r = api.callOnce("schedule_session", b, idem, { idem = it }, "the booking")
@@ -234,7 +236,7 @@ fun MoveDialog(api: Api, s: JSONObject, onDone: (String) -> Unit, onCancel: () -
     // Kept by the session's id (4.29.0): a later Move for another session never takes these.
     val sid = s.optInt("id")
     var date by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-date", sid)) { mutableStateOf(start.take(10)) }
-    var time by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-time", sid)) { mutableStateOf(timeText(start)) }
+    var time by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-time", sid)) { mutableStateOf(time24(timeText(start)) ?: "") }
     var duration by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-length", sid)) { mutableStateOf(hoursText(if (endTs > startTs) Math.round((endTs - startTs) / 900_000.0) / 4.0 else 1.0)) }
     var dateError by remember { mutableStateOf<String?>(null) }
     var timeError by remember { mutableStateOf<String?>(null) }
@@ -251,14 +253,15 @@ fun MoveDialog(api: Api, s: JSONObject, onDone: (String) -> Unit, onCancel: () -
         warnings = r.optJSONArray("warnings").let { a -> List(a?.length() ?: 0) { a!!.optString(it) } }
         warningsHash = r.str("warnings_hash")
     }
-    fun send(confirm: Boolean) {
+    // [boxes]: the date and time boxes holding text they could not read (4.43.0), named first.
+    fun send(confirm: Boolean, boxes: String?) {
         if (busy) return
         presses++
         val t = time24(time); val d = number(duration)
-        dateError = if (!DAY.matches(date.trim())) "Enter the date as year-month-day, such as ${today()}." else null
-        timeError = if (t == null) "Enter a time such as 2:30 PM." else null
+        dateError = if (!DAY.matches(date.trim())) "Session date: enter a date such as ${showDate(today())}." else null
+        timeError = if (t == null) "Session time: enter a time such as 2:30 PM." else null
         lengthError = if (d == null || d < 0.25 || d > 12) "Enter a length from 0.25 to 12 hours." else null
-        errorSummary(listOf(dateError, timeError, lengthError))?.let { error = it; return }
+        errorSummary(listOf(boxes, dateError, timeError, lengthError))?.let { error = it; return }
         scope.launchSave({ busy = it }, { error = it }) {
             val b = JSONObject().put("session_id", s.optInt("id")).put("start_at", "${date.trim()} $t").put("duration", d).put("confirm", confirm)
             if (confirm) warningsHash?.let { b.put("confirm_hash", it) }
@@ -277,14 +280,16 @@ fun MoveDialog(api: Api, s: JSONObject, onDone: (String) -> Unit, onCancel: () -
         title = { Text("Move: " + s.optString("client"), modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Field("Date", date, { date = it; clearWarnings() }, hint = "year-month-day", error = dateError)
-                Field("Start time", time, { time = it; clearWarnings() }, hint = "such as 2:30 PM", error = timeError)
+                DateField("Session date", date, { date = it; clearWarnings() }, required = true, range = DateRange.years(2000, currentYear() + 5), error = dateError)
+                TimeField("Session time", time, { time = it; clearWarnings() }, required = true, error = timeError)
                 Field("Length in hours", duration, { duration = it; clearWarnings() }, keyboard = KeyboardType.Decimal, error = lengthError)
                 ErrorText(error, focusKey = presses)
                 warnings.forEach { Text(it) }
             }
         },
-        confirmButton = { TextButton(enabled = !busy, onClick = { send(warnings.isNotEmpty()) }) { Text(if (busy) "Saving…" else if (warnings.isNotEmpty()) "Move anyway" else "Move") } },
+        confirmButton = {
+            val dates = LocalTypedEntries.current
+            TextButton(enabled = !busy, onClick = { dates.summary()?.let { dates.showAll() }; send(warnings.isNotEmpty(), dates.summary()) }) { Text(if (busy) "Saving…" else if (warnings.isNotEmpty()) "Move anyway" else "Move") } },
         dismissButton = { TextButton(enabled = !busy, onClick = onCancel) { Text("Cancel") } },
     )
 }

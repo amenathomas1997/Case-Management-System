@@ -257,8 +257,8 @@ class V435Test {
 
     @Test fun assessmentDateRule() {
         assertEquals("Assessment date is required.", assessmentDateRule(" ", "2026-11-19"))
-        assertEquals("Enter the assessment date as a valid date (YYYY-MM-DD) from the year 2000 onwards.", assessmentDateRule("1999-12-31", "2026-11-19"))
-        assertEquals("Enter the assessment date as a valid date (YYYY-MM-DD) from the year 2000 onwards.", assessmentDateRule("2026-13-01", "2026-11-19"))
+        assertEquals("Assessment date: enter a real date from 01/01/2000 onwards.", assessmentDateRule("1999-12-31", "2026-11-19"))
+        assertEquals("Assessment date: enter a real date from 01/01/2000 onwards.", assessmentDateRule("2026-13-01", "2026-11-19"))
         assertEquals("The assessment date cannot be in the future. Check the year.", assessmentDateRule("2026-11-20", "2026-11-19"))
         assertNull(assessmentDateRule("2026-11-19", "2026-11-19"))
         assertEquals("Thursday, November 19, 2026: Screen Reader", assessmentRowText("2026-11-19", "Screen Reader"))

@@ -30,10 +30,14 @@ fun AlertDialog(
     text: (@Composable () -> Unit)? = null,
 ) {
     val locked = LocalAppLocked.current
-    androidx.compose.material3.AlertDialog(
-        // Nothing behind the lock can be closed by a tap or Back either.
-        onDismissRequest = { if (!locked) onDismissRequest() },
-        confirmButton = confirmButton, modifier = modifier.hiddenWhileLocked(),
-        dismissButton = dismissButton, title = title, text = text,
-    )
+    // 4.43.0: the dialog's date and time boxes report to the dialog's own Save, not the screen's.
+    val entries = androidx.compose.runtime.remember { TypedEntries() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalTypedEntries provides entries) {
+        androidx.compose.material3.AlertDialog(
+            // Nothing behind the lock can be closed by a tap or Back either.
+            onDismissRequest = { if (!locked) onDismissRequest() },
+            confirmButton = confirmButton, modifier = modifier.hiddenWhileLocked(),
+            dismissButton = dismissButton, title = title, text = text,
+        )
+    }
 }

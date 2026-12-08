@@ -248,8 +248,8 @@ fun AvailabilityScreen(api: Api) {
             }
             Heading("Add hours")
             Choice("Day", day, days, error = errors["weekday"], required = true) { day = it }
-            Field("From", from, { from = it }, hint = "hour:minute, such as 09:00", required = true, error = errors["from"])
-            Field("To", to, { to = it }, hint = "hour:minute, such as 12:00", required = true, error = errors["to"])
+            TimeField("From", from, { from = it }, required = true, error = errors["from"])
+            TimeField("To", to, { to = it }, required = true, error = errors["to"])
             Choice("How", mode, listOf("online" to "Online", "in_person" to "In person")) { mode = it }
             if (mode == "in_person") Field("Where, for in person", where, { where = it }, required = true, error = errors["location"])
             ErrorText(error, focusKey = presses)
@@ -318,8 +318,8 @@ fun PrivacyIncidentScreen(api: Api, nav: NavHostController, kind0: String, what0
             val todayIs = r.str("today") ?: today()
             Text(PRIVACY_INTRO)
             Choice("Kind", kind, listOf("" to "Choose a kind") + kinds.map { it to it }, error = errors["kind"], required = true) { kind = it }
-            Field("Date discovered", discovered, { discovered = it }, hint = "year-month-day", required = true, error = errors["discovered_on"])
-            Field("Date it happened, if known", occurred, { occurred = it }, hint = "year-month-day", error = errors["occurred_on"])
+            DateField("Date discovered", discovered, { discovered = it }, required = true, range = DateRange.notFuture(todayIs, "2000-01-01"), error = errors["discovered_on"])
+            DateField("Date it happened, if known", occurred, { occurred = it }, extra = EMPTY_FOR_NONE, range = DateRange.notFuture(todayIs, "2000-01-01"), error = errors["occurred_on"])
             Choice("Client affected, if one", client, listOf("0" to "None") + clients, error = errors["client_id"]) { client = it }
             Field("What happened", description, { description = it }, singleLine = false, minLines = 3, required = true, error = errors["description"])
             Field("Information involved", info, { info = it }, error = errors["info_involved"])
@@ -413,7 +413,7 @@ fun TaskFormDialog(api: Api, r: JSONObject, existing: TaskItem?, onDone: (String
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Field("What needs doing?", title, { title = it }, required = true, error = fieldErrors["title"])
-                Field("Due date", due, { due = it }, hint = "optional, year-month-day such as ${today()}", error = fieldErrors["due"])
+                DateField("Due date", due, { due = it }, extra = EMPTY_FOR_NONE, error = fieldErrors["due"])
                 if (canLink) Choice("Client (optional)", client, clientOptions, error = fieldErrors["client"]) { client = it }
                 if (canAssign) Choice("Assign to", assign, staff, error = fieldErrors["assign"]) { assign = it }
                 Field("Details", details, { details = it }, hint = "optional", singleLine = false, minLines = 3)
@@ -421,13 +421,15 @@ fun TaskFormDialog(api: Api, r: JSONObject, existing: TaskItem?, onDone: (String
             }
         },
         confirmButton = {
+            val dates = LocalTypedEntries.current
             TextButton(enabled = !busy, onClick = {
                 presses++
                 fieldErrors = listOfNotNull(
                     if (title.isBlank()) "title" to "The task needs a title: say what needs doing." else null,
-                    if (due.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(due.trim())) "due" to "Enter the due date as year-month-day, such as ${today()}, or leave it empty." else null,
+                    if (due.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(due.trim())) "due" to "Due date: enter a date such as ${showDate(today())}, or leave it empty." else null,
                 ).toMap()
-                errorSummary(fieldErrors.values)?.let { error = it; return@TextButton }
+                // 4.43.0: a date box holding text it could not read is named first.
+                errorSummary(listOf(dates.summary()) + fieldErrors.values)?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {
                     val body = taskBody(existing?.id ?: 0, title, due, details, client.toIntOrNull() ?: 0, assign.toIntOrNull() ?: 0, canAssign, canLink)
                     val res = try {

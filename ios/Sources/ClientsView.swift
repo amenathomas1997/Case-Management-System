@@ -1259,6 +1259,8 @@ struct AddNoteSheet: View {
     /// "Format with AI" running (4.37.0, S9).
     @State private var formatBusy = false
     @State private var error: String?
+    /// The homework due-date boxes' unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
     /// One key for this note, sent on every try: a retry after a lost reply is recognised by
     /// the server instead of saving the note twice.
     @State private var idemKey = UUID().uuidString
@@ -1775,12 +1777,11 @@ struct AddNoteSheet: View {
                                 if hw.include || activeTracks.isEmpty {
                                     CaptionedField(label: "Homework \(number) instructions", text: $hw.instructions, lines: 1...4)
                                         .font(.callout)
-                                    // A switch and a date picker: a mistyped due date used to be dropped unannounced.
-                                    // Numbered, so each item's switch and picker have their own names.
+                                    // A typed due date (4.43.0): one the app can't read stops Save, never
+                                    // dropped unannounced. Numbered, so each item's box has its own name.
                                     if !activeTracks.isEmpty {
-                                        OptionalDayField(title: "Homework \(number) due date", text: $hw.due)
+                                        TypedDateField("Homework \(number) due date", day: $hw.due, entries: typed, allowsEmpty: true)
                                             .font(.callout)
-                                            .errorField("Homework \(number) due date")
                                     }
                                 }
                             }
@@ -1923,6 +1924,7 @@ struct AddNoteSheet: View {
             showFormError("Recording: stop the recording before saving the note.", in: &error)
             return
         }
+        if typed.refuses(&error) { return }
         if transcribing {
             showFormError("Recording: wait until the recording is text, or choose Stop turning into text, then save the note.", in: &error)
             return

@@ -350,7 +350,9 @@ fun ClientAiScreen(api: Api, nav: NavHostController, clientId: Int) {
                 Field("Software and version", fields["software_version"] ?: "", { fields = fields + ("software_version" to it) })
                 Field("Summary", fields["summary"] ?: "", { fields = fields + ("summary" to it) }, singleLine = false, minLines = 6)
                 r.str("instruments")?.let { Text("Suggested instruments: $it") }
-                if (!saved) Field("Assessment date", assessDate, { assessDate = it; assessDateError = null }, hint = "year-month-day", error = assessDateError, required = true)
+                // 4.43.0: the assessment date blocks only its own Save, not Ask the AI.
+                TypedScope {
+                if (!saved) DateField("Assessment date", assessDate, { assessDate = it; assessDateError = null }, required = true, range = DateRange.notFuture(from = "2000-01-01"), error = assessDateError)
                 if (saved) NoticeText("Assessment saved.") else PrimaryButton("Save the assessment", busy = busy) {
                     assessPresses++
                     assessDateError = assessmentDateRule(assessDate)
@@ -362,6 +364,7 @@ fun ClientAiScreen(api: Api, nav: NavHostController, clientId: Int) {
                         try { api.callOnce("add_assessment", b, assessKey, { assessKey = it }, "the assessment"); saved = true }
                         catch (e: ApiException) { serverFieldErrors(e.reply)?.get("assessment_date")?.let { assessDateError = it }; throw e }
                     }
+                }
                 }
             }
             else -> {

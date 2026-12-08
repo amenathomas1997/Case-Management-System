@@ -159,6 +159,8 @@ struct ClientEditSheet: View {
     private static let smsSources = ["In person", "By phone", "In writing", "Referral form", "Client portal"]
     @State private var busy = false
     @State private var error: String?
+    /// The date boxes' unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
     /// The record as last loaded from the server (4.28.0): `existing`, or the one Reload fetched
     /// after a conflict. Its updated_at is sent as loaded_at.
     @State private var base: ClientInfo?
@@ -356,8 +358,8 @@ struct ClientEditSheet: View {
                     if duplicateRefused {
                         Toggle("This is a different person", isOn: $notDuplicate)
                     }
-                    OptionalDayField(title: "Date of birth", text: $dob, latest: Date())
-                        .errorField("Date of birth")
+                    // Typed (4.43.0), MM/DD/YYYY, today or earlier; empty is not recorded.
+                    TypedDateField("Date of birth", day: $dob, entries: typed, allowsEmpty: true, latest: Date())
                     if sends435 {
                         Picker("Vision status", selection: $visionStatus) {
                             Text("Not recorded").tag("")
@@ -425,11 +427,9 @@ struct ClientEditSheet: View {
                     }
                     // 4.35.0: as the website, under the reason; shown while the status is On Hold.
                     if status == "On Hold" && sends435 {
-                        Toggle("Expected return date (On Hold only, optional)", isOn: $holdUntilSet)
-                            .errorField("Expected return date")
-                        if holdUntilSet {
-                            DatePicker("Expected return date", selection: $holdUntil, in: Self.serverToday..., displayedComponents: .date)
-                        }
+                        // One typed box (4.43.0), the server's today or later; empty is none.
+                        TypedDateField("Expected return date", day: .typedDay(on: $holdUntilSet, $holdUntil), entries: typed,
+                                       allowsEmpty: true, earliest: Self.serverToday, note: "On Hold only")
                     }
                     if statusChanged {
                         // Said before Save: the email can't be called back once it has gone.
@@ -452,13 +452,9 @@ struct ClientEditSheet: View {
                             if closureEmployed == "yes" {
                                 CaptionedField(label: "Employer", text: $closureEmployer)
                                 CaptionedField(label: "Job title", text: $closureJobTitle)
-                                Picker("Job start date", selection: $closureJobStartSet) {
-                                    Text("Not recorded").tag(false)
-                                    Text("Choose a date").tag(true)
-                                }
-                                if closureJobStartSet {
-                                    DatePicker("Job start date", selection: $closureJobStart, displayedComponents: .date)
-                                }
+                                // One typed box (4.43.0); empty is not recorded.
+                                TypedDateField("Job start date", day: .typedDay(on: $closureJobStartSet, $closureJobStart), entries: typed,
+                                               allowsEmpty: true)
                                 CaptionedField(label: "Hours a week", text: $closureHours, keyboard: .decimalPad)
                                 CaptionedField(label: "Hourly wage (dollars)", text: $closureWage, keyboard: .decimalPad)
                             }
@@ -521,10 +517,8 @@ struct ClientEditSheet: View {
                 Section("Plan for employment (IPE)") {
                     CaptionedField(label: "VR case or participant number", text: $vrCaseNumber)
                     CaptionedField(label: "IPE employment goal", text: $ipeGoal)
-                    OptionalDayField(title: "IPE date", text: $ipeDate, latest: Date())
-                        .errorField("IPE date")
-                    OptionalDayField(title: "IPE amended on", text: $ipeAmendedOn, latest: Date())
-                        .errorField("IPE amended on")
+                    TypedDateField("IPE date", day: $ipeDate, entries: typed, allowsEmpty: true, latest: Date())
+                    TypedDateField("IPE amended on", day: $ipeAmendedOn, entries: typed, allowsEmpty: true, latest: Date())
                 }
                 Section("Parent or guardian") {
                     CaptionedField(label: "Guardian name", text: $guardianName)
@@ -537,7 +531,7 @@ struct ClientEditSheet: View {
                         ForEach(fields) { field in
                             CustomFieldEditor(field: field, value: Binding(
                                 get: { customValues[field.id] ?? "" },
-                                set: { customValues[field.id] = $0 }))
+                                set: { customValues[field.id] = $0 }), entries: typed)
                         }
                     }
                 }
@@ -617,6 +611,7 @@ struct ClientEditSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             showFormError("Full name: enter the client's name before saving.", in: &error)
             return
@@ -1149,6 +1144,8 @@ struct AddAssessmentSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var askingDiscard = false
+    /// The date box's unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
     /// 4.37.0 (S11): the organisation's assessment templates (nil until loaded or from an older
     /// server), the one chosen, and the one waiting for "Replace what you typed…?".
     @State private var templates: [AssessmentTemplate]?
@@ -1198,8 +1195,8 @@ struct AddAssessmentSheet: View {
                         if typedTemplateFields { pendingTemplate = chosen } else { applyTemplate(chosen, replacing: true) }
                     }
                 }
-                DatePicker("Assessment date (required)", selection: $date, in: Self.dateRange, displayedComponents: .date)
-                    .errorField("Assessment date")
+                TypedDateField("Assessment date", date: $date, entries: typed, required: true,
+                               earliest: Self.dateRange.lowerBound, latest: Self.dateRange.upperBound)
                 CaptionedField(label: "Primary disability / needs", text: $disability, errorName: "Primary disability / needs")
                 // The website's labels (client.php's Record a tech assessment).
                 Picker("Primary focus / tech recommended", selection: $tech) {
@@ -1284,6 +1281,7 @@ struct AddAssessmentSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         busy = true; error = nil
         do {
             var body: [String: Any] = [
@@ -1432,6 +1430,9 @@ struct ErrorFieldMarker: ViewModifier {
     let name: String
     /// False where the field is inside a row that carries the id itself (CaptionedField).
     var setsID = true
+    /// The field's whole label, for the label said with the error where a label can't be
+    /// extended (before iOS 18 and macOS 15): a typed box's format is kept (4.43.0, DL6).
+    var spokenLabel: String? = nil
     @Environment(\.formErrorTarget) private var target
     @Environment(\.formErrorClaim) private var claim
     @AccessibilityFocusState private var focused: Bool
@@ -1478,7 +1479,7 @@ struct ErrorFieldMarker: ViewModifier {
                 Text(error)
             }
         } else {
-            content.accessibilityLabel("\(name), \(error)")
+            content.accessibilityLabel("\(spokenLabel ?? name), \(error)")
         }
     }
 }
@@ -1494,8 +1495,8 @@ struct RowID: ViewModifier {
 extension View {
     /// Marks a form field as the one errors starting "<name>: " are about (see ErrorFieldMarker).
     /// `setsID` false: the row around it carries `.id(FormFieldID(name:))` (a Section, say).
-    func errorField(_ name: String, setsID: Bool = true) -> some View {
-        modifier(ErrorFieldMarker(name: name, setsID: setsID))
+    func errorField(_ name: String, setsID: Bool = true, spokenLabel: String? = nil) -> some View {
+        modifier(ErrorFieldMarker(name: name, setsID: setsID, spokenLabel: spokenLabel))
     }
 }
 
@@ -1604,6 +1605,8 @@ extension View {
 struct CustomFieldEditor: View {
     let field: CustomFieldEdit
     @Binding var value: String
+    /// The form's date boxes (4.43.0): a date field's unreadable text stops Save.
+    let entries: TypedEntries
 
     private var label: String { field.required ? "\(field.label) (required)" : field.label }
     private var hint: String? { field.hint.isEmpty ? nil : field.hint }
@@ -1615,19 +1618,10 @@ struct CustomFieldEditor: View {
         case "number":
             captioned { TextField(label, text: $value, prompt: Text(field.label)).keyboardType(.decimalPad) }
         case "date":
-            Picker(label, selection: Binding(
-                get: { !value.isEmpty },
-                set: { value = $0 ? (value.isEmpty ? APIDate.day(Date()) : value) : "" })) {
-                Text("Not answered").tag(false)
-                Text("Choose a date").tag(true)
-            }
-            .accessibilityHint(hint ?? "")
-            .errorField(field.label)    // a required one left empty: the error is shown and said here
-            if !value.isEmpty {
-                DatePicker(field.label, selection: Binding(
-                    get: { APIDate.parseDay(value) ?? Date() },
-                    set: { value = APIDate.day($0) }), displayedComponents: .date)
-            }
+            // One typed box (4.43.0); empty is not answered. A required one left empty: the
+            // form's error is shown and said here.
+            TypedDateField(field.label, day: $value, entries: entries, required: field.required, allowsEmpty: true,
+                           id: "custom-\(field.id)", hint: hint)
         case "choice", "yesno":
             Picker(label, selection: $value) {
                 Text("Not answered").tag("")

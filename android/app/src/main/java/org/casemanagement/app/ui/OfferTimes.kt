@@ -64,12 +64,12 @@ fun OfferTimesScreen(api: Api, nav: NavHostController, id: Int) {
                 Text("Times can be offered only for an open appointment or reschedule request.")
                 return@Page
             }
-            val hint = "year-month-day hour:minute, such as ${today()} 14:30"
-            Field("First time", t1, { t1 = it }, hint = hint, error = fieldErrors["time1"], required = true)
+            // 4.43.0: each time offered is a date box and a time box.
+            OfferBoxes("First choice", t1, { t1 = it }, required = true, error = fieldErrors["time1"])
             Tick("Offer a second time", second) { second = it }
-            if (second) Field("Second time", t2, { t2 = it }, hint = hint, error = fieldErrors["time2"])
+            if (second) OfferBoxes("Second choice", t2, { t2 = it }, required = false, error = fieldErrors["time2"])
             Tick("Offer a third time", third) { third = it }
-            if (third) Field("Third time", t3, { t3 = it }, hint = hint, error = fieldErrors["time3"])
+            if (third) OfferBoxes("Third choice", t3, { t3 = it }, required = false, error = fieldErrors["time3"])
             if (keepsLength) Text("The session keeps its length.")
             else Choice("Length", minutes, lengths.map { it.toString() to "$it minutes" }, error = fieldErrors["minutes"]) { minutes = it }
             if (staff.isNotEmpty()) Choice("With", who, staff.map { it.optInt("id").toString() to it.optString("name") }, error = fieldErrors["staff_id"]) { who = it }
@@ -81,14 +81,14 @@ fun OfferTimesScreen(api: Api, nav: NavHostController, id: Int) {
                 if (busy) return@PrimaryButton
                 presses++
                 fieldErrors = listOfNotNull(
-                    if (t1.isBlank()) "time1" to "First time: enter a date and a time." else null,
+                    if (t1.isBlank()) "time1" to "First choice date: enter a date and a time." else null,
                 ).toMap() + times.indices.mapNotNull { i ->
                     val t = times[i]
                     when {
-                        t.isBlank() -> if (i > 0 && (if (i == 1) second else third)) "time${i + 1}" to "${if (i == 1) "Second" else "Third"} time: enter a date and a time, or turn off Offer a ${if (i == 1) "second" else "third"} time." else null
-                        offerTimeText(t) == null -> "time${i + 1}" to "This time could not be read. Enter a date and a time."
+                        t.isBlank() -> if (i > 0 && (if (i == 1) second else third)) "time${i + 1}" to "${if (i == 1) "Second" else "Third"} choice date: enter a date and a time, or turn off Offer a ${if (i == 1) "second" else "third"} time." else null
+                        offerTimeText(t) == null -> "time${i + 1}" to "${listOf("First", "Second", "Third")[i]} choice date: enter both a date and a time."
                         // A time already past is refused here (the client could never choose it).
-                        offerTimePast(offerTimeText(t)!!) -> "time${i + 1}" to "This time has already passed. Enter a later date and time."
+                        offerTimePast(offerTimeText(t)!!) -> "time${i + 1}" to "${listOf("First", "Second", "Third")[i]} choice date: this time has already passed. Enter a later date and time."
                         else -> null
                     }
                 }.toMap()
@@ -113,4 +113,16 @@ fun OfferTimesScreen(api: Api, nav: NavHostController, id: Int) {
             }, { asking = false }, no = "Not yet")
         }
     }
+}
+
+/**
+ * 4.43.0: one offered time as a date box and a time box ("First choice date", "First choice time").
+ * [value] is "2026-11-20 14:30" as before; a part not filled in yet leaves its side empty
+ * ("2026-11-20 " or " 14:30"), so the form still sees what is missing. The error is on the date box.
+ */
+@Composable
+private fun OfferBoxes(name: String, value: String, onChange: (String) -> Unit, required: Boolean, error: String?) {
+    val (d, t) = offerParts(value)
+    DateField("$name date", d, { onChange(offerJoin(it, t)) }, required = required, range = DateRange.notPast(), error = error)
+    TimeField("$name time", t, { onChange(offerJoin(d, it)) }, required = required)
 }

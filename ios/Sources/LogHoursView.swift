@@ -45,6 +45,8 @@ struct LogHoursView: View {
     /// server named it, and withdrawn when the track or date changes.
     @State private var authorizationIssue: String?
     @State private var authorizationAck = false
+    /// The date box's unreadable text, which Log hours refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     /// The description as it is sent: spaces or blank lines alone are no description.
     private var trimmedDescription: String { descriptionText.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -120,9 +122,10 @@ struct LogHoursView: View {
                         }
                     }
                 }
-                // 2000 through today, as the server accepts for logged hours, so a flick of the
-                // year wheel can't queue a future entry that is refused when it syncs.
-                DatePicker("Date", selection: $date, in: Self.dateRange, displayedComponents: .date)
+                // 2000 through today, as the server accepts for logged hours, so a typed slip can't
+                // queue a future entry that is refused when it syncs (4.43.0: typed, MM/DD/YYYY).
+                TypedDateField("Date", date: $date, entries: typed,
+                               earliest: Self.dateRange.lowerBound, latest: Self.dateRange.upperBound)
                 // Up to 24 hours with two decimals, as the server and the website allow (4.34.0:
                 // no quarter-hour stepper); the rules are in the label, not a stop of their own.
                 CaptionedField(label: "Hours (0 with miles for travel only; blank to save only the session note)", text: $hoursText,
@@ -351,6 +354,7 @@ struct LogHoursView: View {
 
     private func submit() async {
         guard let trackId = selectedTrack else { return }
+        if typed.refuses(&error) { return }
         // 4.34.0: the website's rules. Blank hours with a session note save the note on its own.
         let noteOnly = trimmedHours.isEmpty
         if noteOnly && trimmedNote.isEmpty {

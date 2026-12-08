@@ -472,7 +472,7 @@ private fun AddGoalDialog(api: Api, trackId: Int, onDone: (String) -> Unit, onCa
         // 4.29.0: each error on its own field, as well as in the summary.
         specificError = if (specific.isBlank()) "Specific objective: say what the client will be able to do." else null
         metricError = if (metric.isBlank()) "Measurable criteria: say how progress on this goal is measured." else null
-        targetError = if (target.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(target.trim())) "Enter the target date as year-month-day, such as ${today()}, or leave it empty." else null
+        targetError = if (target.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(target.trim())) "Target date: enter a date such as ${showDate(today())}, or leave it empty." else null
         val first = errorSummary(listOf(specificError, metricError, targetError))
         when {
             first != null -> error = first
@@ -488,7 +488,7 @@ private fun AddGoalDialog(api: Api, trackId: Int, onDone: (String) -> Unit, onCa
         Field("Specific objective", specific, { specific = it }, required = true, singleLine = false, minLines = 2, error = specificError)
         Field("Measurable criteria", metric, { metric = it }, required = true, singleLine = false, minLines = 2, error = metricError)
         Field("Focus area", focus, { focus = it }, hint = "optional")
-        Field("Target date", target, { target = it }, hint = "optional, year-month-day", error = targetError)
+        DateField("Target date", target, { target = it }, extra = EMPTY_FOR_NONE, error = targetError)
         ErrorText(error)
     }
 }
@@ -593,20 +593,22 @@ private fun ExpenseDialog(api: Api, trackId: Int, onDone: (String) -> Unit, onCa
         title = { Text("Add an expense", modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Field("Date", date, { date = it }, hint = "year-month-day", error = dateError, required = true)
+                DateField("Date", date, { date = it }, required = true, error = dateError)
                 Field("What it was for", description, { description = it }, required = true, error = descriptionError)
                 Field("Amount in dollars", amount, { amount = it }, hint = "such as 24.50", keyboard = KeyboardType.Decimal, error = amountError, required = true)
                 ErrorText(error, focusKey = presses)
             }
         },
         confirmButton = {
+            val dates = LocalTypedEntries.current
             TextButton(enabled = !busy, onClick = {
                 presses++
                 val a = amount.trim().removePrefix("$")
                 descriptionError = if (description.isBlank()) "Say what the expense was for." else null
-                dateError = if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "Enter the date as year-month-day, such as ${today()}." else null
+                dateError = if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "Date: enter a date such as ${showDate(today())}." else null
                 amountError = if (!Regex("^\\d{1,7}(\\.\\d{1,2})?$").matches(a) || (a.toDoubleOrNull() ?: 0.0) <= 0) "Enter the amount in dollars, such as 24.50." else null
-                errorSummary(listOf(dateError, descriptionError, amountError))?.let { error = it; return@TextButton }
+                // 4.43.0: a date box holding text it could not read is named first.
+                errorSummary(listOf(dates.summary(), dateError, descriptionError, amountError))?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {
                     val b = JSONObject().put("track_id", trackId).put("date", date.trim()).put("description", description.trim()).put("amount", a).put("idem_key", idem)
                     onDone(saveOrQueue(api, "add_expense", b, "Expense: $" + a + " " + description.trim().take(30), "Expense added.").message)
@@ -729,8 +731,8 @@ fun TrackEditScreen(api: Api, nav: NavHostController, clientId: Int, trackId: In
                 keyboard = KeyboardType.Decimal, error = fieldErrors["authorized_amount"])
             if (mode != "none") Field("Hourly billing rate in dollars", v("hourly_rate"), { set("hourly_rate", it) }, keyboard = KeyboardType.Decimal, error = fieldErrors["hourly_rate"], required = true)
             Field("Mileage rate in dollars a mile", v("mileage_rate"), { set("mileage_rate", it) }, hint = "0 when travel is not billable", keyboard = KeyboardType.Decimal, error = fieldErrors["mileage_rate"])
-            Field("Start date", v("start_date"), { set("start_date", it) }, hint = "year-month-day, optional", error = fieldErrors["start_date"])
-            Field("End date", v("expiration_date"), { set("expiration_date", it) }, hint = "year-month-day, optional", error = fieldErrors["expiration_date"])
+            DateField("Start date", v("start_date"), { set("start_date", it) }, extra = EMPTY_FOR_NONE, error = fieldErrors["start_date"])
+            DateField("End date", v("expiration_date"), { set("expiration_date", it) }, extra = EMPTY_FOR_NONE, error = fieldErrors["expiration_date"])
             if (trackId > 0) Field("Why it changed", reason, { reason = it }, hint = "kept as the amendment reason, optional", error = fieldErrors["amendment_reason"])
             ErrorText(error)
             if (conflict) SecondaryButton("Reload, keeping my changes") { if (!reloading) { reloading = true; notice = null; state.reload() } }

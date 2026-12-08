@@ -301,6 +301,8 @@ struct BookingEditSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var askingDiscard = false
+    /// The date and time boxes' unreadable text, which Create refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     init(onDone: @escaping (String) -> Void) {
         self.onDone = onDone
@@ -321,10 +323,14 @@ struct BookingEditSheet: View {
             ErrorFocusForm(inNavigationStack: true, error: error) {
                 NewRecordClientPicker(title: "Client (required)", selection: $selectedClient, errorName: "Client")
                 Picker("Service", selection: $serviceType) { ForEach(bookingTypes, id: \.self) { Text(typeLabels[$0] ?? $0).tag($0) } }
+                // Typed (4.43.0): a date box, then its time box. From 4.38.0 servers the date may be
+                // left empty, which is what the old "Date and time known" switch turned off.
                 if api.serverAtLeast(4, 38) {
-                    Toggle("Date and time known", isOn: $whenKnown)
+                    TypedDateField("Booking date", day: .typedDay(on: $whenKnown, $neededAt), entries: typed, allowsEmpty: true)
+                } else {
+                    TypedDateField("Booking date", date: $neededAt, entries: typed)
                 }
-                if whenKnown { DatePicker("When", selection: $neededAt) }
+                if whenKnown { TypedTimeField("Booking time", date: $neededAt, entries: typed) }
                 // Up to a full day, as the server and the website allow.
                 Stepper("Duration: \(duration) min", value: $duration, in: 0...1440, step: 15)
                     .voiceOverAdjustable("Duration", value: "\(duration) minutes", binding: $duration, in: 0...1440, step: 15)
@@ -360,6 +366,7 @@ struct BookingEditSheet: View {
     }
 
     private func submit() async {
+        if typed.refuses(&error) { return }
         guard let cid = selectedClient else { showFormError("Client: choose who the booking is for.", in: &error); return }
         guard let costText = bookingCostText(cost) else { showFormError(bookingCostHint, in: &error); return }
         busy = true; error = nil

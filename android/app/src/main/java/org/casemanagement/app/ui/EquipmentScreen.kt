@@ -260,7 +260,7 @@ private fun LogServiceDialog(api: Api, id: Int, onDone: (String) -> Unit, onCanc
         val c = if (cost.isBlank()) "" else moneyText(cost)
         // 4.29.0: each problem on its own field; 4.30.0: all of them in the summary.
         fieldErrors = listOfNotNull(
-            if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "date" to "Enter the date as year-month-day, such as ${today()}."
+            if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "date" to "Date: enter a date such as ${showDate(today())}."
             else if (date.trim() > today()) "date" to "The service date cannot be in the future." else null,
             if (c == null) "cost" to "Cost: enter digits, like 12.50, or leave it empty." else null,
         ).toMap()
@@ -275,7 +275,7 @@ private fun LogServiceDialog(api: Api, id: Int, onDone: (String) -> Unit, onCanc
         }
     }, onCancel = onCancel) {
         Choice("Type", type, types.map { it to it }) { type = it }
-        Field("Date", date, { date = it }, hint = "year-month-day", error = fieldErrors["date"], required = true)
+        DateField("Date", date, { date = it }, required = true, range = DateRange.notFuture(), error = fieldErrors["date"])
         Field("Notes", notes, { notes = it }, hint = "optional")
         Field("Cost in dollars", cost, { cost = it }, hint = "optional, like 12.50", keyboard = KeyboardType.Decimal, error = fieldErrors["cost"])
         ErrorText(error)
@@ -334,7 +334,7 @@ private fun AddEquipmentDialog(api: Api, onDone: (String) -> Unit, onCancel: () 
         Choice("Condition", condition, conditions.map { it to it }) { condition = it }
         Field("Value in dollars", value, { value = it }, hint = "optional, like 12.50", keyboard = KeyboardType.Decimal, error = fieldErrors["value"])
         Choice("AT Act type", atType, atTypeChoices(atTypes)) { atType = it }
-        Field("Purchase date", purchase, { purchase = it }, hint = "year-month-day; optional", error = fieldErrors["purchase"])
+        DateField("Purchase date", purchase, { purchase = it }, extra = EMPTY_FOR_NONE, error = fieldErrors["purchase"])
         Field("Useful life in months", life, { life = it }, hint = "optional; 1 to 600, default 36", keyboard = KeyboardType.Number, error = fieldErrors["life"])
         Field("Service interval in days", interval, { interval = it }, hint = "optional, 0 to 3650", keyboard = KeyboardType.Number, error = fieldErrors["interval"])
         Field("Notes", notes, { notes = it }, hint = "optional", error = fieldErrors["notes"])
@@ -399,8 +399,8 @@ private fun ReservationDialog(api: Api, fixedItem: Int, onDone: (String) -> Unit
     FormDialog("Reserve an item", "Reserve", busy, missing = stillNeeded(missingNames("Item" to item.isEmpty(), "Client" to client.isEmpty())), onSave = {
         if (busy) return@FormDialog
         // 4.29.0: each problem on its own field; 4.30.0: all of them in the summary.
-        fromError = if (from.isNotBlank() && !day.matches(from.trim())) "Enter Needed from as year-month-day, or leave it empty." else null
-        untilError = if (until.isNotBlank() && !day.matches(until.trim())) "Enter Needed until as year-month-day, or leave it empty."
+        fromError = if (from.isNotBlank() && !day.matches(from.trim())) "Needed from: enter a date such as ${showDate(today())}, or leave it empty." else null
+        untilError = if (until.isNotBlank() && !day.matches(until.trim())) "Needed until: enter a date such as ${showDate(today())}, or leave it empty."
             else if (until.isNotBlank() && until.trim() < today()) "Needed until cannot be in the past. Enter today or a later date, or leave it blank." else null
         when {
             fromError != null || untilError != null -> error = fromError ?: untilError
@@ -418,8 +418,8 @@ private fun ReservationDialog(api: Api, fixedItem: Int, onDone: (String) -> Unit
             if (fixedItem == 0) Choice("Item", item, listOf("" to "Choose an item") + items.map { it.id.toString() to "${it.name} (${it.status})" }, required = true) { item = it }
             Choice("Client", client, listOf("" to "Choose a client") + clients.map { it.id.toString() to it.name }, required = true) { client = it }
         }
-        Field("Needed from", from, { from = it }, hint = "optional, year-month-day", error = fromError)
-        Field("Needed until", until, { until = it }, hint = "optional, year-month-day", error = untilError)
+        DateField("Needed from", from, { from = it }, extra = EMPTY_FOR_NONE, error = fromError)
+        DateField("Needed until", until, { until = it }, extra = "today or later, leave empty for none", range = DateRange.notPast(), error = untilError)
         Field("Notes", notes, { notes = it }, hint = "optional")
         ErrorText(error)
     }
@@ -469,7 +469,7 @@ private fun LendDialog(api: Api, e: EquipmentItem, onDone: (String) -> Unit, onC
                 if (clients.loading) Text("Loading clients…")
                 ErrorText(clients.error, takeFocus = false)
                 Choice("Client", client, listOf("" to "Choose a client") + list.map { it.id.toString() to it.name }, required = true) { client = it }
-                Field("Return due", due, { due = it; dueError = null }, hint = "year-month-day; clear it for no return date", error = dueError)
+                DateField("Return due", due, { due = it; dueError = null }, extra = "today or later, leave empty for no return date", range = DateRange.notPast(), error = dueError)
                 Choice("Condition going out", condition, loanConditionOptions(conditions)) { condition = it }
                 Field("Received by", signedBy, { signedBy = it }, hint = "the name of who took it, optional")
                 Choice("Purpose", purpose, listOf("" to "Not recorded") + LOAN_PURPOSES) { purpose = it }
@@ -480,9 +480,11 @@ private fun LendDialog(api: Api, e: EquipmentItem, onDone: (String) -> Unit, onC
             }
         },
         confirmButton = {
+            val dates = LocalTypedEntries.current
             TextButton(enabled = !busy, onClick = {
-                if (!gate.check(stillNeeded(missingNames("Client" to client.isEmpty())))) return@TextButton
-                dueError = if (due.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(due.trim())) "Return due: enter the date as year-month-day, or clear it for no return date."
+                // 4.43.0: a date box holding text it could not read is named first.
+                if (!gate.check(dates.blocking(stillNeeded(missingNames("Client" to client.isEmpty()))))) { dates.showAll(); return@TextButton }
+                dueError = if (due.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(due.trim())) "Return due: enter a date such as ${showDate(today())}, or clear it for no return date."
                     else if (due.isNotBlank() && due.trim() < today()) "Return due cannot be before today." else null
                 dueError?.let { error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {

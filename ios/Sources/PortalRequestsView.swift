@@ -354,8 +354,12 @@ struct OfferTimesSheet: View {
     @State private var idem = IdemKey()
     @State private var busy = false
     @State private var error: String?
+    /// The date and time boxes' unreadable text, which Offer these times refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
-    static let timeFields = ["First time", "Second time", "Third time"]
+    /// Each time offered is a date box and a time box (4.43.0); the server's errors about a time
+    /// are shown at its date box.
+    static let timeFields = ["First choice date", "Second choice date", "Third choice date"]
 
     /// The times chosen, in the server's zone as "Y-m-d H:i" (offer_times), each with the field
     /// it came from: the server numbers its time1..3 errors by position among the times sent.
@@ -407,17 +411,15 @@ struct OfferTimesSheet: View {
                         }
                     }
                     Section("Times to offer") {
-                        DatePicker("First time (required)", selection: $first, in: Date()...)
-                            .errorField("First time")
+                        // Typed (4.43.0): a date box and a time box for each; each must be later than now.
+                        TypedDateTimeFields("First choice", date: $first, entries: typed, required: true, earliest: Date())
                         Toggle("Offer a second time", isOn: $offerSecond)
                         if offerSecond {
-                            DatePicker("Second time", selection: $second, in: Date()...)
-                                .errorField("Second time")
+                            TypedDateTimeFields("Second choice", date: $second, entries: typed, earliest: Date())
                         }
                         Toggle("Offer a third time", isOn: $offerThird)
                         if offerThird {
-                            DatePicker("Third time", selection: $third, in: Date()...)
-                                .errorField("Third time")
+                            TypedDateTimeFields("Third choice", date: $third, entries: typed, earliest: Date())
                         }
                     }
                     if form.keepsLength {
@@ -441,7 +443,7 @@ struct OfferTimesSheet: View {
                     Toggle("Remote", isOn: $remote)
                     CaptionedField(label: "Location (optional)", text: $location)
                     Button {
-                        confirming = true
+                        if !typed.refuses(&error) { confirming = true }
                     } label: {
                         HStack(spacing: 8) {
                             Text("Offer these times")
@@ -489,6 +491,7 @@ struct OfferTimesSheet: View {
 
     private func submit() async {
         guard let form else { return }
+        if typed.refuses(&error) { return }
         let sent = sentTimes
         var body: [String: Any] = [
             "id": requestId,

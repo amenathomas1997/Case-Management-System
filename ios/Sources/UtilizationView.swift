@@ -127,11 +127,20 @@ struct UtilizationView: View {
     @State private var from = Calendar.current.date(byAdding: .day, value: -28, to: Date()) ?? Date()
     @State private var to = Date()
     @State private var firstLoad = true
+    /// The From and To boxes' unreadable text, which Run report refuses (4.43.0).
+    @State private var typed = TypedEntries()
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// A refused Run report takes VoiceOver to the box it is about, or to the banner (ErrorFocusing).
+    @AccessibilityFocusState private var bannerFocused: Bool
 
     var body: some View {
+        ScrollViewReader { proxy in
         List {
-            if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
+            if let error {
+                ErrorBanner(message: error).listRowSeparator(.hidden)
+                    .id("utilizationError")
+                    .accessibilityFocused($bannerFocused)
+            }
 
             Section("Period") {
                 if let presets = data?.presets, !presets.isEmpty {
@@ -140,11 +149,14 @@ struct UtilizationView: View {
                     }
                 }
                 if (data?.presets ?? []).isEmpty || preset == "custom" {
-                    // Date pickers, not typed text: a mistyped date used to fall back to the last 28 days unannounced.
-                    DatePicker("From", selection: $from, displayedComponents: .date)
-                    DatePicker("To", selection: $to, displayedComponents: .date)
+                    // Typed dates (4.43.0); a date the app can't read is refused, never run as the last 28 days.
+                    TypedDateField("From", date: $from, entries: typed)
+                    TypedDateField("To", date: $to, entries: typed)
                 }
-                Button("Run report") { Task { await load(announceResult: true) } }
+                Button("Run report") {
+                    if typed.refuses(&error) { return }
+                    Task { await load(announceResult: true) }
+                }
                     .accessibilityLabel("Run report for the chosen period")
                     .accessibilityInputLabels(["Run report", "Run"])
             }
@@ -207,8 +219,14 @@ struct UtilizationView: View {
         }
         .navigationTitle("Utilization")
         .modifier(ReadablePickers(inNavigationStack: true))
-        .screenRefreshable { await load() }
+        .modifier(ErrorFocusing(error: error, proxy: proxy, bannerID: "utilizationError", bannerFocused: $bannerFocused))
+        // Pull to refresh runs the period chosen, so a box it can't read stops it as Run report does.
+        .screenRefreshable {
+            if typed.refuses(&error) { return }
+            await load()
+        }
         .task { await load() }
+        }
     }
 
     private func stat(_ n: String, _ label: String) -> some View {

@@ -172,7 +172,7 @@ private fun BulkSubmitDialog(api: Api, drafts: List<InvoiceRow>, onDone: (String
                 chosen = idsToText(if (on) ids + d.id else ids - d.id); errors = errors - "ids"
             }
         }
-        Field("Date they were sent", date, { date = it; errors = errors - "date" }, hint = "year-month-day; empty for today", error = errors["date"])
+        DateField("Date they were sent", date, { date = it; errors = errors - "date" }, extra = "today or earlier, leave empty for today", range = DateRange.notFuture(), error = errors["date"])
         ErrorText(error)
     }
     if (asking) Confirm(bulkConfirmTitle(ids.size, date.trim().ifEmpty { today() }), BULK_CONFIRM_TEXT, "Mark them submitted", onYes = {

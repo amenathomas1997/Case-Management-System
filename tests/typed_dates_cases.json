@@ -1,0 +1,703 @@
+{
+ "about": "Typed date and time boxes (4.43.0): one case table read by tests/ios_api_regression.py (the iPhone and Mac apps) and by the Android app's TypedDatesTest, so both read text the same way. kind: date or time. today: the site's today. earliest and latest: the box's allowed range (optional). expect: a YYYY-MM-DD date or HH:MM time, or an error code: unreadable, needs_ampm, too_early, too_late. today is always the site's day, which can differ from the device's: a box bounded by today uses the site's today.",
+ "cases": [
+  {
+   "input": "12/8/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "12/08/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "12-8-2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "12.8.2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "12 8 2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "  12/8/2026  ",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "12/8/26",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "1/5/99",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2099-01-05"
+  },
+  {
+   "input": "12/8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "3/4",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-03-04"
+  },
+  {
+   "input": "2026-12-08",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "2026-1-5",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-01-05"
+  },
+  {
+   "input": "Dec 8 2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "December 8, 2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "8 Dec 2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "Dec 8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "dec. 8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "sept 3",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-09-03"
+  },
+  {
+   "input": "Sept. 3, 2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-09-03"
+  },
+  {
+   "input": "8 december",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "DECEMBER 8 26",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "decem 8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "2/29/2028",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2028-02-29"
+  },
+  {
+   "input": "today",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "Today",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "yesterday",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-07"
+  },
+  {
+   "input": "tomorrow",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-09"
+  },
+  {
+   "input": "12/8, 2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "12,8,2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "8-Dec-2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "8.Dec.2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "Dec/8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "1/5/1985",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "1985-01-05"
+  },
+  {
+   "input": "tomorrow",
+   "kind": "date",
+   "today": "2026-12-31",
+   "expect": "2027-01-01"
+  },
+  {
+   "input": "yesterday",
+   "kind": "date",
+   "today": "2026-03-01",
+   "expect": "2026-02-28"
+  },
+  {
+   "input": "2/30/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "2/29/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "13/1/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "0/5/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12/0/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12/8/202",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12/8/20266",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12/8/2",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "de 8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "d 8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "foo",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12/8/2026/1",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "2026/12/08",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "2026-13-01",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "Dec",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "Decx 8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "8 8 Dec",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12//8",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12|8|2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12/8,",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "8th",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "Dec 8th",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12/08/2026 2:30 PM",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "1/1/1800",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "1/1/2101",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12/9/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "too_late"
+  },
+  {
+   "input": "12/8/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "today",
+   "kind": "date",
+   "today": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "12/7/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "earliest": "2026-12-08",
+   "expect": "too_early"
+  },
+  {
+   "input": "today",
+   "kind": "date",
+   "today": "2026-12-08",
+   "earliest": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "12/8/2026",
+   "kind": "date",
+   "today": "2026-12-08",
+   "earliest": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "2026-12-08"
+  },
+  {
+   "input": "1/1/1999",
+   "kind": "date",
+   "today": "2026-12-08",
+   "earliest": "2000-01-01",
+   "latest": "2026-12-08",
+   "expect": "too_early"
+  },
+  {
+   "input": "1/1/2000",
+   "kind": "date",
+   "today": "2026-12-08",
+   "earliest": "2000-01-01",
+   "latest": "2026-12-08",
+   "expect": "2000-01-01"
+  },
+  {
+   "input": "1/5/85",
+   "kind": "date",
+   "today": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "1985-01-05"
+  },
+  {
+   "input": "1/5/26",
+   "kind": "date",
+   "today": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "2026-01-05"
+  },
+  {
+   "input": "12/9/26",
+   "kind": "date",
+   "today": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "1926-12-09"
+  },
+  {
+   "input": "Jan 5, 85",
+   "kind": "date",
+   "today": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "1985-01-05"
+  },
+  {
+   "input": "1/5/85",
+   "kind": "date",
+   "today": "2026-12-08",
+   "expect": "2085-01-05"
+  },
+  {
+   "input": "2026-12-09",
+   "kind": "date",
+   "today": "2026-12-08",
+   "latest": "2026-12-08",
+   "expect": "too_late"
+  },
+  {
+   "input": "1/5/85",
+   "kind": "date",
+   "today": "2026-12-08",
+   "earliest": "2026-12-08",
+   "expect": "2085-01-05"
+  },
+  {
+   "input": "2:30 PM",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:30"
+  },
+  {
+   "input": "2:30pm",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:30"
+  },
+  {
+   "input": "2:30 p",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:30"
+  },
+  {
+   "input": "230p",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:30"
+  },
+  {
+   "input": "2 pm",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:00"
+  },
+  {
+   "input": "2pm",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:00"
+  },
+  {
+   "input": "2:30 p.m.",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:30"
+  },
+  {
+   "input": "9:15 a.m.",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "09:15"
+  },
+  {
+   "input": "12 pm",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "12:00"
+  },
+  {
+   "input": "12:00 AM",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "00:00"
+  },
+  {
+   "input": "12:30am",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "00:30"
+  },
+  {
+   "input": "noon",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "12:00"
+  },
+  {
+   "input": "Midnight",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "00:00"
+  },
+  {
+   "input": "14:30",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:30"
+  },
+  {
+   "input": "1430",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:30"
+  },
+  {
+   "input": "00:15",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "00:15"
+  },
+  {
+   "input": "0015",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "00:15"
+  },
+  {
+   "input": "0",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "00:00"
+  },
+  {
+   "input": "23:59",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "23:59"
+  },
+  {
+   "input": "13",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "13:00"
+  },
+  {
+   "input": "2 : 30 pm",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "14:30"
+  },
+  {
+   "input": "2:30",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "needs_ampm"
+  },
+  {
+   "input": "9",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "needs_ampm"
+  },
+  {
+   "input": "09:00",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "needs_ampm"
+  },
+  {
+   "input": "12",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "needs_ampm"
+  },
+  {
+   "input": "0930",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "needs_ampm"
+  },
+  {
+   "input": "24:00",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "2:60 pm",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "13 pm",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "0 am",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "abc",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "2:3 pm",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12345",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "12 noon",
+   "kind": "time",
+   "today": "2026-12-08",
+   "expect": "unreadable"
+  },
+  {
+   "input": "1/1/2027",
+   "kind": "date",
+   "today": "2027-01-01",
+   "latest": "2027-01-01",
+   "expect": "2027-01-01"
+  },
+  {
+   "input": "today",
+   "kind": "date",
+   "today": "2027-01-01",
+   "latest": "2027-01-01",
+   "expect": "2027-01-01"
+  },
+  {
+   "input": "12/31/2026",
+   "kind": "date",
+   "today": "2027-01-01",
+   "earliest": "2027-01-01",
+   "expect": "too_early"
+  }
+ ]
+}

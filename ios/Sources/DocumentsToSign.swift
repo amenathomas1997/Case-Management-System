@@ -940,6 +940,8 @@ struct ReleaseRequestSheet: View {
     @State private var signedOn = Date()
     @State private var busy = false
     @State private var error: String?
+    /// The date box's unreadable text, which Record paper release refuses (4.43.0).
+    @State private var typed = TypedEntries()
     @State private var started = false
     @State private var confirming = false
     @State private var askingDiscard = false
@@ -966,8 +968,8 @@ struct ReleaseRequestSheet: View {
                             Text("Record a paper release").tag("Paper")
                         }
                         if method == "Paper" {
-                            DatePicker("Date signed (paper releases only) (required)", selection: $signedOn, in: ...Date(), displayedComponents: .date)
-                                .errorField("Date signed")
+                            // Paper releases only; typed (4.43.0), today or earlier.
+                            TypedDateField("Date signed", date: $signedOn, entries: typed, required: true, latest: Date(), note: "paper releases only")
                         }
                     }
                     Section("Who signs") {
@@ -1044,6 +1046,7 @@ struct ReleaseRequestSheet: View {
     }
 
     private func check() {
+        if typed.refuses(&error) { return }
         if signerName.trimmingCharacters(in: .whitespaces).isEmpty { showFormError("Signer's name: enter the name of the person who signs.", in: &error); return }
         let typedEmail = signerEmail.trimmingCharacters(in: .whitespaces)
         if !(method == "Paper" && typedEmail.isEmpty) && !typedEmail.contains("@") {

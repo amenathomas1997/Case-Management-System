@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.43.0' => [
+        'Dates and times in the iPhone, Mac and Android apps are now typed boxes that work well with VoiceOver and TalkBack, in place of the calendar and wheel pickers. Type a date as 12/8/2026, 12/8/26, 12/8, Dec 8 2026 or today, yesterday or tomorrow, and a time as 2:30 PM, 230p, 2 pm, 14:30 or noon. Each box says its format in its name and shows the date as 12/08/2026.',
+        'If a box can\'t read what you typed, or the date is outside what the form allows, the error is tied to that box and said once, and the form won\'t save until it is fixed. A time without AM or PM is never guessed. Optional dates are one box you can leave empty, and a date with a time is two boxes. Nothing changes on the website.',
+    ],
     '4.42.0' => [
         'Record sessions in the Mac app: an in-person session with the Mac\'s microphone, or a call on the Mac with your microphone and the call\'s sound, from Zoom, FaceTime, Microsoft Teams, Remote Incident Manager (with its voice conversation setting on), a browser or any other app. The transcript says which lines are yours ("Staff member") and which are the others on the call.',
         'As on the iPhone, you confirm everyone agreed before each recording, the Mac turns speech into text on the Mac itself, the audio stays only on that Mac for 30 days, and only the text goes to the AI when you make the note. The first call recording asks for the Mac\'s System Audio Recording permission. A menu bar item, the Dock and the lock screen let you stop a recording at any time.',

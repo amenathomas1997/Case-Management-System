@@ -1204,6 +1204,8 @@ struct AvailabilityView: View {
     @State private var removing: AvailabilityBlock?
     /// The last add or remove's message, shown as well as announced (as Android's notice).
     @State private var result: String?
+    /// The time boxes' unreadable text, which Add these hours refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     /// Today at that hour, for the From and To pickers' starting values (as the website's 09:00 and 12:00).
     private static func time(_ hour: Int) -> Date {
@@ -1235,10 +1237,8 @@ struct AvailabilityView: View {
                         ForEach(Array(dayChoices.enumerated()), id: \.offset) { _, day in Text(day.label).tag(day.value) }
                     }
                     .errorField("Day")
-                    DatePicker("From", selection: $from, displayedComponents: .hourAndMinute)
-                        .errorField("From")
-                    DatePicker("To", selection: $to, displayedComponents: .hourAndMinute)
-                        .errorField("To")
+                    TypedTimeField("From", date: $from, entries: typed)
+                    TypedTimeField("To", date: $to, entries: typed)
                     Picker("How", selection: $mode) {
                         Text("Online").tag("online")
                         Text("In person").tag("in_person")
@@ -1297,6 +1297,7 @@ struct AvailabilityView: View {
 
     private func add() async {
         guard !busy else { return }
+        if typed.refuses(&error) { return }
         busy = true
         error = nil
         result = nil

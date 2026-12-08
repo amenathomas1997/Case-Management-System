@@ -192,6 +192,8 @@ struct AdministerSheet: View {
     /// A saved assessment cannot be edited, so its total is read back before it is sent.
     @State private var confirmingSave = false
     @State private var confirmingDiscard = false
+    /// The date box's unreadable text, which Save refuses before asking (4.43.0).
+    @State private var typed = TypedEntries()
 
     /// Ratings or notes that closing the sheet would throw away.
     private var hasEdits: Bool { !scores.isEmpty || !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -209,7 +211,7 @@ struct AdministerSheet: View {
             // 4.29.0: ErrorFocusForm, so at the accessibility text sizes each rating opens on a
             // screen of its own with the whole choice shown (ReadablePickers), not cut short.
             ErrorFocusForm(inNavigationStack: true, error: error) {
-                DatePicker("Assessment date", selection: $date, displayedComponents: .date)
+                TypedDateField("Assessment date", date: $date, entries: typed)
                 if !itemsLoaded && error == nil {
                     ProgressView("Loading items…")
                 } else if itemsLoaded && items.isEmpty {
@@ -274,6 +276,7 @@ struct AdministerSheet: View {
     /// until then, so this check only guards against the items changing underneath it. A
     /// server refusal (422) names the item and is shown by save() as it is.
     private func reviewSave() {
+        if typed.refuses(&error) { return }
         let unrated = items.filter { scores[$0.id] == nil }
         if let first = unrated.first {
             let count = unrated.count == 1 ? "1 item is" : "\(unrated.count) items are"

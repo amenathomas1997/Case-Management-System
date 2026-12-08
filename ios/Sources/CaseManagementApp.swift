@@ -945,7 +945,8 @@ enum APIDate {
         return f
     }
 
-    /// yyyy-MM-dd for the calendar day a date-only DatePicker shows (the device's time zone).
+    /// yyyy-MM-dd for the calendar day a date falls on here (the device's time zone): the day a
+    /// typed date box (TypedDateField) shows.
     static func day(_ date: Date) -> String { formatter("yyyy-MM-dd", zone: .current).string(from: date) }
 
     /// The date / time parts of an appointment, pinned to the server's zone so a phone in
@@ -1189,47 +1190,6 @@ struct ErrorBanner: View {
             .onAppear { announceIfNeeded(message) }
             // A banner that is already on screen and gets a new message must be heard too.
             .onValueChange(of: message) { announceIfNeeded($0) }
-    }
-}
-
-/// An optional calendar day held as the API's yyyy-MM-dd text ("" = none), edited with a
-/// switch and a date picker instead of typed free text.
-struct OptionalDayField: View {
-    let title: String
-    @Binding var text: String
-    /// The latest day the picker offers (4.34.0: today for a date of birth or an IPE date).
-    var latest: Date? = nil
-
-    /// "Set due date" for "Due date"; an acronym at the start ("IPE date") keeps its capitals.
-    private var switchTitle: String {
-        let chars = Array(title)
-        guard chars.count > 1, chars[1].isUppercase else { return "Set " + title.prefix(1).lowercased() + title.dropFirst() }
-        return "Set " + title
-    }
-
-    var body: some View {
-        let day = APIDate.strictDay(text)
-        if text.isEmpty || day != nil {
-            // Named for what it does, so it is not a second control called just "Due date".
-            Toggle(switchTitle, isOn: Binding(get: { day != nil },
-                                              set: { text = $0 ? APIDate.day(Date()) : "" }))
-                .accessibilityHint(day != nil ? "Turning this off clears the date." : "Turning this on sets the date to today, then you can change it.")
-            if let day {
-                if let latest {
-                    DatePicker(title, selection: Binding(get: { day }, set: { text = APIDate.day($0) }),
-                               in: ...max(latest, day), displayedComponents: .date)
-                } else {
-                    DatePicker(title, selection: Binding(get: { day }, set: { text = APIDate.day($0) }),
-                               displayedComponents: .date)
-                }
-            }
-        } else {
-            // A stored value that is not a calendar day: keep it editable rather than dropping it.
-            TextField(title, text: $text)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .accessibilityLabel("\(title), year, month, day")
-        }
     }
 }
 

@@ -865,6 +865,8 @@ struct AIIntakeView: View {
     @State private var busy = false
     @State private var saved = false
     @State private var error: String?
+    /// The date box's unreadable text, which Save assessment refuses (4.43.0).
+    @State private var typed = TypedEntries()
     /// Where VoiceOver goes when the screen changes under it: the button it was on is replaced
     /// by the draft (then by the saved notice), so focus is moved, not left to land anywhere.
     private enum Spot: Hashable { case draft, saved }
@@ -899,7 +901,7 @@ struct AIIntakeView: View {
                     // Locked once saved: the saved assessment cannot be changed from here, so a later
                     // edit would otherwise be lost while "Assessment saved" is still shown.
                     Group {
-                        DatePicker("Assessment date", selection: $date, displayedComponents: .date)
+                        TypedDateField("Assessment date", date: $date, entries: typed)
                         AILabeledField(label: "Primary disability", text: $disability)
                         Picker("Primary tech", selection: $tech) { ForEach(techTypes, id: \.self) { Text($0) } }
                         AILabeledField(label: "Hardware", text: $hardware)
@@ -957,6 +959,7 @@ struct AIIntakeView: View {
         }
     }
     private func save() async {
+        if typed.refuses(&error) { return }
         busy = true; error = nil
         do {
             var body: [String: Any] = [

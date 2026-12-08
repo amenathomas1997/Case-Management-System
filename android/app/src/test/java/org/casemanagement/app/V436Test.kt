@@ -213,7 +213,7 @@ class V436Test {
         assertEquals("To: the end time must be after the start time.", e["to"])
         assertEquals("Where: say where in-person sessions in these hours happen.", e["location"])
         val f = availabilityLocalErrors("8", "9am", "", false, "")
-        assertEquals("Day: choose a day of the week.", f["weekday"]); assertEquals("From: enter a time, such as 09:00.", f["from"]); assertEquals("To: enter a time, such as 12:00.", f["to"])
+        assertEquals("Day: choose a day of the week.", f["weekday"]); assertEquals("From: enter a time, such as 9:00 AM.", f["from"]); assertEquals("To: enter a time, such as 12:00 PM.", f["to"])
         assertEquals("Where: keep it to 190 characters or fewer.", availabilityLocalErrors("2", "09:00", "12:00", true, "x".repeat(191))["location"])
         assertTrue(availabilityLocalErrors("2", "09:00", "12:00", false, "").isEmpty())
     }

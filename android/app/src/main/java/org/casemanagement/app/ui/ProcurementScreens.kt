@@ -203,9 +203,9 @@ private fun StepDialog(api: Api, step: String, q: JSONObject, send: suspend (JSO
     val f = remember(step) {
         when (step) {
             "add_quote" -> listOf("vendor" to "Vendor", "amount" to "Amount in dollars", "quote_ref" to "Quote reference, optional", "notes" to "Notes, optional")
-            "authorize" -> listOf("funding_source" to "Funding source", "auth_number" to "Authorization number", "authorized_amount" to "Authorized amount in dollars", "authorized_at" to "Authorized on, year-month-day")
-            "order" -> listOf("po_number" to "Order number", "ordered_at" to "Ordered on, year-month-day")
-            else -> listOf("serial" to "Serial number", "delivered_at" to "Delivered on, year-month-day", "warranty_until" to "Warranty until, year-month-day, optional")
+            "authorize" -> listOf("funding_source" to "Funding source", "auth_number" to "Authorization number", "authorized_amount" to "Authorized amount in dollars", "authorized_at" to "Authorized on")
+            "order" -> listOf("po_number" to "Order number", "ordered_at" to "Ordered on")
+            else -> listOf("serial" to "Serial number", "delivered_at" to "Delivered on", "warranty_until" to "Warranty until")
         }
     }
     // 4.29.0: kept across rotation (as pairs), for this step only.
@@ -227,7 +227,7 @@ private fun StepDialog(api: Api, step: String, q: JSONObject, send: suspend (JSO
                 if (v.isNotBlank()) { val m = moneyText(v); if (m == null) problems[k] = "Enter the amount in dollars, such as 1299.00." else b.put(k, m) } else b.put(k, "")
             } else {
                 if (k.endsWith("_at") || k == "warranty_until") {
-                    if (v.isNotBlank() && !day.matches(v.trim())) problems[k] = "Enter the date as year-month-day, such as ${today()}."
+                    if (v.isNotBlank() && !day.matches(v.trim())) problems[k] = "${f.firstOrNull { it.first == k }?.second ?: "Date"}: enter a date such as ${showDate(today())}."
                 }
                 b.put(k, v.trim())
             }
@@ -248,7 +248,12 @@ private fun StepDialog(api: Api, step: String, q: JSONObject, send: suspend (JSO
             if (step == "deliver" && m != null) onServer(m) else onDone(if (step == "add_quote") "Quote added." else "$title saved.")
         }
     }, onCancel = onCancel) {
-        f.forEach { (k, label) -> Field(label, map[k] ?: "", { v -> values.value = (map + (k to v)).toList() }, keyboard = if (k.endsWith("amount")) KeyboardType.Decimal else KeyboardType.Text, error = fieldErrors[k]) }
+        f.forEach { (k, label) ->
+            val set = { v: String -> values.value = (values.value.toMap() + (k to v)).toList() }
+            // 4.43.0: the dates are typed date boxes; a warranty date may be left empty.
+            if (k.endsWith("_at") || k == "warranty_until") DateField(label, map[k] ?: "", set, extra = if (k == "warranty_until") EMPTY_FOR_NONE else null, error = fieldErrors[k])
+            else Field(label, map[k] ?: "", set, keyboard = if (k.endsWith("amount")) KeyboardType.Decimal else KeyboardType.Text, error = fieldErrors[k])
+        }
         if (step == "deliver" && api.can("equipment")) Tick(INVENTORY_TICK, inventory) { inventory = it }
         ErrorText(error)
     }
@@ -332,7 +337,7 @@ fun AccommodationsScreen(api: Api, nav: NavHostController) {
             Choice("Client", c, listOf("" to "Choose a client") + (clients.data ?: emptyList()).filter { !it.optString("status").startsWith("Closed") }.map { it.optInt("id").toString() to it.optString("name") }, required = true) { c = it }
             Field("Employer", employer, { employer = it }, hint = "optional")
             Field("Job title", job, { job = it }, hint = "optional")
-            Field("Assessment date", date, { date = it }, hint = "year-month-day, optional")
+            DateField("Assessment date", date, { date = it }, extra = EMPTY_FOR_NONE)
             ErrorText(error)
         }
     }
@@ -342,8 +347,8 @@ fun AccommodationsScreen(api: Api, nav: NavHostController) {
 fun WorksiteScreen(api: Api, nav: NavHostController, id: Int) {
     val state = rememberLoaded(id) { api.call("worksite_assessment", mapOf("id" to id.toString())).optJSONObject("assessment") ?: JSONObject() }
     Show(state, "the assessment") { a ->
-        val keys = listOf("employer" to "Employer", "job_title" to "Job title", "worksite_location" to "Worksite location", "assessment_date" to "Assessment date (year-month-day)",
-            "job_tasks" to "Job tasks", "barriers" to "Barriers", "recommendations" to "Recommendations", "follow_up_date" to "Follow-up date (year-month-day)", "outcome" to "Outcome")
+        val keys = listOf("employer" to "Employer", "job_title" to "Job title", "worksite_location" to "Worksite location", "assessment_date" to "Assessment date",
+            "job_tasks" to "Job tasks", "barriers" to "Barriers", "recommendations" to "Recommendations", "follow_up_date" to "Follow-up date", "outcome" to "Outcome")
         fun opened(o: JSONObject) = JSONObject().also { s -> (keys.map { it.first } + "status").forEach { k -> s.put(k, o.str(k) ?: "") }; o.str("updated_at")?.let { s.put("updated_at", it) } }
         val values = rememberSaveable(id) { mutableStateOf(keys.associate { (k, _) -> k to (a.str(k) ?: "") }.toList()) }
         var status by rememberSaveable { mutableStateOf(a.optString("status")) }
@@ -377,7 +382,8 @@ fun WorksiteScreen(api: Api, nav: NavHostController, id: Int) {
             NoticeText(notice)
             Choice("Status", status, WORKSITE_STATUSES.map { it to it }) { status = it }
             keys.forEach { (k, label) ->
-                Field(label, map[k] ?: "", { v -> values.value = (map + (k to v)).toList() }, singleLine = k !in setOf("job_tasks", "barriers", "recommendations", "outcome"), enabled = !(aiBusy && k == "recommendations"))
+                if (k == "assessment_date" || k == "follow_up_date") DateField(label, map[k] ?: "", { v -> values.value = (values.value.toMap() + (k to v)).toList() }, extra = EMPTY_FOR_NONE)
+                else Field(label, map[k] ?: "", { v -> values.value = (map + (k to v)).toList() }, singleLine = k !in setOf("job_tasks", "barriers", "recommendations", "outcome"), enabled = !(aiBusy && k == "recommendations"))
                 // 4.37.0 (S8): the website's AI draft, below what was typed; nothing is saved until Save.
                 if (k == "recommendations" && api.aiHas("draft")) {
                     SecondaryButton(if (aiBusy) "Drafting…" else "Draft recommendations with AI") {

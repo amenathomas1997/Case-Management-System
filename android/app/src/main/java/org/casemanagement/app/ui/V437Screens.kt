@@ -349,17 +349,18 @@ private fun AmendmentBody(api: Api, nav: NavHostController, clientId: Int, track
         }
         SecondaryButton("Copy letter", enabled = letter.isNotEmpty()) { copyText(context, letter); notice = COPIED_NOTE }
         if (history != null) {
-            RecordAmendmentSection(api, trackId, d, letter) { message -> notice = message; reload() }
+            // 4.43.0: the request and each reply check only their own date boxes.
+            TypedScope { RecordAmendmentSection(api, trackId, d, letter) { message -> notice = message; reload() } }
             Heading("Requests and replies (${history.size})")
             d.str("waiting_text")?.let { Text(it) }
             if (history.isEmpty()) Text(AMENDMENT_NONE)
             history.forEach { h ->
                 ListRow(listOf(h.text))
-                if (h.awaiting) AmendmentReplyForm(api, trackId, h, d.stringList("reply_statuses") ?: listOf("Approved", "Partly approved", "Denied", "Withdrawn"), d.optString("today", today())) { res ->
+                if (h.awaiting) androidx.compose.runtime.key(h.id) { TypedScope { AmendmentReplyForm(api, trackId, h, d.stringList("reply_statuses") ?: listOf("Approved", "Partly approved", "Denied", "Withdrawn"), d.optString("today", today())) { res ->
                     notice = res.optString("message")
                     res.str("reason_prefill")?.let { prefills[h.id] = it }
                     reload()
-                }
+                } } }
                 if (h.needsChange) SecondaryButton("Enter the approved change on the track") {
                     nav.navigate(trackEditRoute(clientId, trackId, h.id, h.reasonPrefill.ifEmpty { prefills[h.id].orEmpty() }))
                 }
@@ -399,7 +400,6 @@ private fun RecordAmendmentSection(api: Api, trackId: Int, d: JSONObject, letter
     var sentTo by rememberSaveable { mutableStateOf(d.optString("sent_to_default")) }
     var hours by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
-    var askEnd by rememberSaveable { mutableStateOf(false) }
     var newEnd by rememberSaveable { mutableStateOf("") }
     var idem by rememberSaveable { mutableStateOf("") }
     var errors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -409,12 +409,12 @@ private fun RecordAmendmentSection(api: Api, trackId: Int, d: JSONObject, letter
     val scope = rememberCoroutineScope()
     Heading("Record the request as sent")
     Text(AMENDMENT_INTRO)
-    Field("Date sent", sentOn, { sentOn = it }, hint = "year-month-day; today or earlier", required = true, error = errors["requested_on"])
+    DateField("Date sent", sentOn, { sentOn = it }, required = true, extra = "today or earlier", range = DateRange.notFuture(todayIs), error = errors["requested_on"])
     Field("Sent to", sentTo, { sentTo = it }, error = errors["sent_to"])
     Field("Additional hours requested", hours, { hours = it }, keyboard = KeyboardType.Decimal, error = errors["hours"])
     Field("Additional dollars requested", amount, { amount = it }, keyboard = KeyboardType.Decimal, error = errors["amount"])
-    Tick("New end date requested", askEnd) { askEnd = it; if (!it) newEnd = "" }
-    if (askEnd) Field("New end date", newEnd, { newEnd = it }, hint = "year-month-day", required = true, error = errors["new_end"])
+    // 4.43.0: one box, left empty when no new end date is requested (was a switch and a box).
+    DateField("New end date requested", newEnd, { newEnd = it }, extra = EMPTY_FOR_NONE, error = errors["new_end"])
     errors["letter"]?.let { ErrorText(it, takeFocus = false) }
     ErrorText(error, focusKey = presses)
     PrimaryButton("Record request as sent", busy = busy) {
@@ -425,8 +425,8 @@ private fun RecordAmendmentSection(api: Api, trackId: Int, d: JSONObject, letter
         busy = true
         scope.launch {
             try {
-                val res = api.callOnce("record_amendment", recordAmendmentBody(trackId, sentOn, sentTo, hours, amount, if (askEnd) newEnd else "", letter), idem, { idem = it }, "the amendment request")
-                hours = ""; amount = ""; newEnd = ""; askEnd = false
+                val res = api.callOnce("record_amendment", recordAmendmentBody(trackId, sentOn, sentTo, hours, amount, newEnd, letter), idem, { idem = it }, "the amendment request")
+                hours = ""; amount = ""; newEnd = ""
                 onDone(res.optString("message").ifEmpty { "Recorded: amendment requested." })
             } catch (e: ApiException) {
                 errors = mapErrors(e.reply, ::amendmentFieldFor).filterKeys { it.isNotEmpty() }
@@ -447,7 +447,7 @@ private fun AmendmentReplyForm(api: Api, trackId: Int, h: AmendmentRow, statuses
     var presses by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     Choice("Reply", status, listOf("" to "Choose the reply") + statuses.map { it to it }, error = errors["status"], required = true) { status = it }
-    Field("Date of the reply", on, { on = it }, hint = "year-month-day; today or earlier", required = true, error = errors["replied_on"])
+    DateField("Date of the reply", on, { on = it }, required = true, extra = "today or earlier", range = DateRange.notFuture(todayIs), error = errors["replied_on"])
     Field("Note", note, { note = it }, hint = "optional", singleLine = false)
     ErrorText(error, focusKey = presses)
     PrimaryButton("Record reply", busy = busy) {
@@ -625,7 +625,7 @@ fun AtMatchesScreen(api: Api) {
         Field("Expertise needed", expertise, { expertise = it }, hint = "comma-separated; optional")
         Field("Language / communication", language, { language = it }, hint = "optional")
         Field("Service area", area, { area = it }, hint = "optional")
-        Field("Week starting", week, { week = it; dateError = null }, hint = "year-month-day", error = dateError)
+        DateField("Week starting", week, { week = it; dateError = null }, error = dateError)
         Choice("Delivery mode", mode, MATCH_MODES) { mode = it }
         ErrorText(error, focusKey = presses)
         PrimaryButton("Find matches", busy = busy) {

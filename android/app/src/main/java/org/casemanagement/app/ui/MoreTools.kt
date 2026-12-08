@@ -289,18 +289,25 @@ fun UtilizationScreen(api: Api) {
         if (presets.isNotEmpty()) {
             Choice("Period", preset, presets) { preset = it }
             if (preset == "custom") {
-                Field("From", from, { from = it }, hint = "year-month-day")
-                Field("To", to, { to = it }, hint = "year-month-day")
+                DateField("From", from, { from = it })
+                DateField("To", to, { to = it })
             }
         } else {
             // An older server: dates only.
-            Field("From", from, { from = it }, hint = "year-month-day; empty for the last 28 days")
-            Field("To", to, { to = it }, hint = "year-month-day")
+            DateField("From", from, { from = it }, extra = "leave empty for the last 28 days")
+            DateField("To", to, { to = it })
         }
+        // 4.43.0: a date box holding text it could not read stops the report, named here.
+        val dates = LocalTypedEntries.current
+        var runError by remember { mutableStateOf<String?>(null) }
+        var runPresses by remember { mutableIntStateOf(0) }
         SecondaryButton("Run report") {
+            runError = dates.summary()
+            if (runError != null) { runPresses++; dates.showAll(); return@SecondaryButton }
             query = if (presets.isNotEmpty()) utilizationQuery(preset, from, to) else utilizationQuery("custom", from, to) - "period"
             run++
         }
+        ErrorText(runError, focusKey = runPresses)
         Show(state, "utilization") { r ->
             Heading("Summary for ${shortDate(r.str("from"))} to ${shortDate(r.str("to"))}")
             r.optJSONArray("notes").strings().forEach { Text(it) }

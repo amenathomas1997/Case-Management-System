@@ -177,15 +177,17 @@ private fun WaitlistDialog(api: Api, w: JSONObject, statuses: List<String>, onDo
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Choice("Status", status, statuses.map { it to it }) { status = it }
-                Field("Follow up on", followup, { followup = it }, hint = "year-month-day, optional", error = followupError)
+                DateField("Follow up on", followup, { followup = it }, extra = EMPTY_FOR_NONE, error = followupError)
                 Field("Notes", notes, { notes = it }, singleLine = false)
                 ErrorText(error)
             }
         },
         confirmButton = {
+            val dates = LocalTypedEntries.current
             TextButton(enabled = !busy, onClick = {
-                followupError = if (followup.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(followup.trim())) "Enter the follow-up date as year-month-day, such as ${today()}, or leave it empty." else null
-                followupError?.let { error = it; return@TextButton }
+                followupError = if (followup.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(followup.trim())) "Follow up on: enter a date such as ${showDate(today())}, or leave it empty." else null
+                // 4.43.0: a date box holding text it could not read is named first.
+                errorSummary(listOf(dates.summary(), followupError))?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {
                     val r = api.call("waitlist_update", body = JSONObject().put("referral_id", w.optInt("referral_id")).put("status", status).put("followup_date", followup.trim()).put("notes", notes.trim()))
                     onDone(r.optString("message").ifEmpty { "Saved." })
@@ -211,7 +213,7 @@ internal fun SubmitInvoiceDialog(api: Api, i: JSONObject, onDone: (String) -> Un
     val scope = rememberCoroutineScope()
     FormDialog("Mark invoice $number as submitted to the funder?", "Mark submitted", busy, onSave = {
         val created = i.str("created_at")?.take(10) ?: "2000-01-01"
-        dateError = if (!pastOrToday(date) || date.isBlank()) "Date submitted: enter a date as year-month-day, today or earlier."
+        dateError = if (!pastOrToday(date) || date.isBlank()) "Date submitted: must be today or earlier."
             else if (date.trim() < created) "Date submitted: the invoice was created on ${dayText(created)}, so it cannot have been sent earlier." else null
         dateError?.let { error = it; return@FormDialog }
         scope.launchSave({ busy = it }, { error = it }) {
@@ -225,7 +227,7 @@ internal fun SubmitInvoiceDialog(api: Api, i: JSONObject, onDone: (String) -> Un
         }
     }, onCancel = onCancel) {
         Text("Its due date is set from the payment terms.")
-        Field("Date submitted", date, { date = it }, hint = "year-month-day", error = dateError, required = true)
+        DateField("Date submitted", date, { date = it }, required = true, range = DateRange.notFuture(), error = dateError)
         ErrorText(error)
     }
 }
@@ -308,7 +310,7 @@ private fun IncidentDialog(api: Api, r: JSONObject, onDone: (String) -> Unit, on
         title = { Text("Report an incident", modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Field("Date", date, { date = it }, hint = "year-month-day", error = dateError, required = true)
+                DateField("Date", date, { date = it }, required = true, range = DateRange.notFuture(), error = dateError)
                 Choice("Type", type, listOf("" to "Choose a type") + types.map { it to it }, typeError, required = true) { type = it; typeError = null }
                 Choice("Severity", severity, listOf("Low", "Medium", "High", "Critical").map { it to it }) { severity = it }
                 Choice("Client (optional)", clientId, listOf("0" to "None") + (clients.data ?: emptyList()).map { it.id.toString() to it.name }, error = clientError) { clientId = it; clientError = null }
@@ -319,14 +321,16 @@ private fun IncidentDialog(api: Api, r: JSONObject, onDone: (String) -> Unit, on
             }
         },
         confirmButton = {
+            val dates = LocalTypedEntries.current
             TextButton(enabled = !busy, onClick = {
                 if (busy) return@TextButton
                 presses++
-                dateError = if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "Enter the date as year-month-day, such as ${today()}."
+                dateError = if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "Date: enter a date such as ${showDate(today())}."
                     else if (!incidentDateNotFuture(date, today())) "The incident date cannot be in the future. Check the year." else null
                 typeError = if (type.isEmpty()) "Choose a type from the list." else null
                 descriptionError = if (description.isBlank()) "Say what happened." else null
-                errorSummary(listOf(dateError, typeError, descriptionError))?.let { error = it; return@TextButton }
+                // 4.43.0: a date box holding text it could not read is named first.
+                errorSummary(listOf(dates.summary(), dateError, typeError, descriptionError))?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {
                     // 4.28.0: a retry after a lost reply reports it once (see sendOnce).
                     try {

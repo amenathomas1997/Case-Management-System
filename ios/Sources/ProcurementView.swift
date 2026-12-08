@@ -329,6 +329,8 @@ struct DeviceActionSheet: View {
     /// The values filled in from the stored request, so only real edits ask before they are discarded.
     @State private var initial: [String] = ["", "", "", ""]
     @State private var initialDate = Date()
+    /// The date boxes' unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     private var hasChanges: Bool {
         filled && ([text1, text2, amount, warranty] != initial || !Calendar.current.isDate(date, inSameDayAs: initialDate))
@@ -346,15 +348,15 @@ struct DeviceActionSheet: View {
                     CaptionedField(label: "Funding source", text: $text1)
                     CaptionedField(label: "Authorization #", text: $text2)
                     KeyboardCaptionedField(label: "Authorized amount", text: $amount, keyboard: .decimalPad, errorName: "Authorized amount")
-                    DatePicker("Authorized on", selection: $date, displayedComponents: .date)
+                    TypedDateField("Authorized on", date: $date, entries: typed)
                 case .order:
                     CaptionedField(label: "PO #", text: $text1)
-                    DatePicker("Ordered on", selection: $date, displayedComponents: .date)
+                    TypedDateField("Ordered on", date: $date, entries: typed)
                 case .deliver:
                     CaptionedField(label: "Serial #", text: $text1)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    DatePicker("Delivered on", selection: $date, displayedComponents: .date)
-                    OptionalDayField(title: "Warranty until", text: $warranty)
+                    TypedDateField("Delivered on", date: $date, entries: typed)
+                    TypedDateField("Warranty until", day: $warranty, entries: typed, allowsEmpty: true)
                     if api.can("equipment") {
                         Toggle("Also add to the loaner inventory", isOn: $addToInventory)
                     }
@@ -394,9 +396,10 @@ struct DeviceActionSheet: View {
         }
     }
     private func submit() async {
+        if typed.refuses(&error) { return }
         guard let amountText = checkedAmount(amount) else { showFormError(amountFormatMessage("Authorized amount"), in: &error); return }
         if action == .deliver && !warranty.isEmpty && APIDate.strictDay(warranty) == nil {
-            showFormError("Warranty until: choose a valid date.", in: &error); return
+            showFormError(TypedDateRules.unreadableDate("Warranty until", today: TypedDay.today), in: &error); return
         }
         busy = true; error = nil
         let day = APIDate.day(date)

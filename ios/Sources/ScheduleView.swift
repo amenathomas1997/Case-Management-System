@@ -1133,6 +1133,8 @@ struct NewSessionSheet: View {
     @State private var meetingUrl = ""
     @State private var busy = false
     @State private var error: String?
+    /// The date and time boxes' unreadable text, which Schedule refuses (4.43.0).
+    @State private var typed = TypedEntries()
     /// The track list could not be loaded: without it a session can't be linked to a track,
     /// so completing it would log no hours. Said, with a retry, instead of hiding the picker.
     @State private var tracksError: String?
@@ -1236,8 +1238,8 @@ struct NewSessionSheet: View {
                     }
                 }
                 .errorField("Instructor")
-                DatePicker("Starts", selection: $date)
-                    .errorField("Starts")
+                // Typed (4.43.0): the session's date box, then its start time box.
+                TypedDateTimeFields("Session", date: $date, entries: typed)
                 Stepper(value: $duration, in: 0.25...12, step: 0.25) {
                     Text(String(format: "Duration: %.2f hours", duration))
                 }
@@ -1316,14 +1318,14 @@ struct NewSessionSheet: View {
                 }
             }
             if planPattern == "days" {
-                Toggle("Last date (or a number of weeks in Repeat weekly)", isOn: $planUntilSet)
-                    .errorField("Last date")
-                if planUntilSet {
-                    DatePicker("Last date", selection: $planUntil, in: date..., displayedComponents: .date)
-                }
+                // One typed box (4.43.0); empty is no last date (a number of weeks in Repeats instead).
+                TypedDateField("Last date", day: .typedDay(on: $planUntilSet, $planUntil), entries: typed, allowsEmpty: true,
+                               earliest: date, note: "or a number of weeks in Repeat weekly", noteAfterFormat: true)
             }
             if planPattern == "dates" {
-                CaptionedField(label: "Dates, one per line (2026-11-03, or 2026-11-03 2:30 PM)", text: $planDates, lines: 3...12, errorName: "Dates")
+                // 4.43.0: typed as every other date (11/03/2026, or 11/03/2026 2:30 PM), sent in the server's form.
+                CaptionedField(label: "Dates (one per line, month/day/year, optionally with a time)", text: $planDates, lines: 3...12, errorName: "Dates")
+                    .autocorrectionDisabled()
             }
         }
     }
@@ -1338,7 +1340,7 @@ struct NewSessionSheet: View {
 
     /// The form's field each of schedule_session's `errors` keys is about (4.38.0), in the form's order.
     private static let errorOrder = ["client_id", "track_id", "date", "repeat_weeks", "plan_days", "plan_until", "plan_dates", "meeting_make", "plan_ok"]
-    private static let errorFields = ["client_id": "Client", "track_id": "Training track", "date": "Starts", "repeat_weeks": "Repeats",
+    private static let errorFields = ["client_id": "Client", "track_id": "Training track", "date": "Session date", "repeat_weeks": "Repeats",
                                       "plan_days": "Days of the week", "plan_until": "Last date", "plan_dates": "Dates",
                                       "meeting_make": "Make the meeting link", "plan_ok": "Book these sessions"]
 
@@ -1392,6 +1394,7 @@ struct NewSessionSheet: View {
     }
 
     private func submit() async {
+        if typed.refuses(&error) { return }
         guard let clientId = selectedClient else {
             showFormError("Client: choose who the session is with.", in: &error)
             return
@@ -1413,6 +1416,9 @@ struct NewSessionSheet: View {
             }
             if planPattern == "dates" && planDates.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 showFormError("Write at least one date, one per line.", in: &error, field: "Dates"); return
+            }
+            if planPattern == "dates", let problem = TypedDateRules.dateLines(planDates, today: TypedDay.today).problem {
+                showFormError(problem, in: &error, field: "Dates"); return
             }
         }
         let link = meetingUrl.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1462,7 +1468,8 @@ struct NewSessionSheet: View {
             ]
             // 4.38.0 (T7, T8): only what is used is sent, so a weekly booking reads as before.
             for (key, value) in sessionPlanBody(pattern: options == nil ? "weekly" : planPattern, days: planDays.sorted(),
-                                                until: planUntilSet ? APIDate.day(planUntil) : nil, dates: planDates,
+                                                until: planUntilSet ? APIDate.day(planUntil) : nil,
+                                                dates: (TypedDateRules.dateLines(planDates, today: TypedDay.today).lines ?? []).joined(separator: "\n"),
                                                 ok: planApproved ? planPreview?.hash : nil) {
                 request[key] = value
             }
@@ -1911,6 +1918,8 @@ struct MoveSessionSheet: View {
     @State private var warningsHash: String?
     @State private var busy = false
     @State private var error: String?
+    /// The date and time boxes' unreadable text, which Move refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     init(session: Session, onMoved: @escaping (String) -> Void) {
         self.session = session
@@ -1926,8 +1935,7 @@ struct MoveSessionSheet: View {
         NavigationStack {
             ErrorFocusForm(inNavigationStack: true, error: error) {
                 Section("Session with \(session.client)") {
-                    DatePicker("New start", selection: $start)
-                        .errorField("New start")
+                    TypedDateTimeFields("New start", date: $start, entries: typed)
                     Stepper("Length: \(hours.formatted()) hours", value: $hours, in: 0.25...12, step: 0.25)
                         // One adjustable stop, as the New session form's Duration (4.30.0).
                         .voiceOverAdjustable("Length", value: hoursSpoken(hours), binding: $hours, in: 0.25...12, step: 0.25)
@@ -1950,6 +1958,7 @@ struct MoveSessionSheet: View {
     }
 
     private func move(confirm: Bool) async {
+        if typed.refuses(&error) { return }
         busy = true; error = nil
         defer { busy = false }
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"; f.locale = Locale(identifier: "en_US_POSIX")
@@ -1964,7 +1973,7 @@ struct MoveSessionSheet: View {
             } catch APIError.server(let message) {
                 // A refused time is about the date field (4.34.0): said there, with the field.
                 let aboutDate = refusedFields["start_at"] != nil || refusedFields["date"] != nil
-                showFormError(message, in: &self.error, field: aboutDate ? "New start" : nil)
+                showFormError(message, in: &self.error, field: aboutDate ? "New start date" : nil)
                 return
             }
             if r.moved == true {
@@ -2145,6 +2154,8 @@ struct GroupSessionSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var askingDiscard = false
+    /// The date and time boxes' unreadable text, which Schedule refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     private var clients: [GroupChoiceClient] { choices?.clients ?? [] }
 
@@ -2226,10 +2237,9 @@ struct GroupSessionSheet: View {
                     ForEach(choices?.staff ?? []) { Text($0.name).tag($0.id as Int?) }
                 }
                 .errorField("Instructor")
-                DatePicker("Group session date (required)", selection: $day, displayedComponents: .date)
-                    .errorField("Date")
-                DatePicker("Group session start time (required)", selection: $time, displayedComponents: .hourAndMinute)
-                    .errorField("Start time")
+                // Typed (4.43.0): a date box and a start time box.
+                TypedDateField("Group session date", date: $day, entries: typed, required: true, errorName: "Date")
+                TypedTimeField("Group session start time", date: $time, entries: typed, required: true, errorName: "Start time")
                 CaptionedField(label: "Group session duration (hours) (required)", text: $durationText, keyboard: .decimalPad, errorName: "Duration")
                 CaptionedField(label: "Group session location", text: $location, errorName: "Location")
                 CaptionedField(label: "Group session notes", text: $notes, errorName: "Notes")
@@ -2309,6 +2319,7 @@ struct GroupSessionSheet: View {
     }
 
     private func submit() async {
+        if typed.refuses(&error) { return }
         let chosen = clients.filter { picked.contains($0.id) }
         guard chosen.count >= 2 else {
             showFormError("Clients: choose at least two clients.", in: &error, field: "Clients"); return

@@ -166,6 +166,8 @@ struct WaitlistUpdateSheet: View {
     @State private var error: String?
     @State private var askingDiscard = false
     @State private var restoredDraft = false
+    /// The date box's unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     init(item: WaitlistItem, statuses: [String], onSaved: @escaping (String) -> Void) {
         self.item = item
@@ -203,7 +205,7 @@ struct WaitlistUpdateSheet: View {
                             ForEach(choices, id: \.self) { Text($0).tag($0) }
                         }
                     }
-                    OptionalDayField(title: "Follow-up date", text: $followupDate)
+                    TypedDateField("Follow-up date", day: $followupDate, entries: typed, allowsEmpty: true)
                     CaptionedField(label: "Notes", text: $notes, lines: 1...6)
                 }
             }
@@ -251,6 +253,7 @@ struct WaitlistUpdateSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         busy = true
         error = nil
         var body: [String: Any] = ["referral_id": item.referralId, "status": status]

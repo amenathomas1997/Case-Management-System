@@ -476,6 +476,8 @@ struct ATEditSheet: View {
     @State private var values: [String: String] = [:]
     @State private var error: String?
     @State private var busy = false
+    /// The date boxes' unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
     var body: some View {
         NavigationStack {
             // ErrorFocusForm: Save is in the toolbar and the form is long, so a refused save is
@@ -511,8 +513,9 @@ struct ATEditSheet: View {
                         // The field carries the same name for VoiceOver, so the caption is not read twice.
                         VStack(alignment: .leading) { Text(label).font(.caption).accessibilityHidden(true); TextEditor(text: binding).frame(minHeight: 90).accessibilityLabel(label) }
                     } else if field.type == "date" {
-                        // A switch and a date picker, not typed YYYY-MM-DD text.
-                        OptionalDayField(title: label, text: binding)
+                        // A typed date (4.43.0), MM/DD/YYYY; empty is no date.
+                        TypedDateField(field.label, day: binding, entries: typed, required: field.required && !fixed,
+                                       allowsEmpty: true, id: field.key)
                     } else {
                         VStack(alignment: .leading) {
                             Text(label).font(.caption).accessibilityHidden(true)
@@ -557,7 +560,7 @@ struct ATEditSheet: View {
             }
             switch field.type {
             case "date":
-                if APIDate.strictDay(value) == nil { return "\(field.label): choose a valid date." }
+                if APIDate.strictDay(value) == nil { return TypedDateRules.unreadableDate(field.label, today: TypedDay.today) }
             case "money":
                 // inc/at_services.php allows one more whole digit than api_money does.
                 if checkedAmount(value, maxWholeDigits: 8) == nil { return amountFormatMessage(field.label, maxWholeDigits: 8) }
@@ -574,6 +577,7 @@ struct ATEditSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         if let problem = validationProblem() { showFormError(problem, in: &error); return }
         // Money goes in the server's shape: a comma typed as the decimal mark ("12,50") is
         // sent with a period, as validationProblem() accepted it.
@@ -613,6 +617,7 @@ struct ATIssueSheet: View {
     @State private var due = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var typed = TypedEntries()
     var body: some View {
         NavigationStack {
             ErrorFocusForm(inNavigationStack: true, error: error) {
@@ -622,16 +627,10 @@ struct ATIssueSheet: View {
                     if choices.clients.isEmpty { Text("No client can receive this equipment right now.") }
                     Picker("Equipment (required)", selection: $equipment) { Text("Choose…").tag(""); ForEach(choices.equipment) { Text($0.label).tag($0.value) } }
                     if choices.equipment.isEmpty { Text(record.kind == "repair" ? "No loaner is available right now." : "No equipment is available to issue right now.") }
-                    // A switch and a date picker, as OptionalDayField, but held to the days the
-                    // server accepts: today through five years ahead.
-                    let dueDay = APIDate.strictDay(due)
-                    Toggle("Set return date", isOn: Binding(get: { dueDay != nil }, set: { due = $0 ? APIDate.day(Date()) : "" }))
-                        .accessibilityHint(dueDay != nil ? "Turning this off clears the date." : "Turning this on sets the date to today, then you can change it.")
-                    if let dueDay {
-                        DatePicker("Return date", selection: Binding(get: { dueDay }, set: { due = APIDate.day($0) }),
-                                   in: returnDateRange, displayedComponents: .date)
-                            .accessibilityHint("From today to five years ahead.")
-                    }
+                    // A typed date (4.43.0), empty for none, held to the days the server accepts:
+                    // today through five years ahead.
+                    TypedDateField("Return date", day: $due, entries: typed, allowsEmpty: true,
+                                   earliest: returnDateRange.lowerBound, latest: returnDateRange.upperBound, note: "today to five years ahead")
                 }
             }.navigationTitle("Issue equipment")
                 .toolbar {
@@ -658,6 +657,7 @@ struct ATIssueSheet: View {
         return today...(Calendar.current.date(byAdding: .year, value: 5, to: Date()) ?? today)
     }
     private func issue() async {
+        if typed.refuses(&error) { return }
         // Cleared first so the same error coming back is shown (and announced) again.
         busy = true; error = nil; defer { busy = false }
         do { let _: ATSaveResponse = try await api.call("at_issue", body: ["id": record.id, "client_id": Int(client) ?? 0, "equipment_id": Int(equipment) ?? 0, "due_date": due]); onSave("Equipment issued."); dismiss() }
@@ -678,6 +678,7 @@ struct ATMatchingView: View {
     @State private var countText: String?
     @State private var error: String?
     @State private var busy = false
+    @State private var typed = TypedEntries()
     var body: some View {
         ErrorFocusForm(inNavigationStack: true, error: error) {
             Section("Match instructors") {
@@ -685,8 +686,7 @@ struct ATMatchingView: View {
                 ATCaptionedField(label: "Expertise needed", text: $expertise)
                 ATCaptionedField(label: "Language / communication", text: $languages)
                 ATCaptionedField(label: "Service area", text: $areas)
-                DatePicker("Week starting", selection: $weekStarting, displayedComponents: .date)
-                    .errorField("Week starting")
+                TypedDateField("Week starting", date: $weekStarting, entries: typed)
                 Picker("Delivery mode", selection: $modality) { Text("Any").tag(""); Text("In person").tag("In person"); Text("Remote").tag("Remote") }
                 Button(busy ? "Finding matches…" : "Find matches") { Task { await search() } }.disabled(busy)
             }
@@ -707,6 +707,7 @@ struct ATMatchingView: View {
         }.navigationTitle("Instructor matching")
     }
     private func search() async {
+        if typed.refuses(&error) { return }
         busy = true; error = nil; defer { busy = false }
         do {
             let r: ATMatchesResponse = try await api.call("at_matches", query: ["expertise": expertise, "languages": languages, "areas": areas,

@@ -98,7 +98,7 @@ fun ScoredNewScreen(api: Api, nav: NavHostController, clientId: Int) {
             val scale = r.optJSONArray("scale_options").objects().map { it.optInt("value") to it.optString("label") }.ifEmpty {
                 api.formList("score_labels", SCORE_FALLBACK).mapIndexed { i, l -> i to l }
             }
-            Field("Date given", date, { date = it }, hint = "year-month-day")
+            DateField("Date given", date, { date = it })
             its.forEachIndexed { n, item ->
                 val id = item.optInt("id")
                 Choice("${n + 1}. " + item.optString("label"), scores[id]?.toString() ?: "", listOf("" to "Choose a rating") + scale.map { (v, l) -> v.toString() to "$v, $l" }, required = true) { v ->

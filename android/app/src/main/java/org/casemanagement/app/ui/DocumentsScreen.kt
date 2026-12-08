@@ -208,19 +208,21 @@ private fun AssignHomeworkDialog(api: Api, clientId: Int, onDone: (String) -> Un
                 if (list.isNotEmpty()) Choice("Training track", track, listOf("" to "Choose a track") + list.map { it.id.toString() to it.title }, error = trackError, required = true) { track = it }
                 Field("Title", title, { title = it }, required = true, error = titleError)
                 Field("Instructions", instructions, { instructions = it }, hint = "optional", singleLine = false, minLines = 3)
-                Field("Due date", due, { due = it }, hint = "year-month-day, optional", error = dueError)
+                DateField("Due date", due, { due = it }, extra = EMPTY_FOR_NONE, range = DateRange.years(2000, currentYear() + 5), error = dueError)
                 ErrorText(error, focusKey = presses)
             }
         },
         confirmButton = {
+            val dates = LocalTypedEntries.current
             TextButton(enabled = !busy && (tracks.data ?: emptyList()).isNotEmpty(), onClick = {
                 if (busy) return@TextButton
                 presses++
                 // 4.30.0: every problem at once, each on its field and all in the summary.
                 trackError = if (track.isEmpty()) "Choose a training track." else null
                 titleError = if (title.isBlank()) "Give the homework a title." else null
-                dueError = if (due.isNotBlank() && !realDate(due)) "Due date must be a valid date (YYYY-MM-DD)." else null
-                errorSummary(listOf(trackError, titleError, dueError))?.let { error = it; return@TextButton }
+                dueError = if (due.isNotBlank() && !realDate(due)) "Due date: must be from 2000 to ${currentYear() + 5}." else null
+                // 4.43.0: a date box holding text it could not read is named first.
+                errorSummary(listOf(dates.summary(), trackError, titleError, dueError))?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {
                     // 4.28.0: a retry after a lost reply assigns it once (see sendOnce).
                     api.callOnce("assign_homework", JSONObject().put("track_id", track.toInt()).put("title", title.trim()).put("instructions", instructions.trim()).put("due_date", due.trim()),
@@ -269,7 +271,7 @@ private fun EditHomeworkDialog(api: Api, clientId: Int, h: HomeworkItem, onDone:
         if (reported) Text("The client reported this done. Changing the title or instructions clears that report; changing only the due date keeps it.")
         Field("Title", title, { title = it }, required = true, error = titleError)
         Field("Instructions", instructions, { instructions = it }, hint = "optional", singleLine = false, minLines = 3)
-        Field("Due date", due, { due = it }, hint = "optional, year-month-day", error = dueError)
+        DateField("Due date", due, { due = it }, extra = EMPTY_FOR_NONE, range = DateRange.years(2000, currentYear() + 5), error = dueError)
         ErrorText(error, focusKey = presses)
         if (stale) SecondaryButton(if (busy) "Reloading…" else "Reload") {
             if (busy) return@SecondaryButton

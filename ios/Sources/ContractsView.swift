@@ -381,13 +381,15 @@ struct ContractDeliverableSheet: View {
     @State private var notes = ""
     @State private var busy = false; @State private var error: String?
     @State private var askingDiscard = false
+    /// The date box's unreadable text, which Add refuses (4.43.0).
+    @State private var typed = TypedEntries()
     private var hasChanges: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasDue || !notes.isEmpty }
     var body: some View {
         NavigationStack {
             ErrorFocusForm(inNavigationStack: true, error: error) {
                 ContractCaptionedField(label: "Deliverable (required)", text: $title)
-                Toggle("Due date", isOn: $hasDue)
-                if hasDue { DatePicker("Due", selection: $due, displayedComponents: .date) }
+                // One typed box (4.43.0); empty is no due date.
+                TypedDateField("Due date", day: .typedDay(on: $hasDue, $due), entries: typed, allowsEmpty: true)
                 // 4.38.0: as the website's deliverable form.
                 ContractCaptionedField(label: "Notes (optional; up to 500 characters)", shortName: "Notes", text: $notes)
             }
@@ -405,6 +407,7 @@ struct ContractDeliverableSheet: View {
         }
     }
     private func submit() async {
+        if typed.refuses(&error) { return }
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { showFormError("Deliverable is required.", in: &error); return }
         guard notes.count <= 500 else { showFormError("Notes: keep the notes to 500 characters or fewer.", in: &error); return }
         busy = true; error = nil
@@ -432,6 +435,7 @@ struct ContractSpendSheet: View {
     @State private var amount = ""; @State private var date = Date(); @State private var memo = ""
     @State private var busy = false; @State private var error: String?
     @State private var askingDiscard = false
+    @State private var typed = TypedEntries()
     /// The day the sheet opened with, so choosing another date counts as a change.
     @State private var openedDay = APIDate.day(Date())
     private var hasChanges: Bool {
@@ -441,7 +445,7 @@ struct ContractSpendSheet: View {
         NavigationStack {
             ErrorFocusForm(inNavigationStack: true, error: error) {
                 ContractCaptionedField(label: "Amount in dollars (required; for example 1250 or 1,250.00)", shortName: "Amount", text: $amount, keyboard: .decimalPad)
-                DatePicker("Date", selection: $date, displayedComponents: .date)
+                TypedDateField("Date", date: $date, entries: typed)
                 ContractCaptionedField(label: "Memo", text: $memo)
             }
             .navigationTitle("Record spend").navigationBarTitleDisplayMode(.inline)
@@ -459,6 +463,7 @@ struct ContractSpendSheet: View {
         }
     }
     private func submit() async {
+        if typed.refuses(&error) { return }
         // 4.38.0: the website's money rule and sentence ("$1,250.00" accepted; 10 digits).
         guard let amountText = contractMoneyText(amount), !amountText.isEmpty, (Double(amountText) ?? 0) > 0 else {
             showFormError(contractSpendHint, in: &error); return
@@ -539,6 +544,7 @@ struct ContractNewSheet: View {
     @State private var hasStart = false; @State private var start = Date(); @State private var hasEnd = false; @State private var end = Date()
     @State private var busy = false; @State private var error: String?
     @State private var askingDiscard = false
+    @State private var typed = TypedEntries()
     private var hasChanges: Bool {
         [name, funder, number, amount, notes].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } || hasStart || hasEnd
     }
@@ -550,8 +556,9 @@ struct ContractNewSheet: View {
                 ContractCaptionedField(label: "Funder", text: $funder)
                 ContractCaptionedField(label: "Contract number", text: $number)
                 ContractCaptionedField(label: "Budget in dollars (for example 50000 or 50,000.00)", shortName: "Budget", text: $amount, keyboard: .decimalPad)
-                Toggle("Start date", isOn: $hasStart); if hasStart { DatePicker("Start", selection: $start, displayedComponents: .date) }
-                Toggle("End date", isOn: $hasEnd); if hasEnd { DatePicker("End", selection: $end, displayedComponents: .date) }
+                // One typed box each (4.43.0); empty is no date.
+                TypedDateField("Start date", day: .typedDay(on: $hasStart, $start), entries: typed, allowsEmpty: true)
+                TypedDateField("End date", day: .typedDay(on: $hasEnd, $end), entries: typed, allowsEmpty: true)
                 if api.serverAtLeast(4, 38) {
                     // 4.38.0 (owner decision 1): as the website's new-contract form.
                     ContractCaptionedField(label: "Notes (optional; up to 2,000 characters)", shortName: "Notes", text: $notes)
@@ -571,6 +578,7 @@ struct ContractNewSheet: View {
         }
     }
     private func submit() async {
+        if typed.refuses(&error) { return }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { showFormError("Name is required.", in: &error); return }
         guard let amountText = contractMoneyText(amount) else { showFormError(contractBudgetHint, in: &error); return }
         guard notes.count <= 2000 else { showFormError("Notes: Notes must be 2,000 characters or fewer.", in: &error); return }

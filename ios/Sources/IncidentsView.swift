@@ -255,6 +255,8 @@ struct AddIncidentSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var confirmingDiscard = false
+    /// The date box's unreadable text, which saving refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     /// Typed text that closing the sheet would throw away.
     private var hasTypedText: Bool {
@@ -277,9 +279,9 @@ struct AddIncidentSheet: View {
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
             ErrorFocusForm(inNavigationStack: true, error: error) {
                 Section {
-                    // A date picker, not typed text: a mistyped date used to be saved as today.
+                    // Typed (4.43.0): a date the app can't read is refused, never saved as today.
                     // Up to today, as on the website: an incident has already happened.
-                    DatePicker("Incident date", selection: $date, in: ...Date(), displayedComponents: .date)
+                    TypedDateField("Incident date", date: $date, entries: typed, latest: Date())
                     Picker("Type", selection: $type) { ForEach(types, id: \.self) { Text($0) } }
                     Picker("Severity", selection: $severity) { ForEach(severities, id: \.self) { Text($0) } }
                     NewRecordClientPicker(title: "Client (optional)", noneLabel: "None", includeClosed: true, selection: $clientId)
@@ -326,6 +328,7 @@ struct AddIncidentSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         if description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("What happened: describe the incident before logging it.", in: &error); return
         }
@@ -401,6 +404,7 @@ struct PrivacyIncidentSheet: View {
     @State private var error: String?
     @State private var started = false
     @State private var confirmingDiscard = false
+    @State private var typed = TypedEntries()
 
     private var hasTypedText: Bool {
         [what, info].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -419,13 +423,10 @@ struct PrivacyIncidentSheet: View {
                             ForEach(choices.kinds, id: \.self) { Text($0).tag($0) }
                         }
                         .errorField("Kind")
-                        DatePicker("Date discovered (required)", selection: $discovered, in: ...Date(), displayedComponents: .date)
-                            .errorField("Date discovered")
-                        Toggle("Date it happened, if known", isOn: $knowsOccurred)
-                        if knowsOccurred {
-                            DatePicker("Date it happened", selection: $occurred, in: ...Date(), displayedComponents: .date)
-                                .errorField("Date it happened")
-                        }
+                        TypedDateField("Date discovered", date: $discovered, entries: typed, required: true, latest: Date())
+                        // One typed box (4.43.0); empty is not known.
+                        TypedDateField("Date it happened", day: .typedDay(on: $knowsOccurred, $occurred), entries: typed,
+                                       allowsEmpty: true, latest: Date())
                         NewRecordClientPicker(title: "Client affected, if one", noneLabel: "None", includeClosed: true,
                                               selection: $clientId, errorName: "Client affected",
                                               preset: choices.clients.map { ClientRow(id: $0.id, name: $0.name, status: "", phone: nil, email: nil) })
@@ -484,6 +485,7 @@ struct PrivacyIncidentSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         let description = what.trimmingCharacters(in: .whitespacesAndNewlines)
         let involved = info.trimmingCharacters(in: .whitespacesAndNewlines)
         // The server's own sentences, said here first so a slip needs no round trip.

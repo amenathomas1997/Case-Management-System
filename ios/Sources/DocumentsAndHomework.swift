@@ -539,6 +539,8 @@ struct AssignHomeworkSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var askingDiscard = false
+    /// The date box's unreadable text, which Assign and Save refuse (4.43.0).
+    @State private var typed = TypedEntries()
     /// The form's fields as it opened (after an edited item is filled in), to tell whether
     /// anything was changed.
     @State private var opened: [String]?
@@ -585,10 +587,8 @@ struct AssignHomeworkSheet: View {
                         if key == "title" { title = text } else { instructions = text }
                     }
                 }
-                Toggle("Due date", isOn: $hasDue)
-                if hasDue {
-                    DatePicker("Due", selection: $dueDate, displayedComponents: .date)
-                }
+                // One typed box (4.43.0); empty is no due date.
+                TypedDateField("Due date", day: .typedDay(on: $hasDue, $dueDate), entries: typed, allowsEmpty: true)
                 Text("Shows on the client's portal page until completed.")
                     .font(.caption).foregroundStyle(Color.secondaryText)
             }
@@ -645,6 +645,7 @@ struct AssignHomeworkSheet: View {
     }
 
     private func submit() async {
+        if typed.refuses(&error) { return }
         guard let trackId = selectedTrack else {
             showFormError("Training track: choose the track this homework belongs to.", in: &error)
             return

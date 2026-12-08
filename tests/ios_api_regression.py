@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.42.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "73"') == 3,
-             'the app, widget and Mac app are version 4.42.0 (73)')
+static_check(project_yml.count('MARKETING_VERSION: "4.43.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "74"') == 3,
+             'the app, widget and Mac app are version 4.43.0 (74)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -196,7 +196,9 @@ static_check('body["outcome"] = outcome.value' in schedule_swift and '"completed
              and 'reply["logged_hours"]' in schedule_swift and 'signature: sig, signedName: name, entries: refusal.entries' in complete_sheet,
              'P9: completing sends the outcome and, when hours are logged that day, offers the website\'s two choices keeping the signature')
 move_sheet = schedule_swift[schedule_swift.index('struct MoveSessionSheet: View {'):]
-static_check('ErrorFocusForm(inNavigationStack: true, error: error)' in move_sheet and '.errorField("New start")' in move_sheet,
+# 4.43.0: the new start is a typed date box and time box; a refused time is tied to the date box.
+static_check('ErrorFocusForm(inNavigationStack: true, error: error)' in move_sheet and 'TypedDateTimeFields("New start", date: $start, entries: typed)' in move_sheet
+             and 'field: aboutDate ? "New start date" : nil' in move_sheet,
              'P9: the Move session sheet uses ErrorFocusForm with its date tied')
 track_swift = swift_sources['TrackDetailView.swift']
 static_check('body["billing_mode"] = billingMode' in track_swift and 'body["authorized_amount"]' in track_swift
@@ -205,11 +207,11 @@ static_check('body["billing_mode"] = billingMode' in track_swift and 'body["auth
              and 'showFormError(message, in: &self.error, field: Self.errorFields[key])' in track_swift
              and re.search(r'\.onValueChange\(of: serviceType\) \{ now in.*?rsaCategory = form\.rsaDefault\(for: now\)', track_swift, re.S),
              'P11: the track form offers Who pays and the dollar amount, starts from the website\'s defaults and ties the rate error')
-# 4.38.0: the date refusal is tied through NewSessionSheet's errors map ("date": "Starts").
+# 4.38.0: the date refusal is tied through NewSessionSheet's errors map; 4.43.0: to the typed
+# "Session date" box (TypedDateTimeFields marks its date box with that name).
 static_check('refusedDuplicate = ($0["duplicate"] as? Bool) == true' in schedule_swift
-             and (('refusedFields["date"]' in schedule_swift and 'field: "Starts"' in schedule_swift)
-                  or ('"date": "Starts"' in schedule_swift and 'Self.errorOrder.first(where: { refusedFields[$0] != nil })' in schedule_swift))
-             and '.errorField("Starts")' in schedule_swift,
+             and '"date": "Session date"' in schedule_swift and 'Self.errorOrder.first(where: { refusedFields[$0] != nil })' in schedule_swift
+             and 'TypedDateTimeFields("Session", date: $date, entries: typed)' in schedule_swift,
              'P12: a session already booked is said as information; a series overlapping one is tied to the date')
 static_check('if forSchedule, let bookable = row.bookable { return bookable }' in api_swift and 'var bookable: Bool?' in api_swift
              and 'clientPickerChoices(forSchedule: true)' in schedule_swift,
@@ -261,7 +263,8 @@ static_check('Request reopened. Status updated to' in swift_sources['Procurement
              'P36: reopening a device request says the step it returned to')
 equipment_swift = swift_sources['EquipmentView.swift']
 loan_sheet = equipment_swift[equipment_swift.index('struct LoanSheet: View {'):equipment_swift.index('var loanConditions')]
-static_check('loanDueDays' in loan_sheet and 'value: 60' not in loan_sheet and 'Toggle("No return date"' in loan_sheet
+static_check('loanDueDays' in loan_sheet and 'value: 60' not in loan_sheet
+             and 'TypedDateField("Return due", day: .typedDay(on: Binding(get: { !noReturnDate }, set: { noReturnDate = !$0 }), $dueDate)' in loan_sheet
              and 'noReturnDate ? "" :' in loan_sheet and 'FormOptions.saveNumbers(obj["numbers"] as? [String: Any] ?? [:])' in api_swift
              and 'FormOptions.number("loan_due_days", 60)' in api_swift and 'Condition when returned: Unchanged' in equipment_swift,
              'P37: a loan\'s return date follows the administrator\'s loan period, can be left blank, and returns offer the condition list')
@@ -413,7 +416,8 @@ static_check('try await api.call("offer_times", query: ["id": String(requestId)]
                                                   '"track_id": form.keepsLength ? 0 : trackId', '"remote": remote ? 1 : 0', '"location":'))
              and 'body["idem_key"] = idem.key(for: body)' in offer_submit
              and 'APIDate.dayCentral($0) + " " + APIDate.timeCentral($0)' in offer_sheet
-             and 'static let timeFields = ["First time", "Second time", "Third time"]' in offer_sheet
+             and 'static let timeFields = ["First choice date", "Second choice date", "Third choice date"]' in offer_sheet
+             and 'TypedDateTimeFields("First choice", date: $first, entries: typed, required: true, earliest: Date())' in offer_sheet
              and 'showFormError(text, in: &self.error, field: Self.timeErrorField(key, sent: sent) ?? Self.fieldNames[key])' in offer_submit,
              'Q6: Offer times reads the offer form\'s defaults and sends up to three "Y-m-d H:i" times with length, instructor, track, remote, location and a retry key; errors tied')
 static_check('Text("Offer these times")' in offer_sheet and 'They choose one in their portal.' in offer_sheet
@@ -428,7 +432,7 @@ static_check('try await api.call("add_assessment", body: body, refusal: { reply 
              and '("assessment_date", "Assessment date")' in assess_sheet and '("hardware_details", "Hardware details")' in assess_sheet
              and '("software_version", "Software & version")' in assess_sheet and '("summary", "Assessment summary")' in assess_sheet
              and 'showFormError(first.flatMap { refusedFields[$0.key] } ?? message, in: &self.error, field: first?.field)' in assess_sheet
-             and '.errorField("Assessment date")' in assess_sheet and 'errorName: "Hardware details"' in assess_sheet
+             and 'TypedDateField("Assessment date", date: $date, entries: typed, required: true,' in assess_sheet and 'errorName: "Hardware details"' in assess_sheet
              and 'var techTypes: [String]?' in between(edit_sheet, 'struct AssessmentsResponse: Decodable {', '\n}\n')
              and 'if let list = response.techTypes, !list.isEmpty { techChoices = list }' in edit_sheet,
              'Q7: Record a tech assessment ties add_assessment\'s errors to their fields and uses the server\'s technology list')
@@ -463,7 +467,7 @@ static_check(all(k in client_save for k in ('body["preferred_language"] = langua
              and '"vision_onset_age": "Age when vision loss began", "on_hold_until": "Expected return date"' in edit_sheet
              and 'Picker("Preferred language (the client\'s portal and emails use it)", selection: $language)' in edit_sheet
              and 'Picker("Vision status", selection: $visionStatus)' in edit_sheet and 'Text("Not recorded").tag("")' in edit_sheet
-             and 'Toggle("Expected return date (On Hold only, optional)", isOn: $holdUntilSet)' in edit_sheet
+             and 'TypedDateField("Expected return date", day: .typedDay(on: $holdUntilSet, $holdUntil), entries: typed,' in edit_sheet
              and 'Age when vision loss began: enter a whole number of years from 0 to 120, or leave it blank.' in edit_sheet,
              'Q10: the client form offers language, vision status and onset age, and the On Hold return date, sends them only to a server that reports them, and ties their errors')
 static_check(all('LabeledContent("%s"' % k in clients_swift for k in ('VR case number', 'IPE goal', 'IPE date', 'Counselor agency',
@@ -610,7 +614,7 @@ static_check('notes.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScala
 static_check('"^([0-9]+\\\\.?[0-9]*|\\\\.[0-9]+)$"' in attend_sheet and 'is_numeric($raw)' in (root / 'public/inc/session_group.php').read_text(),
              'Review 8: the group hours accept what the server\'s session_group_hours_input accepts (".5", "3.125")')
 static_check('Calendar.current.startOfDay(for: APIDate.parseDay(APIDate.dayCentral(Date())) ?? Date())' in edit_sheet
-             and 'in: Self.serverToday..., displayedComponents: .date' in edit_sheet,
+             and 'allowsEmpty: true, earliest: Self.serverToday, note: "On Hold only")' in edit_sheet,
              'Review 9: the earliest return date is the server\'s today')
 static_check('FormOptions.has("vision_statuses") ? FormOptions.list("vision_statuses", []) : []' in edit_sheet
              and 'visionStatus.isEmpty || list.contains(visionStatus) ? list : list + [visionStatus]' in edit_sheet
@@ -646,8 +650,8 @@ schedule_php = (root / 'public/schedule.php').read_text()
 static_check(all(label in schedule_php for label in ('Group session instructor', 'Group session date', 'Group session start time',
                                                     'Group session duration (hours)', 'Group session location', 'Group session notes',
                                                     'Group session is remote / telepractice', 'Schedule group session'))
-             and all(label in group_sheet for label in ('Picker("Group session instructor"', 'DatePicker("Group session date (required)"',
-                                                       'DatePicker("Group session start time (required)"', 'label: "Group session duration (hours) (required)"',
+             and all(label in group_sheet for label in ('Picker("Group session instructor"', 'TypedDateField("Group session date", date: $day, entries: typed, required: true, errorName: "Date")',
+                                                       'TypedTimeField("Group session start time", date: $time, entries: typed, required: true, errorName: "Start time")', 'label: "Group session duration (hours) (required)"',
                                                        'label: "Group session location"', 'label: "Group session notes"',
                                                        'Toggle("Group session is remote / telepractice"', '"Schedule group session"'))
              and "old_in('g_time', '10:00')" in schedule_php and 'bySettingHour: 10, minute: 0' in group_sheet,
@@ -826,7 +830,9 @@ static_check('try await api.call("privacy_incident_choices")' in privacy_sheet
              and 'privacy_incident_report(' in php('privacy_incidents.php'),
              'R2: the privacy incident report sends the website\'s fields and ties each refusal to its field')
 static_check(all(t in incidents_swift for t in ('"Report a privacy incident"', '"Kind (required)"', 'Text("Choose a kind").tag("")',
-                                                '"Date discovered (required)"', '"Date it happened, if known"', 'title: "Client affected, if one", noneLabel: "None"',
+                                                'TypedDateField("Date discovered", date: $discovered, entries: typed, required: true, latest: Date())',
+                                                'TypedDateField("Date it happened", day: .typedDay(on: $knowsOccurred, $occurred), entries: typed,',
+                                                'title: "Client affected, if one", noneLabel: "None"',
                                                 'label: "What happened (required)"', 'label: "Information involved"', '"Report incident"',
                                                 'An administrator assesses it.', '"Choose what kind of incident it is."', '"Describe what happened."',
                                                 '"What happened is too long (5,000 characters maximum)."',
@@ -898,7 +904,7 @@ static_check('try await api.call("availability")' in availability
              and all("'%s'" % k in php_case(api_436_php, 'add_availability') for k in ('weekday', 'from', 'to', 'mode', 'location'))
              and "'availability_add_for(" not in availability and 'availability_add_for(' in php('availability.php') and 'availability_remove(' in php('availability.php'),
              'R6: availability, add_availability (HH:mm times, retry key) and remove_availability are sent as the server reads them')
-static_check(all(t in availability for t in ('Picker("Day"', 'DatePicker("From"', 'DatePicker("To"', 'Picker("How"', 'Text("Online").tag("online")',
+static_check(all(t in availability for t in ('Picker("Day"', 'TypedTimeField("From", date: $from, entries: typed)', 'TypedTimeField("To", date: $to, entries: typed)', 'Picker("How"', 'Text("Online").tag("online")',
                                              'Text("In person").tag("in_person")', 'label: "Where, for in person (required)"', '"Add these hours"',
                                              'AvailabilityView.time(9)', 'AvailabilityView.time(12)', 'if let result { Section { Text(result) } }',
                                              '"Hours (\\(hours.count))"', 'Text("None yet.")', 'Button("Remove \\(block.text)", role: .destructive)',
@@ -1222,10 +1228,10 @@ static_check('api.call("equipment", query: ["include_retired": "1"])' in equipme
 # S3: purchase date, useful life and AT type.
 add_eq = between(equipment_swift, 'struct AddEquipmentSheet: View {', '\n}\n')
 static_check(all(s in add_eq for s in ('Picker("AT Act type", selection: $atType)', 'Text("Guessed from the category").tag("")',
-                                       'Toggle("Purchase date, if known", isOn: $knowsPurchaseDate)', '.errorField("Purchase date")',
+                                       'TypedDateField("Purchase date", day: .typedDay(on: $knowsPurchaseDate, $purchaseDate), entries: typed, allowsEmpty: true,',
                                        'label: "Useful life in months (optional; 1 to 600, default 36)"', 'errorName: "Useful life"',
                                        'refusal: { refused = refusalFields($0) }', '"useful_life_months": "Useful life"', '"purchase_date": "Purchase date"'))
-             and add_eq.index('"Value in USD') < add_eq.index('"AT Act type"') < add_eq.index('"Purchase date, if known"') < add_eq.index('"Useful life in months')
+             and add_eq.index('"Value in USD') < add_eq.index('"AT Act type"') < add_eq.index('TypedDateField("Purchase date"') < add_eq.index('"Useful life in months')
              and 'var extras: [String: Any] = ["at_type": atType, "purchase_date": purchaseDate]' in equipment_swift
              and 'if !life.isEmpty { extras["useful_life_months"] = life }' in equipment_swift
              and 'FormOptions.list("at_types",' in equipment_swift
@@ -1410,10 +1416,10 @@ reply_fn = swift_func(amend_view, 'private func recordReply(_ row: AmendmentHist
 redraft = between(amend_view, '.confirmationDialog("Replace the letter with a new AI draft? Your edits to it will be lost.",', 'Button("Keep my letter", role: .cancel) {}')
 static_check(all(s in amend_view for s in ('Section("Record the request as sent")',
                                            'After you send the letter, record it here. It is kept on the track as a case note, and a follow-up task reminds you if no reply comes.',
-                                           'DatePicker("Date sent (required)"', 'label: "Sent to"', 'label: "Additional hours requested"',
-                                           'label: "Additional dollars requested"', 'Toggle("New end date requested"',
+                                           'TypedDateField("Date sent", date: $sentOn, entries: requestDates, required: true, latest: Date())', 'label: "Sent to"', 'label: "Additional hours requested"',
+                                           'label: "Additional dollars requested"', 'TypedDateField("New end date requested", day: .typedDay(on: $asksNewEnd, $newEnd)',
                                            'Button(recording ? "Recording…" : "Record request as sent")', 'Section("Requests and replies (\\(rows.count))")',
-                                           'Picker("Reply (required)"', 'Text("Choose the reply").tag("")', 'DatePicker("Date of the reply"',
+                                           'Picker("Reply (required)"', 'Text("Choose the reply").tag("")', 'TypedDateField("Date of the reply", date: Binding(get: { replyDate[row.id] ?? Date() }',
                                            'Button(replying == row.id ? "Recording…" : "Record reply")', 'Button("Enter the approved change on the track")',
                                            'Section("AI draft")', 'Button("Use the AI draft as the letter")', 'Button("Restore my letter")',
                                            'amendRequest: change.requestId, reasonPrefill: change.reason'))
@@ -1479,7 +1485,7 @@ static_check(all(s in letters_swift for s in ('try await api.call("letters", que
 # S15: paper release, withdrawals and the privacy notice.
 release_sheet = between(sign_swift, 'struct ReleaseRequestSheet: View {', '\n}\n')
 static_check(all(s in release_sheet for s in ('Picker("How", selection: $method)', 'Text("Email it to sign").tag("Email")',
-                                              'Text("Record a paper release").tag("Paper")', 'DatePicker("Date signed (paper releases only) (required)"',
+                                              'Text("Record a paper release").tag("Paper")', 'TypedDateField("Date signed", date: $signedOn, entries: typed, required: true, latest: Date(), note: "paper releases only")',
                                               '"Record paper release"', 'if method == "Paper" { Task { await send() } } else { confirming = true }'))
              and 'method == "Paper" ? ["method": "Paper", "signed_on": signedOn] : ["method": "Email"]' in sign_swift
              and all(s in clients_swift for s in ('"withdraw_release", ["client_id": clientId, "release_id": r.id]',
@@ -1594,7 +1600,8 @@ static_check(all(s in referrals_swift for s in ('Picker("Status", selection: $st
 new_cohort = between(programs_swift, 'struct CohortNewSheet: View {', '\n}\n')
 cohort_change = swift_func(programs_swift, 'private func cohortChange(_ action: String, _ body: [String: Any]) async {')
 static_check(all(s in new_cohort for s in ('label: "Cohort name (required)"', 'label: "School / district"', 'Picker("Coordinator", selection: $coordinatorId)',
-                                           'Text("None").tag(0)', 'Toggle("Start date", isOn: $hasStart)', 'Toggle("End date", isOn: $hasEnd)',
+                                           'Text("None").tag(0)', 'TypedDateField("Start date", day: .typedDay(on: $hasStart, $startDate), entries: typed, allowsEmpty: true)',
+                                           'TypedDateField("End date", day: .typedDay(on: $hasEnd, $endDate), entries: typed, allowsEmpty: true)',
                                            'label: "Notes (optional)"', 'Button("Create cohort")', 'try? await api.call("cohort_choices")',
                                            'coordinatorId: coordinators == nil ? nil : coordinatorId', 'Notes: use 2,000 characters or fewer.',
                                            'The end date cannot be before the start date.'))
@@ -1623,7 +1630,7 @@ static_check('.accessibilityElement(children: .combine)\n                       
 # S22: instructor matching.
 matching = between(at_swift, 'struct ATMatchingView: View {', '\n}\n')
 static_check(all(s in matching for s in ('label: "Expertise needed"', 'label: "Language / communication"', 'label: "Service area"',
-                                         'DatePicker("Week starting", selection: $weekStarting, displayedComponents: .date)',
+                                         'TypedDateField("Week starting", date: $weekStarting, entries: typed)',
                                          'Picker("Delivery mode", selection: $modality)', '"date": APIDate.day(weekStarting)'))
              and 'estimated hours available of \\(atHoursText(m.capacityHours)) this week.' in at_swift
              and '"Matched: \\(m.matched.isEmpty ? "None specified" : m.matched). Missing: \\(m.missing.isEmpty ? "None" : m.missing)."' in at_swift
@@ -1875,7 +1882,7 @@ static_check('"submit_invoices"' in bulk and '"invoice_ids": ids' in invoices_sw
              and 'body["idem_key"] = idem.key(for: body)' in bulk
              and all(t in bulk for t in ('"Choose all shown drafts"', '"Choose none"', '"Date they were sent"', '"Mark the chosen invoices submitted"',
                                           '"Mark them submitted"', '"Keep them as drafts"', '"This starts the aging clock on each and cannot be undone."',
-                                          '.errorField("Draft invoices")', '.errorField("Date they were sent")'))
+                                          '.errorField("Draft invoices")', 'TypedDateField("Date they were sent", date: $sentOn, entries: typed, latest: Date())'))
              and '"Mark \\(n) invoice\\(n == 1 ? "" : "s") submitted as sent on \\(date)?"' in invoices_swift
              and 'confirmationDialog(invoiceBulkConfirmTitle(chosen.count, date:' in bulk
              and '"Mark several drafts submitted"' in invoices_swift and '.prefix(200)' in invoices_swift
@@ -1942,7 +1949,7 @@ static_check(all('"%s"' % k in plan_body for k in ('plan_pattern', 'plan_days', 
              and '"I reviewed these warnings and approve this booking despite them."' in new_sheet and 'Section("Check before booking")' in new_sheet
              and '"location": location,' in new_sheet and '"location": isRemote ? "" : location' not in new_sheet
              and '"More than one session: several days a week, a list of dates, or the whole authorization"' in new_sheet
-             and '"Last date (or a number of weeks in Repeat weekly)"' in new_sheet and '"Dates, one per line (2026-11-03, or 2026-11-03 2:30 PM)"' in new_sheet
+             and 'TypedDateField("Last date", day: .typedDay(on: $planUntilSet, $planUntil), entries: typed, allowsEmpty: true,' in new_sheet and '"Dates (one per line, month/day/year, optionally with a time)"' in new_sheet and 'TypedDateRules.dateLines(planDates, today: TypedDay.today)' in new_sheet
              and '"Book these \\(planPreview.sessions.count) sessions"' in new_sheet and '"The sessions this books (\\(n))"' in schedule_swift
              and '"Make the meeting link (in the instructor\'s own connected account, instead of typing one)"' in new_sheet
              and '[PlanPatternOption(key: "", label: "No")] + providers' in schedule_swift
@@ -2009,7 +2016,8 @@ static_check('["view": "cancelled"]' in bookings_swift and 'case "past": return 
              and '"Upcoming"' in bookings_swift and '"Including past"' in bookings_swift and '"Cancelled bookings"' in bookings_swift
              and '"No cancelled bookings."' in bookings_swift and '"Cancel the \\(label) booking for \\(client)?"' in bookings_swift
              and 'Text(newServer ? "It moves to the cancelled list, where it can be restored."' in bookings_swift
-             and '"Date and time known"' in bookings_swift and 'if whenKnown { body["needed_at"]' in bookings_swift
+             and 'TypedDateField("Booking date", day: .typedDay(on: $whenKnown, $neededAt), entries: typed, allowsEmpty: true)' in bookings_swift
+             and 'if whenKnown { body["needed_at"]' in bookings_swift
              and '"Estimated cost in dollars (optional; up to 99,999,999.99)"' in bookings_swift and '{1,8}' in bookings_swift
              and 'checkedAmount(' not in bookings_swift and '"booking_type_labels"' in bookings_swift
              and outside_one_stop(book_row, 'VStack(alignment: .leading, spacing: 3) {', ['Menu {'])
@@ -3735,3 +3743,181 @@ with tempfile.TemporaryDirectory(prefix='cms-442-') as tmp442:
     _r442 = subprocess.run([str(Path(tmp442) / 't')], capture_output=True, text=True)
     print(_r442.stdout, end='')
     static_check(_r442.returncode == 0, '4.42.0 R8/R9/R11: the labelled merge, the request fields and the process lists run as the app runs them')
+
+# 4.43.0: typed date and time boxes replace every date and time picker (the owner, a VoiceOver
+# user, asked for them). The parse tables match the Android app's (TypedDates unit tests).
+typed_swift = swift_sources['TypedDates.swift']
+mac_sources = {p.name: p.read_text() for p in sorted((root / 'ios/Mac').glob('*.swift'))}
+static_check(not any('DatePicker' in t for t in list(swift_sources.values()) + list(mac_sources.values())),
+             '4.43.0: no DatePicker is left in the iPhone or Mac app')
+static_check('struct OptionalDayField' not in app_swift and not any('OptionalDayField(' in t for t in swift_sources.values()),
+             '4.43.0: the switch-and-picker OptionalDayField is gone (one box that may be left empty instead)')
+box_users = {n: t for n, t in swift_sources.items() if n != 'TypedDates.swift'
+             and re.search(r'\bTyped(?:DateField|TimeField|DateTimeFields)\(', t)}
+# Per form (each top-level struct drawing a box), not only per file; a struct handed the form's
+# TypedEntries (CustomFieldEditor) draws boxes for a form that refuses with it.
+missing_safety = []
+for n, t in box_users.items():
+    for part in re.split(r'\n(?=struct )', t):
+        if re.search(r'\bTyped(?:DateField|TimeField|DateTimeFields)\(', part) and 'let entries: TypedEntries' not in part \
+                and ('TypedEntries()' not in part or '.refuses(&' not in part):
+            missing_safety.append(n + ' ' + part.split('\n', 1)[0])
+static_check(len(box_users) >= 23 and not missing_safety,
+             '4.43.0: every form with a date or time box keeps a TypedEntries and refuses to save with it'
+             + ('' if not missing_safety else ': missing in ' + ', '.join(missing_safety)))
+date_field = between(typed_swift, 'struct TypedDateField: View {', '\n}\n')
+time_field = between(typed_swift, 'struct TypedTimeField: View {', '\n}\n')
+frame = between(typed_swift, 'private struct TypedBoxFrame<Field: View>: View {', '\n}\n')
+text_field = between(typed_swift, 'private struct TypedBoxTextField: View {', '\n}\n')
+token = between(typed_swift, 'final class TypedBoxToken: ObservableObject {', '\n}\n')
+static_check('TypedDateRules.dateLabel(name, required: required, allowsEmpty: allowsEmpty, note: note, noteAfterFormat: noteAfterFormat)' in date_field
+             and 'TypedDateRules.timeLabel(name, required: required)' in time_field
+             and all(k in f for f in (date_field, time_field) for k in ('TypedBoxTextField(text: $text, focused: $focused, submit: leave)',
+                                                                        '.onValueChange(of: focused) { now in if !now { leave() } }',
+                                                                        'A11y.announce(message, queued: true)'))
+             and all(k in text_field for k in ('TextField("", text: $text)', '.keyboardType(.numbersAndPunctuation)', '.autocorrectionDisabled()', '.onSubmit(submit)'))
+             and 'prompt:' not in typed_swift
+             and '.accessibilityLabel(error.map { "\\(label), \\($0)" } ?? label)' in frame and '.errorField(errorName, setsID: false, spokenLabel: label)' in frame
+             and 'content.accessibilityLabel("\\(spokenLabel ?? name), \\(error)")' in edit_sheet
+             and 'Text(label).font(.caption.weight(.semibold))' in frame and '.accessibilityHidden(true)      // said with the box' in frame,
+             '4.43.0: each box is one text field labelled with its format, its error said with it and announced once on leaving')
+# DH1: a box's report lasts as long as the box (its TypedBoxToken), never cleared when it scrolls
+# away, and the bound value is loaded only on first appearing. DH2: a changed date never rewrites
+# text the box could not read.
+static_check('onDisappear' not in typed_swift and 'deinit' in token
+             and all('@StateObject private var token = TypedBoxToken()' in f and 'if !loaded {' in f and 'token.report(entries, ' in f
+                     and 'entries.report(' not in f for f in (date_field, time_field)),
+             '4.43.0 DH1: a box scrolled out of view keeps its text and keeps blocking Save until it is readable or the box is gone')
+static_check('case .time(let t) = TypedDateRules.readTime(text)' in time_field and 'case .unreadable: return' in date_field,
+             '4.43.0 DH2: a changed date never rewrites an unreadable time (or date); the text and its report stay')
+static_check('init(_ name: String, date: Binding<Date>, entries: TypedEntries, required: Bool = true' in date_field
+             and 'entries: TypedEntries, required: Bool = true' in time_field
+             and 'TypedDay.bound(earliest)' in date_field and 'isDateInToday' in typed_swift
+             and "that time doesn't exist on that day because the clocks change. Choose another time." in typed_swift,
+             '4.43.0 DM3/DM4/DL8: a date or time box is required unless told otherwise; today bounds are the site\'s today; a skipped spring-forward time is refused')
+util_swift = swift_sources['UtilizationView.swift']
+static_check('.modifier(ErrorFocusing(error: error, proxy: proxy, bannerID: "utilizationError", bannerFocused: $bannerFocused))' in util_swift
+             and re.search(r'\.screenRefreshable \{\s*if typed\.refuses\(&error\) \{ return \}\s*await load\(\)', util_swift),
+             '4.43.0 DL1: Utilization refuses a refresh with an unreadable date, and a refusal takes VoiceOver to it')
+static_check('choose a valid date' not in ''.join(swift_sources.values())
+             and 'note: "today to five years ahead"' in swift_sources['ATServicesView.swift']
+             and 'note: "On Hold only"' in edit_sheet and 'note: "paper releases only"' in swift_sources['DocumentsToSign.swift']
+             and 'note: "or a number of weeks in Repeat weekly", noteAfterFormat: true' in schedule_swift
+             and 'TypedDateRules.dateLines(' in schedule_swift,
+             '4.43.0 DL3/DL4/DL8: hints are inside their labels; Dates, one per line are typed dates; no stale "choose a valid date"')
+# Saving safety for one form of each kind: a date (Log hours), a time (My availability) and a
+# date and time (New session): the refusal comes before anything is sent.
+for kind, text, struct, sig, call in (
+        ('date', swift_sources['LogHoursView.swift'], 'struct LogHoursView: View {', '    private func submit() async {', 'api.call('),
+        ('time', swift_sources['AccountView.swift'], 'struct AvailabilityView: View {', '    private func add() async {', 'api.call('),
+        ('date and time', schedule_swift, 'struct NewSessionSheet: View {', '    private func submit() async {', 'api.call(')):
+    body_ = swift_func(text[text.index(struct):], sig)
+    static_check('if typed.refuses(&error) { return }' in body_ and body_.index('typed.refuses(&error)') < body_.index(call),
+                 '4.43.0: a %s box holding unreadable text stops the save before anything is sent' % kind)
+static_check('TypedDateField("Date", date: $date, entries: typed,' in swift_sources['LogHoursView.swift']
+             and 'TypedTimeField("From", date: $from, entries: typed)' in swift_sources['AccountView.swift']
+             and 'TypedDateTimeFields("Session", date: $date, entries: typed)' in schedule_swift,
+             '4.43.0: those three forms hand their boxes the TypedEntries their save consults')
+
+run443 = 'import Foundation\n' + swift_decl(typed_swift, 'enum TypedDateRules {') + '\n' + r'''
+var formError: String?
+var formField: String?
+@MainActor func showFormError(_ message: String, in error: inout String?, field: String? = nil) { error = message; formField = field }
+''' + swift_decl(typed_swift, 'final class TypedEntries {') + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+typealias R = TypedDateRules
+let today = R.Day(year: 2026, month: 12, day: 8)
+func d(_ y: Int, _ m: Int, _ day: Int) -> R.DateReading { .day(R.Day(year: y, month: m, day: day)) }
+// The shared case table (tests/typed_dates_cases.json), which the Android app's tests read too:
+// every case, run as the app reads it.
+func day(_ iso: Any?) -> R.Day? { (iso as? String).flatMap { R.day(iso: $0) } }
+let table = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: Any]
+let cases = table["cases"] as! [[String: Any]]
+var dateCases = 0, timeCases = 0
+for c in cases {
+    let input = c["input"] as! String, want = c["expect"] as! String
+    let got: String
+    if (c["kind"] as! String) == "date" {
+        got = R.code(R.dateOutcome(input, today: day(c["today"])!, earliest: day(c["earliest"]), latest: day(c["latest"])))
+        dateCases += 1
+    } else {
+        got = R.code(R.readTime(input))
+        timeCases += 1
+    }
+    let bounds = (c["earliest"].map { " from \($0)" } ?? "") + (c["latest"].map { " until \($0)" } ?? "")
+    check(got == want, "\(c["kind"]!) \"\(input)\"\(bounds) is \(want)" + (got == want ? "" : " (got \(got))"))
+}
+check(dateCases >= 70 && timeCases >= 30, "the shared case table covers dates and times (\(dateCases) and \(timeCases) cases)")
+check(R.readDate("", today: today) == .empty && R.readDate("   ", today: today) == .empty && R.readTime(" ") == .empty, "an empty box is empty")
+check(R.checkDate("1/5/85", name: "Date of birth", today: today, latest: today) == .day(R.Day(year: 1985, month: 1, day: 5))
+      && R.checkDate("1/5/85", name: "Due date", today: today) == .day(R.Day(year: 2085, month: 1, day: 5)),
+      "Date of birth reads 1/5/85 as 1985; a box with no latest bound as 2085")
+check(R.checkDate("12/9/2026", name: "Incident date", today: today, latest: today) == .problem("Incident date: must be today or earlier."),
+      "a date after the latest allowed is refused, naming the field")
+check(R.checkDate("12/7/2026", name: "Expected return date", today: today, earliest: today) == .problem("Expected return date: must be today or later."),
+      "a date before the earliest allowed is refused")
+check(R.checkDate("12/9/2026", name: "Needed until", today: today, earliest: R.Day(year: 2026, month: 12, day: 10)) == .problem("Needed until: must be 12/10/2026 or later.")
+      && R.checkDate("12/9/2026", name: "Date", today: today, latest: R.Day(year: 2026, month: 12, day: 1)) == .problem("Date: must be 12/01/2026 or earlier."),
+      "a bound that is not today is said as its date")
+check(R.checkDate("1/1/1999", name: "Date", today: today, earliest: R.Day(year: 2000, month: 1, day: 1), latest: today)
+      == .problem("Date: must be from 01/01/2000 to 12/08/2026."), "a two-sided range is said with both dates")
+check(R.checkDate("2/30/2026", name: "Assessment date", today: today) == .problem("Assessment date: enter a date such as 12/08/2026."),
+      "an impossible date gets the example error")
+check(R.checkDate("1/1/1800", name: "Date", today: today, latest: today) == .problem("Date: enter a date such as 12/08/2026."),
+      "a year outside 1900 to 2100 is a slip, whatever the range")
+check(R.checkDate("", name: "Due date", today: today, allowsEmpty: true) == .empty
+      && R.checkDate("", name: "Date", today: today) == .problem("Date: enter a date such as 12/08/2026."), "only a box that may be left empty may be empty")
+let lines = R.dateLines("12/8 2030\n\n12/8 1430\nDec 9 2026 2:30 pm\n12/10/2026\n 1/5/27 9:15 am ", today: today)
+check(lines.problem == nil && lines.lines ?? [] == ["2026-12-08 20:30", "", "2026-12-08 14:30", "2026-12-09 14:30", "2026-12-10", "2027-01-05 09:15"],
+      "Dates, one per line: typed dates, each maybe with a time, go in the server's form (in 12/8 2030 the 2030 is 8:30 PM)" + (lines.problem ?? "") + "\(lines.lines ?? [])")
+check(R.dateLines("12/8/2026\n12/8/2026 9", today: today).problem == "Dates: \"12/8/2026 9\" needs AM or PM after its time, for example 11/03/2026 2:30 PM."
+      && R.dateLines("12/8/2026\nnext tuesday", today: today).problem == "Dates: \"next tuesday\" could not be read. Write each date as 11/03/2026, or with a time as 11/03/2026 2:30 PM."
+      && R.dateLines("1/1/1800", today: today).problem != nil,
+      "Dates, one per line: a line that can't be read is refused, naming it")
+check(R.checkTime("2:30", name: "Start time") == .problem("Start time: add AM or PM, for example 2:30 PM."), "AM or PM is asked for, never guessed")
+check(R.checkTime("later", name: "From") == .problem("From: enter a time such as 2:30 PM."), "an unreadable time gets the example error")
+check(R.shown(R.Time(hour: 14, minute: 30)) == "2:30 PM" && R.shown(R.Time(hour: 0, minute: 5)) == "12:05 AM" && R.shown(R.Time(hour: 12, minute: 0)) == "12:00 PM",
+      "times are shown as 2:30 PM")
+check(R.shown(today) == "12/08/2026" && R.iso(today) == "2026-12-08" && R.day(iso: "2026-12-08 10:00:00") == today && R.day(iso: "2026-02-30") == nil,
+      "dates are shown as MM/DD/YYYY and sent as YYYY-MM-DD")
+check(R.dateLabel("Assessment date") == "Assessment date (month/day/year)"
+      && R.dateLabel("Assessment date", required: true) == "Assessment date (required, month/day/year)"
+      && R.dateLabel("Due date", allowsEmpty: true) == "Due date (month/day/year, leave empty for none)"
+      && R.timeLabel("Start time") == "Start time (for example 2:30 PM)"
+      && R.dateLabel("Last date", allowsEmpty: true, note: "or a number of weeks in Repeat weekly", noteAfterFormat: true)
+         == "Last date (month/day/year, or a number of weeks in Repeat weekly, leave empty for none)"
+      && R.dateLabel("Date signed", required: true, note: "paper releases only") == "Date signed (required, paper releases only, month/day/year)"
+      && R.dateLabel("Expected return date", allowsEmpty: true, note: "On Hold only") == "Expected return date (On Hold only, month/day/year, leave empty for none)",
+      "labels carry the format hint, and any note, inside them")
+// Saving safety, as the forms use it: a box reports its unreadable text, and Save is refused
+// with the form's one error naming the box, until the text is readable.
+@MainActor func runSafety() {
+let entries = TypedEntries()
+func report(_ id: String, _ c: R.DateCheck) { if case .problem(let m) = c { entries.report(id, m, field: id) } else { entries.report(id, nil) } }
+func reportTime(_ id: String, _ c: R.TimeCheck) { if case .problem(let m) = c { entries.report(id, m, field: id) } else { entries.report(id, nil) } }
+report("Date", R.checkDate("13/45", name: "Date", today: today))
+check(entries.refuses(&formError) && formError == "Date: enter a date such as 12/08/2026." && formField == "Date",
+      "a date box holding unreadable text stops Save, naming the box")
+report("Date", R.checkDate("12/1/2026", name: "Date", today: today)); formError = nil
+check(!entries.refuses(&formError) && formError == nil, "once the date is readable Save goes ahead")
+reportTime("From", R.checkTime("9", name: "From"))
+check(entries.refuses(&formError) && formError == "From: add AM or PM, for example 2:30 PM.", "a time box holding unreadable text stops Save")
+reportTime("From", R.checkTime("9 am", name: "From")); formError = nil
+report("Session date", R.checkDate("12/40", name: "Session date", today: today)); reportTime("Session time", R.checkTime("2:30", name: "Session time"))
+check(entries.refuses(&formError) && formError == "Session date: enter a date such as 12/08/2026.", "a date and time form names its first unreadable box")
+report("Session date", R.checkDate("12/10", name: "Session date", today: today)); formError = nil
+check(entries.refuses(&formError) && formError == "Session time: add AM or PM, for example 2:30 PM.", "then its time box")
+reportTime("Session time", R.checkTime("2:30 pm", name: "Session time")); formError = nil
+check(!entries.refuses(&formError), "with every box readable the form saves")
+entries.report("reply-1", "Date of the reply: must be today or earlier.", field: "Date of the reply 1")
+check(!entries.refuses(&formError, only: ["reply-2"]) && entries.refuses(&formError, only: ["reply-1"]) && formField == "Date of the reply 1",
+      "a row's own save consults only its row's box")
+}
+MainActor.assumeIsolated { runSafety() }
+'''
+with tempfile.TemporaryDirectory(prefix='cms-443-') as tmp443:
+    (Path(tmp443) / 'main.swift').write_text(run443)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(tmp443) / 'm'), str(Path(tmp443) / 'main.swift'), '-o', str(Path(tmp443) / 't')], check=True)
+    _r443 = subprocess.run([str(Path(tmp443) / 't'), str(root / 'tests/typed_dates_cases.json')], capture_output=True, text=True)
+    print(_r443.stdout, end='')
+    static_check(_r443.returncode == 0, '4.43.0: the typed date and time parse tables and the saving safety run as the apps run them')

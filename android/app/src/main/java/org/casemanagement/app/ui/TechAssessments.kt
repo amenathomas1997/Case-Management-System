@@ -152,7 +152,7 @@ private fun AddAssessmentDialog(api: Api, clientId: Int, techs: List<String>, on
                 if (fill.asks) askTemplate = v else apply(fill.values)
             }
         }
-                Field("Assessment date", date, { date = it }, hint = "year-month-day", error = fieldErrors["assessment_date"], required = true)
+        DateField("Assessment date", date, { date = it }, required = true, range = DateRange.notFuture(from = "2000-01-01"), error = fieldErrors["assessment_date"])
         Field("Primary disability / needs", disability, { disability = it }, error = fieldErrors["primary_disability"])
         Choice("Primary focus / tech recommended", tech, (techs + listOfNotNull(tech.takeIf { it !in techs })).map { it to it }, error = fieldErrors["primary_tech"]) { tech = it }
         Field("Hardware details", hardware, { hardware = it }, error = fieldErrors["hardware_details"])

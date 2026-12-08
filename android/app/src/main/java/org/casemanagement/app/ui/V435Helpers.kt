@@ -209,7 +209,7 @@ fun assessmentDateRule(text: String, todayIs: String = today()): String? {
     val t = text.trim()
     if (t.isEmpty()) return "Assessment date is required."
     val ok = Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(t) && try { java.time.LocalDate.parse(t); true } catch (e: Exception) { false } && t >= "2000-01-01"
-    if (!ok) return "Enter the assessment date as a valid date (YYYY-MM-DD) from the year 2000 onwards."
+    if (!ok) return "Assessment date: enter a real date from 01/01/2000 onwards."
     if (t > todayIs) return "The assessment date cannot be in the future. Check the year."
     return null
 }
@@ -401,3 +401,12 @@ fun textTooLong(text: String, max: Int): String? {
     val t = text.trim()
     return if (t.codePointCount(0, t.length) > max) "%,d".format(java.util.Locale.US, max) else null
 }
+
+/** 4.43.0: an offered time's date and time ("2026-11-20 14:30" as "2026-11-20" and "14:30"). */
+fun offerParts(value: String): Pair<String, String> {
+    val v = value.replace('T', ' ')
+    return v.substringBefore(' ').trim() to v.substringAfter(' ', "").trim()
+}
+
+/** An offered time from its date and time; "" when both are empty. */
+fun offerJoin(date: String, time: String): String = if (date.isBlank() && time.isBlank()) "" else "${date.trim()} ${time.trim()}"

@@ -92,6 +92,7 @@
 		9C86E219847C4E411351DF0E /* AppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3598066DC1CE20643C4AC1CA /* AppIntents.swift */; };
 		A565A4B925672D626DBA708D /* OfflineCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94EAD1D597CC1D0B6D01DF5E /* OfflineCache.swift */; };
 		A632711C2F503E5AA864D462 /* DocumentsAndHomework.swift in Sources */ = {isa = PBXBuildFile; fileRef = 826BC7C581EAC69F398F9C61 /* DocumentsAndHomework.swift */; };
+		A790AC47F4BE8B5D25E1687E /* TypedDates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD5FC85B50A6C2FA7961F67C /* TypedDates.swift */; };
 		A8FEE3B7E260A96AB9C7841C /* IncidentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88E668EDDDEEE829CEE8ADBF /* IncidentsView.swift */; };
 		ACEFD354F239FA89447034ED /* ContractsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55A7F19899A487E67EB1DB73 /* ContractsView.swift */; };
 		AD524945B2C5FBF9F1F64A7E /* ProcurementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BA626AEC0E9F5611122B63 /* ProcurementView.swift */; };
@@ -105,6 +106,7 @@
 		B6416A2584E5C747905E46E3 /* TrackDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3EFF4393CAD0F104D438916 /* TrackDetailView.swift */; };
 		B855109CEA332112C710818D /* AccommodationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CDA7806ED82735AF71ADF0F /* AccommodationsView.swift */; };
 		BAF9A3073DF944AC2FBA1BD4 /* ProcurementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BA626AEC0E9F5611122B63 /* ProcurementView.swift */; };
+		BD3625BD61BDFE3EF4E9EDEC /* TypedDates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD5FC85B50A6C2FA7961F67C /* TypedDates.swift */; };
 		BF9AB47FE52B4021FF474405 /* DocReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 786B3B2E12EF94DDFCF3DB75 /* DocReviewView.swift */; };
 		C0765F5D521034169E42F518 /* DocumentsAndHomework.swift in Sources */ = {isa = PBXBuildFile; fileRef = 826BC7C581EAC69F398F9C61 /* DocumentsAndHomework.swift */; };
 		C53580EA49D5C38CF6D3E101 /* KnowledgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 801A145993CCABD8636947D2 /* KnowledgeView.swift */; };
@@ -228,6 +230,7 @@
 		A1707D47244E1A525CE0A8C5 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		A3944A970EA20AC54BE1176C /* CaseManagementApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaseManagementApp.swift; sourceTree = "<group>"; };
 		AB75A8746C8D2BA8C988A4E8 /* DataQualityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataQualityView.swift; sourceTree = "<group>"; };
+		AD5FC85B50A6C2FA7961F67C /* TypedDates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedDates.swift; sourceTree = "<group>"; };
 		B8BA626AEC0E9F5611122B63 /* ProcurementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcurementView.swift; sourceTree = "<group>"; };
 		B9D58B5A84194BD2F873BF73 /* Overrides.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Overrides.xcconfig; sourceTree = "<group>"; };
 		BC0E9051E4DDC540B9B70A62 /* NotificationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationsView.swift; sourceTree = "<group>"; };
@@ -344,6 +347,7 @@
 				A1707D47244E1A525CE0A8C5 /* TasksView.swift */,
 				E3EFF4393CAD0F104D438916 /* TrackDetailView.swift */,
 				0A49CC6F2860B172D25C650B /* TrainingView.swift */,
+				AD5FC85B50A6C2FA7961F67C /* TypedDates.swift */,
 				722B9AF7A6A07CDAD653D9EC /* UploadDocumentSheet.swift */,
 				0DC0DA977F288A0D4561DBB2 /* UtilizationView.swift */,
 				82064AFC87AE7D44C909E040 /* VoiceAssistant.swift */,
@@ -602,6 +606,7 @@
 				5CF9BA6A094E8A1A7D3AA9F0 /* TasksView.swift in Sources */,
 				37D0CA86804C40FFF26B96D0 /* TrackDetailView.swift in Sources */,
 				ECFA80A265716D601F96FDC4 /* TrainingView.swift in Sources */,
+				BD3625BD61BDFE3EF4E9EDEC /* TypedDates.swift in Sources */,
 				C7D39D3D59069D336E6252AC /* UploadDocumentSheet.swift in Sources */,
 				B5258CD781A4AB5C2520CF65 /* UtilizationView.swift in Sources */,
 				8DBB0B1D8122FD7F5258F33D /* VoiceAssistant.swift in Sources */,
@@ -667,6 +672,7 @@
 				AF452C8F9CDE7BA6FAE53410 /* TasksView.swift in Sources */,
 				B6416A2584E5C747905E46E3 /* TrackDetailView.swift in Sources */,
 				089DF3AC2C18FB99546A2ABA /* TrainingView.swift in Sources */,
+				A790AC47F4BE8B5D25E1687E /* TypedDates.swift in Sources */,
 				5C5D8237443CCA27F5EAD949 /* UploadDocumentSheet.swift in Sources */,
 				CBC7E7F93FBF32C06542B6BA /* UtilizationView.swift in Sources */,
 				03BA16B2A7DB45857278DA5C /* VoiceAssistant.swift in Sources */,
@@ -717,14 +723,14 @@
 				CODE_SIGN_ENTITLEMENTS = CaseManagement.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEVELOPMENT_TEAM = "$(CMS_TEAM)";
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 4.42.0;
+				MARKETING_VERSION = 4.43.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CMS_BUNDLE_ID)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -740,14 +746,14 @@
 				CODE_SIGN_ENTITLEMENTS = CaseManagement.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEVELOPMENT_TEAM = "$(CMS_TEAM)";
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 4.42.0;
+				MARKETING_VERSION = 4.43.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CMS_BUNDLE_ID)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -781,7 +787,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Widget/CaseManagementWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEVELOPMENT_TEAM = "$(CMS_TEAM)";
 				INFOPLIST_FILE = Widget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -789,7 +795,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 4.42.0;
+				MARKETING_VERSION = 4.43.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CMS_BUNDLE_ID).widget";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -806,7 +812,7 @@
 				CODE_SIGN_ENTITLEMENTS = Mac/CaseManagementMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEVELOPMENT_TEAM = "$(CMS_TEAM)";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -816,7 +822,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.2;
-				MARKETING_VERSION = 4.42.0;
+				MARKETING_VERSION = 4.43.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CMS_MAC_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = CaseManagementMac;
 				PRODUCT_NAME = CaseManagementMac;
@@ -992,7 +998,7 @@
 				CODE_SIGN_ENTITLEMENTS = Mac/CaseManagementMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEVELOPMENT_TEAM = "$(CMS_TEAM)";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1002,7 +1008,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.2;
-				MARKETING_VERSION = 4.42.0;
+				MARKETING_VERSION = 4.43.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CMS_MAC_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = CaseManagementMac;
 				PRODUCT_NAME = CaseManagementMac;
@@ -1017,7 +1023,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Widget/CaseManagementWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEVELOPMENT_TEAM = "$(CMS_TEAM)";
 				INFOPLIST_FILE = Widget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1025,7 +1031,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 4.42.0;
+				MARKETING_VERSION = 4.43.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CMS_BUNDLE_ID).widget";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;

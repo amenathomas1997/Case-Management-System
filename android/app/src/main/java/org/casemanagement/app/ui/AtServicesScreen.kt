@@ -135,7 +135,7 @@ private fun AtIssueDialog(api: Api, id: Int, onDone: (String) -> Unit, onCancel:
             Choice("Client", client, listOf("" to "Choose a client") + c.optJSONArray("clients").objects().map { it.optString("value") to it.optString("label") }, required = true) { client = it }
             Choice("Equipment", item, listOf("" to "Choose the item") + c.optJSONArray("equipment").objects().map { it.optString("value") to it.optString("label") }, required = true) { item = it }
         }
-        Field("Due back", due, { due = it }, hint = "year-month-day, optional")
+        DateField("Due back", due, { due = it }, extra = EMPTY_FOR_NONE)
         ErrorText(error)
     }
 }
@@ -182,8 +182,10 @@ fun AtEditScreen(api: Api, nav: NavHostController, kind: String, id: Int, parent
                     key in locked -> ListRow(listOf(f.optString("label") + ": " + (options.firstOrNull { it.optString("value") == v }?.optString("label") ?: v)))
                     f.optString("type") in setOf("select", "reference") || options.isNotEmpty() -> Choice(label, v, listOf("" to "Not chosen") + options.map { it.optString("value") to it.optString("label") }, error = fieldErrors[key]) { set(it) }
                     f.optString("type") == "score" -> Choice(label, v, listOf("" to "Not chosen") + (1..5).map { it.toString() to "$it of 5" }, error = fieldErrors[key]) { set(it) }
+                    // 4.43.0: a date is a typed date box ("(optional)" becomes "leave empty for none").
+                    f.optString("type") == "date" -> DateField(f.optString("label"), v, set, required = f.optBoolean("required"), extra = if (f.optBoolean("required")) null else EMPTY_FOR_NONE, error = fieldErrors[key])
                     else -> {
-                        Field(label, v, set, hint = when (f.optString("type")) { "date" -> "year-month-day"; "money" -> "dollars"; "url" -> "https://…"; else -> null },
+                        Field(label, v, set, hint = when (f.optString("type")) { "money" -> "dollars"; "url" -> "https://…"; else -> null },
                             singleLine = f.optString("type") != "textarea", error = fieldErrors[key], keyboard = when (f.optString("type")) { "money" -> KeyboardType.Decimal; "integer" -> KeyboardType.Number; "url" -> KeyboardType.Uri; else -> KeyboardType.Text })
                         if (api.aiHas("draft") && f.optString("type") in setOf("text", "textarea")) SecondaryButton("Draft ${f.optString("label").lowercase()} with AI") { draftFor = key; draft = "" }
                     }

@@ -383,6 +383,8 @@ struct CohortSessionSheet: View {
     @State private var date = Date(); @State private var durationText = "60"; @State private var topic = ""; @State private var notes = ""
     @State private var present: Set<Int> = []
     @State private var busy = false; @State private var error: String?
+    /// The date box's unreadable text, which Log refuses before asking (4.43.0).
+    @State private var typed = TypedEntries()
     /// A logged session cannot be changed or removed from the app, so it is reviewed first.
     @State private var confirming = false
 
@@ -393,7 +395,7 @@ struct CohortSessionSheet: View {
             // pressed with the attendance list and Notes scrolled into view.
             ErrorFocusForm(inNavigationStack: true, error: error) {
                 Picker("Activity", selection: $activity) { ForEach(preetsActivities, id: \.self) { Text($0) } }
-                DatePicker("Date", selection: $date, displayedComponents: .date)
+                TypedDateField("Date", date: $date, entries: typed)
                 // Any whole number of minutes, as the server and website accept (a 50-minute class
                 // period is logged as 50, not rounded to a 15-minute step).
                 KeyboardCaptionedField(label: "Duration in minutes (1 to 1440)", text: $durationText, keyboard: .numberPad)
@@ -429,6 +431,7 @@ struct CohortSessionSheet: View {
     private static let durationMessage = "Duration: enter the session length in whole minutes from 1 to 1440, like 50."
     /// The duration is checked before the session is read back for confirmation.
     private func reviewLog() {
+        if typed.refuses(&error) { return }
         guard duration != nil else { showFormError(Self.durationMessage, in: &error); return }
         error = nil
         confirming = true
@@ -474,6 +477,8 @@ struct CohortNewSheet: View {
     @State private var hasEnd = false
     @State private var endDate = Date()
     @State private var notes = ""
+    /// The date boxes' unreadable text, which Create cohort refuses (4.43.0).
+    @State private var typed = TypedEntries()
     private var hasChanges: Bool {
         [name, school, notes].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } || hasStart || hasEnd
     }
@@ -492,14 +497,9 @@ struct CohortNewSheet: View {
                     }
                     .errorField("Coordinator")
                 }
-                Toggle("Start date", isOn: $hasStart)
-                if hasStart {
-                    DatePicker("Start", selection: $startDate, displayedComponents: .date).errorField("Start date")
-                }
-                Toggle("End date", isOn: $hasEnd)
-                if hasEnd {
-                    DatePicker("End", selection: $endDate, displayedComponents: .date).errorField("End date")
-                }
+                // One typed box each (4.43.0); empty is no date.
+                TypedDateField("Start date", day: .typedDay(on: $hasStart, $startDate), entries: typed, allowsEmpty: true)
+                TypedDateField("End date", day: .typedDay(on: $hasEnd, $endDate), entries: typed, allowsEmpty: true)
                 CaptionedField(label: "Notes (optional)", text: $notes, lines: 2...6, errorName: "Notes")
             }
             .navigationTitle("New cohort").navigationBarTitleDisplayMode(.inline)
@@ -524,6 +524,7 @@ struct CohortNewSheet: View {
         }
     }
     private func submit() async {
+        if typed.refuses(&error) { return }
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("Cohort name is required.", in: &error, field: "Cohort name"); return
         }

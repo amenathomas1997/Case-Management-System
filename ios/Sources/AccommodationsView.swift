@@ -140,6 +140,8 @@ struct WorksiteDetailView: View {
     /// 4.37.0 (S8): "Draft recommendations with AI" running, and its notice (incomplete).
     @State private var drafting = false
     @State private var draftNotice: String?
+    /// The date boxes' unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     /// Every value Save sends, in a fixed order (the dates as the days the pickers show).
     private var current: [String] {
@@ -163,8 +165,8 @@ struct WorksiteDetailView: View {
                     WorksiteCaptionedField(label: "Employer", text: $employer)
                     WorksiteCaptionedField(label: "Job title", text: $jobTitle)
                     WorksiteCaptionedField(label: "Worksite location", text: $location)
-                    Toggle("Assessment date", isOn: $hasDate)
-                    if hasDate { DatePicker("Date", selection: $date, displayedComponents: .date) }
+                    // One typed box (4.43.0); empty is no date.
+                    TypedDateField("Assessment date", day: .typedDay(on: $hasDate, $date), entries: typed, allowsEmpty: true)
                 }
                 Section("Essential job tasks") { TextEditor(text: $jobTasks).frame(minHeight: 70).accessibilityLabel("Essential job tasks") }
                 Section("Barriers identified") { TextEditor(text: $barriers).frame(minHeight: 70).accessibilityLabel("Barriers identified") }
@@ -182,8 +184,7 @@ struct WorksiteDetailView: View {
                 }
                 Section("Status & follow-up") {
                     Picker("Status", selection: $status) { ForEach(worksiteStatuses, id: \.self) { Text($0) } }
-                    Toggle("Follow-up date", isOn: $hasFollow)
-                    if hasFollow { DatePicker("Follow-up", selection: $follow, displayedComponents: .date) }
+                    TypedDateField("Follow-up date", day: .typedDay(on: $hasFollow, $follow), entries: typed, allowsEmpty: true)
                 }
                 Section("Outcome notes") { TextEditor(text: $outcome).frame(minHeight: 60).accessibilityLabel("Outcome notes") }
                 // 4.37.0 (S8): the recommendation report, built from the saved assessment.
@@ -269,6 +270,7 @@ struct WorksiteDetailView: View {
     /// closes next, which would cut off a confirmation spoken at once.
     @discardableResult private func save(leaving: Bool = false) async -> Bool {
         guard w != nil else { return false }
+        if typed.refuses(&error) { return false }
         busy = true; error = nil
         let sent = current
         var b: [String: Any] = ["id": id, "employer": employer, "job_title": jobTitle, "worksite_location": location,
@@ -307,6 +309,7 @@ struct WorksiteNewSheet: View {
     @State private var selectedClient: Int?
     @State private var employer = ""; @State private var jobTitle = ""
     @State private var date = Date(); @State private var busy = false; @State private var error: String?
+    @State private var typed = TypedEntries()
 
     var body: some View {
         NavigationStack {
@@ -314,7 +317,7 @@ struct WorksiteNewSheet: View {
                 NewRecordClientPicker(title: "Client (required)", selection: $selectedClient)
                 WorksiteCaptionedField(label: "Employer", text: $employer)
                 WorksiteCaptionedField(label: "Job title", text: $jobTitle)
-                DatePicker("Assessment date", selection: $date, displayedComponents: .date)
+                TypedDateField("Assessment date", date: $date, entries: typed)
             }
             .navigationTitle("New assessment")
             .navigationBarTitleDisplayMode(.inline)
@@ -332,6 +335,7 @@ struct WorksiteNewSheet: View {
     }
     private func submit() async {
         guard let cid = selectedClient else { return }
+        if typed.refuses(&error) { return }
         busy = true; error = nil
         var body: [String: Any] = ["client_id": cid, "employer": employer, "job_title": jobTitle, "assessment_date": APIDate.day(date)]
         body["idem_key"] = idem.key(for: body)

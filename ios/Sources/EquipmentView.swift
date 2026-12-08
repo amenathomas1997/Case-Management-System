@@ -446,6 +446,8 @@ struct LoanSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var askingDiscard = false
+    /// The date box's unreadable text, which Loan refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     static let purposes: [(key: String, label: String)] = [
         ("decision", "To help decide which device to get"),
@@ -494,11 +496,9 @@ struct LoanSheet: View {
                         .font(.callout)
                 }
                 NewRecordClientPicker(title: "Client (required)", selection: $selectedClient)
-                Toggle("No return date", isOn: $noReturnDate)
-                if !noReturnDate {
-                    DatePicker("Return due", selection: $dueDate, in: Self.dueRange, displayedComponents: .date)
-                        .errorField("Return due")
-                }
+                // One typed box (4.43.0); empty is what the "No return date" switch was.
+                TypedDateField("Return due", day: .typedDay(on: Binding(get: { !noReturnDate }, set: { noReturnDate = !$0 }), $dueDate),
+                               entries: typed, allowsEmpty: true, earliest: Self.dueRange.lowerBound, latest: Self.dueRange.upperBound)
                 // A visible name that stays once the field holds text.
                 CaptionedField(label: "Notes (optional)", text: $notes)
                 Picker("Condition as it goes out", selection: $conditionOut) {
@@ -536,6 +536,7 @@ struct LoanSheet: View {
 
     private func submit() async {
         guard let clientId = selectedClient else { return }
+        if typed.refuses(&error) { return }
         busy = true; error = nil
         do {
             var body: [String: Any] = [
@@ -829,6 +830,7 @@ struct LogServiceSheet: View {
     @State private var type = "Maintenance"; @State private var date = Date(); @State private var notes = ""; @State private var cost = ""
     @State private var busy = false; @State private var error: String?
     @State private var askingDiscard = false
+    @State private var typed = TypedEntries()
     private var hasChanges: Bool {
         type != "Maintenance" || !Calendar.current.isDateInToday(date)
             || [notes, cost].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -841,7 +843,7 @@ struct LogServiceSheet: View {
                 Picker("Type", selection: $type) { ForEach(maintenanceTypes, id: \.self) { Text($0) } }
                 // A service cannot be logged in the future: a later date would push "last
                 // serviced" ahead and hide the item from the service-due list.
-                DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
+                TypedDateField("Date", date: $date, entries: typed, latest: Date())
                 // Visible names that stay once a field holds text.
                 CaptionedField(label: "Notes", text: $notes)
                 KeyboardCaptionedField(label: "Cost (digits, like 12.50)", text: $cost, keyboard: .decimalPad, errorName: "Cost")
@@ -860,6 +862,7 @@ struct LogServiceSheet: View {
         }
     }
     private func submit() async {
+        if typed.refuses(&error) { return }
         guard let costText = checkedAmount(cost) else { showFormError(amountFormatMessage("Cost"), in: &error); return }
         busy = true; error = nil
         var body: [String: Any] = ["equipment_id": itemId, "service_type": type, "service_date": APIDate.day(date), "notes": notes, "cost": costText]
@@ -1028,6 +1031,8 @@ struct ReservationSheet: View {
     @State private var hasUntil = false; @State private var until = Date()
     @State private var notes = ""; @State private var busy = false; @State private var error: String?
     @State private var askingDiscard = false
+    /// The date boxes' unreadable text, which Reserve refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     private var hasChanges: Bool {
         (fixedItemId == nil && selectedItem != nil) || selectedClient != nil || hasFrom || hasUntil
@@ -1050,13 +1055,10 @@ struct ReservationSheet: View {
                     }
                 }
                 NewRecordClientPicker(title: "Client (required)", selection: $selectedClient)
-                Toggle("Needed from", isOn: $hasFrom)
-                if hasFrom { DatePicker("From", selection: $from, displayedComponents: .date) }
-                Toggle("Needed until", isOn: $hasUntil)
-                if hasUntil {
-                    DatePicker("Until", selection: $until, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
-                        .errorField("Needed until")
-                }
+                // One typed box each (4.43.0); empty is not set.
+                TypedDateField("Needed from", day: .typedDay(on: $hasFrom, $from), entries: typed, allowsEmpty: true)
+                TypedDateField("Needed until", day: .typedDay(on: $hasUntil, $until), entries: typed, allowsEmpty: true,
+                               earliest: Calendar.current.startOfDay(for: Date()))
                 // A visible name that stays once the field holds text.
                 CaptionedField(label: "Notes", text: $notes)
             }
@@ -1096,6 +1098,7 @@ struct ReservationSheet: View {
     private func submit() async {
         guard let cid = selectedClient else { return }
         let eid = fixedItemId ?? selectedItem ?? 0
+        if typed.refuses(&error) { return }
         // 4.34.0: as the website, the end of the need cannot come before its start.
         if hasUntil && hasFrom && APIDate.day(until) < APIDate.day(from) {
             showFormError("Needed until: choose the day the need ends, on or after Needed from (\(from.formatted(date: .abbreviated, time: .omitted))).", in: &error)
@@ -1147,6 +1150,8 @@ struct AddEquipmentSheet: View {
     @State private var usefulLife = ""
     @State private var busy = false; @State private var error: String?
     @State private var askingDiscard = false
+    /// The date box's unreadable text, which Add refuses (4.43.0).
+    @State private var typed = TypedEntries()
     private var hasChanges: Bool {
         category != "Other" || condition != "Good" || !atType.isEmpty || knowsPurchaseDate
             || [name, serial, value, interval, notes, usefulLife].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -1173,11 +1178,9 @@ struct AddEquipmentSheet: View {
                     Text("Guessed from the category").tag("")
                     ForEach(equipmentATTypes, id: \.self) { Text($0).tag($0) }
                 }
-                Toggle("Purchase date, if known", isOn: $knowsPurchaseDate)
-                if knowsPurchaseDate {
-                    DatePicker("Purchase date", selection: $purchaseDate, in: purchaseRange, displayedComponents: .date)
-                        .errorField("Purchase date")
-                }
+                // One typed box (4.43.0); empty is not known.
+                TypedDateField("Purchase date", day: .typedDay(on: $knowsPurchaseDate, $purchaseDate), entries: typed, allowsEmpty: true,
+                               earliest: purchaseRange.lowerBound, latest: purchaseRange.upperBound)
                 KeyboardCaptionedField(label: "Useful life in months (optional; 1 to 600, default 36)", text: $usefulLife,
                                        keyboard: .numberPad, errorName: "Useful life")
                 // Any whole number of days, as on the website; left empty (or 0) for no schedule.
@@ -1200,6 +1203,7 @@ struct AddEquipmentSheet: View {
         }
     }
     private func submit() async {
+        if typed.refuses(&error) { return }
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("Item name: enter the item's name.", in: &error); return
         }

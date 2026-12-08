@@ -187,8 +187,13 @@ fun Field(
     hint: String? = null, error: String? = null, singleLine: Boolean = true, minLines: Int = 1,
     keyboard: KeyboardType = KeyboardType.Text, password: Boolean = false, lang: String? = null,
     required: Boolean = false, autofill: Fill? = null, enabled: Boolean = true,
+    /** 4.43.0: the whole spoken label when it is not "label (required; hint)" (the typed date and time boxes). */
+    spoken: String? = null, autoCorrect: Boolean = true,
+    /** 4.43.0: Done on the keyboard for the date and time boxes, so their keyboardActions.onDone runs. */
+    imeAction: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
 ) {
-    val spokenLabel = fieldLabelText(label, hint, required)
+    val spokenLabel = spoken ?: fieldLabelText(label, hint, required)
     val shownLabel = if (required) "$label (required)" else label
     val shownHint = hint?.takeIf { it.isNotBlank() }
     // At a large font size a long label is shown in full above the field, wrapping as it needs
@@ -215,7 +220,8 @@ fun Field(
                 }
             }
         },
-        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard),
+        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard, autoCorrectEnabled = if (autoCorrect) null else false, imeAction = imeAction),
+        keyboardActions = keyboardActions,
         visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)
             .let { m -> if (autofill != null) m.autofillAs(autofill, onChange) else m }
@@ -289,12 +295,16 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, er
 @Composable
 fun PrimaryButton(text: String, busy: Boolean = false, enabled: Boolean = true, lang: String? = null, busyText: String = "Please wait…",
                   missing: String? = null, announceBusy: Boolean = false, onClick: () -> Unit) {
-    val gate = rememberGate(missing)
-    Button(onClick = { if (gate.check(missing)) onClick() }, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp)) {
+    // 4.43.0: a date or time box on the form holding text it could not read stops the press too
+    // (named first, then what is still needed), so nothing is saved with the box's old value.
+    val entries = LocalTypedEntries.current
+    val blocked = entries.blocking(missing)
+    val gate = rememberGate(blocked)
+    Button(onClick = { if (gate.check(blocked)) onClick() else entries.showAll() }, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp)) {
         Text(inLanguage(if (busy) busyText else text, lang))
     }
     if (announceBusy) Announce(if (busy) busyText else null, key = busy)
-    if (missing != null) ErrorText(gate.shown, lang = lang, focusKey = gate.presses)
+    if (missing != null || gate.shown != null) ErrorText(gate.shown, lang = lang, focusKey = gate.presses)
 }
 
 @Composable

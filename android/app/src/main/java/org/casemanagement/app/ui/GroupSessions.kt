@@ -101,8 +101,8 @@ fun GroupSessionScreen(api: Api, nav: NavHostController) {
                 }
             }
             if (staff.isNotEmpty()) Choice("Group session instructor", who, staff.map { it.optInt("id").toString() to it.optString("name") }, error = fieldErrors["staff_id"]) { who = it; changed() }
-            Field("Group session date", date, { date = it; changed() }, hint = "year-month-day", error = fieldErrors["date"], required = true)
-            Field("Group session start time", time, { time = it; changed() }, hint = "such as 2:30 PM", error = fieldErrors["time"], required = true)
+            DateField("Group session date", date, { date = it; changed() }, required = true, range = DateRange.years(2000, currentYear() + 5), error = fieldErrors["date"])
+            TimeField("Group session start time", time, { time = it; changed() }, required = true, error = fieldErrors["time"])
             Field("Group session duration (hours)", duration, { duration = it; changed() }, hint = "0.25 to 12", keyboard = KeyboardType.Decimal, error = fieldErrors["duration"], required = true)
             Field("Group session location", location, { location = it }, hint = "optional", error = fieldErrors["location"])
             Field("Group session notes", notes, { notes = it }, hint = "optional", error = fieldErrors["notes"])
@@ -123,8 +123,8 @@ fun GroupSessionScreen(api: Api, nav: NavHostController) {
                 val chosenIds = clients.map { it.optInt("id") }.filter { it in ticked }
                 fieldErrors = listOfNotNull(
                     groupClientsRule(chosenIds.size)?.let { "clients" to it },
-                    if (!realDate(date)) "date" to "Enter a valid date with a four-digit year from 2000 to ${currentYear() + 5}." else null,
-                    if (t == null) "time" to "Enter the start time, such as 2:30 PM." else null,
+                    if (!realDate(date)) "date" to "Group session date: enter a date such as ${showDate(today())}." else null,
+                    if (t == null) "time" to "Group session start time: enter a time such as 2:30 PM." else null,
                     if (d == null || d < 0.25 || d > 12) "duration" to "Enter a length from 0.25 to 12 hours." else null,
                     if (remote && link.isNotBlank() && !link.trim().startsWith("https://")) "meeting_url" to "The meeting link must start with https://." else null,
                 ).toMap()

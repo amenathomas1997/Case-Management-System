@@ -36,7 +36,7 @@ fun customFieldsProblem(fields: List<CustomField>, values: Map<Int, String>): St
         val v = (values[f.id] ?: f.value).trim()
         if (v.isEmpty()) continue
         when (f.type) {
-            "date" -> if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(v)) return "${f.label}: enter the date as year-month-day, such as 2026-03-14, or leave it empty."
+            "date" -> if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(v)) return "${f.label}: enter a date such as 03/14/2026, or leave it empty."
             "number" -> if (v.replace(",", "").toDoubleOrNull()?.isFinite() != true) return "${f.label}: enter a number, or leave it empty."
         }
     }
@@ -223,7 +223,7 @@ fun customProblemsByField(fields: List<CustomField>, values: Map<Int, String>, r
         val v = (values[f.id] ?: f.value).trim()
         if (v.isEmpty()) { if (requireAnswers && f.required) out[f.id] = "${f.label} is required. Answer it under More details."; continue }
         when (f.type) {
-            "date" -> if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(v)) out[f.id] = "${f.label}: enter the date as year-month-day, such as 2026-03-14, or leave it empty."
+            "date" -> if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(v)) out[f.id] = "${f.label}: enter a date such as 03/14/2026, or leave it empty."
             "number" -> if (v.replace(",", "").toDoubleOrNull()?.isFinite() != true) out[f.id] = "${f.label}: enter a number, or leave it empty."
         }
     }

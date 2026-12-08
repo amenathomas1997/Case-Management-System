@@ -855,6 +855,10 @@ struct AmendmentView: View {
     @State private var replyDate: [Int: Date] = [:]
     @State private var replyNote: [Int: String] = [:]
     @State private var replying: Int?
+    /// The date boxes' unreadable text (4.43.0): Record request as sent refuses its own, and
+    /// each Record reply its row's.
+    @State private var requestDates = TypedEntries()
+    @State private var replyDates = TypedEntries()
     /// The approved change to enter on the track: the request and the reason to prefill.
     @State private var enteringChange: AmendmentChange?
     @State private var reasonPrefills: [Int: String] = [:]
@@ -974,16 +978,12 @@ struct AmendmentView: View {
     @ViewBuilder private func recordSection(_ d: AmendmentResponse) -> some View {
         Section("Record the request as sent") {
             Text("After you send the letter, record it here. It is kept on the track as a case note, and a follow-up task reminds you if no reply comes.")
-            DatePicker("Date sent (required)", selection: $sentOn, in: ...Date(), displayedComponents: .date)
-                .errorField("Date sent")
+            TypedDateField("Date sent", date: $sentOn, entries: requestDates, required: true, latest: Date())
             CaptionedField(label: "Sent to", text: $sentTo, errorName: "Sent to")
             KeyboardCaptionedField(label: "Additional hours requested", text: $extraHours, keyboard: .decimalPad, errorName: "Additional hours requested")
             KeyboardCaptionedField(label: "Additional dollars requested", text: $extraDollars, keyboard: .decimalPad, errorName: "Additional dollars requested")
-            Toggle("New end date requested", isOn: $asksNewEnd)
-            if asksNewEnd {
-                DatePicker("New end date", selection: $newEnd, displayedComponents: .date)
-                    .errorField("New end date requested")
-            }
+            // One typed box (4.43.0); empty is no new end date requested.
+            TypedDateField("New end date requested", day: .typedDay(on: $asksNewEnd, $newEnd), entries: requestDates, allowsEmpty: true)
             Button(recording ? "Recording…" : "Record request as sent") { Task { await recordRequest() } }
                 .disabled(recording)
             if let recordNote { Text(recordNote).font(.callout.weight(.medium)) }
@@ -1005,9 +1005,8 @@ struct AmendmentView: View {
                         ForEach(d.replyStatuses ?? ["Approved", "Partly approved", "Denied", "Withdrawn"], id: \.self) { Text($0).tag($0) }
                     }
                     .errorField("Reply \(row.id)")
-                    DatePicker("Date of the reply", selection: Binding(get: { replyDate[row.id] ?? Date() }, set: { replyDate[row.id] = $0 }),
-                               in: ...Date(), displayedComponents: .date)
-                        .errorField("Date of the reply \(row.id)")
+                    TypedDateField("Date of the reply", date: Binding(get: { replyDate[row.id] ?? Date() }, set: { replyDate[row.id] = $0 }),
+                                   entries: replyDates, latest: Date(), id: "reply-\(row.id)", errorName: "Date of the reply \(row.id)")
                     CaptionedField(label: "Note", text: Binding(get: { replyNote[row.id] ?? "" }, set: { replyNote[row.id] = $0 }))
                     Button(replying == row.id ? "Recording…" : "Record reply") { Task { await recordReply(row) } }
                         .disabled(replying != nil)
@@ -1075,6 +1074,7 @@ struct AmendmentView: View {
     }
 
     private func recordRequest() async {
+        if requestDates.refuses(&error) { return }
         // amendment_request.php's sentence, said here before anything is sent.
         if Calendar.current.startOfDay(for: sentOn) > Calendar.current.startOfDay(for: Date()) {
             showFormError("Enter the date the request was sent (today or earlier).", in: &error, field: "Date sent"); return
@@ -1103,6 +1103,7 @@ struct AmendmentView: View {
     }
 
     private func recordReply(_ row: AmendmentHistoryRow) async {
+        if replyDates.refuses(&error, only: ["reply-\(row.id)"]) { return }
         if Calendar.current.startOfDay(for: replyDate[row.id] ?? Date()) > Calendar.current.startOfDay(for: Date()) {
             showFormError("Enter the date of the reply (today or earlier).", in: &error, field: "Date of the reply \(row.id)"); return
         }
@@ -1358,6 +1359,8 @@ struct AddGoalSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var askingDiscard = false
+    /// The date box's unreadable text, which Add refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     private var hasChanges: Bool { !specific.isEmpty || !metric.isEmpty || !focus.isEmpty || hasTarget }
 
@@ -1382,10 +1385,8 @@ struct AddGoalSheet: View {
                 CaptionedField(label: "Specific objective (required)", text: $specific, prompt: "Specific objective", lines: 2...5, errorName: "Specific objective")
                 CaptionedField(label: "Measurable criteria (required)", text: $metric, prompt: "Measurable criteria", lines: 2...5, errorName: "Measurable criteria")
                 CaptionedField(label: "Focus area", text: $focus)
-                Toggle("Target date", isOn: $hasTarget)
-                if hasTarget {
-                    DatePicker("Target", selection: $targetDate, displayedComponents: .date)
-                }
+                // One typed box (4.43.0); empty is no target date.
+                TypedDateField("Target date", day: .typedDay(on: $hasTarget, $targetDate), entries: typed, allowsEmpty: true)
             }
             .navigationTitle("Add goal")
             .navigationBarTitleDisplayMode(.inline)
@@ -1406,6 +1407,7 @@ struct AddGoalSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         if specific.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("Specific objective: say what the client will be able to do.", in: &error)
             return
@@ -1574,6 +1576,8 @@ struct ExpenseSheet: View {
     /// only after the server named it, and withdrawn when the date changes.
     @State private var authorizationIssue: String?
     @State private var authorizationAck = false
+    /// The date box's unreadable text, which Log refuses (4.43.0).
+    @State private var typed = TypedEntries()
 
     private var hasChanges: Bool { !descriptionText.isEmpty || !amount.isEmpty }
 
@@ -1593,7 +1597,7 @@ struct ExpenseSheet: View {
                     }
                 }
                 // Up to today: the server refuses an expense dated in the future.
-                DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
+                TypedDateField("Date", date: $date, entries: typed, latest: Date())
                 CaptionedField(label: "Description (required)", text: $descriptionText, prompt: "Description", errorName: "Description")
                 CaptionedField(label: "Amount in US dollars (required)", text: $amount, prompt: "12.50", keyboard: .decimalPad,
                                hint: "Included on the next invoice generated for this authorization.", errorName: "Amount")
@@ -1626,6 +1630,7 @@ struct ExpenseSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         if descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("Description: say what the expense was for.", in: &error)
             return
@@ -2158,6 +2163,8 @@ struct TrackEditSheet: View {
     @State private var error: String?
     @State private var busy = false
     @State private var askingDiscard = false
+    /// The date boxes' unreadable text, which Save refuses (4.43.0).
+    @State private var typed = TypedEntries()
     /// The form's values as loaded (or as Reload brought them in): what counts as changed here.
     @State private var original: [String: String] = [:]
     /// The track as last loaded from the server (4.29.0): its updated_at is sent as loaded_at
@@ -2337,10 +2344,9 @@ struct TrackEditSheet: View {
                 CaptionedField(label: "Amendment reason", text: $reason, prompt: "Why the authorization changed", lines: 1...3,
                                hint: Self.newRateHelp)
             }
-            OptionalDayField(title: "Start date", text: $startDate)
-                .errorField("Start date")
-            OptionalDayField(title: "Expiration date", text: $expirationDate)
-                .errorField("Expiration date")
+            // Typed (4.43.0), MM/DD/YYYY; empty is no date.
+            TypedDateField("Start date", day: $startDate, entries: typed, allowsEmpty: true)
+            TypedDateField("Expiration date", day: $expirationDate, entries: typed, allowsEmpty: true)
         }
     }
 
@@ -2485,6 +2491,7 @@ struct TrackEditSheet: View {
     }
 
     private func save() async {
+        if typed.refuses(&error) { return }
         guard let hoursText = trackNumberText(hours, whole: 5, decimals: 2) else {
             showFormError("Authorized hours: enter a number such as 40 or 12.5.", in: &error); return
         }

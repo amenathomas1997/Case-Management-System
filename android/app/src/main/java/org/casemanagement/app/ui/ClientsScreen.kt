@@ -571,8 +571,8 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                     if (i in include) {
                         Field("Homework $n title", h.optString("title"), { edit("title", it) })
                         Field("Homework $n instructions", h.optString("instructions"), { edit("instructions", it) }, singleLine = false, minLines = 2)
-                        if (active.isNotEmpty()) Field("Homework $n due date", h.optString("due"), { edit("due", it); homeworkErrors = homeworkErrors - i },
-                            hint = "optional, year-month-day", error = homeworkErrors[i])
+                        if (active.isNotEmpty()) DateField("Homework $n due date", h.optString("due"), { edit("due", it); homeworkErrors = homeworkErrors - i },
+                            extra = EMPTY_FOR_NONE, range = DateRange.years(2000, currentYear() + 5), error = homeworkErrors[i])
                     }
                 }
             }
@@ -813,7 +813,7 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
         else if (cats.size == 1) ListRow(listOf("Rehabilitation Services Administration (RSA) category: " + cats.first()))
         val open = goals.data ?: emptyList()
         if (open.isNotEmpty()) Choice("Goal this session advanced", goal, listOf("0" to "None") + open.map { it.id.toString() to it.specificGoal }, error = fieldErrors["goal_id"]) { goal = it }
-        Field("Date", date, { date = it }, hint = "year-month-day, such as ${today()}", error = fieldErrors["date"], required = true)
+        DateField("Date", date, { date = it }, required = true, range = DateRange.notFuture(from = "2000-01-01"), error = fieldErrors["date"])
         Field("Hours", hours, { hours = it }, hint = "0 with miles for travel only; blank to save only the session note", keyboard = KeyboardType.Decimal, error = fieldErrors["hours"])
         Field("Miles driven", miles, { miles = it }, hint = "0 if none", keyboard = KeyboardType.Decimal, error = fieldErrors["miles"])
         Field("What did you work on?", description, { description = it }, hint = "required with hours", singleLine = false, minLines = 4, error = fieldErrors["description"])
@@ -828,7 +828,7 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
             val m = number(miles.ifBlank { "0" })
             fieldErrors = listOfNotNull(
                 // 4.35.0: a real date, not in the future (the server's words).
-                if (!realDate(date)) "date" to "Work date must be a valid date (YYYY-MM-DD)."
+                if (!realDate(date)) "date" to "Date: enter a date such as ${showDate(today())}."
                 else if (date.trim() > today()) "date" to "Work date: ${dayText(date.trim())} is in the future. Hours are logged once a session has taken place: enter the session date, today or earlier."
                 else null,
                 hoursRule(hours, m, sessionNote)?.let { "hours" to it },

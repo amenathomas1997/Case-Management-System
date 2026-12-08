@@ -172,8 +172,8 @@ private fun CredentialDialog(api: Api, c: JSONObject, types: List<String>, onDon
         if (type == "Other") Field("Its name", other, { other = it }, error = fieldErrors["other_name"], required = true)
         Field("Number", number, { number = it }, hint = "optional", error = fieldErrors["number"])
         Field("Issued by", issuer, { issuer = it }, hint = "optional", error = fieldErrors["issuer"])
-        Field("Date issued", issued, { issued = it }, hint = "year-month-day, optional", keyboard = KeyboardType.Text, error = fieldErrors["issued_on"])
-        Field("Expires on", expires, { expires = it }, hint = "year-month-day; empty if it does not expire", error = fieldErrors["expires_on"])
+        DateField("Date issued", issued, { issued = it }, extra = EMPTY_FOR_NONE, error = fieldErrors["issued_on"])
+        DateField("Expires on", expires, { expires = it }, extra = "leave empty if it does not expire", error = fieldErrors["expires_on"])
         Field("Notes", notes, { notes = it }, hint = "optional", singleLine = false, error = fieldErrors["notes"])
         ErrorText(error)
         if (existing) SecondaryButton("Remove this credential") { removing = true }

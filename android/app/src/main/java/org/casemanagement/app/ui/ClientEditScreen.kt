@@ -162,7 +162,7 @@ private fun CustomFieldInput(f: CustomField, value: String, error: String? = nul
         "choice", "yesno" -> Choice(label, value, listOf("" to "Not answered") + (f.options + listOfNotNull(value.takeIf { it.isNotEmpty() && it !in f.options })).map { it to it }, error, onChange = onChange)
         "textarea" -> Field(label, value, onChange, hint = hint, singleLine = false, minLines = 3, error = error)
         "number" -> Field(label, value, onChange, hint = hint, keyboard = KeyboardType.Decimal, error = error)
-        "date" -> Field(label, value, onChange, hint = listOfNotNull(hint, "year-month-day, empty for Not answered").joinToString(", "), error = error)
+        "date" -> DateField(f.label, value, onChange, required = f.required, extra = listOfNotNull(hint, if (f.required) null else "leave empty for Not answered").joinToString(", "), error = error)
         else -> Field(label, value, onChange, hint = hint, error = error)
     }
 }
@@ -324,7 +324,8 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
         if (statusChanged) Field(if (status == "On Hold") "Reason for status change (required for On Hold)" else "Reason for status change (recorded in the history)",
             statusNote, { statusNote = it }, error = fieldErrors["status_note"])
         // 4.35.0: shown while the status is On Hold (already On Hold, only the date can change).
-        if (holdDateShown(status)) Field("Expected return date", holdUntil, { holdUntil = it }, hint = "On Hold only, optional; year-month-day", error = fieldErrors["on_hold_until"])
+        if (holdDateShown(status)) DateField("Expected return date", holdUntil, { holdUntil = it }, extra = "On Hold only, today or later, leave empty for none",
+            range = DateRange.notPast(), error = fieldErrors["on_hold_until"])
         if (closing) {
             Choice("Why the case is closed", reason, listOf("" to "Choose a reason") + reasons.map { it to it }, fieldErrors["reason"], required = true) { reason = it }
             if (reason == "Other") Field("Say why", reasonNote, { reasonNote = it })
@@ -332,7 +333,7 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
             if (employed == "yes") {
                 Field("Employer", employer, { employer = it })
                 Field("Job title", jobTitle, { jobTitle = it })
-                Field("Job start date", jobStart, { jobStart = it }, hint = "optional, year-month-day")
+                DateField("Job start date", jobStart, { jobStart = it }, extra = EMPTY_FOR_NONE)
                 Field("Hours a week", jobHours, { jobHours = it }, hint = "optional", keyboard = KeyboardType.Decimal)
                 Field("Hourly wage in dollars", wage, { wage = it }, hint = "optional", keyboard = KeyboardType.Decimal)
             }
@@ -346,7 +347,7 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
         Choice("Client type", type, types.map { it to it }) { type = it }
         // As the website: only a Pre-ETS student has a school.
         if (type == "Pre-ETS") Field("School", school, { school = it })
-        Field("Date of birth", dob, { dob = it }, hint = "optional, year-month-day", error = fieldErrors["dob"])
+        DateField("Date of birth", dob, { dob = it }, extra = EMPTY_FOR_NONE, range = DateRange.notFuture(), error = fieldErrors["dob"])
         // A new number needs the client's agreement again (the server clears it too).
         Field("Phone", phone, { phone = it; if (it.trim() != (c.str("phone") ?: "").trim()) smsConsent = false }, keyboard = KeyboardType.Phone)
         // Texts (4.17.0), as the website's client form: after STOP, only the client's START turns them back on.
@@ -375,8 +376,8 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
         Field("Counselor phone", counselorPhone, { counselorPhone = it }, keyboard = KeyboardType.Phone)
         Field("VR case number", vrCase, { vrCase = it }, hint = "optional")
         Field("IPE employment goal", ipeGoal, { ipeGoal = it }, hint = "optional")
-        Field("IPE date", ipeDate, { ipeDate = it }, hint = "optional, year-month-day, today or earlier", error = fieldErrors["ipe_date"])
-        Field("IPE amended on", ipeAmended, { ipeAmended = it }, hint = "optional, year-month-day, today or earlier", error = fieldErrors["ipe_amended_on"])
+        DateField("IPE date", ipeDate, { ipeDate = it }, extra = "today or earlier, leave empty for none", range = DateRange.notFuture(), error = fieldErrors["ipe_date"])
+        DateField("IPE amended on", ipeAmended, { ipeAmended = it }, extra = "today or earlier, leave empty for none", range = DateRange.notFuture(), error = fieldErrors["ipe_amended_on"])
         Heading("Accessibility")
         if (has435) {
             Choice("Preferred language (the client's portal and emails use it)", language, languageChoices()) { language = it }
@@ -404,9 +405,9 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
                 if (closing && reason.isEmpty()) "reason" to "Choose why the case is closed." else null,
                 if (usState.isEmpty() && stateRequired) "state" to "Choose the state the client lives in. It sets their time zone for reminders and texts." else null,
                 if (statusChanged && status == "On Hold" && statusNote.isBlank()) "status_note" to "Say why the client is going On Hold (for example, waiting for the authorization)." else null,
-                if (!pastOrToday(dob)) "dob" to "Date of birth: enter a real date as year-month-day, not in the future." else null,
-                if (!pastOrToday(ipeDate)) "ipe_date" to "IPE date: enter a valid date (YYYY-MM-DD), today or earlier." else null,
-                if (!pastOrToday(ipeAmended)) "ipe_amended_on" to "IPE amended on: enter a valid date (YYYY-MM-DD), today or earlier." else null,
+                if (!pastOrToday(dob)) "dob" to "Date of birth: must be today or earlier." else null,
+                if (!pastOrToday(ipeDate)) "ipe_date" to "IPE date: must be today or earlier." else null,
+                if (!pastOrToday(ipeAmended)) "ipe_amended_on" to "IPE amended on: must be today or earlier." else null,
                 if (holdDateShown(status) && holdChanged) holdDateRule(holdUntil)?.let { "on_hold_until" to it } else null,
                 if (has435) onsetAgeRule(onsetAge)?.let { "vision_onset_age" to it } else null,
             ).toMap()

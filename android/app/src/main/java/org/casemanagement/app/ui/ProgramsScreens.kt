@@ -72,7 +72,10 @@ suspend fun clientChoices(api: Api, includeClosed: Boolean = false): List<JSONOb
 @Composable
 fun FormDialog(title: String, saveLabel: String, busy: Boolean, enabled: Boolean = true, onSave: () -> Unit, onCancel: () -> Unit,
                missing: String? = null, content: @Composable () -> Unit) {
-    val gate = rememberGate(missing)
+    // 4.43.0: a date or time box in the dialog holding text it could not read stops Save, named in the dialog's error.
+    val entries = remember { TypedEntries() }
+    val blocked = entries.blocking(missing)
+    val gate = rememberGate(blocked)
     // Each Save press: the dialog's error takes focus again even when its words are the same (4.30.0).
     var presses by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     AlertDialog(
@@ -80,11 +83,13 @@ fun FormDialog(title: String, saveLabel: String, busy: Boolean, enabled: Boolean
         title = { Text(title, modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalSavePresses provides presses) { content() }
+                androidx.compose.runtime.CompositionLocalProvider(LocalSavePresses provides presses, LocalTypedEntries provides entries) { content() }
                 GateError(gate)
             }
         },
-        confirmButton = { TextButton(enabled = enabled && !busy, onClick = { presses++; if (gate.check(missing)) onSave() }) { Text(if (busy) "Saving…" else saveLabel) } },
+        confirmButton = {
+            TextButton(enabled = enabled && !busy, onClick = { presses++; if (gate.check(blocked)) onSave() else entries.showAll() }) { Text(if (busy) "Saving…" else saveLabel) }
+        },
         dismissButton = { TextButton(enabled = !busy, onClick = onCancel) { Text("Cancel") } },
     )
 }
@@ -145,8 +150,8 @@ fun ProgramsScreen(api: Api, nav: NavHostController) {
         Field("School / district", school, { school = it }, hint = "optional", error = errors["school"])
         if (coordinators != null) {
             Choice("Coordinator", coordinator, listOf("0" to "None") + coordinators.map { it.optInt("id").toString() to it.optString("name") }, error = errors["coordinator_id"]) { coordinator = it }
-            Field("Start date", start, { start = it }, hint = "year-month-day; optional", error = errors["start_date"])
-            Field("End date", end, { end = it }, hint = "year-month-day; optional", error = errors["end_date"])
+            DateField("Start date", start, { start = it }, extra = EMPTY_FOR_NONE, error = errors["start_date"])
+            DateField("End date", end, { end = it }, extra = EMPTY_FOR_NONE, error = errors["end_date"])
             Field("Notes", notes, { notes = it }, hint = "optional; up to 2,000 characters", singleLine = false, error = errors["notes"])
         }
         ErrorText(error)
@@ -245,7 +250,7 @@ private fun CohortSessionDialog(api: Api, cohortId: Int, members: List<JSONObjec
         confirming = true
     }, onCancel = onCancel) {
         Choice("Activity", activity, PRE_ETS_ACTIVITIES.map { it to it }) { activity = it }
-        Field("Date", date, { date = it }, hint = "year-month-day")
+        DateField("Date", date, { date = it })
         Field("Length in minutes", minutes, { minutes = it }, keyboard = KeyboardType.Number, error = minutesError, required = true)
         Field("Topic", topic, { topic = it }, hint = "optional")
         Field("Notes", notes, { notes = it }, hint = "optional", singleLine = false)
@@ -332,8 +337,8 @@ private fun AddContractDialog(api: Api, onDone: (Int) -> Unit, onCancel: () -> U
         Field("Funder", funder, { funder = it }, hint = "optional", error = fieldErrors["funder"])
         Field("Contract number", number, { number = it }, hint = "optional", error = fieldErrors["contract_number"])
         Field("Budget in dollars", amount, { amount = it }, hint = "for example 50000 or 50,000.00", keyboard = KeyboardType.Decimal, error = fieldErrors["amount"])
-        Field("Start date", start, { start = it }, hint = "year-month-day, optional", error = fieldErrors["start"])
-        Field("End date", end, { end = it }, hint = "year-month-day, optional", error = fieldErrors["end"])
+        DateField("Start date", start, { start = it }, extra = EMPTY_FOR_NONE, error = fieldErrors["start"])
+        DateField("End date", end, { end = it }, extra = EMPTY_FOR_NONE, error = fieldErrors["end"])
         Field("Notes", notes, { notes = it }, hint = "optional; up to 2,000 characters", singleLine = false, error = fieldErrors["notes"])
         ErrorText(error)
     }
@@ -429,7 +434,7 @@ fun ContractScreen(api: Api, id: Int) {
                     val m = moneyText(a, CONTRACT_DIGITS)
                     fieldErrors = listOfNotNull(
                         if (m == null || m.toDouble() <= 0) "amount" to CONTRACT_SPEND_ERROR else null,
-                        if (!day.matches(b.trim())) "date" to "Enter the date as year-month-day, such as ${today()}." else null,
+                        if (!day.matches(b.trim())) "date" to "Date: enter a date such as ${showDate(today())}." else null,
                     ).toMap()
                     if (fieldErrors.isNotEmpty() || m == null) { err = errorSummary(fieldErrors.values); return@FormDialog }
                     body = JSONObject().put("op", "add_spend").put("amount", m).put("spent_on", b.trim()).put("memo", t.trim()); done = "Spending added."
@@ -443,7 +448,7 @@ fun ContractScreen(api: Api, id: Int) {
                 else -> {
                     fieldErrors = listOfNotNull(
                         if (t.isBlank()) "title" to "Give the deliverable a title." else null,
-                        if (b.isNotBlank() && !day.matches(b.trim())) "date" to "Enter the due date as year-month-day, or leave it empty." else null,
+                        if (b.isNotBlank() && !day.matches(b.trim())) "date" to "Due date: enter a date such as ${showDate(today())}, or leave it empty." else null,
                         if (n.trim().length > 500) "notes" to "Notes must be 500 characters or fewer." else null,
                     ).toMap()
                     if (fieldErrors.isNotEmpty()) { err = errorSummary(fieldErrors.values); return@FormDialog }
@@ -464,7 +469,7 @@ fun ContractScreen(api: Api, id: Int) {
             when (form) {
                 "spend" -> {
                     Field("Amount in dollars", a, { a = it }, hint = "for example 1250 or 1,250.00", keyboard = KeyboardType.Decimal, error = fieldErrors["amount"], required = true)
-                    Field("Date", b, { b = it }, hint = "year-month-day", error = fieldErrors["date"], required = true)
+                    DateField("Date", b, { b = it }, required = true, error = fieldErrors["date"])
                     Field("What it was for", t, { t = it }, hint = "optional", error = fieldErrors["memo"])
                 }
                 "budget" -> {
@@ -473,7 +478,7 @@ fun ContractScreen(api: Api, id: Int) {
                 }
                 else -> {
                     Field("Title", t, { t = it }, error = fieldErrors["title"], required = true)
-                    Field("Due date", b, { b = it }, hint = "year-month-day, optional", error = fieldErrors["date"])
+                    DateField("Due date", b, { b = it }, extra = EMPTY_FOR_NONE, error = fieldErrors["date"])
                     Field("Notes", n, { n = it }, hint = "optional; up to 500 characters", singleLine = false, error = fieldErrors["notes"])
                 }
             }
@@ -555,7 +560,6 @@ private fun AddBookingDialog(api: Api, onDone: (String) -> Unit, onCancel: () ->
     var client by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf(types.first()) }
     // 4.38.0 (T12): as the iPhone's: off sends no date, so the booking is listed as "no date set".
-    var dated by rememberSaveable { mutableStateOf(true) }
     var date by rememberSaveable { mutableStateOf("") }
     var time by rememberSaveable { mutableStateOf("") }
     var minutes by rememberSaveable { mutableStateOf("60") }
@@ -576,8 +580,8 @@ private fun AddBookingDialog(api: Api, onDone: (String) -> Unit, onCancel: () ->
         val c = if (cost.isBlank()) "" else moneyText(cost, 8)
         // Each problem on its own field, and all of them in the summary (4.30.0).
         fieldErrors = listOfNotNull(
-            if (dated && date.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "date" to "Enter the date as year-month-day, or leave it empty." else null,
-            if (dated && time.isNotBlank() && t == null) "time" to "Enter the time such as 2:30 PM." else null,
+            if (date.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "date" to "Booking date: enter a date such as ${showDate(today())}, or leave it empty." else null,
+            if (time.isNotBlank() && t == null) "time" to "Booking time: enter a time such as 2:30 PM." else null,
             if (m == null || m !in 0..1440) "minutes" to "Enter the length in whole minutes, 0 to 1440." else null,
             if (c == null) "cost" to BOOKING_COST_ERROR else null,
         ).toMap()
@@ -587,7 +591,8 @@ private fun AddBookingDialog(api: Api, onDone: (String) -> Unit, onCancel: () ->
             val r = try {
                 val body = JSONObject().put("client_id", client.toInt()).put("service_type", type).put("duration_min", m)
                     .put("provider", provider.trim()).put("location", location.trim()).put("cost", c).put("notes", notes.trim())
-                if (dated && date.isNotBlank()) body.put("needed_at", date.trim() + " " + (t ?: "09:00"))
+                // 4.43.0: no "Date and time known" switch: an empty date box is a booking with no date.
+                if (date.isNotBlank()) body.put("needed_at", date.trim() + " " + (t ?: "09:00"))
                 api.callOnce("add_booking", body, idem, { idem = it }, "the booking")
             } catch (e: ApiException) {
                 replyErrors(e.reply).takeIf { it.isNotEmpty() }?.let { f -> fieldErrors = f.mapKeys { (k, _) -> when (k) { "needed_at" -> "date"; "duration_min" -> "minutes"; "client_id" -> "client"; else -> k } } }
@@ -599,11 +604,8 @@ private fun AddBookingDialog(api: Api, onDone: (String) -> Unit, onCancel: () ->
         ErrorText(clients.error, takeFocus = false)
         Choice("Client", client, listOf("" to "Choose a client") + (clients.data ?: emptyList()).map { it.optInt("id").toString() to it.optString("name") }, error = fieldErrors["client"], required = true) { client = it }
         Choice("Service", type, bookingTypeChoices(types, labels.data)) { type = it }
-        Tick("Date and time known", dated) { dated = it }
-        if (dated) {
-            Field("Date needed", date, { date = it }, hint = "year-month-day, optional", error = fieldErrors["date"])
-            Field("Time", time, { time = it }, hint = "such as 2:30 PM, optional", error = fieldErrors["time"])
-        }
+        DateField("Booking date", date, { date = it }, extra = EMPTY_FOR_NONE, error = fieldErrors["date"])
+        TimeField("Booking time", time, { time = it }, extra = "leave empty for 9:00 AM", error = fieldErrors["time"])
         Field("Length in minutes", minutes, { minutes = it }, keyboard = KeyboardType.Number, error = fieldErrors["minutes"], required = true)
         Field("Provider", provider, { provider = it }, hint = "optional")
         Field("Location", location, { location = it }, hint = "optional")

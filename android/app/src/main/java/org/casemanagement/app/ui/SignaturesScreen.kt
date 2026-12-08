@@ -538,7 +538,7 @@ fun ReleaseRequestScreen(api: Api, nav: NavHostController, clientId: Int) {
             val days = ch.validityDays
             if (days > 0 && !paper) Text("It is emailed to the person who signs, and lasts $days days once signed.")
             Choice("How", method, RELEASE_METHODS) { method = it; fieldErrors = emptyMap(); error = null }
-            if (paper) Field("Date signed (paper releases only)", signedOn, { signedOn = it }, hint = "year-month-day", required = true, error = fieldErrors["signed_on"])
+            if (paper) DateField("Date signed", signedOn, { signedOn = it }, required = true, extra = "paper releases only", error = fieldErrors["signed_on"])
             Choice("Who signs", role, listOf("Client" to "The client", "Guardian" to "Their guardian")) { role = it; signerName = null; signerEmail = null }
             Field("Their full name", name, { signerName = it }, required = true, error = fieldErrors["name"])
             Field("Their email", email, { signerEmail = it }, keyboard = KeyboardType.Email, hint = if (paper) "optional" else null, required = !paper, error = fieldErrors["email"])

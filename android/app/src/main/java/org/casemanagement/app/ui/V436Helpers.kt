@@ -200,8 +200,8 @@ fun availabilityLocalErrors(day: String, from: String, to: String, inPerson: Boo
     val f = hhmmRule(from); val t = hhmmRule(to)
     return listOfNotNull(
         if (day !in AVAILABILITY_DAYS.map { it.first }) "weekday" to "Day: choose a day of the week." else null,
-        if (f == null) "from" to "From: enter a time, such as 09:00." else null,
-        if (t == null) "to" to "To: enter a time, such as 12:00."
+        if (f == null) "from" to "From: enter a time, such as 9:00 AM." else null,
+        if (t == null) "to" to "To: enter a time, such as 12:00 PM."
             else if (f != null && t <= f) "to" to "To: the end time must be after the start time." else null,
         if (inPerson && where.isBlank()) "location" to "Where: say where in-person sessions in these hours happen."
             else if (inPerson && where.trim().length > 190) "location" to "Where: keep it to 190 characters or fewer." else null,
