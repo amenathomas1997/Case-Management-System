@@ -104,8 +104,8 @@ struct LetterView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Write a letter") {
                 if !loaded && error == nil { ProgressView("Loading the letter…") }
                 if loaded {
                     Section {
@@ -123,7 +123,7 @@ struct LetterView: View {
                             .disabled(drafting)
                     }
                     if let aiDraft {
-                        Section("AI draft") {
+                        HeadedSection("AI draft") {
                             Text(aiDraft).font(.callout)
                             Button("Use the AI draft as the letter") {
                                 bodyBeforeDraft = letterBody

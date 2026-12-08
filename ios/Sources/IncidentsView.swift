@@ -59,12 +59,23 @@ struct IncidentsView: View {
                                 Spacer()
                                 Text(inc.status).font(.caption).foregroundStyle(Color.secondaryText)
                             }
+                            #if os(macOS)
+                            // 4.44.0: on the Mac this line is the incident's one item, read with
+                            // the whole description (the lines below are hidden, as it says them),
+                            // and the buttons and the Status menu are the next items, not inside
+                            // a group to interact with.
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(incidentSpoken(inc))
+                            .accessibilityFocused($focusedIncident, equals: inc.id)
+                            #endif
                             Text("\(formatDate(inc.incidentDate))\(inc.clientName != nil ? " · \(inc.clientName!)" : "")\(inc.location != nil && !inc.location!.isEmpty ? " · \(inc.location!)" : "")\(reportedBy(inc))")
                                 .font(.caption).foregroundStyle(Color.secondaryText)
+                                .macAccessibilityHidden()
                             // Shown in full at the accessibility text sizes; otherwise a long description
                             // is cut to 5 lines with a button that shows the rest.
                             let whole = typeSize.isAccessibilitySize || expanded.contains(inc.id)
                             Text(inc.description).font(.callout).lineLimit(whole ? nil : 5)
+                                .macAccessibilityHidden()
                             if !typeSize.isAccessibilitySize && isLong(inc.description) {
                                 let open = expanded.contains(inc.id)
                                 Button(open ? "Show less" : "Show full description") {
@@ -78,6 +89,7 @@ struct IncidentsView: View {
                             }
                             if let a = inc.actionTaken, !a.isEmpty {
                                 Text("Action: \(a)").font(.caption).foregroundStyle(Color.secondaryText)
+                                    .macAccessibilityHidden()
                             }
                             if inc.canEdit {
                                 // A menu of explicit choices (as on the bookings screen); closing an
@@ -108,6 +120,7 @@ struct IncidentsView: View {
                         // One VoiceOver stop per incident, with the whole description (never cut
                         // short), and each status change in the Actions rotor (the same code as the
                         // status menu, so closing still asks first).
+                        #if !os(macOS)
                         .accessibilityElement(children: VoiceOverRows.children)
                         .accessibilityLabel(incidentSpoken(inc))
                         .accessibilityFocused($focusedIncident, equals: inc.id)
@@ -120,6 +133,7 @@ struct IncidentsView: View {
                                 }
                             }
                         }
+                        #endif
                     }
                 } else if error == nil { ProgressView() }
             }
@@ -274,10 +288,10 @@ struct AddIncidentSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Report incident") {
                 Section {
                     // Typed (4.43.0): a date the app can't read is refused, never saved as today.
                     // Up to today, as on the website: an incident has already happened.
@@ -288,13 +302,13 @@ struct AddIncidentSheet: View {
                     CaptionedField(label: "Location", text: $location)
                 }
                 // Required in words, not marked with an unexplained asterisk.
-                Section("What happened (required)") {
+                HeadedSection("What happened (required)") {
                     TextField("Description", text: $description, axis: .vertical).lineLimit(3...10)
                         .accessibilityLabel("What happened, required")
                         .accessibilityInputLabels(["Description", "What happened"])
                         .errorField("What happened")
                 }
-                Section("Action taken") {
+                HeadedSection("Action taken") {
                     TextField("Action taken", text: $actionTaken, axis: .vertical).lineLimit(1...6)
                 }
             }
@@ -411,8 +425,8 @@ struct PrivacyIncidentSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Report a privacy incident") {
                 Section {
                     Text("Report a possible privacy breach here: a report or email sent to the wrong person, a lost phone or laptop, someone seeing a record they should not, or a wrong portal link. An administrator assesses it.")
                 }

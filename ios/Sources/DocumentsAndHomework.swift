@@ -358,7 +358,7 @@ struct HomeworkSection: View {
     @AccessibilityFocusState private var focusedStatus: Int?
 
     var body: some View {
-        Section("Homework") {
+        HeadedSection("Homework") {
             if let error { ErrorBanner(message: error) }
             if !loaded && error == nil {
                 // Always a row while loading, so the section never reads as "nothing assigned".
@@ -380,15 +380,26 @@ struct HomeworkSection: View {
                         }
                         .font(.caption.weight(.semibold))
                     }
-                    // In words (as the track page's badge): the status stays Assigned until verified.
-                    if let report = item.clientReportText {
-                        Text(report).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                    #if os(macOS)
+                    // 4.44.0: on the Mac this line is the item's one item, read in full (the
+                    // lines below are hidden, as it says them), and Edit and Mark completed are
+                    // the next items, not inside a group to interact with.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(homeworkSpoken(item))
+                    .accessibilityFocused($focusedStatus, equals: item.id)
+                    #endif
+                    Group {
+                        // In words (as the track page's badge): the status stays Assigned until verified.
+                        if let report = item.clientReportText {
+                            Text(report).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                        }
+                        if let instructions = item.instructions, !instructions.isEmpty {
+                            Text(instructions).font(.callout).foregroundStyle(Color.secondaryText)
+                        }
+                        Text("\(item.trackTitle)\(item.dueDate != nil ? " · due \(formatDate(item.dueDate))" : "")")
+                            .font(.caption).foregroundStyle(Color.secondaryText)
                     }
-                    if let instructions = item.instructions, !instructions.isEmpty {
-                        Text(instructions).font(.callout).foregroundStyle(Color.secondaryText)
-                    }
-                    Text("\(item.trackTitle)\(item.dueDate != nil ? " · due \(formatDate(item.dueDate))" : "")")
-                        .font(.caption).foregroundStyle(Color.secondaryText)
+                    .macAccessibilityHidden()
                     // Named per item, so the Buttons rotor and Voice Control tell them apart; the
                     // visible words are a spoken name too (Voice Control). "With AI" only when the
                     // edit form offers AI drafting.
@@ -423,6 +434,7 @@ struct HomeworkSection: View {
                     }
                 }
                 .padding(.vertical, 2)
+                #if !os(macOS)
                 // One VoiceOver stop per item: its details read in order, and Edit and Mark
                 // completed in the Actions rotor (the same code as the visible buttons, so
                 // Mark completed still asks first).
@@ -435,6 +447,7 @@ struct HomeworkSection: View {
                     }
                     Button(api.aiHas("draft") ? "Edit or revise with AI" : "Edit") { editing = item }
                 }
+                #endif
             }
             if !tracks.filter({ $0.status == "Active" }).isEmpty {
                 Button {
@@ -554,8 +567,8 @@ struct AssignHomeworkSheet: View {
     private var hasChanges: Bool { opened.map { $0 != values } ?? false }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: item == nil ? "Assign homework" : "Edit homework") {
                 // After the "This assignment changed" refusal, the current version can be loaded
                 // here instead of only by leaving the client screen. Only then: it replaces what
                 // was typed, so it is not offered after other errors, where it looked like a retry.

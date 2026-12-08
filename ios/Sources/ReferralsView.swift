@@ -201,6 +201,12 @@ func statusColor(_ status: String) -> Color {
     }
 }
 
+/// The Referrals toolbar's screens (4.44.0), opened through the stack's path so Go › Back
+/// (Command-[) returns from them on the Mac.
+enum ReferralsRoute: Hashable {
+    case waitlist, counselors
+}
+
 struct ReferralsView: View {
     @EnvironmentObject var api: API
     @State private var referrals: [ReferralRow] = []
@@ -214,8 +220,10 @@ struct ReferralsView: View {
     @State private var heading: String?
 
     var body: some View {
-        NavigationStack {
-            List {
+        // 4.44.0: on the Mac a referral is selected by arrowing (or VoiceOver) and opened only
+        // by Return, double-click or VO-Space (OpeningList).
+        RoutedStack {
+            OpeningList(Int.self) {
                 if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
                 Section {
                     Picker("Status", selection: $statusFilter) {
@@ -241,7 +249,7 @@ struct ReferralsView: View {
                     Text(cut).font(.callout).foregroundStyle(Color.secondaryText)
                 }
                 ForEach(referrals) { referral in
-                    NavigationLink(value: referral.id) {
+                    OpenRow(value: referral.id) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 Text(referral.clientName).font(.body.weight(.semibold))
@@ -278,14 +286,20 @@ struct ReferralsView: View {
             }
             .navigationTitle("Referrals")
             .toolbar {
-                NavigationLink { WaitlistView() } label: {
+                OpenButton(value: ReferralsRoute.waitlist) {
                     Label("Waitlist", systemImage: "list.bullet.clipboard")
                 }
                 // Managing counselor portal access needs the admin permission (as on the server).
                 if api.can("admin") {
-                    NavigationLink { CounselorsView() } label: {
+                    OpenButton(value: ReferralsRoute.counselors) {
                         Label("Counselor portal", systemImage: "person.crop.rectangle.badge.plus")
                     }
+                }
+            }
+            .routeDestination(for: ReferralsRoute.self) { route in
+                switch route {
+                case .waitlist: WaitlistView()
+                case .counselors: CounselorsView()
                 }
             }
             .navigationDestination(for: Int.self) { id in
@@ -384,16 +398,16 @@ struct ReferralDetailView: View {
                 // As on the website: anyone this might already be, before converting.
                 // Not after converting: the new client would match the referral it came from.
                 if let dupes = duplicates, !dupes.isEmpty, detail.status != "Converted" {
-                    Section("Possible duplicate — check before converting") {
+                    HeadedSection("Possible duplicate — check before converting") {
                         // By position: two matches can read the same (same name, status and day).
                         ForEach(Array(dupes.enumerated()), id: \.offset) { Text($0.element) }
                     }
                 } else if duplicates != nil && detail.status != "Converted" {
-                    Section("Duplicate check") {
+                    HeadedSection("Duplicate check") {
                         Text("No existing client or other referral matches this name, phone or email.")
                     }
                 }
-                Section("Referral") {
+                HeadedSection("Referral") {
                     LabeledContent("Status", value: detail.status)
                         .accessibilityFocused($statusFocused)
                     LabeledContent("Received", value: formatDateTime(detail.createdAt))
@@ -406,13 +420,13 @@ struct ReferralDetailView: View {
                     .accessibilityElement(children: .combine)
                 }
                 if detail.isSelfReferral {
-                    Section("Self-referral") {
+                    HeadedSection("Self-referral") {
                         LabeledContent("Source", value: "Referred themselves")
                         LabeledContent("Income", value: detail.incomeBracket ?? "—")
                         LabeledContent("Fee determination", value: detail.feeText)
                     }
                 } else if detail.source == "counselor" {
-                    Section("Counselor") {
+                    HeadedSection("Counselor") {
                         LabeledContent("Name", value: detail.counselorName)
                         LabeledContent("Agency", value: detail.counselorAgency)
                         LabeledContent("Email", value: detail.counselorEmail)
@@ -421,7 +435,7 @@ struct ReferralDetailView: View {
                 } else {
                     // School, family, medical, agency or other: who referred, and for a minor or a
                     // family referral, who to contact first (as the website shows it).
-                    Section("\(detail.source.capitalized) referral") {
+                    HeadedSection("\(detail.source.capitalized) referral") {
                         LabeledContent("Referred by", value: [detail.counselorName, detail.counselorAgency].filter { !$0.isEmpty }.joined(separator: " — "))
                         if !detail.counselorEmail.isEmpty { LabeledContent("Email", value: detail.counselorEmail) }
                         if !detail.counselorPhone.isEmpty { LabeledContent("Phone", value: detail.counselorPhone) }
@@ -443,14 +457,14 @@ struct ReferralDetailView: View {
                                        : (detail.source == "school" ? "Via guardian contact" : "Not confirmed"))
                     }
                 }
-                Section("Prospective client") {
+                HeadedSection("Prospective client") {
                     LabeledContent("Name", value: detail.clientName)
                     if let dob = detail.clientDob { LabeledContent("DOB", value: formatDate(dob)) }
                     if let phone = detail.clientPhone, !phone.isEmpty { LabeledContent("Phone", value: phone) }
                     if let email = detail.clientEmail, !email.isEmpty { LabeledContent("Email", value: email) }
                     if let address = detail.clientAddress, !address.isEmpty { LabeledContent("Address", value: address) }
                 }
-                Section("Actions") {
+                HeadedSection("Actions") {
                     if detail.status == "Converted" {
                         Text("This referral follows the assigned instructor on the client record.")
                     } else {
@@ -475,10 +489,12 @@ struct ReferralDetailView: View {
                                 Toggle("I have confirmed that \(detail.counselorEmail.trimmingCharacters(in: .whitespacesAndNewlines)) belongs to this person's VR counselor",
                                        isOn: $confirmCounselorEmail)
                                     // 4.29.0: the explanation is the switch's hint, not a stop of its own.
-                                    .accessibilityHint(Self.counselorEmailHelp)
+                                    // 4.44.0: on the Mac (where a hint is spoken late or not at all)
+                                    // the visible explanation is read instead.
+                                    .accessibilityHint(Platform.isMac ? "" : Self.counselorEmailHelp)
                                 Text(Self.counselorEmailHelp)
                                     .font(.caption).foregroundStyle(Color.secondaryText)
-                                    .accessibilityHidden(true)
+                                    .accessibilityHidden(!Platform.isMac)
                             }
                         }
                         Button("Convert to client") { showConvertConfirm = true }
@@ -489,17 +505,20 @@ struct ReferralDetailView: View {
                 }
                 // A repeat referral joins the record already on file (3.0.35 servers).
                 if (detail.status == "New" || detail.status == "Reviewed") && !duplicateClients.isEmpty {
-                    Section("Already on file") {
+                    HeadedSection("Already on file") {
                         ForEach(duplicateClients) { dc in
                             Button("Attach to \(dc.name) (\(dc.status))") { attachTarget = dc }
                                 .disabled(busy)
-                                .accessibilityHint("Adds this referral to their existing record instead of creating a new one. A closed record is reopened.")
+                                .accessibilityHint(Platform.isMac ? "" : Self.attachHelp)
+                        }
+                        if Platform.isMac {
+                            Text(Self.attachHelp).font(.caption).foregroundStyle(Color.secondaryText)
                         }
                     }
                 }
                 // Not becoming a client: closed with a reason; the referrer is emailed the outcome.
                 if (detail.status == "New" || detail.status == "Reviewed") && !closeReasons.isEmpty {
-                    Section("Close without creating a client") {
+                    HeadedSection("Close without creating a client") {
                         Picker("Reason (required)", selection: $closeReason) {
                             Text("Choose a reason").tag("")
                             ForEach(closeReasons, id: \.self) { Text($0).tag($0) }
@@ -508,13 +527,16 @@ struct ReferralDetailView: View {
                         Button("Close referral") { Task { await closeReferral() } }
                             .disabled(busy || closeReason.isEmpty)
                             // A dimmed button says why (4.30.0).
-                            .accessibilityHint(closeReason.isEmpty && !busy
+                            .accessibilityHint(Platform.isMac ? "" : (closeReason.isEmpty && !busy
                                 ? "Choose a reason above first."
-                                : "The referrer is emailed the outcome with the reference number and a general reason, and no client details.")
+                                : Self.closeHelp))
                         if closeReason.isEmpty {
                             Text("Close referral is turned on once a reason is chosen.")
                                 .font(.caption).foregroundStyle(Color.secondaryText)
-                                .accessibilityHidden(true)      // the button's hint says it
+                                .accessibilityHidden(!Platform.isMac)      // the button's hint says it (not on the Mac)
+                        }
+                        if Platform.isMac {
+                            Text(Self.closeHelp).font(.caption).foregroundStyle(Color.secondaryText)
                         }
                     }
                 }
@@ -562,6 +584,9 @@ struct ReferralDetailView: View {
 
     /// A VR counselor referral with an email: converting keeps it unconfirmed unless the
     /// converter ticks the confirmation (the server's own test: source counselor, email set).
+    /// 4.44.0: said by the hint on the iPhone; shown (and read) on the Mac.
+    private static let attachHelp = "Adds this referral to their existing record instead of creating a new one. A closed record is reopened."
+    private static let closeHelp = "The referrer is emailed the outcome with the reference number and a general reason, and no client details."
     private static let counselorEmailHelp = "This email was typed into the public referral form and has not been verified. Once confirmed on the client record, it receives monthly progress reports and can be invited to the counselor portal. Check it against the authorization paperwork or the agency first; leave this off to convert with it unconfirmed."
 
     private var hasCounselorEmailToConfirm: Bool {

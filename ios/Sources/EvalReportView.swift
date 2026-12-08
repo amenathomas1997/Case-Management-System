@@ -87,8 +87,8 @@ struct EvalReportView: View {
     private var aiOn: Bool { (reply?.ai ?? false) && api.aiHas("draft") }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Evaluation report for the assessment of \(assessmentDate)") {
                 if reply == nil && error == nil { ProgressView("Loading the evaluation report…") }
                 if let reply {
                     if let warning = reply.releaseWarning, !warning.isEmpty {
@@ -101,7 +101,7 @@ struct EvalReportView: View {
                         }
                     }
                     if aiOn {
-                        Section("Draft with AI") {
+                        HeadedSection("Draft with AI") {
                             Text("“Draft narrative with AI” fills only the sections above that are empty or still hold the prefilled text; a section you have written in is kept as it is. To have it drafted, clear it first. Review and edit every section before sending.")
                                 .font(.callout)
                             Button(drafting ? "Drafting…" : "Draft narrative with AI") { Task { await draft() } }

@@ -60,10 +60,18 @@ struct SignaturePad: View {
             onDrawing(active)
         }
         .accessibilityElement()
+        #if os(macOS)
+        // 4.44.0: on the Mac the pad is drawn on with the trackpad or mouse (no direct touch),
+        // and that is said in its name, as a Mac hint may never be read.
+        .accessibilityLabel(spoken("Signature area. Draw the signature here with the trackpad or mouse",
+                                   "Área de firma. Dibuje la firma aquí con el trackpad o el ratón"))
+        .accessibilityValue(spoken(status, status))
+        #else
         .accessibilityLabel(spoken("Signature area", "Área de firma"))
         .accessibilityValue(spoken(status, status))
         .accessibilityHint(spoken("Draw the signature here with one finger. Touches on this area go straight to the pad while VoiceOver is on.",
                                   "Dibuje la firma aquí con un dedo. Con VoiceOver activado, lo que toque en esta área va directamente a la firma."))
+        #endif
         // Without this trait VoiceOver swallows the drag and nothing can be drawn.
         .accessibilityAddTraits(.allowsDirectInteraction)
     }
@@ -130,11 +138,12 @@ struct SignatureSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // Scrolls when the content is taller than the screen (landscape, larger text); the
             // pad keeps its fixed size, and scrolling is off while a stroke is drawn on it.
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    MacSheetTitle("Client signature")
                     if let error { ErrorBanner(message: error) }
                     Text(Platform.onDevice("Hand the phone to \(clientName) to sign — the signature appears on the invoice as proof of service. When this closes, the app locks until you unlock it."))
                         .font(.callout)
@@ -210,6 +219,8 @@ struct SignatureSheet: View {
                     Button("Cancel") { close() }
                         .disabled(busy)
                         .accessibilityHint("Leaves the session scheduled and locks the app.")
+                        // On the Mac a hint may never be read (4.44.0): it is in the name.
+                        .onMac { $0.accessibilityLabel("Cancel, leaves the session scheduled and locks the app") }
                 }
             }
             // No swipe-down: every way out goes through the lock.

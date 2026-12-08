@@ -7,11 +7,20 @@ import LocalAuthentication
 /// (another app in front, the app hidden, the Mac asleep or its screen locked), and at once when
 /// the Mac is handed to a client to sign. Touch ID or the Mac's password unlocks.
 ///
-/// While locked the app's window shows nothing but the lock screen (RootView draws only
-/// MacLockedView, so any sheet goes with the screen it was on and the window's title and toolbar
-/// are the lock's), and every other window of the app (Quick Look, the sign-in sheet) is put
-/// away. So the lock does not depend on hiding windows: reopening the window from the Dock or the
-/// Window menu, or minimising it, still shows only the lock screen.
+/// While locked the app's window shows nothing but the lock screen, and every other window of
+/// the app (a sheet, an alert, Quick Look, the sign-in sheet) is put away. So the lock does not
+/// depend on hiding windows: reopening the window from the Dock or the Window menu, or
+/// minimising it, still shows only the lock screen, and the window's title (in the Window menu,
+/// the Dock's menu and to VoiceOver) is only the app's name.
+///
+/// 4.44.0: the signed-in window is no longer thrown away under the lock (a VoiceOver user lost
+/// their place and what they had typed every time they spent 2 minutes in Zoom). It stays built
+/// beneath the lock screen (MacLockCover): drawn at opacity 0 under an opaque lock screen,
+/// hidden from VoiceOver, disabled (so no control in it has the keyboard focus or answers a
+/// shortcut), not hit by the pointer, and its toolbar hidden. Its title is held at the app's name
+/// while locked (holdTitle). A sheet, alert or panel is a window of its own, so it is still
+/// closed; as SwiftUI would show a closed sheet again, a lock that closes one also builds the
+/// window afresh (closedWindows), which loses the open screens as before 4.44.0.
 @MainActor
 final class AppLock: ObservableObject {
     @Published private(set) var hasUnlocked = false
@@ -21,6 +30,17 @@ final class AppLock: ObservableObject {
     @Published var protectionWarning: String?
     /// The Mac is in a signer's hands (a signature sheet or in-person signing is up).
     @Published private(set) var handedOver = false
+    /// Counts the locks that had to close a sheet, alert or panel of the app's window: RootView
+    /// builds the signed-in window afresh when it changes (4.44.0), so SwiftUI, whose state still
+    /// says the sheet is open, never shows it again over the lock screen.
+    @Published private(set) var closedWindows = 0
+    /// The window's title while locked: the app's name, whatever the screen underneath sets.
+    private var titleObservation: NSKeyValueObservation?
+    /// The title the screen underneath set while locked, given back on unlock.
+    private var titleUnderLock: String?
+    /// What had the keyboard focus when the lock came (the list row, the field being typed in):
+    /// it gets the focus back after the unlock.
+    private weak var focusBeforeLock: NSResponder?
 
     /// A signing screen opened: the window behind its sheet is covered (MacMainView) and its
     /// title hidden, so the signer sees only what they sign.
@@ -295,22 +315,88 @@ final class AppLock: ObservableObject {
 
     private func refresh() {
         let shouldLock = signedIn && !unlocked
+        let wasLocked = locked
+        if !wasLocked, shouldLock, let main = MacMainWindow.shared.window,
+           let responder = main.firstResponder, responder !== main {
+            focusBeforeLock = responder
+        }
         if locked != shouldLock { locked = shouldLock }
-        if shouldLock { putAwayOtherWindows() }
+        if shouldLock {
+            // The title first, so the screen's own title is kept for after the unlock.
+            holdTitle()
+            putAwayOtherWindows()
+            // A sheet or alert a screen opens while locked (after a load finishes, say) is put
+            // away too: the window under the lock stays alive and can still ask for one.
+            MacMainWindow.shared.sheetBegan = { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.locked else { return }
+                    self.putAwayOtherWindows()
+                }
+            }
+        } else if wasLocked {
+            releaseTitle()
+            restoreFocus()
+        }
     }
 
-    /// The app's window draws only the lock screen while locked (RootView); every other window
-    /// of the app (a Quick Look panel, a sheet window not drawn by SwiftUI) is put away. The
-    /// sign-in sheet (ReauthPresenter) comes back after the unlock.
+    /// While locked, the window's title is the app's name: the screen kept underneath may set
+    /// its own (a client's name) at any time, and the title is read in the Window menu, the
+    /// Dock's menu and by VoiceOver.
+    private func holdTitle() {
+        guard let main = MacMainWindow.shared.window else { return }
+        if titleObservation == nil {
+            titleObservation = main.observe(\.title, options: [.new]) { [weak self] window, _ in
+                MainActor.assumeIsolated { self?.keepLockTitle(window) }
+            }
+        }
+        keepLockTitle(main)
+    }
+
+    private func keepLockTitle(_ window: NSWindow) {
+        guard locked, window.title != appDisplayName else { return }
+        titleUnderLock = window.title
+        window.title = appDisplayName
+    }
+
+    private func releaseTitle() {
+        titleObservation?.invalidate()
+        titleObservation = nil
+        if let title = titleUnderLock, let main = MacMainWindow.shared.window, !handedOver {
+            main.title = title
+        }
+        titleUnderLock = nil
+    }
+
+    /// After the unlock, what had the keyboard focus has it again (once the lock screen has gone
+    /// and the window underneath is enabled), if it is still in the window.
+    private func restoreFocus() {
+        guard let responder = focusBeforeLock else { return }
+        focusBeforeLock = nil
+        Task { @MainActor [weak responder] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !self.locked, let responder, let main = MacMainWindow.shared.window,
+                  main.attachedSheet == nil else { return }
+            let inWindow = (responder as? NSView)?.window === main
+            if inWindow { main.makeFirstResponder(responder) }
+        }
+    }
+
+    /// The app's window draws only the lock screen while locked (RootView, MacLockCover); every
+    /// other window of the app (a sheet, an alert, a Quick Look panel) is put away. The sign-in
+    /// sheet (ReauthPresenter) comes back after the unlock; any other window put away means the
+    /// signed-in window is built afresh (closedWindows), so SwiftUI cannot show it again.
     private func putAwayOtherWindows() {
         let main = MacMainWindow.shared.window
+        var closedOne = false
         // Panels (Quick Look), sheets and windows attached to the app's window; never AppKit's
         // own windows (such as the full-screen title bar).
         for window in NSApp.windows where window !== main && window.isVisible
             && (window is NSPanel || window.isSheet || (main != nil && window.sheetParent === main)) {
             if let parent = window.sheetParent { parent.endSheet(window) }
             window.orderOut(nil)
+            if window.identifier != ReauthPresenter.windowID { closedOne = true }
         }
+        if closedOne { closedWindows += 1 }
         if let main {
             // A minimised window comes back as the lock screen; nothing else of the app shows.
             main.title = appDisplayName
@@ -336,6 +422,8 @@ final class AppLock: ObservableObject {
     weak var window: NSWindow?
     /// A sheet is open on the window: switching sections waits until it closes (L-M1).
     @Published private(set) var sheetOpen = false
+    /// Called as a sheet begins on the window (AppLock puts it away while locked).
+    var sheetBegan: (() -> Void)?
     private var observers: [NSObjectProtocol] = []
 
     func attach(_ window: NSWindow) {
@@ -345,7 +433,7 @@ final class AppLock: ObservableObject {
         observers.forEach(center.removeObserver)
         observers = [
             center.addObserver(forName: NSWindow.willBeginSheetNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sheetOpen = true }
+                MainActor.assumeIsolated { self?.sheetOpen = true; self?.sheetBegan?() }
             },
             center.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sheetOpen = window.attachedSheet != nil }
@@ -363,6 +451,32 @@ struct MacWindowReader: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let window { MacMainWindow.shared.attach(window) }
+        }
+    }
+}
+
+/// The app's window with the lock over it (4.44.0): while `covered`, the window's content stays
+/// built underneath, but is not drawn (opacity 0, under the opaque lock screen), not read by
+/// VoiceOver, not hit by the pointer, and disabled, so nothing in it has the keyboard focus or
+/// answers a keyboard shortcut. Its toolbar is hidden by the lock screen (MacLockedView).
+struct MacLockCover<Content: View>: View {
+    @ObservedObject var lock: AppLock
+    let covered: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack {
+            content
+                .opacity(covered ? 0 : 1)
+                .accessibilityHidden(covered)
+                .allowsHitTesting(!covered)
+                .disabled(covered)
+            if covered {
+                MacLockedView(lock: lock)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+                    .contentShape(Rectangle())
+            }
         }
     }
 }
@@ -416,6 +530,8 @@ struct MacUnlockButton: ViewModifier {
 /// stays underneath and nothing below can be used until it is done.
 @MainActor
 final class ReauthPresenter: ObservableObject {
+    /// Marks the sign-in sheet, which the lock puts away and gives back (AppLock).
+    nonisolated static let windowID = NSUserInterfaceItemIdentifier("reauthSheet")
     private var sheet: NSWindow?
 
     func show(_ api: API) {
@@ -424,6 +540,7 @@ final class ReauthPresenter: ObservableObject {
             .frame(minWidth: 480, minHeight: 520))
         let window = NSWindow(contentViewController: host)
         window.title = "Sign in again"
+        window.identifier = Self.windowID
         sheet = window
         reassert()
     }

@@ -36,7 +36,8 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // 4.44.0: a RoutedStack, so Go › Back (Command-[) works here on the Mac.
+        RoutedStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error { ErrorBanner(message: error) }
@@ -47,9 +48,9 @@ struct DashboardView: View {
                         // 4.16.0: client records wait until these are done. 4.36.0: the words, then
                         // both pages as links of their own (the hold may be training, not agreements).
                         Text("Client records open once you finish: " + api.accessHold.joined(separator: ", ") + ".").font(.callout.weight(.semibold))
-                        NavigationLink { AgreementsView() } label: { dashboardRow("My agreements") }
+                        SectionLink("agreements") { AgreementsView() } label: { dashboardRow("My agreements") }
                             .buttonStyle(.plain)
-                        NavigationLink { TrainingView() } label: { dashboardRow("My training") }
+                        SectionLink("training") { TrainingView() } label: { dashboardRow("My training") }
                             .buttonStyle(.plain)
                     }
                     if let data {
@@ -198,57 +199,57 @@ struct DashboardView: View {
                             OfflineEntriesView()
                                 .onAppear { offlineEntriesOpen = true }
                                 .onDisappear { offlineEntriesOpen = false }
-                        }
+                        }.onMac("offlineEntries")
                     }
                     MoreToolLink(title: "Action center",
                                  subtitle: api.can("clients") && api.aiHas("briefing") ? "Priorities and AI case briefings" : "Priorities",
-                                 systemImage: "checklist") { WorkflowActionsView() }
-                    MoreToolLink(title: "Tasks", subtitle: "Follow-ups: overdue, today and upcoming", systemImage: "checkmark.circle") { TasksView() }
+                                 systemImage: "checklist") { WorkflowActionsView() }.onMac("actionCenter")
+                    MoreToolLink(title: "Tasks", subtitle: "Follow-ups: overdue, today and upcoming", systemImage: "checkmark.circle") { TasksView() }.onMac("tasks")
                     MoreToolLink(title: unreadAlerts.map { $0 > 0 ? "Alerts (\($0) new)" : "Alerts" } ?? "Alerts",
                                  subtitle: "Things that happened while you were away", systemImage: "bell") {
                         NotificationsView { unreadAlerts = $0 }
-                    }
-                    if api.can("clients") { MoreToolLink(title: "Client portal requests", subtitle: "Appointments, changes and device help clients asked for", systemImage: "tray.full") { PortalRequestsView() } }
-                    if api.can("clients") { MoreToolLink(title: "Intake progress", subtitle: "Referrals and clients by stage", systemImage: "chart.bar.doc.horizontal") { PipelineView() } }
+                    }.onMac("alerts")
+                    if api.can("clients") { MoreToolLink(title: "Client portal requests", subtitle: "Appointments, changes and device help clients asked for", systemImage: "tray.full") { PortalRequestsView() }.onMac("portalRequests") }
+                    if api.can("clients") { MoreToolLink(title: "Intake progress", subtitle: "Referrals and clients by stage", systemImage: "chart.bar.doc.horizontal") { PipelineView() }.onMac("intakeProgress") }
                     // 4.38.0 (T6, T15): shown by a server that has them.
                     if api.can("clients") && api.serverAtLeast(4, 38) {
                         MoreToolLink(title: "Incoming authorizations", subtitle: "Approved authorization emails: paste or forward one, match the client and start the track.",
-                                     systemImage: "envelope.open") { AuthorizationsView() }
+                                     systemImage: "envelope.open") { AuthorizationsView() }.onMac("incomingAuthorizations")
                         MoreToolLink(title: "Data quality", subtitle: "Likely duplicate clients and records to tidy before a report is due.",
-                                     systemImage: "checkmark.seal") { DataQualityView() }
-                        MoreToolLink(title: "Documentation audit", systemImage: "doc.badge.ellipsis") { DocAuditView() }
+                                     systemImage: "checkmark.seal") { DataQualityView() }.onMac("dataQuality")
+                        MoreToolLink(title: "Documentation audit", systemImage: "doc.badge.ellipsis") { DocAuditView() }.onMac("documentationAudit")
                     }
-                    if api.can("billing") { MoreToolLink(title: "Invoices", subtitle: "Status, balances, and marking drafts submitted", systemImage: "doc.plaintext") { InvoicesView() } }
+                    if api.can("billing") { MoreToolLink(title: "Invoices", subtitle: "Status, balances, and marking drafts submitted", systemImage: "doc.plaintext") { InvoicesView() }.onMac("invoices") }
                     // AT services offers only modules the user holds a permission for, so the link
                     // is shown only when at least one of them is available.
                     if api.can("clients") || api.can("equipment") || api.can("schedule") || api.can("admin") || api.can("billing") {
-                        MoreToolLink(title: "AT services", subtitle: "Assistive technology services", systemImage: "accessibility") { ATServicesView() }
+                        MoreToolLink(title: "AT services", subtitle: "Assistive technology services", systemImage: "accessibility") { ATServicesView() }.onMac("atServices")
                     }
                     // Compliance and the voice assistant read client records (the server's
                     // 'clients' permission), like the other client tools below.
-                    if api.can("clients") { MoreToolLink(title: "Compliance", systemImage: "checklist") { ComplianceView() } }
-                    if api.can("clients") { MoreToolLink(title: "Documentation review", subtitle: "Notes flagged for review", systemImage: "doc.text.magnifyingglass") { DocReviewView() } }
-                    if api.can("clients") { MoreToolLink(title: "Device follow-ups", systemImage: "arrow.triangle.2.circlepath") { FollowupsView() } }
-                    if api.can("clients") { MoreToolLink(title: "Messages", systemImage: "bubble.left.and.bubble.right") { MessagesView() } }
-                    if api.can("clients") { MoreToolLink(title: "Incidents & safety", systemImage: "exclamationmark.triangle") { IncidentsView() } }
-                    if api.can("analytics") { MoreToolLink(title: "Staff utilization", systemImage: "chart.bar.xaxis") { UtilizationView() } }
-                    if api.can("procurement") { MoreToolLink(title: "Device procurement", systemImage: "shippingbox.and.arrow.backward") { ProcurementView() } }
-                    if api.can("programs") { MoreToolLink(title: "Pre-ETS programs", subtitle: "Pre-employment transition services", systemImage: "person.3.sequence") { ProgramsView() } }
-                    if api.can("clients") { MoreToolLink(title: "Worksite accommodations", systemImage: "building.2") { AccommodationsView() } }
-                    if api.can("schedule") { MoreToolLink(title: "Interpreter / transport bookings", systemImage: "hands.sparkles") { BookingsView() } }
-                    if api.can("billing") { MoreToolLink(title: "Grants & contracts", systemImage: "doc.text.magnifyingglass") { ContractsView() } }
-                    MoreToolLink(title: "Knowledge base", systemImage: "book") { KnowledgeView() }
-                    MoreToolLink(title: "My agreements", subtitle: "Staff agreements to read and sign", systemImage: "signature") { AgreementsView() }
-                    MoreToolLink(title: "My training", subtitle: "Training to read and pass", systemImage: "graduationcap") { TrainingView() }
-                    MoreToolLink(title: "My credentials", subtitle: "Certifications and their expiry dates", systemImage: "rosette") { CredentialsView() }
-                    MoreToolLink(title: "Help and glossary", subtitle: "What the abbreviations and terms mean", systemImage: "questionmark.circle") { GlossaryView() }
+                    if api.can("clients") { MoreToolLink(title: "Compliance", systemImage: "checklist") { ComplianceView() }.onMac("compliance") }
+                    if api.can("clients") { MoreToolLink(title: "Documentation review", subtitle: "Notes flagged for review", systemImage: "doc.text.magnifyingglass") { DocReviewView() }.onMac("documentationReview") }
+                    if api.can("clients") { MoreToolLink(title: "Device follow-ups", systemImage: "arrow.triangle.2.circlepath") { FollowupsView() }.onMac("deviceFollowups") }
+                    if api.can("clients") { MoreToolLink(title: "Messages", systemImage: "bubble.left.and.bubble.right") { MessagesView() }.onMac("messages") }
+                    if api.can("clients") { MoreToolLink(title: "Incidents & safety", systemImage: "exclamationmark.triangle") { IncidentsView() }.onMac("incidents") }
+                    if api.can("analytics") { MoreToolLink(title: "Staff utilization", systemImage: "chart.bar.xaxis") { UtilizationView() }.onMac("utilization") }
+                    if api.can("procurement") { MoreToolLink(title: "Device procurement", systemImage: "shippingbox.and.arrow.backward") { ProcurementView() }.onMac("procurement") }
+                    if api.can("programs") { MoreToolLink(title: "Pre-ETS programs", subtitle: "Pre-employment transition services", systemImage: "person.3.sequence") { ProgramsView() }.onMac("programs") }
+                    if api.can("clients") { MoreToolLink(title: "Worksite accommodations", systemImage: "building.2") { AccommodationsView() }.onMac("accommodations") }
+                    if api.can("schedule") { MoreToolLink(title: "Interpreter / transport bookings", systemImage: "hands.sparkles") { BookingsView() }.onMac("bookings") }
+                    if api.can("billing") { MoreToolLink(title: "Grants & contracts", systemImage: "doc.text.magnifyingglass") { ContractsView() }.onMac("contracts") }
+                    MoreToolLink(title: "Knowledge base", systemImage: "book") { KnowledgeView() }.onMac("knowledge")
+                    MoreToolLink(title: "My agreements", subtitle: "Staff agreements to read and sign", systemImage: "signature") { AgreementsView() }.onMac("agreements")
+                    MoreToolLink(title: "My training", subtitle: "Training to read and pass", systemImage: "graduationcap") { TrainingView() }.onMac("training")
+                    MoreToolLink(title: "My credentials", subtitle: "Certifications and their expiry dates", systemImage: "rosette") { CredentialsView() }.onMac("credentials")
+                    MoreToolLink(title: "Help and glossary", subtitle: "What the abbreviations and terms mean", systemImage: "questionmark.circle") { GlossaryView() }.onMac("glossary")
                     if let url = workflowURL("help.php#staff-guide") {
                         WebPageLink(url: url, page: $webPage) { webToolRow("User guide", subtitle: "The staff guide on the website, opened in the app", systemImage: "book.closed") }
                     }
                     if let url = workflowURL("privacy.php") {
                         WebPageLink(url: url, page: $webPage) { webToolRow("Privacy policy", subtitle: "Opened in the app", systemImage: "hand.raised") }
                     }
-                    if api.aiEnabled { MoreToolLink(title: "AI tools", systemImage: "sparkles") { AIToolsView() } }
+                    if api.aiEnabled { MoreToolLink(title: "AI tools", systemImage: "sparkles") { AIToolsView() }.onMac("aiTools") }
                     if api.aiHas("voice") && api.can("clients") {
                         Button { showingVoice = true } label: {
                             HStack {
@@ -266,27 +267,30 @@ struct DashboardView: View {
             }
             .navigationTitle(api.userName.isEmpty ? "Dashboard" : "Hi, \(api.userName.components(separatedBy: " ").first ?? "")")
             .navigationDestination(for: Int.self) { id in ClientDetailView(clientId: id) }
+            #if !os(macOS)
             // Opened from outside the screens: a tapped reminder, or the voice assistant's "open …".
+            // (On the Mac each of these is a section of its own: MacMainView opens it there.)
             .navigationDestination(isPresented: Binding(get: { navigation.dashboardRoute != nil },
                                                         set: { if !$0 { navigation.dashboardRoute = nil } })) {
                 if let route = navigation.dashboardRoute { route.screen }
             }
+            #endif
             .toolbar {
                 if api.aiHas("voice") && api.can("clients") {
                     Button { showingVoice = true } label: { Label("Voice assistant", systemImage: "mic.fill") }
                 }
                 if api.can("clients") {
-                    NavigationLink { SearchView() } label: {
+                    SectionLink("search") { SearchView() } label: {
                         Label("Search", systemImage: "magnifyingglass")
                     }
                 }
-                NavigationLink { NotificationsView { unreadAlerts = $0 } } label: {
+                SectionLink("alerts") { NotificationsView { unreadAlerts = $0 } } label: {
                     Label("Alerts", systemImage: (unreadAlerts ?? 0) > 0 ? "bell.badge" : "bell")
                 }
                 .accessibilityLabel("Alerts")
                 .accessibilityValue(unreadAlerts.map { $0 == 0 ? "none new" : "\($0) new" } ?? "")
                 // Sign out is on the Account screen (with password, two-step sign-in and passkeys).
-                NavigationLink { AccountView() } label: {
+                SectionLink("account") { AccountView() } label: {
                     Label("Account", systemImage: "person.crop.circle")
                 }
             }
@@ -351,19 +355,19 @@ struct DashboardView: View {
     /// Absent from an older server.
     @ViewBuilder private func bannerRows(_ d: DashboardData) -> some View {
         if let creds = d.credentialsDue, !creds.isEmpty {
-            NavigationLink { CredentialsView() } label: {
+            SectionLink("credentials") { CredentialsView() } label: {
                 bannerRow(creds.count == 1 ? "A credential to renew" : "\(creds.count) credentials to renew", credentialsBannerText(creds))
             }
             .buttonStyle(.plain)
         }
         if let n = d.trainingNeeded, n > 0 {
-            NavigationLink { TrainingView() } label: {
+            SectionLink("training") { TrainingView() } label: {
                 bannerRow(n == 1 ? "Training to take" : "\(n) trainings to take", "Please read it and answer the questions.")
             }
             .buttonStyle(.plain)
         }
         if let n = d.agreementsNeeded, n > 0 {
-            NavigationLink { AgreementsView() } label: {
+            SectionLink("agreements") { AgreementsView() } label: {
                 bannerRow(n == 1 ? "An agreement to sign" : "\(n) agreements to sign", n == 1 ? "Please read and sign it." : "Please read and sign them.")
             }
             .buttonStyle(.plain)
@@ -383,8 +387,7 @@ struct DashboardView: View {
             ForEach(items) { item in
                 todayLink(item)
                 ForEach(item.sessions) { session in
-                    NavigationLink { ScheduleView() } label: { dashboardRow(session.text) }
-                        .buttonStyle(.plain)
+                    scheduleLink(session.text)
                         .padding(.leading, 16)
                 }
             }
@@ -394,20 +397,32 @@ struct DashboardView: View {
     @ViewBuilder private func todayLink(_ item: DashboardTodayItem) -> some View {
         switch item.kind {
         case "tasks_overdue":
-            NavigationLink { TasksView(due: "overdue") } label: { dashboardRow(item.text) }.buttonStyle(.plain)
+            SectionLink("tasks") { TasksView(due: "overdue") } label: { dashboardRow(item.text) }.buttonStyle(.plain)
         case "tasks_today":
-            NavigationLink { TasksView(due: "today") } label: { dashboardRow(item.text) }.buttonStyle(.plain)
+            SectionLink("tasks") { TasksView(due: "today") } label: { dashboardRow(item.text) }.buttonStyle(.plain)
         case "sessions":
-            NavigationLink { ScheduleView() } label: { dashboardRow(item.text) }.buttonStyle(.plain)
+            scheduleLink(item.text)
         case "messages":
-            NavigationLink { MessagesView() } label: { dashboardRow(item.text) }.buttonStyle(.plain)
+            SectionLink("messages") { MessagesView() } label: { dashboardRow(item.text) }.buttonStyle(.plain)
         case "followups":
-            NavigationLink { FollowupsView() } label: { dashboardRow(item.text) }.buttonStyle(.plain)
+            SectionLink("deviceFollowups") { FollowupsView() } label: { dashboardRow(item.text) }.buttonStyle(.plain)
         case "portal_requests":
-            NavigationLink { PortalRequestsView() } label: { dashboardRow(item.text) }.buttonStyle(.plain)
+            SectionLink("portalRequests") { PortalRequestsView() } label: { dashboardRow(item.text) }.buttonStyle(.plain)
         default:
             Text(item.text).font(.callout.weight(.medium))
         }
+    }
+
+    /// A Today line that opens the Schedule. On the Mac the Schedule is its own section (with its
+    /// own navigation stack), so the row goes there instead of pushing a second stack inside
+    /// the Dashboard's (4.44.0).
+    @ViewBuilder private func scheduleLink(_ text: String) -> some View {
+        #if os(macOS)
+        Button { MacActions.shared.request(.section(.schedule)) } label: { dashboardRow(text) }
+            .buttonStyle(.plain)
+        #else
+        NavigationLink { ScheduleView() } label: { dashboardRow(text) }.buttonStyle(.plain)
+        #endif
     }
 
     /// My tasks (4.36.0), after the tiles as on the website: the server's heading and lines,
@@ -419,10 +434,10 @@ struct DashboardView: View {
                 .padding(.top, 8)
                 .accessibilityAddTraits(.isHeader)
             ForEach(tasks.items) { task in
-                NavigationLink { TasksView() } label: { dashboardRow(task.line) }
+                SectionLink("tasks") { TasksView() } label: { dashboardRow(task.line) }
                     .buttonStyle(.plain)
             }
-            NavigationLink { TasksView() } label: { dashboardRow("Open the task list") }
+            SectionLink("tasks") { TasksView() } label: { dashboardRow("Open the task list") }
                 .buttonStyle(.plain)
         }
     }
@@ -465,14 +480,45 @@ struct DashboardView: View {
     }
 }
 
+/// A Dashboard link to a screen that is a sidebar section on the Mac (4.44.0). On the iPhone it
+/// is the NavigationLink it always was. On the Mac it opens that section (`macSection` is its
+/// MacSection storage key, such as "tasks"): pushed inside the Dashboard, a screen whose own
+/// rows open on the stack's path would lose its place on Back (a path push pops a screen that
+/// was pushed without one).
+struct SectionLink<Destination: View, Label: View>: View {
+    private let macSection: String
+    private let destination: () -> Destination
+    private let label: Label
+    init(_ macSection: String, @ViewBuilder destination: @escaping () -> Destination, @ViewBuilder label: () -> Label) {
+        self.macSection = macSection
+        self.destination = destination
+        self.label = label()
+    }
+    var body: some View {
+        #if os(macOS)
+        if let section = MacSection(stored: macSection) {
+            Button { MacActions.shared.request(.section(section)) } label: { label }
+        } else {
+            NavigationLink { destination() } label: { label }
+        }
+        #else
+        NavigationLink { destination() } label: { label }
+        #endif
+    }
+}
+
 struct MoreToolLink<Destination: View>: View {
     let title: String
     /// A short line under the title, such as what an abbreviation stands for.
     var subtitle: String? = nil
     let systemImage: String
     @ViewBuilder let destination: () -> Destination
+    /// 4.44.0: the sidebar section this tool is on the Mac (MacSection's storage key), opened
+    /// there instead of being pushed inside the Dashboard. Set with `.onMac(_:)`.
+    var macSection = ""
+    func onMac(_ section: String) -> Self { var copy = self; copy.macSection = section; return copy }
     var body: some View {
-        NavigationLink { destination() } label: {
+        SectionLink(macSection) { destination() } label: {
             HStack {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
@@ -539,9 +585,10 @@ struct OfflineEntriesView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 .disabled(busy || entries.isEmpty)
-                .accessibilityLabel("Retry now")
+                // On the Mac a hint is spoken late or not at all, so what it does is in the name.
+                .accessibilityLabel(Platform.isMac ? "Retry now: upload every entry listed here again" : "Retry now")
                 .accessibilityValue(busy ? "Uploading" : "")
-                .accessibilityHint("Tries again to upload every entry listed here.")
+                .accessibilityHint(Platform.isMac ? "" : "Tries again to upload every entry listed here.")
                 if let status {
                     Text(status).foregroundStyle(Color.secondaryText)
                 }
@@ -590,6 +637,7 @@ struct OfflineEntriesView: View {
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .textCase(nil)
+                        .accessibilityAddTraits(.isHeader)
                 }
             }
         }
@@ -713,13 +761,15 @@ struct GlossaryView: View {
                 }
             } header: {
                 Text("Common terms").font(.headline).foregroundStyle(.primary).textCase(nil)
+                    .accessibilityAddTraits(.isHeader)
             }
             Section {
                 Link(destination: URL(string: "help.php", relativeTo: API.base)!.absoluteURL) {
-                    Label("Help and glossary on the website", systemImage: "safari")
+                    Label(Platform.isMac ? "Help and glossary on the website (opens in your browser)" : "Help and glossary on the website",
+                          systemImage: "safari")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                .accessibilityHint(Platform.isMac ? "Opens the website in your browser: filling in forms, reading and navigation, and keeping your work." : "Opens the website in Safari: filling in forms, reading and navigation, and keeping your work.")
+                .accessibilityHint(Platform.isMac ? "" : "Opens the website in Safari: filling in forms, reading and navigation, and keeping your work.")
             }
         }
         .navigationTitle("Help and glossary")
@@ -796,6 +846,13 @@ private func isOverdue(_ due: String) -> Bool {
     String(due.prefix(10)) < APIDate.dayCentral(Date())
 }
 
+/// What an Action center row opens (4.44.0): the AI case briefing, or the Tasks screen from
+/// the task row at `index` (each row its own value, so selecting one does not mark them all).
+enum ActionCenterRoute: Hashable {
+    case briefing
+    case tasks(Int)
+}
+
 struct WorkflowActionsView: View {
     @EnvironmentObject var api: API
     @State private var items: [WorkflowAction] = []
@@ -803,20 +860,23 @@ struct WorkflowActionsView: View {
     @State private var error: String?
     @State private var webPage: WebPage?
     var body: some View {
-        List {
+        // 4.44.0: rows open only when asked on the Mac (OpeningList), so the list can be read.
+        OpeningList(ActionCenterRoute.self) {
             if let error { ErrorBanner(message: error) }
             // Only where the briefing AI feature is on: otherwise every step would end in "turned off".
-            if api.can("clients") && api.aiHas("briefing") { NavigationLink("AI case briefing") { WorkflowBriefingView() } }
+            if api.can("clients") && api.aiHas("briefing") { OpenRow(value: ActionCenterRoute.briefing) { Text("AI case briefing") } }
             if let url = workflowURL("workflows.php") {
                 WebPageLink(url: url, page: $webPage) { Text("All workflow tools on the website") }
             }
-            Text("Record links open the website inside the app, where you may need to sign in.").font(.caption).foregroundStyle(Color.secondaryText)
+            Text(Platform.isMac ? "Record links open the website in your browser, where you may need to sign in."
+                                : "Record links open the website inside the app, where you may need to sign in.")
+                .font(.caption).foregroundStyle(Color.secondaryText)
             if !loaded && error == nil { ProgressView("Loading action items…") }
             if loaded && items.isEmpty { Text("No action items found.") }
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if item.url.hasPrefix("tasks.php") {
                     // Tasks open in the app's own Tasks screen (add, edit and complete there).
-                    NavigationLink { TasksView() } label: {
+                    OpenRow(value: ActionCenterRoute.tasks(index)) {
                         VStack(alignment: .leading) {
                             Text(item.title)
                             Text(item.kind + (item.due.map { " · " + formatDate($0) + (isOverdue($0) ? " (overdue)" : "") } ?? ""))
@@ -833,6 +893,12 @@ struct WorkflowActionsView: View {
                         }
                     }
                 }
+            }
+        }
+        .routeDestination(for: ActionCenterRoute.self) { route in
+            switch route {
+            case .briefing: WorkflowBriefingView()
+            case .tasks: TasksView()
             }
         }
         .navigationTitle("Action center")
@@ -872,7 +938,7 @@ struct WorkflowBriefingView: View {
                 .font(.callout)
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 let kind = item.type == "fact" ? "Record summary" : "Proposed next step"
-                Section(kind) {
+                HeadedSection(kind) {
                     // Not selectable: the system Copy would keep these client facts on the
                     // clipboard with no expiry and offer them to other devices.
                     Text(item.text)

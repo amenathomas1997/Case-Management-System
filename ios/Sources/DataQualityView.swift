@@ -99,16 +99,17 @@ struct DataQualityView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a client opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(ClientCheckRoute.self) {
             if let error { ErrorBanner(message: error) }
             if let d = data {
                 Section { Text(d.summary) }
-                ForEach(Array(d.sections.enumerated()), id: \.offset) { _, s in
+                ForEach(Array(d.sections.enumerated()), id: \.offset) { sectionIndex, s in
                     Section {
                         Text(s.explanation).font(.callout).foregroundStyle(Color.secondaryText)
                         if s.rows.isEmpty { Text("None.") }
                         ForEach(Array(s.rows.enumerated()), id: \.offset) { _, row in
-                            NavigationLink { ClientDetailView(clientId: row.clientId) } label: {
+                            OpenRow(value: ClientCheckRoute.client(row.clientId, list: sectionIndex)) {
                                 Text("\(row.name): \(row.detail)")
                             }
                         }
@@ -120,6 +121,9 @@ struct DataQualityView: View {
             } else if error == nil {
                 ProgressView("Loading the checks…")
             }
+        }
+        .routeDestination(for: ClientCheckRoute.self) { route in
+            switch route { case .client(let id, _): ClientDetailView(clientId: id) }
         }
         .navigationTitle("Data quality")
         .screenRefreshable { await load() }
@@ -143,7 +147,8 @@ struct DocAuditView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a client opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(ClientCheckRoute.self) {
             if let error { ErrorBanner(message: error) }
             if let d = data {
                 Section {
@@ -155,7 +160,7 @@ struct DocAuditView: View {
                 Section {
                     if d.rows.isEmpty { Text(d.empty) }
                     ForEach(Array(d.rows.enumerated()), id: \.offset) { _, row in
-                        NavigationLink { ClientDetailView(clientId: row.clientId) } label: {
+                        OpenRow(value: ClientCheckRoute.client(row.clientId, list: 0)) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.name).font(.body.weight(.semibold))
                                 ForEach(Array(row.findings.enumerated()), id: \.offset) { _, f in Text(f).font(.callout) }
@@ -175,6 +180,9 @@ struct DocAuditView: View {
                 ProgressView("Loading the audit…")
             }
         }
+        .routeDestination(for: ClientCheckRoute.self) { route in
+            switch route { case .client(let id, _): ClientDetailView(clientId: id) }
+        }
         .navigationTitle("Documentation audit")
         .screenRefreshable { await load() }
         .task { await load() }
@@ -189,3 +197,7 @@ struct DocAuditView: View {
         }
     }
 }
+
+/// A client opened from Data quality or the documentation audit (4.44.0). `list` is the check's
+/// place on the page, so a client listed under two checks is two rows to select, not one.
+enum ClientCheckRoute: Hashable { case client(Int, list: Int) }

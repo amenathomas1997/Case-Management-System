@@ -596,8 +596,17 @@ struct AccountView: View {
             return String(setup.secret[from..<to])
         }.joined(separator: " ")
         return VStack(alignment: .leading, spacing: 6) {
-            Text("Setup key (spaces don't matter)").font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
-            Text(grouped).font(.body.monospaced())
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Setup key (spaces don't matter)").font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
+                Text(grouped).font(.body.monospaced())
+            }
+            // On the Mac (4.44.0) the key is one item, spelled out, and Copy a button beside it.
+            .onMac {
+                $0.accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Setup key")
+                    .accessibilityValue(Text(setup.secret).speechSpellsOutCharacters())
+                    .accessibilityFocused($setupKeyFocused)
+            }
             Button { copySetupKey(setup.secret) } label: {
                 Label("Copy setup key", systemImage: "doc.on.doc")
             }
@@ -605,15 +614,17 @@ struct AccountView: View {
             .controlSize(.large)
         }
         .padding(.vertical, 4)
-        .accessibilityElement(children: VoiceOverRows.children)
-        .accessibilityLabel("Setup key")
-        .accessibilityValue(Text(setup.secret).speechSpellsOutCharacters())
-        .accessibilityHint("Copy setup key is in the Actions rotor.")
-        .accessibilityAction { announceRowActions() }
-        .accessibilityActions {
-            Button("Copy setup key") { copySetupKey(setup.secret) }
+        .onPhoneRow {
+            $0.accessibilityElement(children: VoiceOverRows.children)
+                .accessibilityLabel("Setup key")
+                .accessibilityValue(Text(setup.secret).speechSpellsOutCharacters())
+                .accessibilityHint("Copy setup key is in the Actions rotor.")
+                .accessibilityAction { announceRowActions() }
+                .accessibilityActions {
+                    Button("Copy setup key") { copySetupKey(setup.secret) }
+                }
+                .accessibilityFocused($setupKeyFocused)
         }
-        .accessibilityFocused($setupKeyFocused)
     }
 
     private func passkeySection(_ s: AccountSummary) -> some View {
@@ -628,6 +639,7 @@ struct AccountView: View {
                         Text(passkeyDates(passkey).prefix(1).uppercased() + passkeyDates(passkey).dropFirst())
                             .font(.caption).foregroundStyle(Color.secondaryText)
                     }
+                    .macRowSummary("\(passkey.displayName), \(passkeyDates(passkey))")
                     Spacer()
                     Button(role: .destructive) { removing = passkey } label: { Text("Remove") }
                         .buttonStyle(.bordered)
@@ -635,10 +647,13 @@ struct AccountView: View {
                         .disabled(busy)
                 }
                 // One VoiceOver stop per passkey; Remove is in the Actions rotor (it still asks first).
-                .accessibilityElement(children: VoiceOverRows.children)
-                .accessibilityLabel("\(passkey.displayName), \(passkeyDates(passkey))")
-                .accessibilityActions {
-                    if !busy { Button("Remove") { removing = passkey } }
+                // On the Mac (4.44.0) the passkey is one item and Remove a button beside it.
+                .onPhoneRow {
+                    $0.accessibilityElement(children: VoiceOverRows.children)
+                        .accessibilityLabel("\(passkey.displayName), \(passkeyDates(passkey))")
+                        .accessibilityActions {
+                            if !busy { Button("Remove") { removing = passkey } }
+                        }
                 }
             }
             webLink("Add a passkey on the website", path: "account.php#passkeys", icon: "person.badge.key",
@@ -655,6 +670,12 @@ struct AccountView: View {
             if let calAddress {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(calAddress).font(.callout.monospaced())
+                        // On the Mac (4.44.0) the address is one item and Copy a button beside it.
+                        .onMac {
+                            $0.accessibilityLabel("Calendar address")
+                                .accessibilityValue(calAddress)
+                                .accessibilityFocused($calAddressFocused)
+                        }
                     Button { copyCalAddress(calAddress) } label: {
                         Label("Copy address", systemImage: "doc.on.doc")
                     }
@@ -662,14 +683,16 @@ struct AccountView: View {
                     .controlSize(.large)
                 }
                 .padding(.vertical, 4)
-                .accessibilityElement(children: VoiceOverRows.children)
-                .accessibilityLabel("Calendar address")
-                .accessibilityValue(calAddress)
-                .accessibilityHint("Copy address is in the Actions rotor.")
-                .accessibilityActions {
-                    Button("Copy address") { copyCalAddress(calAddress) }
+                .onPhoneRow {
+                    $0.accessibilityElement(children: VoiceOverRows.children)
+                        .accessibilityLabel("Calendar address")
+                        .accessibilityValue(calAddress)
+                        .accessibilityHint("Copy address is in the Actions rotor.")
+                        .accessibilityActions {
+                            Button("Copy address") { copyCalAddress(calAddress) }
+                        }
+                        .accessibilityFocused($calAddressFocused)
                 }
-                .accessibilityFocused($calAddressFocused)
                 // One tap to subscribe in Calendar (4.0.0): the same address as webcal://.
                 if let webcal = URL(string: calAddress.replacingOccurrences(of: "https://", with: "webcal://")) {
                     Link("Subscribe in Calendar", destination: webcal)
@@ -758,7 +781,7 @@ struct AccountView: View {
                     .font(.callout)
             }
         } header: { sectionHeader("Notifications") } footer: {
-            Text("Reminders never name a client, so they are safe on the lock screen. They come from the schedule and follow-ups the app last loaded: open those screens now and then to keep them current. Tapping a reminder opens that screen.")
+            Text("Reminders never name a client, so they are safe on the lock screen. They come from the schedule and follow-ups the app last loaded: open those screens now and then to keep them current. \(Platform.pointerWords("Tapping a reminder opens that screen."))")
                 .foregroundStyle(Color.secondaryText)
         }
     }
@@ -826,7 +849,10 @@ struct AccountView: View {
         }
         .accessibilityRemoveTraits(.isButton)
         .accessibilityAddTraits(.isLink)
-        .accessibilityHint(hint ?? "")
+        // On the Mac (4.44.0) the page opens in the browser, not inside the app: said in the
+        // link's name (a Mac hint may never be read), and the iPhone's hint left out.
+        .accessibilityHint(Platform.isMac ? "" : (hint ?? ""))
+        .onMac { $0.accessibilityLabel(title + ", opens in your browser") }
     }
 
     // MARK: Actions
@@ -1118,8 +1144,8 @@ private struct ChangePasswordSheet: View {
     private var hasChanges: Bool { !current.isEmpty || !newPassword.isEmpty || !confirm.isEmpty }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Change password") {
                 Section {
                     SecureCaptionedField(label: "Current password", text: $current, content: .password)
                     SecureCaptionedField(label: "New password, at least 10 characters", text: $newPassword, content: .newPassword)
@@ -1359,8 +1385,8 @@ private struct ReportLostSheet: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Report lost and wipe") {
                 Section {
                     Text("The next time it connects, the app removes its drafts, its unsent offline entries, its saved lists and session recordings, and signs out. Entries not yet sent are lost.")
                     SecureCaptionedField(label: "Your password (required)", text: $password, content: .password)

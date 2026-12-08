@@ -57,13 +57,13 @@ struct FollowupsView: View {
                     if d.due.isEmpty { Text("Nothing due.").foregroundStyle(Color.secondaryText) }
                     ForEach(d.due) { f in followupRow(f, due: true) }
                 } header: {
-                    Text("Due now (\(d.due.count))").accessibilityFocused($dueHeaderFocused)
+                    Text("Due now (\(d.due.count))").accessibilityAddTraits(.isHeader).accessibilityFocused($dueHeaderFocused)
                 }
                 if !d.upcoming.isEmpty {
-                    Section("Upcoming") { ForEach(d.upcoming) { f in followupRow(f, due: false) } }
+                    HeadedSection("Upcoming") { ForEach(d.upcoming) { f in followupRow(f, due: false) } }
                 }
                 if !d.recent.isEmpty {
-                    Section("Recently recorded (\(d.recent.count))") {
+                    HeadedSection("Recently recorded (\(d.recent.count))") {
                         ForEach(d.recent) { f in
                             // "<client>, <device>, <n>-day: <outcome>", the website's words (4.36.0).
                             Text(recentFollowupLine(f))
@@ -97,7 +97,14 @@ struct FollowupsView: View {
     private func followupRow(_ f: Followup, due: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(f.equipmentName).font(.body.weight(.semibold))
+                #if os(macOS)
+                // 4.44.0: on the Mac the device's name is the check's one item, read with the
+                // client, interval and when due (the lines below are hidden, as it says them),
+                // and Record, Snooze and Skip are the next items, not inside a group.
+                .accessibilityLabel(followupSpoken(f))
+                #endif
             Text("\(f.clientName) · \(f.intervalDays)-day check").font(.caption).foregroundStyle(Color.secondaryText)
+                .macAccessibilityHidden()
             // Overdue is said in words and with an icon, not only shown in red; the red is
             // Color.alertRed (system red caption text was 3.6:1).
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -109,6 +116,7 @@ struct FollowupsView: View {
             }
             .font(.caption)
             .foregroundStyle(isOverdue(f.dueDate) ? Color.alertRed : Color.secondaryText)
+            .macAccessibilityHidden()
             if due {
                 // Full-size buttons (44 points or more) side by side, or one under another when
                 // they do not fit, as at the larger text sizes.
@@ -121,8 +129,9 @@ struct FollowupsView: View {
         }.padding(.vertical, 1)
         // VoiceOver: one stop per check (device, client, interval, when due); Record, Snooze 2
         // weeks and Skip (confirmed first, as the button is) are on the Actions rotor.
+        #if !os(macOS)
         .accessibilityElement(children: VoiceOverRows.children)
-        .accessibilityLabel("\(f.equipmentName), \(f.clientName), \(f.intervalDays)-day check, \(dueLabel(f.dueDate))")
+        .accessibilityLabel(followupSpoken(f))
         // Double-tap records the check (it opens a form); never a snooze or skip by accident.
         .accessibilityAction { if due && !acting.contains(f.id) { recording = f } else { announceRowActions() } }
         .accessibilityActions {
@@ -134,6 +143,11 @@ struct FollowupsView: View {
                 }
             }
         }
+        #endif
+    }
+
+    private func followupSpoken(_ f: Followup) -> String {
+        "\(f.equipmentName), \(f.clientName), \(f.intervalDays)-day check, \(dueLabel(f.dueDate))"
     }
 
     @ViewBuilder private func dueButtons(_ f: Followup) -> some View {
@@ -281,8 +295,12 @@ struct RecordFollowupSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             Form {
+                #if os(macOS)
+                // 4.44.0: the sheet's name, which a Mac sheet has no title bar to show.
+                Section { MacSheetTitle("Record follow-up") }
+                #endif
                 if let error { ErrorBanner(message: error) }
                 if restoredDraft {
                     Text("Your unsaved follow-up from earlier was restored. Cancel, then Discard, removes it.")

@@ -79,6 +79,7 @@ struct WaitlistView: View {
                         ForEach(group.items) { item in row(item) }
                     } header: {
                         Text("\(group.status.isEmpty ? "No status" : group.status) (\(group.items.count))")
+                            .accessibilityAddTraits(.isHeader)
                     }
                 }
             } else if error == nil {
@@ -97,22 +98,24 @@ struct WaitlistView: View {
         .task { await load() }
     }
 
-    private func row(_ item: WaitlistItem) -> some View {
+    @ViewBuilder private func row(_ item: WaitlistItem) -> some View {
+        #if os(macOS)
+        // 4.44.0: on the Mac the referral's details are one element and Update is a plain
+        // button after it (no group to interact with, no hint).
         VStack(alignment: .leading, spacing: 3) {
-            Text(item.clientName).font(.body.weight(.semibold))
-            Text("Received \(formatDateTime(item.receivedAt))").font(.caption).foregroundStyle(Color.secondaryText)
-            if let date = item.followupDate, !date.isEmpty {
-                Text("Follow up \(formatDate(date))").font(.caption).foregroundStyle(Color.secondaryText)
-            }
-            if let notes = item.notes, !notes.isEmpty {
-                Text(notes).font(.callout)
-            }
-            Button { updating = item } label: { Label("Update", systemImage: "pencil") }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .padding(.top, 2)
-                .accessibilityLabel("Update waitlist entry for \(item.clientName)")
-                .accessibilityInputLabels(["Update", "Update \(item.clientName)"])
+            details(item)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken(item))
+                .accessibilityFocused($focused, equals: item.referralId)
+                .accessibilityActions { Button("Update") { updating = item } }
+            updateButton(item)
+        }
+        .padding(.vertical, 2)
+        #else
+        VStack(alignment: .leading, spacing: 3) {
+            details(item)
+            updateButton(item)
         }
         .padding(.vertical, 2)
         // VoiceOver: one stop per referral (name, when received, follow-up date, notes);
@@ -125,6 +128,29 @@ struct WaitlistView: View {
         .accessibilityActions {
             Button("Update") { updating = item }
         }
+        #endif
+    }
+
+    @ViewBuilder private func details(_ item: WaitlistItem) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(item.clientName).font(.body.weight(.semibold))
+            Text("Received \(formatDateTime(item.receivedAt))").font(.caption).foregroundStyle(Color.secondaryText)
+            if let date = item.followupDate, !date.isEmpty {
+                Text("Follow up \(formatDate(date))").font(.caption).foregroundStyle(Color.secondaryText)
+            }
+            if let notes = item.notes, !notes.isEmpty {
+                Text(notes).font(.callout)
+            }
+        }
+    }
+
+    private func updateButton(_ item: WaitlistItem) -> some View {
+        Button { updating = item } label: { Label("Update", systemImage: "pencil") }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .padding(.top, 2)
+            .accessibilityLabel("Update waitlist entry for \(item.clientName)")
+            .accessibilityInputLabels(["Update", "Update \(item.clientName)"])
     }
 
     private func spoken(_ item: WaitlistItem) -> String {
@@ -190,13 +216,13 @@ struct WaitlistUpdateSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Update waitlist entry") {
                 if restoredDraft {
                     Text("Your unsaved changes from earlier were restored. Cancel, then Discard, removes them.")
                         .font(.callout)
                 }
-                Section(item.clientName) {
+                HeadedSection(item.clientName) {
                     Text("Received \(formatDateTime(item.receivedAt))").foregroundStyle(Color.secondaryText)
                     if choices.isEmpty {
                         CaptionedField(label: "Status", text: $status)

@@ -142,7 +142,7 @@ struct UtilizationView: View {
                     .accessibilityFocused($bannerFocused)
             }
 
-            Section("Period") {
+            HeadedSection("Period") {
                 if let presets = data?.presets, !presets.isEmpty {
                     Picker("Period", selection: $preset) {
                         ForEach(presets, id: \.key) { p in Text(p.label).tag(p.key) }

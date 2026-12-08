@@ -25,6 +25,14 @@ struct SearchHit: Decodable, Identifiable {
 
 struct SearchResponse: Decodable { let results: [SearchGroup] }
 
+/// What a search result opens (4.44.0), with one navigationDestination on the results.
+enum SearchRoute: Hashable {
+    case client(Int)
+    case referral(Int)
+    case track(Int, client: Int)
+    case invoice(Int)
+}
+
 struct SearchView: View {
     @EnvironmentObject var api: API
     @State private var query: String
@@ -32,6 +40,9 @@ struct SearchView: View {
     @State private var searched = false
     @State private var error: String?
     @State private var requestID = UUID()
+    #if os(macOS)
+    @State private var fieldFocused = false
+    #endif
 
     /// `initialQuery` lets another screen (the voice assistant's "Search for …" link) open
     /// the search already filled in and run.
@@ -40,40 +51,18 @@ struct SearchView: View {
     }
 
     var body: some View {
-        List {
+        // 4.44.0: results open only when asked on the Mac (OpeningList), and every kind opens
+        // through SearchRoute, so client and note results open there too.
+        OpeningList(SearchRoute.self) {
             if let error { ErrorBanner(message: error) }
             if searched && groups.isEmpty && error == nil {
                 Text("No results for “\(query)”.").foregroundStyle(Color.secondaryText)
             }
             ForEach(groups) { group in
-                Section(group.heading) {
+                HeadedSection(group.heading) {
                     ForEach(group.items) { hit in
-                        // A referral has no client yet, and a track opens at the track itself.
-                        if hit.kind == "referral" {
-                            NavigationLink { ReferralDetailView(referralId: hit.id) } label: {
-                                hitRow(hit)
-                            }
-                        } else if hit.kind == "track", let clientId = hit.clientId {
-                            NavigationLink { TrackByIdView(trackId: hit.id, clientId: clientId) } label: {
-                                hitRow(hit)
-                            }
-                        } else if hit.kind == "goal", let trackId = hit.trackId, trackId > 0, let clientId = hit.clientId {
-                            // A goal opens the track it belongs to.
-                            NavigationLink { TrackByIdView(trackId: trackId, clientId: clientId) } label: {
-                                hitRow(hit)
-                            }
-                        } else if hit.kind == "invoice" {
-                            // 4.38.0 (T2): the invoice opens on the Invoices screen, alone, as the
-                            // website's invoices.php?id=; without billing it is shown only.
-                            if api.can("billing") {
-                                NavigationLink { InvoicesView(invoiceId: hit.id) } label: { hitRow(hit) }
-                            } else {
-                                hitRow(hit)
-                            }
-                        } else if let clientId = hit.clientId {
-                            NavigationLink(value: clientId) {
-                                hitRow(hit)
-                            }
+                        if let route = route(for: hit) {
+                            OpenRow(value: route) { hitRow(hit) }
                         } else {
                             hitRow(hit)
                         }
@@ -81,9 +70,24 @@ struct SearchView: View {
                 }
             }
         }
+        .routeDestination(for: SearchRoute.self) { route in
+            switch route {
+            case .client(let id): ClientDetailView(clientId: id)
+            case .referral(let id): ReferralDetailView(referralId: id)
+            case .track(let id, let clientId): TrackByIdView(trackId: id, clientId: clientId)
+            case .invoice(let id): InvoicesView(invoiceId: id)
+            }
+        }
         .navigationTitle("Search")
+        #if os(macOS)
+        // Focus is in the field when Search opens, and again on Command-F (MacActions.findInSearch).
+        .searchable(text: $query, isPresented: $fieldFocused, prompt: "Clients, notes, referrals, tracks, goals")
+        .onAppear { DispatchQueue.main.async { fieldFocused = true } }
+        .onReceive(MacActions.shared.$findInSearch.dropFirst()) { _ in fieldFocused = true }
+        #else
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: "Clients, notes, referrals, tracks, goals")
+        #endif
         .onSubmit(of: .search) { Task { await run(submitted: true) } }
         .task { if !searched && groups.isEmpty && query.count >= 2 { await run() } }
         .onValueChange(of: query) { newValue in
@@ -102,6 +106,20 @@ struct SearchView: View {
                 }
             }
         }
+    }
+
+    /// What a result opens: a referral has no client yet, a track (or a goal's track) opens at
+    /// the track itself, an invoice on the Invoices screen alone (4.38.0, T2; shown only without
+    /// billing), and anything else with a client opens the client.
+    private func route(for hit: SearchHit) -> SearchRoute? {
+        if hit.kind == "referral" { return .referral(hit.id) }
+        if hit.kind == "track", let clientId = hit.clientId { return .track(hit.id, client: clientId) }
+        if hit.kind == "goal", let trackId = hit.trackId, trackId > 0, let clientId = hit.clientId {
+            return .track(trackId, client: clientId)
+        }
+        if hit.kind == "invoice" { return api.can("billing") ? .invoice(hit.id) : nil }
+        if let clientId = hit.clientId { return .client(clientId) }
+        return nil
     }
 
     private func hitRow(_ hit: SearchHit) -> some View {

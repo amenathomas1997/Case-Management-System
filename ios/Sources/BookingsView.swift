@@ -100,7 +100,7 @@ struct BookingsView: View {
                     }
                 }
                 if newServer && view == "cancelled" {
-                    Section("Cancelled bookings") {
+                    HeadedSection("Cancelled bookings") {
                         if loaded && cancelled.isEmpty {
                             Text("No cancelled bookings.").accessibilityFocused($focusedBooking, equals: emptyFocus)
                         } else if !loaded && error == nil {
@@ -110,7 +110,7 @@ struct BookingsView: View {
                     }
                 } else {
                     // What is coming up first, soonest first; history after it, most recent first.
-                    Section("Upcoming") {
+                    HeadedSection("Upcoming") {
                         if loaded && upcoming.isEmpty {
                             Text("No upcoming bookings.")
                                 .accessibilityFocused($focusedBooking, equals: emptyFocus)
@@ -120,7 +120,7 @@ struct BookingsView: View {
                         ForEach(upcoming) { b in row(b) }
                     }
                     if !past.isEmpty {
-                        Section("Past") { ForEach(past) { b in row(b) } }
+                        HeadedSection("Past") { ForEach(past) { b in row(b) } }
                     }
                 }
             }
@@ -134,6 +134,10 @@ struct BookingsView: View {
         .task { await load() }
         .onValueChange(of: view) { _ in error = nil; notice = nil; loaded = false; Task { await load() } }
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add booking") } }
+        #if os(macOS)
+        // File › New Booking (Command-N), 4.44.0.
+        .macNewCommand("New Booking") { showNew = true }
+        #endif
         .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { BookingEditSheet { sheetResult = $0; Task { await load() } } }
         .confirmationDialog(
             bookingCancelTitle(label: pendingCancel.map(bookingLabel) ?? "", client: pendingCancel?.clientName ?? ""),
@@ -317,10 +321,10 @@ struct BookingEditSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "New booking") {
                 NewRecordClientPicker(title: "Client (required)", selection: $selectedClient, errorName: "Client")
                 Picker("Service", selection: $serviceType) { ForEach(bookingTypes, id: \.self) { Text(typeLabels[$0] ?? $0).tag($0) } }
                 // Typed (4.43.0): a date box, then its time box. From 4.38.0 servers the date may be
@@ -427,6 +431,11 @@ struct NewRecordClientPicker: View {
     @State private var loading = false
     @State private var loaded = false
     @State private var loadError: String?
+    #if os(macOS)
+    /// 4.44.0: on the Mac the list opens in a sheet from a button: a link row in a List opened
+    /// as soon as it was selected (by an arrow key or the VoiceOver cursor).
+    @State private var choosing = false
+    #endif
 
     /// The chosen client's name, or the "no client" choice.
     private var chosenName: String {
@@ -441,6 +450,27 @@ struct NewRecordClientPicker: View {
         // search, so a VoiceOver user would swipe through each name to reach the one wanted.
         // The list opens only once the clients have loaded: opened earlier it would hold no
         // names and no word of why, and would sound like an empty caseload.
+        Group {
+        #if os(macOS)
+        Button { choosing = true } label: {
+            LabeledContent(title, value: chosenName).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!loaded)
+        .sheet(isPresented: $choosing) {
+            RoutedStack {
+                VStack(alignment: .leading, spacing: 0) {
+                    MacSheetTitle("Choose: \(title)").padding([.horizontal, .top])
+                    NewRecordClientList(title: title, noneLabel: noneLabel, clients: clients,
+                                        emptyText: emptyText, selection: $selection)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosing = false } }
+                }
+            }
+            .frame(minWidth: 420, minHeight: 480)
+        }
+        #else
         NavigationLink {
             NewRecordClientList(title: title, noneLabel: noneLabel, clients: clients,
                                 emptyText: emptyText, selection: $selection)
@@ -448,6 +478,8 @@ struct NewRecordClientPicker: View {
             LabeledContent(title, value: chosenName)
         }
         .disabled(!loaded)
+        #endif
+        }
         .modifier(OptionalErrorField(name: errorName))
         .modifier(RowID(id: errorName.map { FormFieldID(name: $0.lowercased()) }))
         .accessibilityHint(loaded ? "" : loadError != nil

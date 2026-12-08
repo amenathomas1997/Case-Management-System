@@ -125,12 +125,22 @@ struct ComplianceView: View {
     private var validityDays: Int? { data?.validityDays ?? consents?.validityDays }
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a row opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(ComplianceRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             // "Nothing at risk" / "All caught up" are claims about the caseload: they are only
             // made for a list that actually loaded and whose latest refresh did not fail.
             if data == nil && error == nil { ProgressView() }
             if let d = data { sections(d) }
+        }
+        .routeDestination(for: ComplianceRoute.self) { route in
+            switch route {
+            case .track(let trackId, let clientId, _): TrackByIdView(trackId: trackId, clientId: clientId)
+            case .equipment(let id, let name, _): EquipmentDetailView(itemId: id, itemName: name)
+            case .followups: FollowupsView()
+            case .contract(let id): ContractDetail(id: id, onChanged: {})
+            case .client(let id, _): ClientDetailView(clientId: id)
+            }
         }
         .navigationTitle("Compliance")
         .screenRefreshable { await load() }
@@ -152,14 +162,14 @@ struct ComplianceView: View {
         Section {
             if d.authRisk.isEmpty { empty("Nothing needs attention right now.") }
             ForEach(d.authRisk) { t in
-                trackLink(trackId: t.id, clientId: t.clientId) { authRow(t) }
+                trackLink(trackId: t.id, clientId: t.clientId, list: "auth") { authRow(t) }
             }
         } header: { heading("Authorizations at risk (\(d.authRisk.count)\(expired > 0 ? ", \(expired) expired" : ""))") }
 
         Section {
             if d.reportsDue.isEmpty { empty("All caught up.") }
             ForEach(d.reportsDue) { t in
-                trackLink(trackId: t.id, clientId: t.clientId) {
+                trackLink(trackId: t.id, clientId: t.clientId, list: "reports") {
                     VStack(alignment: .leading, spacing: 3) {
                         if let text = t.text { Text(text) } else {
                             Text(t.title).font(.body.weight(.semibold))
@@ -177,7 +187,7 @@ struct ComplianceView: View {
             Section {
                 if d.equipmentDue.isEmpty { empty("No service due.") }
                 ForEach(d.equipmentDue) { item in
-                    NavigationLink { EquipmentDetailView(itemId: item.id, itemName: item.name) } label: {
+                    OpenRow(value: ComplianceRoute.equipment(item.id, name: item.name, list: "service")) {
                         if let text = item.text { Text(text) } else {
                             HStack {
                                 Text(item.name)
@@ -200,7 +210,7 @@ struct ComplianceView: View {
                     Text("Showing the first \(fu.count) of \(total) checks due, oldest first.").font(.callout)
                 }
                 ForEach(fu) { f in
-                    NavigationLink { FollowupsView() } label: { Text(f.text) }
+                    OpenRow(value: ComplianceRoute.followups) { Text(f.text) }
                 }
             } header: { heading("Device follow-ups due (\(d.followupsDueTotal ?? fu.count))") }
         }
@@ -209,7 +219,7 @@ struct ComplianceView: View {
             Section {
                 if loans.isEmpty { empty("No loans are overdue.") }
                 ForEach(loans) { l in
-                    NavigationLink { EquipmentDetailView(itemId: l.id, itemName: l.name) } label: { Text(l.text) }
+                    OpenRow(value: ComplianceRoute.equipment(l.id, name: l.name, list: "loans")) { Text(l.text) }
                 }
             } header: { heading("Overdue equipment loans (\(loans.count))") }
         }
@@ -218,7 +228,7 @@ struct ComplianceView: View {
             Section {
                 if contracts.isEmpty { empty("Nothing needs attention right now.") }
                 ForEach(contracts) { c in
-                    NavigationLink { ContractDetail(id: c.id, onChanged: {}) } label: { Text(c.text) }
+                    OpenRow(value: ComplianceRoute.contract(c.id)) { Text(c.text) }
                 }
             } header: { heading("Contracts at risk (\(contracts.count))") }
         }
@@ -233,24 +243,24 @@ struct ComplianceView: View {
             } header: { heading("Releases of information (\(releases.count + noRelease.count + minors.count))") }
             if !minors.isEmpty {
                 Section {
-                    ForEach(Array(minors.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client) }
+                    ForEach(Array(minors.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "minors") }
                 } header: { heading("Minors and Pre-ETS students with no guardian consent requested (\(minors.count))") }
             }
             if !releases.isEmpty {
                 Section {
-                    ForEach(Array(releases.enumerated()), id: \.offset) { _, r in clientLink(r.clientId, r.text) }
+                    ForEach(Array(releases.enumerated()), id: \.offset) { _, r in clientLink(r.clientId, r.text, list: "releases") }
                 } header: { heading("Expiring, expired or withdrawn (\(releases.count))") }
             }
             if !noRelease.isEmpty {
                 Section {
-                    ForEach(Array(noRelease.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client) }
+                    ForEach(Array(noRelease.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "norelease") }
                 } header: { heading("No release or consent on file (\(noRelease.count))") }
             }
         }
 
         if let notices = d.noNotice, !notices.isEmpty {
             Section {
-                ForEach(Array(notices.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client) }
+                ForEach(Array(notices.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "notices") }
             } header: { heading("Privacy notice not recorded (\(notices.count))") }
         }
     }
@@ -263,7 +273,9 @@ struct ComplianceView: View {
                     let when = ["Unsigned": "sent", "Expired": "expired", "Withdrawn": "withdrawn", "Expiring": "expires",
                                 "Adult": "client turned 18 on"][f.kind] ?? ""
                     let renewal = f.pendingSentAt.map { "Renewal request sent \(formatDate($0)), not yet signed." }
-                    NavigationLink { ClientDetailView(clientId: f.clientId) } label: {
+                    let spoken = "\(f.client). \(f.label), \(when) \(formatDate(f.date)). \(f.guardianName.isEmpty ? "" : "Guardian \(f.guardianName). ")\(renewal ?? "")"
+                    let opens = "Opens the client record, where you can \(f.action.lowercased())."
+                    OpenRow(value: ComplianceRoute.client(f.clientId, list: "consents")) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(f.client).font(.body.weight(.semibold))
                             Text("\(f.label) · \(when) \(formatDate(f.date))").font(.caption)
@@ -273,9 +285,14 @@ struct ComplianceView: View {
                         }
                         .padding(.vertical, 2)
                     }
+                    // One element. On the Mac, OpenRow's button already is (a new element here
+                    // would lose its press), and as hints are read late or not at all there, what
+                    // opening it is for is said in the name itself.
+                    #if !os(macOS)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(f.client). \(f.label), \(when) \(formatDate(f.date)). \(f.guardianName.isEmpty ? "" : "Guardian \(f.guardianName). ")\(renewal ?? "")")
-                    .accessibilityHint("Opens the client record, where you can \(f.action.lowercased()).")
+                    #endif
+                    .accessibilityLabel(Platform.isMac ? spoken + " " + opens : spoken)
+                    .accessibilityHint(Platform.isMac ? "" : opens)
                 }
             } else if consentRows != nil && !stale { Text("No consents need attention.") }
             else if stale || consentsFailed { Text("Could not refresh — this list may be out of date.") }
@@ -314,16 +331,16 @@ struct ComplianceView: View {
 
     /// A row that opens its track (the client's record is loaded with it), or a plain row when
     /// an older server does not say the client.
-    @ViewBuilder private func trackLink<RowLabel: View>(trackId: Int, clientId: Int?, @ViewBuilder label: () -> RowLabel) -> some View {
+    @ViewBuilder private func trackLink<RowLabel: View>(trackId: Int, clientId: Int?, list: String, @ViewBuilder label: () -> RowLabel) -> some View {
         if let clientId, clientId > 0 {
-            NavigationLink { TrackByIdView(trackId: trackId, clientId: clientId) } label: { label() }
+            OpenRow(value: ComplianceRoute.track(trackId, client: clientId, list: list)) { label() }
         } else {
             label()
         }
     }
 
-    private func clientLink(_ clientId: Int, _ text: String) -> some View {
-        NavigationLink { ClientDetailView(clientId: clientId) } label: { Text(text) }
+    private func clientLink(_ clientId: Int, _ text: String, list: String) -> some View {
+        OpenRow(value: ComplianceRoute.client(clientId, list: list)) { Text(text) }
     }
 
     private func load() async {
@@ -346,4 +363,10 @@ struct ComplianceView: View {
 func complianceFundsLine(used: Double?, of authorized: Double?, pct: Int, remaining: Double) -> String {
     guard let used, let authorized else { return "\(pct)% of funds used, \(money(remaining)) remaining" }
     return "Funds: \(money(used)) of \(money(authorized)) (\(pct)%\(pct >= 100 ? ", used up" : "")), \(money(remaining)) remaining"
+}
+
+/// What a Compliance row opens (4.44.0). `list` names the section, so a client, track or item
+/// listed in two sections is two rows to select, not one.
+enum ComplianceRoute: Hashable {
+    case track(Int, client: Int, list: String), equipment(Int, name: String, list: String), followups, contract(Int), client(Int, list: String)
 }

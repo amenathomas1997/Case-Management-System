@@ -131,6 +131,29 @@ struct RootView: View {
 
     /// On the Mac the sign-in-again sheet never goes over the lock screen or a client's signing
     /// screen; it is asked for once unlocked, or once the signing is over. The iPhone as before.
+    /// The window's content under the lock.
+    @ViewBuilder private var content: some View {
+        if !api.isSignedIn {
+            LoginView()
+        } else if lock.hasUnlocked {
+            // Once built, the tabs stay in the hierarchy while the app is locked: the lock
+            // screen is drawn in its own window above them (see AppLock), so an open sheet
+            // or a half-written note is still there after Face ID. A different account gets
+            // tabs of its own (never the previous account's screens).
+            #if os(macOS)
+            // On the Mac the lock is drawn over this window (MacLockCover); a lock that had to
+            // close a sheet, alert or panel builds the window afresh (AppLock.closedWindows), so
+            // SwiftUI never puts that sheet back over the lock screen.
+            MacMainView().id(api.userId).id(lock.closedWindows)
+            #else
+            MainTabs().id(api.userId)
+            #endif
+        } else {
+            // Signed in but not unlocked yet this launch: nothing to show under the lock.
+            Color(.systemBackground).ignoresSafeArea()
+        }
+    }
+
     private var mayAskToSignIn: Bool {
         #if os(macOS)
         return !lock.locked && !lock.handedOver
@@ -141,29 +164,18 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if Platform.isMac && (lock.locked || (api.isSignedIn && !lock.hasUnlocked)) {
-                // 4.41.0: on the Mac the locked window draws the lock screen and nothing else
-                // (no sidebar, screen, sheet, toolbar or title of a record), so no way of
-                // bringing the window back can show what is under the lock.
-                #if os(macOS)
-                MacLockedView(lock: lock)
-                #endif
-            } else if !api.isSignedIn {
-                LoginView()
-            } else if lock.hasUnlocked {
-                // Once built, the tabs stay in the hierarchy while the app is locked: the lock
-                // screen is drawn in its own window above them (see AppLock), so an open sheet
-                // or a half-written note is still there after Face ID. A different account gets
-                // tabs of its own (never the previous account's screens).
-                #if os(macOS)
-                MacMainView().id(api.userId)
-                #else
-                MainTabs().id(api.userId)
-                #endif
-            } else {
-                // Signed in but not unlocked yet this launch: nothing to show under the lock.
-                Color(.systemBackground).ignoresSafeArea()
+            #if os(macOS)
+            // 4.44.0: the locked window draws the lock screen and nothing else (no sidebar,
+            // screen, toolbar or title of a record), as since 4.41.0, but the signed-in window
+            // stays built underneath it, invisible, hidden from VoiceOver, disabled and out of
+            // reach of the pointer and keyboard (MacLockCover), so the open screens and anything
+            // typed in them are still there after the unlock. Sheets are still closed (AppLock).
+            MacLockCover(lock: lock, covered: lock.locked || (api.isSignedIn && !lock.hasUnlocked)) {
+                content
             }
+            #else
+            content
+            #endif
         }
         #if os(macOS)
         .background(MacWindowReader())
@@ -916,7 +928,7 @@ struct SignedInBehaviour: ViewModifier {
             }
         }
         .sheet(isPresented: $showingOfflineEntries) {
-            NavigationStack { OfflineEntriesView(inSheet: true) }
+            RoutedStack { OfflineEntriesView(inSheet: true) }
         }
     }
 
@@ -1122,7 +1134,10 @@ func speechString(_ text: AttributedString) -> NSAttributedString {
     formErrorClaimed = formErrorSerial
     formErrorAnnounced = (message, Date())
     #if os(macOS)
-    // The Mac cannot say which element VoiceOver is on: the focus move reads the message.
+    // On the Mac the focus move alone reads the error. A fallback announcement was tried in
+    // 4.44.0, but the Mac cannot tell where VoiceOver's cursor is (the banner takes the
+    // VoiceOver cursor, not the keyboard focus), so the error was read twice; an error is said
+    // once (the owner's rule).
     return
     #else
     guard UIAccessibility.isVoiceOverRunning else { return }
@@ -1134,6 +1149,8 @@ func speechString(_ text: AttributedString) -> NSAttributedString {
     }
     #endif
 }
+
+
 
 /// Whether VoiceOver's focused element reads `message`: the banner ("Error: <message>") or the
 /// field it is about (its label ends "Error: <the message after the field's name>").

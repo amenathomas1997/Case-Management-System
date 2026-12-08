@@ -114,7 +114,8 @@ struct ProgramsView: View {
     /// 4.37.0 (S21): programs.php's "Show archived" / "Show active cohorts".
     @State private var show = "active"
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a cohort opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(CohortRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             Picker("Show", selection: $show) {
                 Text("Active cohorts").tag("active")
@@ -126,7 +127,7 @@ struct ProgramsView: View {
                 ProgressView("Loading cohorts…")
             }
             ForEach(rows) { c in
-                NavigationLink { CohortDetail(id: c.id) } label: {
+                OpenRow(value: CohortRoute.cohort(c.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(c.name).font(.body.weight(.semibold))
                         Text("\(c.members) students · \(c.sessions) sessions\(c.school != nil ? " · \(c.school!)" : "")").font(.caption).foregroundStyle(Color.secondaryText)
@@ -135,6 +136,11 @@ struct ProgramsView: View {
                         }
                     }
                 }
+            }
+        }
+        .routeDestination(for: CohortRoute.self) { route in
+            switch route {
+            case .cohort(let id): CohortDetail(id: id)
             }
         }
         .navigationTitle("Programs")
@@ -200,6 +206,11 @@ struct CohortDetail: View {
                         ForEach(d.members) { m in
                             HStack {
                                 Text(m.name)
+                                    #if os(macOS)
+                                    // 4.44.0: on the Mac the name is one item and Remove the next,
+                                    // not a group to interact with.
+                                    .accessibilityFocused($focusedMember, equals: m.id)
+                                    #endif
                                 Spacer()
                                 // A visible single-tap way to remove, as well as the swipe action below.
                                 Button("Remove") { pendingRemove = m }
@@ -207,6 +218,7 @@ struct CohortDetail: View {
                                     .accessibilityLabel("Remove \(m.name) from the cohort")
                                     .accessibilityInputLabels(["Remove", "Remove \(m.name)"])
                             }
+                            #if !os(macOS)
                             // VoiceOver: one stop per student; Remove (confirmed first, as the button
                             // and swipe action are) is on the Actions rotor.
                             .accessibilityElement(children: VoiceOverRows.children)
@@ -214,6 +226,7 @@ struct CohortDetail: View {
                             .accessibilityAction { announceRowActions() }
                             .accessibilityAction(named: "Remove from cohort") { pendingRemove = m }
                             .accessibilityFocused($focusedMember, equals: m.id)
+                            #endif
                             // Confirmed first (not a destructive-role button, which would take the
                             // row off screen before the user has confirmed).
                             .swipeActions(allowsFullSwipe: false) {
@@ -238,13 +251,13 @@ struct CohortDetail: View {
                             .accessibilityHint(chosen == nil ? "Choose a student to add first." : "")
                         }
                     } header: {
-                        Text("Students (\(d.members.count))").accessibilityFocused($focusedMember, equals: -1)
+                        Text("Students (\(d.members.count))").accessibilityAddTraits(.isHeader).accessibilityFocused($focusedMember, equals: -1)
                     }
                     Section {
                         Button { logSession = true } label: { Label("Log a group session", systemImage: "plus.circle") }
                             .disabled(d.members.isEmpty)
                     }
-                    Section("Recent sessions") {
+                    HeadedSection("Recent sessions") {
                         if d.sessions.isEmpty { Text("None yet.").foregroundStyle(Color.secondaryText) }
                         ForEach(d.sessions) { s in
                             VStack(alignment: .leading, spacing: 2) {
@@ -389,11 +402,11 @@ struct CohortSessionSheet: View {
     @State private var confirming = false
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm): Log is usually
             // pressed with the attendance list and Notes scrolled into view.
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Log session") {
                 Picker("Activity", selection: $activity) { ForEach(preetsActivities, id: \.self) { Text($0) } }
                 TypedDateField("Date", date: $date, entries: typed)
                 // Any whole number of minutes, as the server and website accept (a 50-minute class
@@ -401,7 +414,7 @@ struct CohortSessionSheet: View {
                 KeyboardCaptionedField(label: "Duration in minutes (1 to 1440)", text: $durationText, keyboard: .numberPad)
                 // Visible names that stay once the fields are filled.
                 CaptionedField(label: "Topic", text: $topic)
-                Section("Attendance") {
+                HeadedSection("Attendance") {
                     ForEach(members) { m in
                         Toggle(m.name, isOn: Binding(get: { present.contains(m.id) }, set: { on in if on { present.insert(m.id) } else { present.remove(m.id) } }))
                     }
@@ -483,10 +496,10 @@ struct CohortNewSheet: View {
         [name, school, notes].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } || hasStart || hasEnd
     }
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "New cohort") {
                 // Visible names that stay once the fields are filled; the required one says so.
                 CaptionedField(label: "Cohort name (required)", text: $name, errorName: "Cohort name")
                 CaptionedField(label: "School / district", text: $school)
@@ -552,3 +565,6 @@ struct CohortNewSheet: View {
         }
     }
 }
+
+/// A cohort opened from Programs (4.44.0).
+enum CohortRoute: Hashable { case cohort(Int) }

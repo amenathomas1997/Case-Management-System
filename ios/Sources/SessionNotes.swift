@@ -39,9 +39,13 @@ struct SessionNoteSheet: View {
                          sessionContext: target.contextLine, arrivalAnnouncement: request.arrival,
                          cancelLabel: request.cancelLabel, onSaved: onSaved)
         } else {
-            NavigationStack {
+            RoutedStack {
                 ProgressView("Opening the case note…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    #if os(macOS)
+                    // 4.44.0: the sheet's name, which a Mac sheet has no title bar to show.
+                    .safeAreaInset(edge: .top) { MacSheetTitle("Case note").padding(.top) }
+                    #endif
                     .navigationTitle("Case note")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {

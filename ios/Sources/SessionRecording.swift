@@ -2364,13 +2364,18 @@ struct RecordingPlayerView: View {
     private var length: Double { player?.duration ?? Double(meta.durationSeconds) }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Recording") {
                 Section {
                     Text("\(meta.clientName), \(formatDateTime(meta.recordedAt)), \(RecordingRules.durationWords(meta.durationSeconds))")
                     Button { toggle() } label: {
                         Label(playingNow ? "Pause" : "Play", systemImage: playingNow ? "pause.circle" : "play.circle")
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    // 4.44.0: on the Mac Space plays or pauses, as in other players; its name says so.
+                    .onMac {
+                        $0.keyboardShortcut(.space, modifiers: [])
+                            .accessibilityLabel(playingNow ? "Pause (Space)" : "Play (Space)")
                     }
                     Button { skip(-15) } label: {
                         Label("Back 15 seconds", systemImage: "gobackward.15").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -2468,7 +2473,7 @@ struct RecordingNoteSheet: View {
                          initialTrackId: meta.trackId ?? 0, existing: nil, sessionId: meta.sessionId,
                          recording: meta, onSaved: onSaved)
         } else {
-            NavigationStack {
+            RoutedStack {
                 ProgressView("Opening the case note…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .navigationTitle("Case note")

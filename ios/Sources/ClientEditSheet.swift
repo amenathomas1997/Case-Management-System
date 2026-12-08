@@ -336,8 +336,8 @@ struct ClientEditSheet: View {
     @State private var askingDiscard = false
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: existing == nil ? "New client" : "Edit client") {
                 if conflict {
                     // 4.28.0: someone else saved this client since it was opened. What was typed
                     // stays in the form; Reload brings in their changes for the fields not edited here.
@@ -352,7 +352,7 @@ struct ClientEditSheet: View {
                     }
                 }
                 // Each name stays visible above its field (a filled-in edit form showed bare values).
-                Section("Client") {
+                HeadedSection("Client") {
                     CaptionedField(label: "Full name (required)", text: $name, prompt: "Full name", errorName: "Full name")
                     // 4.34.0: a new client who matches someone on file is saved only once this is on.
                     if duplicateRefused {
@@ -415,7 +415,7 @@ struct ClientEditSheet: View {
                     }
                     .errorField("State")
                 }
-                Section("Case status") {
+                HeadedSection("Case status") {
                     Picker("Status", selection: $status) {
                         // A status since removed from the list stays choosable on a record that has it.
                         ForEach(clientStatuses.contains(status) || status.isEmpty ? clientStatuses : clientStatuses + [status], id: \.self) { Text($0) }
@@ -508,26 +508,26 @@ struct ClientEditSheet: View {
                         }
                     }
                 }
-                Section("Vocational rehabilitation (VR) counselor") {
+                HeadedSection("Vocational rehabilitation (VR) counselor") {
                     CaptionedField(label: "Counselor name", text: $counselorName)
                     CaptionedField(label: "Agency / district", text: $counselorAgency)
                     CaptionedField(label: "Counselor email", text: $counselorEmail, keyboard: .emailAddress).textInputAutocapitalization(.never)
                     CaptionedField(label: "Counselor phone", text: $counselorPhone, keyboard: .phonePad)
                 }
-                Section("Plan for employment (IPE)") {
+                HeadedSection("Plan for employment (IPE)") {
                     CaptionedField(label: "VR case or participant number", text: $vrCaseNumber)
                     CaptionedField(label: "IPE employment goal", text: $ipeGoal)
                     TypedDateField("IPE date", day: $ipeDate, entries: typed, allowsEmpty: true, latest: Date())
                     TypedDateField("IPE amended on", day: $ipeAmendedOn, entries: typed, allowsEmpty: true, latest: Date())
                 }
-                Section("Parent or guardian") {
+                HeadedSection("Parent or guardian") {
                     CaptionedField(label: "Guardian name", text: $guardianName)
                     CaptionedField(label: "Guardian phone", text: $guardianPhone, keyboard: .phonePad)
                     CaptionedField(label: "Guardian email", text: $guardianEmail, keyboard: .emailAddress).textInputAutocapitalization(.never)
                 }
                 if !customFields.isEmpty {
                     let fields = customFields
-                    Section("More details") {
+                    HeadedSection("More details") {
                         ForEach(fields) { field in
                             CustomFieldEditor(field: field, value: Binding(
                                 get: { customValues[field.id] ?? "" },
@@ -535,13 +535,13 @@ struct ClientEditSheet: View {
                         }
                     }
                 }
-                Section("Case type") {
+                HeadedSection("Case type") {
                     Picker("Client type", selection: $clientType) { ForEach(clientTypes, id: \.self) { Text($0) } }
                     if clientType == "Pre-ETS" {
                         CaptionedField(label: "School", text: $school, errorName: "School")
                     }
                 }
-                Section("Accessibility & access needs") {
+                HeadedSection("Accessibility & access needs") {
                     Toggle("Uses a screen reader", isOn: $a11yScreenReader)
                     Picker("Preferred format", selection: $a11yFormat) {
                         Text("No preference").tag("")
@@ -999,7 +999,7 @@ struct AssessmentsSection: View {
     var body: some View {
         // No count and no "none recorded" until the list has actually arrived: a request that
         // is still running or failed must not read as "this client has no assessments".
-        Section(loaded ? "Tech assessments (\(assessments.count))" : "Tech assessments") {
+        HeadedSection(loaded ? "Tech assessments (\(assessments.count))" : "Tech assessments") {
             if let loadError {
                 ErrorBanner(message: "Could not load assessments. \(loadError)")
                 // The same button stays (and keeps VoiceOver focus) while the retry runs.
@@ -1182,8 +1182,8 @@ struct AddAssessmentSheet: View {
     ]
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Record a tech assessment") {
                 if let templates, !templates.isEmpty {
                     // client.php's "Start from a template" (4.37.0, S11).
                     Picker("Start from a template", selection: $templateId) {
@@ -1512,12 +1512,18 @@ struct ErrorFocusForm<Content: View>: View {
     /// picker that opens nothing.
     let inNavigationStack: Bool
     let error: String?
+    /// 4.44.0: the sheet's name (its navigationTitle's words), drawn at the top of the form as a
+    /// heading on the Mac, where a sheet has no title bar (MacSheetTitle). Nothing on the iPhone.
+    var title: String? = nil
     @ViewBuilder let content: Content
     @AccessibilityFocusState private var bannerFocused: Bool
 
     var body: some View {
         ScrollViewReader { proxy in
             Form {
+                #if os(macOS)
+                if let title { Section { MacSheetTitle(title) } }
+                #endif
                 if let error {
                     ErrorBanner(message: error)
                         .id(FormErrorRow.banner)
@@ -1737,8 +1743,8 @@ struct GoalSuggestionsSheet: View {
     @State private var reveal = false
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "AI goal suggestions (draft)") {
                 Text("Copy any of these into a training track's goal form and edit as needed.")
                 if busy { ProgressView("Drafting…") }
                 if let text {

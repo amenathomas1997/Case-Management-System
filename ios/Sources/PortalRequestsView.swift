@@ -134,6 +134,11 @@ struct PortalRequestsView: View {
         .navigationDestination(isPresented: Binding(get: { openClient != nil }, set: { if !$0 { openClient = nil } })) {
             if let id = openClient { ClientDetailView(clientId: id) }
         }
+        #if os(macOS)
+        .routeDestination(for: PortalRoute.self) { route in
+            switch route { case .client(let id): ClientDetailView(clientId: id) }
+        }
+        #endif
         .alert(closing?.to == "Declined" ? "Why is the request refused?" : "How was it handled?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
             TextField("Outcome the client sees", text: $outcomeText)
             Button("Save") {
@@ -165,14 +170,25 @@ struct PortalRequestsView: View {
                 Spacer()
                 Text(r.status).font(.caption).foregroundStyle(Color.secondaryText)
             }
-            Text("\(r.typeLabel) · sent \(formatDate(r.createdAt))").font(.caption).foregroundStyle(Color.secondaryText)
-            if let s = r.sessionStart { Text("Session \(formatDateTime(s))").font(.caption).foregroundStyle(Color.secondaryText) }
-            if let due = r.dueOn { Text("Due \(formatDate(due))").font(.caption.weight(.semibold)) }
-            if let o = r.outcome, !o.isEmpty { Text("Outcome: \(o)").font(.caption).foregroundStyle(Color.secondaryText) }
-            if !r.offered.isEmpty {
-                Text("Offered: " + r.offered.map(formatDateTime).joined(separator: "; ")).font(.caption).foregroundStyle(Color.secondaryText)
+            #if os(macOS)
+            // 4.44.0: on the Mac this line is the request's one item, read in full (the lines
+            // below are hidden, as it says them), and the Status menu and buttons are the next
+            // items, not inside a group to interact with.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(r.spoken)
+            .accessibilityFocused($focused, equals: r.id)
+            #endif
+            Group {
+                Text("\(r.typeLabel) · sent \(formatDate(r.createdAt))").font(.caption).foregroundStyle(Color.secondaryText)
+                if let s = r.sessionStart { Text("Session \(formatDateTime(s))").font(.caption).foregroundStyle(Color.secondaryText) }
+                if let due = r.dueOn { Text("Due \(formatDate(due))").font(.caption.weight(.semibold)) }
+                if let o = r.outcome, !o.isEmpty { Text("Outcome: \(o)").font(.caption).foregroundStyle(Color.secondaryText) }
+                if !r.offered.isEmpty {
+                    Text("Offered: " + r.offered.map(formatDateTime).joined(separator: "; ")).font(.caption).foregroundStyle(Color.secondaryText)
+                }
+                if let details = r.details, !details.isEmpty { Text(details).font(.callout) }
             }
-            if let details = r.details, !details.isEmpty { Text(details).font(.callout) }
+            .macAccessibilityHidden()
             Menu {
                 ForEach(statuses, id: \.self) { s in
                     Button { Task { await setStatus(r, s) } } label: {
@@ -187,6 +203,7 @@ struct PortalRequestsView: View {
             .disabled(saving.contains(r.id))
         }
         .padding(.vertical, 2)
+        #if !os(macOS)
         // One VoiceOver stop per request; each status and the client record are on the Actions rotor.
         .accessibilityElement(children: VoiceOverRows.children)
         .accessibilityLabel(r.spoken)
@@ -199,6 +216,15 @@ struct PortalRequestsView: View {
             if r.canOffer { Button(r.offered.isEmpty ? "Offer times" : "Offer different times") { offering = r } }
             if api.can("clients") { Button("Open client record") { openClient = r.clientId } }
         }
+        #endif
+        #if os(macOS)
+        // The client record, a visible button on the Mac (on the iPhone it is on the Actions rotor).
+        if api.can("clients") {
+            OpenButton(value: PortalRoute.client(r.clientId)) { Text("Open client record") }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Open the client record for \(r.clientName)")
+        }
+        #endif
             // 4.35.0: as the website's "Offer times" on an open appointment or reschedule
             // request; outside the row's one VoiceOver stop, so it is reached by swiping too.
             if r.canOffer {
@@ -394,8 +420,8 @@ struct OfferTimesSheet: View {
     private var hasChanges: Bool { !loadedValues.isEmpty && currentValues != loadedValues }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Offer times to \(clientName)") {
                 if let loadError {
                     ErrorBanner(message: loadError)
                     Button { Task { await load() } } label: { Label("Try loading the offer form again", systemImage: "arrow.clockwise") }
@@ -404,13 +430,13 @@ struct OfferTimesSheet: View {
                 }
                 if let form {
                     if !form.offered.isEmpty {
-                        Section("Offered now") {
+                        HeadedSection("Offered now") {
                             ForEach(Array(form.offered.enumerated()), id: \.offset) { _, o in
                                 Text(formatDateTime(o.startAt) + (o.staffName.map { ", with \($0)" } ?? ""))
                             }
                         }
                     }
-                    Section("Times to offer") {
+                    HeadedSection("Times to offer") {
                         // Typed (4.43.0): a date box and a time box for each; each must be later than now.
                         TypedDateTimeFields("First choice", date: $first, entries: typed, required: true, earliest: Date())
                         Toggle("Offer a second time", isOn: $offerSecond)
@@ -525,3 +551,6 @@ struct OfferTimesSheet: View {
         }
     }
 }
+
+/// A request's client record, opened on the Mac's path (4.44.0).
+enum PortalRoute: Hashable { case client(Int) }

@@ -9,7 +9,8 @@ struct AgreementsView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac an agreement opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(AgreementRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if !loaded && error == nil { ProgressView("Loading your agreements…") }
             if loaded {
@@ -20,9 +21,7 @@ struct AgreementsView: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, a in
                 let id = a["id"] as? Int ?? 0
                 let needs = (a["state"] as? String) == "needed"
-                NavigationLink {
-                    AgreementDetailView(id: id, onSigned: { Task { await load() } })
-                } label: {
+                OpenRow(value: AgreementRoute.agreement(id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a["title"] as? String ?? "Agreement").font(.body.weight(.semibold))
                         Text(needs ? "Needs your signature: " + (a["why"] as? String ?? "").lowercased() : (a["why"] as? String ?? ""))
@@ -30,6 +29,12 @@ struct AgreementsView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
+            }
+        }
+        .routeDestination(for: AgreementRoute.self) { route in
+            switch route {
+            case .agreement(let id): AgreementDetailView(id: id, onSigned: { Task { await load() } })
+            case .signedCopy(let id): AgreementCopyView(id: id)
             }
         }
         .navigationTitle("My agreements")
@@ -74,7 +79,12 @@ struct AgreementDetailView: View {
                     // 4.36.0: the signed copy whenever there is a signature, as the website's
                     // "Signed copy" link: an agreement due for renewal shows it and Sign.
                     if let sid = a["signature_id"] as? Int {
+                        #if os(macOS)
+                        // A route on the Mac, so Go › Back closes only the copy.
+                        OpenButton(value: AgreementRoute.signedCopy(sid)) { Text("Read your signed copy") }
+                        #else
                         NavigationLink("Read your signed copy") { AgreementCopyView(id: sid) }
+                        #endif
                     }
                     if (a["state"] as? String) != "signed" {
                         Text("Sign").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
@@ -182,3 +192,6 @@ struct AgreementCopyView: View {
         }
     }
 }
+
+/// An agreement opened from My agreements (4.44.0).
+enum AgreementRoute: Hashable { case agreement(Int), signedCopy(Int) }

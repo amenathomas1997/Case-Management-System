@@ -55,7 +55,8 @@ struct AccommodationsView: View {
     }
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac an assessment opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(WorksiteRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             NewRecordClientPicker(title: "Show assessments for", noneLabel: "All clients", includeClosed: true, selection: $clientFilter)
             // Said in words above the rows, so a missing older assessment is not taken as deleted.
@@ -67,9 +68,7 @@ struct AccommodationsView: View {
                 ProgressView("Loading assessments…")
             }
             ForEach(rows) { r in
-                NavigationLink {
-                    WorksiteDetailView(id: r.id, onChanged: { Task { await load() } })
-                } label: {
+                OpenRow(value: WorksiteRoute.assessment(r.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(r.clientName).font(.body.weight(.semibold))
                         // Primary, not secondary: grey caption text is about 3.4:1 on a white row.
@@ -77,6 +76,14 @@ struct AccommodationsView: View {
                         Text(r.status).font(.caption2.weight(.semibold)).foregroundStyle(Color.brand)
                     }
                 }
+            }
+        }
+        .routeDestination(for: WorksiteRoute.self) { route in
+            switch route {
+            case .assessment(let id): WorksiteDetailView(id: id, onChanged: { Task { await load() } })
+            case .report(let id, let unsaved):
+                BuiltDocumentView(navigationTitle: "Recommendation report", action: "worksite_report", query: ["id": String(id)],
+                                  noun: "report", note: unsaved ? "Save the assessment first so the report includes your changes." : nil)
             }
         }
         .navigationTitle("Accommodations")
@@ -160,7 +167,7 @@ struct WorksiteDetailView: View {
                 if let name = w.clientName, !name.isEmpty {
                     Section { LabeledContent("Client", value: name) }
                 }
-                Section("Worksite") {
+                HeadedSection("Worksite") {
                     // Names that stay visible once the stored values fill the fields.
                     WorksiteCaptionedField(label: "Employer", text: $employer)
                     WorksiteCaptionedField(label: "Job title", text: $jobTitle)
@@ -168,10 +175,10 @@ struct WorksiteDetailView: View {
                     // One typed box (4.43.0); empty is no date.
                     TypedDateField("Assessment date", day: .typedDay(on: $hasDate, $date), entries: typed, allowsEmpty: true)
                 }
-                Section("Essential job tasks") { TextEditor(text: $jobTasks).frame(minHeight: 70).accessibilityLabel("Essential job tasks") }
-                Section("Barriers identified") { TextEditor(text: $barriers).frame(minHeight: 70).accessibilityLabel("Barriers identified") }
-                Section("Recommended accommodations") {
-                    TextEditor(text: $recommendations).frame(minHeight: 90).accessibilityLabel("Recommended accommodations")
+                HeadedSection("Essential job tasks") { LongTextBox("Essential job tasks", text: $jobTasks, minHeight: 70).accessibilityLabel("Essential job tasks") }
+                HeadedSection("Barriers identified") { LongTextBox("Barriers identified", text: $barriers, minHeight: 70).accessibilityLabel("Barriers identified") }
+                HeadedSection("Recommended accommodations") {
+                    LongTextBox("Recommended accommodations", text: $recommendations, minHeight: 90).accessibilityLabel("Recommended accommodations")
                         .disabled(drafting)
                     // 4.37.0 (S8): accommodations.php's AI draft, from the typed job title, tasks
                     // and barriers; it goes into the field (below what was typed) and is saved only
@@ -182,17 +189,22 @@ struct WorksiteDetailView: View {
                     }
                     if let draftNotice { Label(draftNotice, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold)) }
                 }
-                Section("Status & follow-up") {
+                HeadedSection("Status & follow-up") {
                     Picker("Status", selection: $status) { ForEach(worksiteStatuses, id: \.self) { Text($0) } }
                     TypedDateField("Follow-up date", day: .typedDay(on: $hasFollow, $follow), entries: typed, allowsEmpty: true)
                 }
-                Section("Outcome notes") { TextEditor(text: $outcome).frame(minHeight: 60).accessibilityLabel("Outcome notes") }
+                HeadedSection("Outcome notes") { LongTextBox("Outcome notes", text: $outcome, minHeight: 60).accessibilityLabel("Outcome notes") }
                 // 4.37.0 (S8): the recommendation report, built from the saved assessment.
                 Section {
+                    #if os(macOS)
+                    // A route on the Mac, so Go › Back closes only the report.
+                    OpenButton(value: WorksiteRoute.report(id, unsaved: hasEdits)) { Text("Recommendation report") }
+                    #else
                     NavigationLink("Recommendation report") {
                         BuiltDocumentView(navigationTitle: "Recommendation report", action: "worksite_report", query: ["id": String(id)],
                                           noun: "report", note: hasEdits ? "Save the assessment first so the report includes your changes." : nil)
                     }
+                    #endif
                 }
             } else if error == nil || loading {
                 ProgressView("Loading assessment…")
@@ -312,8 +324,8 @@ struct WorksiteNewSheet: View {
     @State private var typed = TypedEntries()
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "New assessment") {
                 NewRecordClientPicker(title: "Client (required)", selection: $selectedClient)
                 WorksiteCaptionedField(label: "Employer", text: $employer)
                 WorksiteCaptionedField(label: "Job title", text: $jobTitle)
@@ -373,3 +385,6 @@ struct WorksiteDraftReply: Decodable { let text: String; let draft: String?; let
 func worksiteAIBody(id: Int, jobTitle: String, jobTasks: String, barriers: String, recommendations: String) -> [String: Any] {
     ["id": id, "job_title": jobTitle, "job_tasks": jobTasks, "barriers": barriers, "recommendations": recommendations]
 }
+
+/// A worksite assessment opened from the list (4.44.0).
+enum WorksiteRoute: Hashable { case assessment(Int), report(Int, unsaved: Bool) }

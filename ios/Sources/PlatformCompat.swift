@@ -49,6 +49,23 @@ enum Platform {
         #endif
     }
 
+    /// 4.44.0: sentences that say how to act on the screen, said for the device: unchanged on
+    /// the iPhone; on the Mac, which has no touch screen, "tap" is "click" and "double-tap" is
+    /// "choose" (with Return, a double-click or VO-Space).
+    static func pointerWords(_ text: String) -> String {
+        #if os(macOS)
+        var out = text
+        for (from, to) in [("Double-tap", "Choose"), ("double-tap", "choose"), ("Double tap", "Choose"), ("double tap", "choose"),
+                           ("Tapping", "Clicking"), ("tapping", "clicking"), ("Tapped", "Clicked"), ("tapped", "clicked"),
+                           ("Taps", "Clicks"), ("taps", "clicks"), ("Tap", "Click"), ("tap", "click")] {
+            out = out.replacingOccurrences(of: "\\b\(from)\\b", with: to, options: .regularExpression)
+        }
+        return out
+        #else
+        return text
+        #endif
+    }
+
     /// A website page the iPhone shows inside the app (SFSafariViewController): on the Mac it
     /// opens in the default browser and this returns true; on the iPhone it returns false and the
     /// caller shows the page as before.

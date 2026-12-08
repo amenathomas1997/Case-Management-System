@@ -62,7 +62,7 @@ struct SignaturesView: View {
                 Text(confirmation).font(.callout.weight(.medium)).foregroundStyle(Color.brandTeal)
             }
             if !waitingToSend.isEmpty {
-                Section("Signed here, waiting to send") {
+                HeadedSection("Signed here, waiting to send") {
                     ForEach(waitingToSend) { item in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title).font(.body.weight(.semibold))
@@ -78,7 +78,7 @@ struct SignaturesView: View {
                 }
             }
             if !prepared.isEmpty {
-                Section("Ready to sign here, even with no signal") {
+                HeadedSection("Ready to sign here, even with no signal") {
                     ForEach(prepared) { item in
                         VStack(alignment: .leading, spacing: 8) {
                             Button { confirmation = nil; signing = SigningSession(document: item.document, prepared: true, signBy: item.expiresAt) } label: {
@@ -118,7 +118,7 @@ struct SignaturesView: View {
                     }
                 }
             }
-            Section("Send or sign") {
+            HeadedSection("Send or sign") {
                 Button { confirmation = nil; request = .inPerson } label: {
                     Label("Sign here now", systemImage: "hand.draw")
                 }
@@ -130,7 +130,7 @@ struct SignaturesView: View {
                 }
             }
             .disabled(data == nil || opening)
-            Section(data.map { "Documents (\($0.signatures.count))" } ?? "Documents") {
+            HeadedSection(data.map { "Documents (\($0.signatures.count))" } ?? "Documents") {
                 if data == nil && error == nil {
                     ProgressView("Loading documents to sign…")
                 } else if let data, data.signatures.isEmpty {
@@ -138,9 +138,13 @@ struct SignaturesView: View {
                 }
                 ForEach(data?.signatures ?? []) { row in
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(row.title).font(.body.weight(.semibold))
-                        Text("\(row.status) · \(row.method)").font(.callout)
-                        Text(details(row)).font(.caption).foregroundStyle(Color.secondaryText)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(row.title).font(.body.weight(.semibold))
+                            Text("\(row.status) · \(row.method)").font(.callout)
+                            Text(details(row)).font(.caption).foregroundStyle(Color.secondaryText)
+                        }
+                        .macRowSummary("\(row.title). \(row.status), \(row.method). \(details(row))")
+                        .onMac { $0.contextMenu { rowActions(row) } }
                         // Visible buttons (4.30.0): Withdraw and Sign here now were only in the
                         // long-press menu and on the Actions rotor.
                         if row.status == "Waiting to be signed here" || row.isOpen {
@@ -172,11 +176,14 @@ struct SignaturesView: View {
                     .padding(.vertical, 2)
                     // One stop per document while VoiceOver runs; Withdraw and Sign here now are
                     // then on the Actions rotor. Otherwise the row holds its buttons, for Voice
-                    // Control, Switch Control and Full Keyboard Access.
-                    .accessibilityElement(children: VoiceOverRows.children)
-                    .accessibilityLabel("\(row.title). \(row.status), \(row.method). \(details(row))")
-                    .accessibilityActions { rowActions(row) }
-                    .contextMenu { rowActions(row) }
+                    // Control, Switch Control and Full Keyboard Access. On the Mac (4.44.0) the
+                    // lines are one item and the buttons are items beside it.
+                    .onPhoneRow {
+                        $0.accessibilityElement(children: VoiceOverRows.children)
+                            .accessibilityLabel("\(row.title). \(row.status), \(row.method). \(details(row))")
+                            .accessibilityActions { rowActions(row) }
+                            .contextMenu { rowActions(row) }
+                    }
                 }
             }
         }
@@ -383,12 +390,12 @@ struct SignatureRequestSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: screenTitle) {
                 Section {
                     Text(intro).font(.callout)
                 }
-                Section("Document") {
+                HeadedSection("Document") {
                     Picker("Kind of document", selection: $kind) {
                         ForEach(kindChoices, id: \.key) { Text($0.label).tag($0.key) }
                     }
@@ -406,7 +413,7 @@ struct SignatureRequestSheet: View {
                         CaptionedField(label: "Text to sign (required). Leave a blank line between paragraphs.", text: $text, lines: 4...12, errorName: "Text to sign")
                     }
                 }
-                Section("Who signs") {
+                HeadedSection("Who signs") {
                     Picker("Who signs", selection: $signerRole) {
                         Text("The client").tag("Client")
                         Text("Parent or guardian").tag("Guardian")
@@ -602,7 +609,7 @@ struct InPersonSigningView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             if keptToSend { keptView } else { signingView }
         }
         // In the signer's hands from now on (4.28.0): nothing naming other entries is said.
@@ -954,8 +961,8 @@ struct ReleaseRequestSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: method == "Paper" ? "Record a paper release" : "Request a release") {
                 if let choices {
                     if let days = choices.validityDays, days > 0 {
                         Section {
@@ -972,7 +979,7 @@ struct ReleaseRequestSheet: View {
                             TypedDateField("Date signed", date: $signedOn, entries: typed, required: true, latest: Date(), note: "paper releases only")
                         }
                     }
-                    Section("Who signs") {
+                    HeadedSection("Who signs") {
                         Picker("Who signs", selection: $signerRole) {
                             Text("The client").tag("Client")
                             Text("Parent or guardian").tag("Guardian")
@@ -982,7 +989,7 @@ struct ReleaseRequestSheet: View {
                                        keyboard: .emailAddress, errorName: "Signer's email")
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
-                    Section("Who may receive the information") {
+                    HeadedSection("Who may receive the information") {
                         Picker("Recipient type (required)", selection: $recipientType) {
                             Text("Choose a type").tag("")
                             ForEach(choices.recipientTypes, id: \.self) { Text($0).tag($0) }
@@ -992,14 +999,14 @@ struct ReleaseRequestSheet: View {
                         CaptionedField(label: "Recipient's email (optional)", text: $recipientEmail, keyboard: .emailAddress)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
-                    Section("Information to share (choose at least one)") {
+                    HeadedSection("Information to share (choose at least one)") {
                         ForEach(choices.infoItems, id: \.self) { item in
                             Toggle(item, isOn: Binding(get: { info.contains(item) },
                                                        set: { if $0 { info.insert(item) } else { info.remove(item) } }))
                         }
                         CaptionedField(label: "Other information (optional)", text: $infoOther, errorName: "Information to share")
                     }
-                    Section("Purpose") {
+                    HeadedSection("Purpose") {
                         CaptionedField(label: "Why the information is shared (required)", text: $purpose, lines: 2...6, errorName: "Purpose")
                     }
                 } else if error == nil {

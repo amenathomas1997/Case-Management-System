@@ -78,9 +78,11 @@ struct EquipmentView: View {
     @State private var detailItem: EquipmentItem?
 
     var body: some View {
-        NavigationStack {
+        // 4.44.0: on the Mac a row opens only when asked (Return, a double-click or VoiceOver's
+        // press), never by arrowing onto it (MacNavigation.swift). The iPhone as before.
+        RoutedStack {
             ScrollViewReader { proxy in
-                List {
+                OpeningList(EquipmentRoute.self) {
                     if let error {
                         ErrorBanner(message: error).listRowSeparator(.hidden)
                             .id(errorRow)
@@ -95,7 +97,7 @@ struct EquipmentView: View {
                         Text(confirmation).font(.callout.weight(.medium)).foregroundStyle(Color.brandTeal)
                             .listRowSeparator(.hidden)
                     }
-                    NavigationLink { ReservationsView() } label: {
+                    OpenRow(value: EquipmentRoute.reservations) {
                         Label("Reservations & waitlist", systemImage: "calendar.badge.clock")
                     }
                     if !loaded && error == nil {
@@ -111,11 +113,15 @@ struct EquipmentView: View {
                     // By where each item is (Overdue, On loan, Available, then the rest), each a
                     // heading the VoiceOver rotor can jump to.
                     ForEach(itemGroups, id: \.title) { group in
-                        Section {
+                        HeadedSection("\(group.title) (\(group.entries.count))") {
                             ForEach(group.entries, id: \.key) { entry in itemRow(entry) }
-                        } header: {
-                            Text("\(group.title) (\(group.entries.count))")
                         }
+                    }
+                }
+                .routeDestination(for: EquipmentRoute.self) { route in
+                    switch route {
+                    case .reservations: ReservationsView()
+                    case .detail(let id, let name): EquipmentDetailView(itemId: id, itemName: name)
                     }
                 }
                 // The banner is the list's first row: a failed return from an item further down
@@ -203,6 +209,8 @@ struct EquipmentView: View {
     private func itemRow(_ entry: KeyedEquipmentItem) -> some View {
         let item = entry.item
         VStack(alignment: .leading, spacing: 4) {
+            // The item's lines; on the Mac read as one item beside the buttons (macRowSummary).
+            VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(item.retired ? "\(item.name), retired" : item.name).font(.body.weight(.semibold))
                 Spacer()
@@ -237,6 +245,9 @@ struct EquipmentView: View {
                 }
                 .foregroundStyle(item.overdue ? Color.alertRed : Color.secondaryText)
             }
+            }
+            .macRowSummary(itemSpokenLabel(item))
+            .onMac { $0.accessibilityFocused($focusedItem, equals: item.id) }
             // A loan outside the user's caseload is masked (no borrower id) and the
             // server refuses its return, so no button is offered for it. Any open loan
             // can be returned, whatever the item's status says. Both buttons are large
@@ -265,7 +276,7 @@ struct EquipmentView: View {
                 .accessibilityLabel("Loan \(item.name) out")
                 .accessibilityInputLabels(["Loan out", "Loan \(item.name) out"])
             }
-            NavigationLink { EquipmentDetailView(itemId: item.id, itemName: item.name) } label: {
+            OpenButton(value: EquipmentRoute.detail(item.id, item.name)) {
                 Text("Service & details").font(.body)
                     .frame(minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
@@ -277,22 +288,25 @@ struct EquipmentView: View {
         .padding(.vertical, 4)
         // VoiceOver: the whole item is one stop (one flick per item). Double-tap opens Service &
         // details; Mark returned or Loan out (the visible button's own code, confirmation
-        // included) and Service & details are on the Actions rotor.
-        .accessibilityElement(children: VoiceOverRows.children)
-        .accessibilityLabel(itemSpokenLabel(item))
-        .accessibilityHint("Double-tap for service and details.")   // "Actions available" is said by VoiceOver
-        .accessibilityAction { detailItem = item }
-        .accessibilityActions {
-            if let loanId = item.loanId, item.borrowerId != nil {
-                if !returning.contains(loanId) {
-                    Button("Mark returned") { pendingReturn = item }
+        // included) and Service & details are on the Actions rotor. On the Mac (4.44.0) the
+        // item's lines are one item and its buttons are items beside it.
+        .onPhoneRow {
+            $0.accessibilityElement(children: VoiceOverRows.children)
+                .accessibilityLabel(itemSpokenLabel(item))
+                .accessibilityHint("Double-tap for service and details.")   // "Actions available" is said by VoiceOver
+                .accessibilityAction { detailItem = item }
+                .accessibilityActions {
+                    if let loanId = item.loanId, item.borrowerId != nil {
+                        if !returning.contains(loanId) {
+                            Button("Mark returned") { pendingReturn = item }
+                        }
+                    } else if item.status == "Available" {
+                        Button("Loan out") { loaningItem = item }
+                    }
+                    Button("Service and details") { detailItem = item }
                 }
-            } else if item.status == "Available" {
-                Button("Loan out") { loaningItem = item }
-            }
-            Button("Service and details") { detailItem = item }
+                .accessibilityFocused($focusedItem, equals: item.id)
         }
-        .accessibilityFocused($focusedItem, equals: item.id)
         .id(entry.key)
     }
 
@@ -485,10 +499,10 @@ struct LoanSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Loan out") {
                 LabeledContent("Item", value: item.name)
                 if item.held {
                     // As on the website's scan page; the reserved client is not named here.
@@ -527,6 +541,7 @@ struct LoanSheet: View {
                     Button("Loan") { Task { await submit() } }
                         .disabled(busy || selectedClient == nil)
                         .accessibilityHint(selectedClient == nil ? "Choose a client first." : "")
+                        .onMac { $0.accessibilityLabel(selectedClient == nil ? "Loan, choose a client first" : "Loan") }
                 }
             }
             .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this loan?",
@@ -670,7 +685,7 @@ struct EquipmentDetailView: View {
                 }
                 statusSection(d)
                 if d.item.value != nil || d.item.bookValue != nil {
-                    Section("Asset value") {
+                    HeadedSection("Asset value") {
                         if let v = d.item.value { LabeledContent("Purchase value", value: String(format: "$%.2f", v)) }
                         if let p = d.item.purchaseDate, !p.isEmpty { LabeledContent("Purchased", value: formatDate(p)) }
                         if let life = d.item.usefulLifeMonths {
@@ -683,9 +698,9 @@ struct EquipmentDetailView: View {
                 }
                 if d.item.status == "Retired" {
                     // As equipment.php: a retired item has no service schedule.
-                    Section("Maintenance schedule") { Text("Not scheduled (retired)") }
+                    HeadedSection("Maintenance schedule") { Text("Not scheduled (retired)") }
                 } else {
-                Section("Maintenance schedule") {
+                HeadedSection("Maintenance schedule") {
                     // Any whole number of days, as the website and server accept (a weekly clean,
                     // a yearly calibration), typed rather than stepped in fixed amounts.
                     KeyboardCaptionedField(label: "Service every (days, 0 for no schedule)",
@@ -711,7 +726,7 @@ struct EquipmentDetailView: View {
                         Button { reserving = true } label: { Label("Reserve for a client", systemImage: "calendar.badge.plus") }
                     }
                 }
-                Section("Service history") {
+                HeadedSection("Service history") {
                     if d.maintenance.isEmpty { Text("No service logged.").foregroundStyle(Color.secondaryText) }
                     ForEach(Array(d.maintenance.enumerated()), id: \.offset) { _, m in
                         VStack(alignment: .leading, spacing: 2) {
@@ -725,6 +740,7 @@ struct EquipmentDetailView: View {
                 }
             }
         }
+        .routeDestination(for: EquipmentReuseRoute.self) { _ in ATReuseModuleView() }
         .navigationTitle(itemName)
         .navigationBarTitleDisplayMode(.inline)
         .screenRefreshable { await load() }
@@ -748,7 +764,8 @@ struct EquipmentDetailView: View {
             Section {
                 Text("This item is retired. Start a Device reuse intake for it in AT services to put it back into service.")
                 if api.can("clients") || api.can("equipment") || api.can("schedule") || api.can("admin") || api.can("billing") {
-                    NavigationLink("Device reuse intake in AT services") { ATReuseModuleView() }
+                    // 4.44.0: a value on the stack's path (the reuse module's own rows add to it).
+                    OpenButton(value: EquipmentReuseRoute.intake) { Text("Device reuse intake in AT services") }
                 }
             }
         } else if d.manageable == false {
@@ -836,10 +853,10 @@ struct LogServiceSheet: View {
             || [notes, cost].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Log service") {
                 Picker("Type", selection: $type) { ForEach(maintenanceTypes, id: \.self) { Text($0) } }
                 // A service cannot be logged in the future: a later date would push "last
                 // serviced" ahead and hide the item from the service-due list.
@@ -884,8 +901,27 @@ struct Reservation: Decodable, Identifiable {
 }
 struct ReservationsResponse: Decodable { let reservations: [Reservation] }
 
+/// Where Equipment's list goes (4.44.0, RoutedStack): Reservations & waitlist, or an item's
+/// Service & details.
+enum EquipmentRoute: Hashable {
+    case reservations
+    case detail(Int, String)
+}
+
+/// A retired item's Device reuse intake (4.44.0), opened from Service & details wherever that
+/// screen is pushed (Equipment, Compliance), so the reuse module's own rows stay on one path.
+enum EquipmentReuseRoute: Hashable {
+    case intake
+}
+
 struct ReservationsView: View {
     @EnvironmentObject var api: API
+
+    /// What VoiceOver reads for a reservation: item, client and status, and when it is needed.
+    private func reservationSpoken(_ r: Reservation) -> String {
+        [r.itemName, "\(r.clientName), \(r.status)", r.neededFrom.map { "Needed from \(formatDate($0))" }]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
     @State private var reservations: [Reservation] = []
     /// Set once the list has loaded, so "No active reservations." is never claimed before then.
     @State private var loaded = false
@@ -918,10 +954,14 @@ struct ReservationsView: View {
                 }
                 ForEach(reservations) { r in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(r.itemName).font(.body.weight(.semibold))
-                        // The 7:1 secondary-text colour (system secondary is about 3.4:1).
-                        Text("\(r.clientName) · \(r.status)").font(.caption).foregroundStyle(Color.secondaryText)
-                        if let f = r.neededFrom { Text("Needed from \(formatDate(f))").font(.caption).foregroundStyle(Color.secondaryText) }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(r.itemName).font(.body.weight(.semibold))
+                            // The 7:1 secondary-text colour (system secondary is about 3.4:1).
+                            Text("\(r.clientName) · \(r.status)").font(.caption).foregroundStyle(Color.secondaryText)
+                            if let f = r.neededFrom { Text("Needed from \(formatDate(f))").font(.caption).foregroundStyle(Color.secondaryText) }
+                        }
+                        .macRowSummary(reservationSpoken(r))
+                        .onMac { $0.accessibilityFocused($focusedReservation, equals: r.id) }
                         // A visible single-tap way to cancel, as well as the swipe action below.
                         Button { pendingCancel = r } label: { Label("Cancel reservation", systemImage: "xmark.circle") }
                             .buttonStyle(.bordered)
@@ -931,13 +971,15 @@ struct ReservationsView: View {
                             .accessibilityInputLabels(["Cancel reservation", "Cancel reservation of \(r.itemName) for \(r.clientName)"])
                     }
                     // VoiceOver: one stop per reservation; Cancel reservation (confirmed first, as
-                    // the button and swipe action are) is on the Actions rotor.
-                    .accessibilityElement(children: VoiceOverRows.children)
-                    .accessibilityLabel([r.itemName, "\(r.clientName), \(r.status)", r.neededFrom.map { "Needed from \(formatDate($0))" }]
-                        .compactMap { $0 }.joined(separator: ", "))
-                    .accessibilityAction { announceRowActions() }
-                    .accessibilityAction(named: "Cancel reservation") { pendingCancel = r }
-                    .accessibilityFocused($focusedReservation, equals: r.id)
+                    // the button and swipe action are) is on the Actions rotor. On the Mac
+                    // (4.44.0) the lines are one item and Cancel reservation a button beside it.
+                    .onPhoneRow {
+                        $0.accessibilityElement(children: VoiceOverRows.children)
+                            .accessibilityLabel(reservationSpoken(r))
+                            .accessibilityAction { announceRowActions() }
+                            .accessibilityAction(named: "Cancel reservation") { pendingCancel = r }
+                            .accessibilityFocused($focusedReservation, equals: r.id)
+                    }
                     // Confirmed first: a cancelled waitlist place cannot be given back.
                     .swipeActions(allowsFullSwipe: false) {
                         Button { pendingCancel = r } label: {
@@ -1040,10 +1082,10 @@ struct ReservationSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Reserve item") {
                 if fixedItemId == nil {
                     Picker("Item", selection: $selectedItem) {
                         Text("Choose…").tag(nil as Int?)
@@ -1074,6 +1116,9 @@ struct ReservationSheet: View {
                         .disabled(busy || selectedClient == nil || (fixedItemId == nil && selectedItem == nil))
                         .accessibilityHint(fixedItemId == nil && selectedItem == nil ? "Choose an item first."
                             : (selectedClient == nil ? "Choose a client first." : ""))
+                        // On the Mac (4.44.0) why it is unavailable is in its name: a hint may never be read.
+                        .onMac { $0.accessibilityLabel(fixedItemId == nil && selectedItem == nil ? "Reserve, choose an item first"
+                            : (selectedClient == nil ? "Reserve, choose a client first" : "Reserve")) }
                 }
             }
             .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this reservation?",
@@ -1161,10 +1206,10 @@ struct AddEquipmentSheet: View {
         return start...Date()
     }
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Add equipment") {
                 // Visible names that stay once a field holds text.
                 CaptionedField(label: "Item name (required)", text: $name, errorName: "Item name")
                 Picker("Category", selection: $category) { ForEach(equipmentCategoriesApp, id: \.self) { Text($0) } }

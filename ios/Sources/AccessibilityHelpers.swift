@@ -30,12 +30,49 @@ extension View {
 /// RootView re-renders the app when VoiceOver starts or stops (voiceOverStatusDidChange).
 /// On the Mac (4.41.0) the row always contains its buttons: there VoiceOver and the keyboard
 /// (Tab, Full Keyboard Access) reach them in the row, never only through an actions menu.
+/// 4.44.0: a Mac row whose text and buttons were one labelled group is instead its text as one
+/// item and its buttons beside it (onPhoneRow, macRowSummary).
 enum VoiceOverRows {
     static var children: AccessibilityChildBehavior {
         #if os(macOS)
         .contain
         #else
         UIAccessibility.isVoiceOverRunning ? .ignore : .contain
+        #endif
+    }
+}
+
+extension View {
+    /// 4.44.0: a list row's own accessibility on the iPhone only: there the row stays one
+    /// VoiceOver stop with its actions on the Actions rotor (`apply`, exactly as before). On the
+    /// Mac the row is not an element of its own (a labelled group around the row's buttons made
+    /// VoiceOver say the row and "group", then needed two interactions and read every line again
+    /// before a button): its text is one item (macRowSummary) and its buttons are items beside it.
+    @ViewBuilder func onPhoneRow<V: View>(@ViewBuilder _ apply: (Self) -> V) -> some View {
+        #if os(macOS)
+        self
+        #else
+        apply(self)
+        #endif
+    }
+
+    /// 4.44.0: on the Mac, a row's lines of text read as one item, `label` (the words the iPhone
+    /// reads for the whole row); the row's buttons stay separate items next to it. Nothing on the
+    /// iPhone, where the whole row is the one stop (onPhoneRow).
+    @ViewBuilder func macRowSummary(_ label: String) -> some View {
+        #if os(macOS)
+        self.accessibilityElement(children: .ignore).accessibilityLabel(label)
+        #else
+        self
+        #endif
+    }
+
+    /// Only on the Mac (`apply`); the iPhone unchanged.
+    @ViewBuilder func onMac<V: View>(@ViewBuilder _ apply: (Self) -> V) -> some View {
+        #if os(macOS)
+        apply(self)
+        #else
+        self
         #endif
     }
 }

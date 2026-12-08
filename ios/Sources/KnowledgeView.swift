@@ -51,11 +51,12 @@ struct KnowledgeView: View {
     @State private var sheetResult: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac an article opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(KnowledgeRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             // 4.37.0 (S26): kb.php offers the assistant from the list.
             if api.aiHas("kb") {
-                NavigationLink { KBAskView() } label: { Label("Ask the knowledge base", systemImage: "book.closed") }
+                OpenRow(value: KnowledgeRoute.ask) { Label("Ask the knowledge base", systemImage: "book.closed") }
             }
             if let shownQuery, articles.isEmpty {
                 // The 7:1 secondary-text colour (system secondary is about 3.4:1).
@@ -64,9 +65,7 @@ struct KnowledgeView: View {
                 ProgressView("Loading articles…")
             }
             ForEach(articles) { a in
-                NavigationLink {
-                    KBDetailView(id: a.id, onChanged: { Task { await load() } })
-                } label: {
+                OpenRow(value: KnowledgeRoute.article(a.id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.title).font(.body.weight(.semibold))
                         HStack(spacing: 6) {
@@ -75,6 +74,12 @@ struct KnowledgeView: View {
                         }
                     }
                 }
+            }
+        }
+        .routeDestination(for: KnowledgeRoute.self) { route in
+            switch route {
+            case .ask: KBAskView()
+            case .article(let id): KBDetailView(id: id, onChanged: { Task { await load() } })
             }
         }
         .navigationTitle("Knowledge base")
@@ -233,16 +238,16 @@ struct KBEditSheet: View {
     private var hasChanges: Bool { [title, category, body_] != initial || isPublic != initialPublic }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: article == nil ? "New article" : "Edit article") {
                 // Visible names that stay once the fields are filled (as they are when editing).
                 CaptionedField(label: "Title (required)", text: $title, errorName: "Title")
                 CaptionedField(label: "Category", text: $category)
                 Toggle("Publish to client portals (visible to clients)", isOn: $isPublic)
                 Section {
-                    TextEditor(text: $body_).frame(minHeight: 220).accessibilityLabel(Self.bodyLabel)
+                    LongTextBox(Self.bodyLabel, text: $body_, minHeight: 220).accessibilityLabel(Self.bodyLabel)
                 } header: {
                     Text(Self.bodyLabel).textCase(nil).accessibilityHidden(true)
                 }
@@ -402,3 +407,6 @@ func kbMeta(category: String?, updated: String?, author: String?) -> String {
      updated.flatMap { $0.isEmpty ? nil : "updated " + formatDate($0) },
      author.flatMap { $0.isEmpty ? nil : $0 }].compactMap { $0 }.joined(separator: " · ")
 }
+
+/// What the knowledge base list opens (4.44.0).
+enum KnowledgeRoute: Hashable { case ask, article(Int) }

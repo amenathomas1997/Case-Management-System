@@ -56,8 +56,8 @@ struct LogHoursView: View {
     private var trimmedHours: String { hoursText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Log hours") {
                 if let confirmation {
                     Text(confirmation)
                         .font(.callout.weight(.medium))

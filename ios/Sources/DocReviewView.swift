@@ -42,7 +42,9 @@ struct DocReviewView: View {
     @State private var opening: DocReviewItem?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a note opens on Return or VO-Space, not when arrowed onto, and on
+        // the section's path, so Go › Back (Command-[) comes back here.
+        OpeningList(DocReviewRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if loaded {
                 if items.isEmpty { Text("No notes are flagged for review.").foregroundStyle(Color.secondaryText) }
@@ -63,10 +65,40 @@ struct DocReviewView: View {
         .navigationDestination(isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } })) {
             if let opening { ClientDetailView(clientId: opening.clientId, focusNoteId: opening.noteId) }
         }
+        #if os(macOS)
+        .routeDestination(for: DocReviewRoute.self) { route in
+            switch route {
+            case .note(let clientId, let noteId): ClientDetailView(clientId: clientId, focusNoteId: noteId)
+            }
+        }
+        #endif
         .screenRefreshable { await load() }
         .task { await load() }
     }
 
+    #if os(macOS)
+    /// On the Mac: one item, the note's words, that opens the client's record at the note.
+    @ViewBuilder private func row(_ item: DocReviewItem) -> some View {
+        if api.can("clients") && item.clientId > 0 {
+            OpenRow(value: DocReviewRoute.note(client: item.clientId, note: item.noteId)) { rowText(item) }
+                .accessibilityLabel(spoken(item))
+        } else {
+            rowText(item).accessibilityElement(children: .ignore).accessibilityLabel(spoken(item))
+        }
+    }
+
+    private func rowText(_ item: DocReviewItem) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(item.clientName).font(.body.weight(.semibold))
+            Text(item.subject)
+            Text([item.flaggedFor.isEmpty ? nil : "Flagged for \(item.flaggedFor)",
+                  item.createdAt.isEmpty ? nil : formatDateTime(item.createdAt)]
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(Color.secondaryText)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    }
+    #else
     private func row(_ item: DocReviewItem) -> some View {
         let canOpen = api.can("clients") && item.clientId > 0
         return Button { if canOpen { opening = item } } label: {
@@ -92,6 +124,7 @@ struct DocReviewView: View {
             if canOpen { Button("Open note") { opening = item } }
         }
     }
+    #endif
 
     private func spoken(_ item: DocReviewItem) -> String {
         var parts = [item.clientName, item.subject]
@@ -111,3 +144,6 @@ struct DocReviewView: View {
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }
 }
+
+/// A flagged note, opened at its client's record (4.44.0; the Mac's path).
+enum DocReviewRoute: Hashable { case note(client: Int, note: Int) }

@@ -318,6 +318,16 @@ struct InvoicesView: View {
                 ProgressView("Loading invoices…")
             }
         }
+        #if os(macOS)
+        .routeDestination(for: InvoiceRoute.self) { route in
+            switch route {
+            case .client(let id): ClientDetailView(clientId: id)
+            case .document(let id, let number):
+                BuiltDocumentView(navigationTitle: "Invoice \(number)", action: "invoice_document",
+                                  query: ["invoice_id": String(id)], noun: "invoice", note: nil)
+            }
+        }
+        #endif
         .navigationTitle("Invoices")
         // The pickers' choices are not cut short at the accessibility text sizes.
         .modifier(ReadablePickers(inNavigationStack: true))
@@ -401,6 +411,31 @@ struct InvoicesView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(invoiceSpoken(inv))
+        #if os(macOS)
+        // 4.44.0: on the Mac each invoice is one row (a List row that is a link would open as
+        // soon as it was arrowed onto): the invoice as one item, then its buttons, each saying
+        // which invoice it is for, and Open invoice its amount and status too.
+        VStack(alignment: .leading, spacing: 6) {
+            row
+            HStack(spacing: 12) {
+                if inv.canOpenClient {
+                    OpenButton(value: InvoiceRoute.client(inv.clientId)) { Label("Open client record", systemImage: "person") }
+                        .accessibilityLabel("Open the client record for \(inv.clientName)")
+                }
+                if newServer {
+                    OpenButton(value: InvoiceRoute.document(inv.id, number: inv.invoiceNumber)) {
+                        Label("Open invoice", systemImage: "doc.text")
+                    }
+                    .accessibilityLabel("Open invoice \(inv.invoiceNumber), \(invoiceAmountLine(inv)), \(invoiceStatusLine(inv))")
+                }
+                if inv.status == "Draft" {
+                    Button { pendingSubmit = inv } label: { Label("Mark submitted", systemImage: "paperplane") }
+                        .accessibilityLabel("Mark invoice \(inv.invoiceNumber) submitted")
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        #else
         Group {
             if inv.canOpenClient {
                 NavigationLink { ClientDetailView(clientId: inv.clientId) } label: { row }
@@ -429,6 +464,7 @@ struct InvoicesView: View {
             .accessibilityLabel("Mark invoice \(inv.invoiceNumber) submitted")
             .accessibilityInputLabels(["Mark submitted", "Mark invoice \(inv.invoiceNumber) submitted"])
         }
+        #endif
     }
 
     /// Said once the sheet has gone (a message said while it closes is cut off).
@@ -495,8 +531,8 @@ struct BulkSubmitInvoicesSheet: View {
     @State private var typed = TypedEntries()
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Mark several drafts submitted") {
                 Section {
                     ForEach(Array(drafts.enumerated()), id: \.element.id) { index, inv in
                         let toggle = Toggle("\(inv.invoiceNumber), \(inv.clientName), \(money(inv.totalAmount))", isOn: Binding(
@@ -594,8 +630,8 @@ struct SubmitInvoiceSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Mark submitted") {
                 Text("Mark invoice \(invoice.invoiceNumber) as submitted to the funder? Its due date is set from the payment terms.")
                 TypedDateField("Date submitted", date: $submittedOn, entries: typed, earliest: earliest, latest: Date())
             }
@@ -647,3 +683,6 @@ struct SubmitInvoiceSheet: View {
         }
     }
 }
+
+/// What an invoice's buttons open on the Mac (4.44.0).
+enum InvoiceRoute: Hashable { case client(Int), document(Int, number: String) }

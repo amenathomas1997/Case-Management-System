@@ -36,6 +36,10 @@ struct ClientsView: View {
     @State private var showingFilters = false
     /// Said once the list has reloaded after Apply filters.
     @State private var announceCount = false
+    #if os(macOS)
+    /// The search field has focus (Command-F).
+    @State private var searchFocused = false
+    #endif
 
     /// The query clients is sent (only the filters that are set).
     static func clientsQuery(_ f: ClientListQuery, search: String) -> [String: String] {
@@ -82,22 +86,27 @@ struct ClientsView: View {
     private var filtersOn: Int { Self.filtersOnCount(query, who: query.who ?? filters?.who ?? "", scoped: api.scoped) }
 
     var body: some View {
-        NavigationStack {
-            List {
+        // 4.44.0: on the Mac the list selects a client by arrowing (or VoiceOver) and opens her
+        // record only on Return, double-click or VO-Space (OpeningList, MacNavigation.swift).
+        RoutedStack {
+            OpeningList(Int.self) {
                 if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
                 if let confirmation {
                     Text(confirmation).font(.callout.weight(.medium)).foregroundStyle(Color.brandTeal)
                 }
                 if let offlineSince { OfflineNotice(savedAt: offlineSince).listRowSeparator(.hidden) }
-                // 4.35.0: the website's filters, beside the search field.
+                // 4.35.0: the website's filters, beside the search field. On the Mac they are in
+                // the toolbar, so the list holds only the heading, the messages and the clients.
+                #if !os(macOS)
                 if filters != nil {
                     Button { showingFilters = true } label: {
-                        Label(filtersOn > 0 ? "Filters, \(filtersOn) on" : "Filters", systemImage: "line.3.horizontal.decrease.circle")
+                        Label(filtersLabel, systemImage: "line.3.horizontal.decrease.circle")
                             .frame(minHeight: 44, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .disabled(offlineSince != nil)
                 }
+                #endif
                 let wording = Self.clientsHeading(shown: clients.count, total: total, filtered: filtersOn > 0)
                 if loaded, let heading = wording.heading {
                     Text(heading).font(.headline).accessibilityAddTraits(.isHeader)
@@ -112,11 +121,13 @@ struct ClientsView: View {
                         .foregroundStyle(Color.secondaryText)
                 }
                 ForEach(clients) { client in
-                    NavigationLink(value: client.id) {
+                    OpenRow(value: client.id) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(client.name).font(.body.weight(.semibold))
                             Text(client.status).font(.callout).foregroundStyle(Color.secondaryText)
                         }
+                        // One item: "Ana Diaz, Active".
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 // The server sends at most 200 clients; it says how many matched (4.34.0).
@@ -132,11 +143,24 @@ struct ClientsView: View {
                 ClientDetailView(clientId: id)
             }
             .toolbar {
-                Button { confirmation = nil; showingNewClient = true } label: {
+                #if os(macOS)
+                if filters != nil {
+                    Button { showingFilters = true } label: {
+                        Label(filtersLabel, systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    .help(filtersLabel)
+                    .disabled(offlineSince != nil)
+                }
+                #endif
+                Button { addClient() } label: {
                     Label("Add client", systemImage: "person.badge.plus")
                 }
                 .disabled(offlineSince != nil)
             }
+            #if os(macOS)
+            // File › New Client (Command-N) while the list is in front.
+            .macNewCommand("New Client", enabled: offlineSince == nil) { addClient() }
+            #endif
             .sheet(isPresented: $showingNewClient, onDismiss: announceSheetResult) {
                 ClientEditSheet(existing: nil) { _, message in
                     confirmation = message; sheetResult = message
@@ -154,7 +178,13 @@ struct ClientsView: View {
                     }
                 }
             }
+            #if os(macOS)
+            // Command-F while Clients is shown puts focus in this field (MacActions.findInClients).
+            .searchable(text: $search, isPresented: $searchFocused, prompt: "Search clients")
+            .onReceive(MacActions.shared.$findInClients.dropFirst()) { _ in searchFocused = true }
+            #else
             .searchable(text: $search, prompt: "Search clients")
+            #endif
             .onValueChange(of: search) { _ in Task { await searchChanged() } }
             .screenRefreshable { confirmation = nil; await load() }
             .task { await load() }
@@ -165,6 +195,10 @@ struct ClientsView: View {
         if let message = sheetResult { announceAfterDismiss(message) }
         sheetResult = nil
     }
+
+    private var filtersLabel: String { filtersOn > 0 ? "Filters, \(filtersOn) on" : "Filters" }
+
+    private func addClient() { confirmation = nil; showingNewClient = true }
 
     /// Waits for a pause in typing, so each keystroke doesn't send a request (or an announcement).
     private func searchChanged() async {
@@ -246,8 +280,8 @@ struct ClientFiltersSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Filter clients") {
                 Picker("Case status", selection: $status) {
                     Text("All statuses").tag("")
                     ForEach(choices.statuses, id: \.self) { Text($0).tag($0) }
@@ -312,6 +346,14 @@ struct ClientFiltersSheet: View {
         onApply(chosen)
         dismiss()
     }
+}
+
+/// A screen a client record opens (4.44.0): a value, so the record's links are OpenRows that
+/// the Mac opens only when asked, with one navigationDestination on the record's list.
+enum ClientRoute: Hashable {
+    case signatures, scored, competency, history, timeline
+    case aiRecommend, remediate, intake, progressReview
+    case track(Int)
 }
 
 struct ClientDetailView: View {
@@ -494,14 +536,16 @@ struct ClientDetailView: View {
     }
 
     var body: some View {
-        List {
+        // 4.44.0: the record's links (Documents to sign, the progress and AI tools, each track)
+        // open only when asked on the Mac, so reading down the record never leaves it.
+        OpeningList(ClientRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if let offlineSince { OfflineNotice(savedAt: offlineSince).listRowSeparator(.hidden) }
             if let confirmation {
                 Text(confirmation).font(.callout.weight(.medium)).foregroundStyle(Color.brandTeal)
             }
             if let detail {
-                Section("Contact") {
+                HeadedSection("Contact") {
                     if detail.client.status == "On Hold",
                        let hold = Self.onHoldLine(reason: detail.extras.onHoldReason, until: detail.extras.onHoldUntil) {
                         Text(hold).font(.callout.weight(.semibold))
@@ -551,7 +595,7 @@ struct ClientDetailView: View {
                 }
 
                 if hasAccessNeeds(detail.client) {
-                    Section("Access needs") {
+                    HeadedSection("Access needs") {
                         if detail.client.a11yScreenReader == true { Label("Uses a screen reader", systemImage: "eye.trianglebadge.exclamationmark") }
                         if let f = detail.client.a11yFormat, !f.isEmpty { LabeledContent("Preferred format", value: f) }
                         if let t = detail.client.a11yPrimaryTech, !t.isEmpty { LabeledContent("Primary assistive technology", value: t) }
@@ -569,7 +613,7 @@ struct ClientDetailView: View {
                 }
 
                 if let c = consent?.consent {
-                    Section("Guardian consent") {
+                    HeadedSection("Guardian consent") {
                         Text(c.summary)
                         if c.canRequest {
                             Button { confirmation = nil; showingConsent = true } label: {
@@ -593,7 +637,7 @@ struct ClientDetailView: View {
                     }
                 }
 
-                Section("Client portal") {
+                HeadedSection("Client portal") {
                     // 4.37.0 (S17): the link's state in the website's words.
                     if let link = detail.portalLink, !link.text.isEmpty { Text(link.text) }
                     Button {
@@ -624,7 +668,7 @@ struct ClientDetailView: View {
                     }
                 }
 
-                Section("Releases of information") {
+                HeadedSection("Releases of information") {
                     if detail.releases.isEmpty {
                         Text("No release of information on file.").font(.callout)
                     } else {
@@ -648,7 +692,7 @@ struct ClientDetailView: View {
 
                 // 4.37.0 (S15): the privacy notice, as client.php's "Privacy notice given".
                 if let notice = detail.privacyNotice {
-                    Section("Privacy notice") {
+                    HeadedSection("Privacy notice") {
                         Text(notice.text)
                         Picker("Privacy notice given", selection: $privacyHow) {
                             Text("Choose how").tag("")
@@ -661,10 +705,8 @@ struct ClientDetailView: View {
                 }
 
                 if detail.extras.supports425 {
-                Section("Documents to sign") {
-                    NavigationLink {
-                        SignaturesView(clientId: clientId, client: detail.client) { Task { await reload() } }
-                    } label: {
+                HeadedSection("Documents to sign") {
+                    OpenRow(value: ClientRoute.signatures) {
                         let waiting = detail.extras.signaturesWaiting
                         Label(waiting > 0 ? "Documents to sign, \(waiting) waiting for a signature" : "Documents to sign",
                               systemImage: "signature")
@@ -672,40 +714,38 @@ struct ClientDetailView: View {
                 }
                 }
 
-                Section("Progress tools") {
-                    NavigationLink { ScoredAssessmentsView(clientId: clientId) } label: { Label("Scored assessments", systemImage: "list.number") }
-                    NavigationLink { CompetencyView(clientId: clientId) } label: { Label("Curriculum & competency", systemImage: "graduationcap") }
-                    NavigationLink { ClientHistoryView(clientId: clientId, clientName: detail.client.name) } label: {
+                HeadedSection("Progress tools") {
+                    OpenRow(value: ClientRoute.scored) { Label("Scored assessments", systemImage: "list.number") }
+                    OpenRow(value: ClientRoute.competency) { Label("Curriculum & competency", systemImage: "graduationcap") }
+                    OpenRow(value: ClientRoute.history) {
                         Label("Status history", systemImage: "clock.arrow.circlepath")
                     }
                     // 4.37.0 (S18): client_timeline.php, read-only.
                     if api.serverAtLeast(4, 37) {
-                    NavigationLink { ClientTimelineView(clientId: clientId, clientName: detail.client.name) } label: {
+                    OpenRow(value: ClientRoute.timeline) {
                         Label("Timeline", systemImage: "calendar.day.timeline.left")
                     }
                     }
                 }
 
                 if api.aiEnabled && (api.aiHas("recommend") || api.aiHas("intake") || api.aiHas("progress") || api.aiHas("remediate")) {
-                    Section("AI tools") {
-                        if api.aiHas("recommend") { NavigationLink { AIRecommendView(clientId: clientId, clientName: detail.client.name) } label: { Label("Assistive technology recommendations", systemImage: "lightbulb") } }
+                    HeadedSection("AI tools") {
+                        if api.aiHas("recommend") { OpenRow(value: ClientRoute.aiRecommend) { Label("Assistive technology recommendations", systemImage: "lightbulb") } }
                         // 4.37.0 (S25): remediation aimed at this client's preferred format.
                         if api.aiHas("remediate") {
-                            NavigationLink { RemediateView(clientId: clientId, clientFormat: detail.client.a11yFormat) } label: {
+                            OpenRow(value: ClientRoute.remediate) {
                                 Label("Make a document accessible for \(detail.client.name)", systemImage: "text.badge.checkmark")
                             }
                         }
-                        if api.aiHas("intake") { NavigationLink { AIIntakeView(clientId: clientId) { Task { await load() } } } label: { Label("Guided intake", systemImage: "wand.and.stars") } }
-                        if api.aiHas("progress") { NavigationLink { AIProgressReviewView(clientId: clientId) } label: { Label("Progress review", systemImage: "chart.bar.doc.horizontal") } }
+                        if api.aiHas("intake") { OpenRow(value: ClientRoute.intake) { Label("Guided intake", systemImage: "wand.and.stars") } }
+                        if api.aiHas("progress") { OpenRow(value: ClientRoute.progressReview) { Label("Progress review", systemImage: "chart.bar.doc.horizontal") } }
                     }
                 }
 
                 if !detail.tracks.isEmpty {
-                    Section("Training tracks") {
+                    HeadedSection("Training tracks") {
                         ForEach(detail.tracks) { track in
-                            NavigationLink {
-                                TrackDetailView(track: track, clientName: detail.client.name)
-                            } label: {
+                            OpenRow(value: ClientRoute.track(track.id)) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(track.title).font(.body.weight(.semibold))
                                     Text("Authorization \(track.authNumber) · \(track.status)")
@@ -726,7 +766,7 @@ struct ClientDetailView: View {
                 HomeworkSection(clientId: clientId, tracks: detail.tracks, reloadToken: sectionReload)
                 DocumentsSection(clientId: clientId, reloadToken: sectionReload, sharing: detail.extras.supports425)
 
-                Section(notesHeader) {
+                HeadedSection(notesHeader) {
                     ForEach(shownNotes) { note in
                         let open = expandedNotes.contains(note.id)
                         VStack(alignment: .leading, spacing: 3) {
@@ -759,7 +799,16 @@ struct ClientDetailView: View {
                                     // A preview that opens in full (VoiceOver reads the whole note either way).
                                     Text(note.body).font(.callout).lineLimit(open ? nil : 6)
                                 }
+                                #if os(macOS)
+                                // 4.44.0: on the Mac the note's text is the one element, read in
+                                // full, and its buttons are plain siblings after it (no group).
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(noteSummary(note))
+                                .accessibilityFocused($focusedNote, equals: note.id)
+                                .accessibilityActions { noteActions(note, open: open) }
+                                #else
                                 .accessibilityElement(children: .combine)
+                                #endif
                                 Spacer()
                                 if note.canEdit {
                                     Button {
@@ -790,23 +839,14 @@ struct ClientDetailView: View {
                             }
                         }
                         .padding(.vertical, 2)
+                        #if !os(macOS)
                         // VoiceOver: the whole note is one stop (its full text, whatever the preview
                         // shows); Edit and the preview's Show full note are on the Actions rotor.
                         .accessibilityElement(children: VoiceOverRows.children)
                         .accessibilityLabel(noteSummary(note))
                         .accessibilityFocused($focusedNote, equals: note.id)
-                        .accessibilityActions {
-                            if note.canEdit {
-                                Button("Edit note") { editingNote = note }
-                            } else if note.locked {
-                                Button("Add addendum") { addendumNote = note }
-                            }
-                            if mayTruncate(note.body, lines: 6, accessibilitySize: typeSize.isAccessibilitySize) {
-                                Button(open ? "Show less" : "Show full note") {
-                                    if open { expandedNotes.remove(note.id) } else { expandedNotes.insert(note.id) }
-                                }
-                            }
-                        }
+                        .accessibilityActions { noteActions(note, open: open) }
+                        #endif
                     }
                     // The record carries the newest 50 notes; older ones are fetched on request.
                     if let total = detail.notesTotal, shownNotes.count < total {
@@ -827,6 +867,7 @@ struct ClientDetailView: View {
             }
         }
         .navigationTitle(detail?.client.name ?? "Client")
+        .routeDestination(for: ClientRoute.self) { route in clientRouteScreen(route) }
         .toolbar {
             // The assistant opened here knows which client is on screen ("read her latest note").
             if api.aiHas("voice") && api.can("clients") {
@@ -1063,6 +1104,46 @@ struct ClientDetailView: View {
     /// A failure leaves both out (the record itself has its own error banner).
     private func loadConsent() async {
         consent = try? await api.call("request_consent", query: ["client_id": String(clientId)])
+    }
+
+    /// A note's Edit (or Add addendum) and Show full note, as VoiceOver actions.
+    @ViewBuilder private func noteActions(_ note: Note, open: Bool) -> some View {
+        if note.canEdit {
+            Button("Edit note") { editingNote = note }
+        } else if note.locked {
+            Button("Add addendum") { addendumNote = note }
+        }
+        if mayTruncate(note.body, lines: 6, accessibilitySize: typeSize.isAccessibilitySize) {
+            Button(open ? "Show less" : "Show full note") {
+                if open { expandedNotes.remove(note.id) } else { expandedNotes.insert(note.id) }
+            }
+        }
+    }
+
+    /// The screen a record link opens (ClientRoute), built here so it can reload the record.
+    @ViewBuilder private func clientRouteScreen(_ route: ClientRoute) -> some View {
+        if let detail {
+            switch route {
+            case .signatures:
+                SignaturesView(clientId: clientId, client: detail.client) { Task { await reload() } }
+            case .scored: ScoredAssessmentsView(clientId: clientId)
+            case .competency: CompetencyView(clientId: clientId)
+            case .history: ClientHistoryView(clientId: clientId, clientName: detail.client.name)
+            case .timeline: ClientTimelineView(clientId: clientId, clientName: detail.client.name)
+            case .aiRecommend: AIRecommendView(clientId: clientId, clientName: detail.client.name)
+            case .remediate: RemediateView(clientId: clientId, clientFormat: detail.client.a11yFormat)
+            case .intake: AIIntakeView(clientId: clientId) { Task { await load() } }
+            case .progressReview: AIProgressReviewView(clientId: clientId)
+            case .track(let id):
+                if let track = detail.tracks.first(where: { $0.id == id }) {
+                    TrackDetailView(track: track, clientName: detail.client.name)
+                } else {
+                    TrackByIdView(trackId: id, clientId: clientId)
+                }
+            }
+        } else {
+            ProgressView()
+        }
     }
 
     private func announceSheetResult() {
@@ -1445,7 +1526,7 @@ struct AddNoteSheet: View {
                 body_ = r.text
                 announce("Note cleaned up. Review it before saving. Restore my original text puts back what you wrote.")
             } else {
-                showFormError("Note: it changed while the AI was working, so the clean-up was not applied. Tap Clean up with AI again to use it.", in: &error)
+                showFormError(Platform.pointerWords("Note: it changed while the AI was working, so the clean-up was not applied. Tap Clean up with AI again to use it."), in: &error)
             }
         } catch { showFormError(error.localizedDescription, in: &self.error) }
         aiBusy = false
@@ -1475,7 +1556,7 @@ struct AddNoteSheet: View {
         do {
             let r: NoteFormatReply = try await api.call("ai_draft", body: noteFormatBody(clientId: clientId, format: noteFormat, body: body_, sections: sections))
             guard sections == sentSections else {
-                showFormError("The \(noteFormat) sections changed while the draft was being made, so it was not applied. Tap Format with AI again.", in: &error)
+                showFormError(Platform.pointerWords("The \(noteFormat) sections changed while the draft was being made, so it was not applied. Tap Format with AI again."), in: &error)
                 return
             }
             sections = applyFormatted(sentSections, r.sections)
@@ -1489,7 +1570,7 @@ struct AddNoteSheet: View {
     private func generate() async {
         let source = generatorSource
         guard !source.isEmpty else {
-            showFormError("Raw notes: type or dictate your rough notes here, or in the note's own boxes above, then tap Generate structured note.", in: &error)
+            showFormError(Platform.pointerWords("Raw notes: type or dictate your rough notes here, or in the note's own boxes above, then tap Generate structured note."), in: &error)
             return
         }
         genBusy = true; error = nil
@@ -1519,7 +1600,7 @@ struct AddNoteSheet: View {
             }
             // Section text typed or dictated while the request ran is never replaced.
             guard sections == sentSections else {
-                showFormError("The \(noteFormat) sections changed while the draft was being generated, so it was not applied. Tap Generate structured note again to replace them.", in: &error)
+                showFormError(Platform.pointerWords("The \(noteFormat) sections changed while the draft was being generated, so it was not applied. Tap Generate structured note again to replace them."), in: &error)
                 genBusy = false
                 return
             }
@@ -1586,8 +1667,8 @@ struct AddNoteSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: editNote != nil ? "Edit note" : (addendumParent != nil ? "Add addendum" : (sessionId != nil ? "Case note" : "Add note"))) {
                 if noteConflict {
                     // 4.29.0: someone else saved this note since it was opened. What was typed
                     // stays in the form until Reload brings in their version.
@@ -1603,7 +1684,7 @@ struct AddNoteSheet: View {
                     }
                 }
                 if let typedBeforeReload {
-                    Section("What you typed (not saved)") {
+                    HeadedSection("What you typed (not saved)") {
                         Text(typedBeforeReload).font(.callout).textSelection(.enabled)
                         // Kept on this phone only (no Universal Clipboard) and for ten minutes.
                         Button("Copy what I typed") {
@@ -1644,7 +1725,7 @@ struct AddNoteSheet: View {
                 // Free text with section text still in the sections (4.34.0): they are shown, so
                 // they can be moved into the note and cleared, as the website refuses to drop them.
                 if structured || sectionsHoldText {
-                    Section(structured ? "\(noteFormat) sections (fill in at least one)" : "Structured sections (not kept with free text: clear them)") {
+                    HeadedSection(structured ? "\(noteFormat) sections (fill in at least one)" : "Structured sections (not kept with free text: clear them)") {
                         ForEach(0..<4, id: \.self) { i in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(i < labels.count ? labels[i] : "Section \(i + 1)")
@@ -1660,7 +1741,7 @@ struct AddNoteSheet: View {
                     // sections under "Narrative", never dropped. An edit keeps the note's own
                     // narrative on the server, so it is not shown here.
                     if structured && editNote == nil {
-                        Section("Narrative (optional)") {
+                        HeadedSection("Narrative (optional)") {
                             TextField("Narrative", text: $body_, axis: .vertical).lineLimit(3...12)
                                 .errorField("Narrative")
                             Text("Saved after the sections under “Narrative”. Clear it if the sections already cover it.")
@@ -1677,7 +1758,7 @@ struct AddNoteSheet: View {
                     }
                 }
                 if !structured {
-                    Section("Note (required)") {
+                    HeadedSection("Note (required)") {
                         TextField("Note", text: $body_, axis: .vertical).lineLimit(5...12)
                             .errorField("Note")
                             .accessibilityFocused($focusedField, equals: 0)
@@ -1705,7 +1786,7 @@ struct AddNoteSheet: View {
                 if recordingOffered || (Platform.isMac && recordingHere) {
                     Section {
                         recordingSection
-                    } header: { Text("Session recording") }
+                    } header: { Text("Session recording").accessibilityAddTraits(.isHeader) }
                 }
 
                 // Generator: paste messy notes → structured draft. After the note itself, folded
@@ -1739,7 +1820,7 @@ struct AddNoteSheet: View {
                         ForEach(questions, id: \.self) { q in
                             Label(q, systemImage: "questionmark.circle").font(.callout)
                         }
-                    } header: { Text("Before you save — double-check") }
+                    } header: { Text("Before you save — double-check").accessibilityAddTraits(.isHeader) }
                 }
 
                 if !homework.isEmpty {
@@ -1786,7 +1867,7 @@ struct AddNoteSheet: View {
                                 }
                             }
                         }
-                    } header: { Text("Homework → client portal") }
+                    } header: { Text("Homework → client portal").accessibilityAddTraits(.isHeader) }
                 }
             }
             .navigationTitle(editNote != nil ? "Edit note" : (addendumParent != nil ? "Add addendum" : (sessionId != nil ? "Case note" : "Add note")))
@@ -2639,8 +2720,8 @@ struct AICaseSummarySheet: View {
     private var hasChanges: Bool { !draft.isEmpty && draft != generated }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "AI case summary") {
                 if busy {
                     HStack { ProgressView(); Text("Drafting summary…").foregroundStyle(Color.secondaryText) }
                 } else {
@@ -2860,8 +2941,8 @@ struct ConsentRequestSheet: View {
     private var hasChanges: Bool { name != (status.guardianName ?? "") || email != (status.guardianEmail ?? "") }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: status.consent.requestLabel.contains("Resend") ? "Resend consent request" : "Send consent request") {
                 if needsReload {
                     Button {
                         Task {
@@ -2875,7 +2956,7 @@ struct ConsentRequestSheet: View {
                     Text(shown.consent.summary)
                     Text("Sending a new request turns off any earlier consent link that has not been signed.").font(.callout)
                 }
-                Section("Guardian") {
+                HeadedSection("Guardian") {
                     // No name content type (4.27.0): AutoFill would offer the staff member's own name.
                     CaptionedField(label: "Guardian name (required)", text: $name, errorName: "Guardian name")
                     CaptionedField(label: "Guardian email (required)", text: $email, keyboard: .emailAddress, errorName: "Guardian email")
@@ -3007,7 +3088,7 @@ struct AfterClosureSection: View {
     @State private var error: String?
 
     var body: some View {
-        Section("After closure") {
+        HeadedSection("After closure") {
             if let error { ErrorBanner(message: error, announces: false) }
             Text("Outcome survey").font(.headline).accessibilityAddTraits(.isHeader)
             if state.surveys.isEmpty {
@@ -3106,9 +3187,9 @@ struct PhoneSurveySheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
-                Section("Outcome survey for \(clientName)") {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Survey answers by phone") {
+                HeadedSection("Outcome survey for \(clientName)") {
                     CaptionedField(label: "Satisfaction, 1 to 10 (required)", text: $satisfaction, keyboard: .numberPad, errorName: "Satisfaction")
                     CaptionedField(label: "Goals met, 1 to 10 (required)", text: $goalsMet, keyboard: .numberPad, errorName: "Goals met")
                     CaptionedField(label: "Comments (optional, up to 2,000 characters)", text: $comments, lines: 3...8, errorName: "Comments")
@@ -3202,9 +3283,9 @@ struct FollowupCheckSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
-                Section("\(followup.label) for \(clientName), due \(formatDate(followup.dueOn))") {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Follow-up check") {
+                HeadedSection("\(followup.label) for \(clientName), due \(formatDate(followup.dueOn))") {
                     question("Still employed?", $employed)
                     question("Still using the technology?", $usingTech)
                     question("Living or working independently?", $independent)
@@ -3299,7 +3380,7 @@ struct ClientTimelineView: View {
             if let error { ErrorBanner(message: error) }
             if reply == nil && error == nil { ProgressView("Loading the timeline…") }
             if let reply {
-                Section("Time in each status") {
+                HeadedSection("Time in each status") {
                     // client_timeline.php's line: the days since the record was created, and the status now.
                     if let summary = reply.statusSummary, !summary.isEmpty { Text(summary) }
                     if reply.statusDays.isEmpty { Text("No status history recorded.").foregroundStyle(Color.secondaryText) }
@@ -3310,7 +3391,7 @@ struct ClientTimelineView: View {
                         .font(.headline).accessibilityAddTraits(.isHeader)
                 }
                 ForEach(Array(timelineGroups(reply.events).enumerated()), id: \.offset) { _, group in
-                    Section(group.month) {
+                    HeadedSection(group.month) {
                         ForEach(Array(group.events.enumerated()), id: \.offset) { _, e in
                             Text("\(formatDate(e.date)): \(e.text)")
                         }

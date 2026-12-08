@@ -126,7 +126,8 @@ struct ContractsView: View {
     @State private var sheetResult: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a contract opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(ContractRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if api.serverAtLeast(4, 38) {
                 Picker("Show", selection: $show) {
@@ -137,13 +138,18 @@ struct ContractsView: View {
             if !loaded && error == nil { ProgressView("Loading contracts…") }
             if loaded && rows.isEmpty && error == nil { Text(show == "closed" ? "No closed contracts." : "No active contracts.") }
             ForEach(rows) { c in
-                NavigationLink { ContractDetail(id: c.id, onChanged: { Task { await load() } }) } label: {
+                OpenRow(value: ContractRoute.contract(c.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(c.name).font(.body.weight(.semibold))
                         // Primary, not secondary: grey caption text is about 3.4:1 on a white row.
                         ForEach(Array(contractRowLines(c).enumerated()), id: \.offset) { _, line in Text(line).font(.caption) }
                     }
                 }
+            }
+        }
+        .routeDestination(for: ContractRoute.self) { route in
+            switch route {
+            case .contract(let id): ContractDetail(id: id, onChanged: { Task { await load() } })
             }
         }
         .navigationTitle("Contracts")
@@ -217,11 +223,11 @@ struct ContractDetail: View {
                             }
                         }
                     }
-                    Section("Deliverables") {
+                    HeadedSection("Deliverables") {
                         ForEach(d.deliverables) { del in deliverableRow(del) }
                         Button { addDeliverable = true } label: { Label("Add deliverable", systemImage: "plus") }
                     }
-                    Section("Spend") {
+                    HeadedSection("Spend") {
                         // Said before the rows, so a list that adds up to less than Spent is not
                         // taken for a discrepancy.
                         if let total = d.spendTotal, total > d.spend.count {
@@ -385,8 +391,8 @@ struct ContractDeliverableSheet: View {
     @State private var typed = TypedEntries()
     private var hasChanges: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasDue || !notes.isEmpty }
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Add deliverable") {
                 ContractCaptionedField(label: "Deliverable (required)", text: $title)
                 // One typed box (4.43.0); empty is no due date.
                 TypedDateField("Due date", day: .typedDay(on: $hasDue, $due), entries: typed, allowsEmpty: true)
@@ -442,8 +448,8 @@ struct ContractSpendSheet: View {
         [amount, memo].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } || APIDate.day(date) != openedDay
     }
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Record spend") {
                 ContractCaptionedField(label: "Amount in dollars (required; for example 1250 or 1,250.00)", shortName: "Amount", text: $amount, keyboard: .decimalPad)
                 TypedDateField("Date", date: $date, entries: typed)
                 ContractCaptionedField(label: "Memo", text: $memo)
@@ -503,8 +509,8 @@ struct ContractBudgetSheet: View {
     @State private var error: String?
     @State private var idem = IdemKey()
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Change budget") {
                 Text("The budget is now \(money(current)).")
                 ContractCaptionedField(label: "Budget in dollars (required)", shortName: "Budget", text: $amount, keyboard: .decimalPad)
             }
@@ -549,8 +555,8 @@ struct ContractNewSheet: View {
         [name, funder, number, amount, notes].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } || hasStart || hasEnd
     }
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "New contract") {
                 // Captions that stay visible once the fields are filled in.
                 ContractCaptionedField(label: "Name (required)", text: $name)
                 ContractCaptionedField(label: "Funder", text: $funder)
@@ -620,3 +626,6 @@ private struct ContractCaptionedField: View {
         .modifier(RowID(id: shortName.map { FormFieldID(name: $0.lowercased()) }))
     }
 }
+
+/// A contract opened from Contracts (4.44.0).
+enum ContractRoute: Hashable { case contract(Int) }

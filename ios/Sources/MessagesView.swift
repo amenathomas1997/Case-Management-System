@@ -67,7 +67,9 @@ struct MessagesView: View {
     @State private var drafts: [String: String] = [:]
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a conversation opens only when asked (Return, a double-click or
+        // VoiceOver's press), never by arrowing onto it (MacNavigation.swift).
+        OpeningList(MessageRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             // Names the button as it is labelled, so Voice Control and VoiceOver users can find it.
             // The 7:1 secondary-text colour (system secondary is about 3.4:1).
@@ -87,7 +89,7 @@ struct MessagesView: View {
             }
             ForEach(threads) { summary in
                 let t = summary.thread
-                NavigationLink { MessageThreadView(clientId: t.clientId, clientName: t.clientName, startChannel: summary.startChannel, drafts: $drafts) } label: {
+                OpenRow(value: MessageRoute(clientId: t.clientId, clientName: t.clientName, startChannel: summary.startChannel)) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.clientName).font(.body.weight(.semibold))
@@ -116,6 +118,9 @@ struct MessagesView: View {
                         .compactMap { $0 }.joined(separator: ", "))
                 }
             }
+        }
+        .routeDestination(for: MessageRoute.self) { route in
+            MessageThreadView(clientId: route.clientId, clientName: route.clientName, startChannel: route.startChannel, drafts: $drafts)
         }
         .navigationTitle("Messages")
         .toolbar {
@@ -155,8 +160,13 @@ struct MessageClientPicker: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            List {
+        // 4.44.0: the sheet pushes the conversation, so on the Mac its stack is routed and a
+        // client opens only when asked (MacNavigation.swift).
+        RoutedStack {
+            OpeningList(MessageRoute.self) {
+                #if os(macOS)
+                Section { MacSheetTitle("Message a client") }
+                #endif
                 if let error { ErrorBanner(message: error) }
                 if let shownSearch, clients.isEmpty {
                     Text(shownSearch.isEmpty ? "No clients found." : "No clients match your search.").foregroundStyle(Color.secondaryText)
@@ -164,10 +174,13 @@ struct MessageClientPicker: View {
                     ProgressView("Loading clients…")
                 }
                 ForEach(clients) { c in
-                    NavigationLink { MessageThreadView(clientId: c.id, clientName: c.name, drafts: $drafts) } label: {
+                    OpenRow(value: MessageRoute(clientId: c.id, clientName: c.name, startChannel: "client")) {
                         Text(c.name)
                     }
                 }
+            }
+            .routeDestination(for: MessageRoute.self) { route in
+                MessageThreadView(clientId: route.clientId, clientName: route.clientName, startChannel: route.startChannel, drafts: $drafts)
             }
             .navigationTitle("Message a client")
             .navigationBarTitleDisplayMode(.inline)
@@ -200,6 +213,13 @@ struct MessageClientPicker: View {
             showFormError(error.localizedDescription, in: &self.error)
         }
     }
+}
+
+/// A conversation opened from Messages or Message a client (4.44.0, through the stack).
+struct MessageRoute: Hashable {
+    let clientId: Int
+    let clientName: String
+    let startChannel: String
 }
 
 struct MessageThreadView: View {
@@ -373,7 +393,7 @@ struct MessageThreadView: View {
                 // Both the field and the button name who the message goes to.
                 TextField(channel == "counselor" ? "Message to counselor…" : "Message to client…", text: draft, axis: .vertical).lineLimit(1...4)
                     .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Message to \(recipient)")
+                    .accessibilityLabel(Platform.isMac ? "Message to \(recipient), Command-Return sends" : "Message to \(recipient)")
                 Button { Task { await send() } } label: {
                     // A 44-point target around the icon, not just the glyph.
                     Image(systemName: "arrow.up.circle.fill").font(.title2)
@@ -383,6 +403,8 @@ struct MessageThreadView: View {
                 .accessibilityLabel("Send message to \(recipient)")
                 // Short names for Voice Control ("Tap Send"), 4.30.0.
                 .accessibilityInputLabels(["Send", "Send message", "Send message to \(recipient)"])
+                // 4.44.0: Command-Return sends on the Mac (Return starts a new line).
+                .onMac { $0.keyboardShortcut(.return, modifiers: .command) }
                 .disabled(sending || (attachment == nil && draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }.padding()
             }
@@ -483,7 +505,7 @@ struct MessageThreadView: View {
     private var attachMenu: some View {
         Menu {
             Button { choosingDocument = true } label: { Label("Choose one of their documents", systemImage: "doc.on.doc") }
-            Section("Add a new file") {
+            HeadedSection("Add a new file") {
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
                     Button { showingCamera = true } label: { Label("Take a photo", systemImage: "camera") }
                 }
@@ -677,8 +699,11 @@ struct MessageDocumentPicker: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             List {
+                #if os(macOS)
+                Section { MacSheetTitle("Choose a document") }
+                #endif
                 if let error { ErrorBanner(message: error) }
                 if !loaded && error == nil {
                     ProgressView("Loading documents…")

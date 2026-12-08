@@ -283,17 +283,18 @@ struct AIToolsView: View {
         api.can("clients") && (api.aiHas("recommend") || api.aiHas("intake") || api.aiHas("progress"))
     }
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a tool opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(AIToolRoute.self) {
             if !api.aiEnabled {
                 Text("The AI assistant is not configured. An administrator can set it up on the website.")
             } else {
                 Section {
-                    if showRemediate { NavigationLink { RemediateView() } label: { Label("Accessible content & remediation", systemImage: "text.badge.checkmark") } }
-                    if showAsk { NavigationLink { AskCaseloadView() } label: { Label("Ask your caseload", systemImage: "questionmark.bubble") } }
-                    if api.aiHas("kb") { NavigationLink { KBAskView() } label: { Label("Knowledge-base assistant", systemImage: "book.closed") } }
-                    if api.aiHas("translate") { NavigationLink { TranslateView() } label: { Label("Translate", systemImage: "character.bubble") } }
-                    if showCurriculum { NavigationLink { CurriculumGenView() } label: { Label("Curriculum generator", systemImage: "list.bullet.rectangle") } }
-                    if showRisk { NavigationLink { RiskView() } label: { Label("Outcome risk flags", systemImage: "exclamationmark.triangle") } }
+                    if showRemediate { OpenRow(value: AIToolRoute.remediate) { Label("Accessible content & remediation", systemImage: "text.badge.checkmark") } }
+                    if showAsk { OpenRow(value: AIToolRoute.ask) { Label("Ask your caseload", systemImage: "questionmark.bubble") } }
+                    if api.aiHas("kb") { OpenRow(value: AIToolRoute.knowledgeBase) { Label("Knowledge-base assistant", systemImage: "book.closed") } }
+                    if api.aiHas("translate") { OpenRow(value: AIToolRoute.translate) { Label("Translate", systemImage: "character.bubble") } }
+                    if showCurriculum { OpenRow(value: AIToolRoute.curriculum) { Label("Curriculum generator", systemImage: "list.bullet.rectangle") } }
+                    if showRisk { OpenRow(value: AIToolRoute.risk) { Label("Outcome risk flags", systemImage: "exclamationmark.triangle") } }
                     if !anyGeneralTool { Text("No general AI tools are switched on for your account.") }
                 }
                 Section {
@@ -302,10 +303,23 @@ struct AIToolsView: View {
                 }
             }
         }
+        .routeDestination(for: AIToolRoute.self) { route in
+            switch route {
+            case .remediate: RemediateView()
+            case .ask: AskCaseloadView()
+            case .knowledgeBase: KBAskView()
+            case .translate: TranslateView()
+            case .curriculum: CurriculumGenView()
+            case .risk: RiskView()
+            }
+        }
         .navigationTitle("AI tools")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
+
+/// The general AI tools the hub opens (4.44.0).
+enum AIToolRoute: Hashable { case remediate, ask, knowledgeBase, translate, curriculum, risk }
 
 // MARK: - General tools
 
@@ -341,8 +355,8 @@ struct RemediateView: View {
             // so the result on screen always matches the choice and text shown above it.
             Picker("What to do", selection: $mode) { ForEach(modes, id: \.0) { Text($0.1).tag($0.0) } }
                 .disabled(busy)
-            Section("Content (for alt text, describe the image)") {
-                TextEditor(text: $content).frame(minHeight: 160)
+            HeadedSection("Content (for alt text, describe the image)") {
+                LongTextBox("Content. For alt text, describe the image.", text: $content, minHeight: 160)
                     .accessibilityLabel("Content. For alt text, describe the image.")
                     .errorField("Content")
                     .disabled(busy)
@@ -439,8 +453,8 @@ struct TranslateView: View {
             // The server refuses more than 6,000 characters at once (ai_translate), so the limit
             // is stated up front and checked here before anything is sent. 4.29.0: said as the
             // field's hint, so it is not a stop of its own.
-            Section("Content") {
-                TextEditor(text: $content).frame(minHeight: 160).accessibilityLabel("Text to translate")
+            HeadedSection("Content") {
+                LongTextBox("Text to translate", text: $content, minHeight: 160).accessibilityLabel("Text to translate")
                     .accessibilityHint(Self.contentHelp).disabled(busy)
                     .errorField("Text to translate")
             }
@@ -804,7 +818,7 @@ struct AIProgressReviewView: View {
                 .accessibilityValue(busy ? "In progress" : "").disabled(busy)
             if let result { AIResultCard(text: result, notice: notice, reveal: $reveal) }
             if result != nil && !goals.isEmpty {
-                Section("Record progress") {
+                HeadedSection("Record progress") {
                     ForEach(goals) { g in
                         Text(reviewGoalRowText(g))
                         Button("Record progress for \(String(g.text.prefix(60)))") {
@@ -883,7 +897,7 @@ struct AIIntakeView: View {
         // focus rather than left in a banner row that is off screen and never heard.
         ErrorFocusForm(inNavigationStack: true, error: error) {
             if !generated {
-                Section("Intake") {
+                HeadedSection("Intake") {
                     AILabeledField(label: "What does the client want to accomplish?", text: $goals, lines: 1...3)
                     AILabeledField(label: "Functional limitations", text: $limitations, lines: 1...3)
                     AILabeledField(label: "Technology tried / used", text: $tried, lines: 1...3)
@@ -989,5 +1003,55 @@ func aiReviewSentence(_ redaction: Bool?) -> String {
     case true?: return "Staff review every AI draft before it is used. Client identifiers are stripped before client data is sent to the provider."
     case false?: return "Staff review every AI draft before it is used. Identifier redaction is currently off."
     case nil: return "Staff review every AI draft."
+    }
+}
+
+// MARK: - Long text boxes (4.44.0)
+
+/// A box for a paragraph or more of text: a TextEditor on the iPhone and the Mac, kept as one
+/// place to change how long text is typed. The caller keeps its own accessibilityLabel.
+struct LongTextBox: View {
+    private let label: String
+    @Binding private var text: String
+    private let minHeight: CGFloat
+    init(_ label: String, text: Binding<String>, minHeight: CGFloat) {
+        self.label = label
+        self._text = text
+        self.minHeight = minHeight
+    }
+
+    var body: some View {
+        // 4.44.0 decision: a TextEditor on the Mac too. A multi-line text field there lets Return
+        // press the sheet's default button, so starting a new paragraph would save the form;
+        // in a text view Tab types a tab, but Control-Tab (and VoiceOver) moves out.
+        TextEditor(text: $text).frame(minHeight: minHeight)
+    }
+}
+
+// MARK: - Rows on the Mac (4.44.0)
+
+extension View {
+    /// Hidden from VoiceOver on the Mac only, where the row's summary item already says it; on
+    /// the iPhone the row is one VoiceOver stop as before, so nothing changes there.
+    @ViewBuilder func macAccessibilityHidden() -> some View {
+        #if os(macOS)
+        accessibilityHidden(true)
+        #else
+        self
+        #endif
+    }
+}
+
+/// How a row's summary (its words, with its buttons beside it, not inside it) groups its
+/// children: on the Mac always one item, read by its label, since a labelled group there is
+/// one more thing to interact with before anything is read (4.44.0); on the iPhone
+/// VoiceOverRows, as before.
+enum RowSummary {
+    static var children: AccessibilityChildBehavior {
+        #if os(macOS)
+        .ignore
+        #else
+        VoiceOverRows.children
+        #endif
     }
 }

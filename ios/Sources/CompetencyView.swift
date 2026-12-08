@@ -56,10 +56,10 @@ struct CompetencyView: View {
                     if skills.isEmpty {
                         Text("This curriculum has no skills.")
                     } else {
-                        Section("\(mastered) of \(skills.count) skills mastered") {
+                        HeadedSection("\(mastered) of \(skills.count) skills mastered") {
                             ProgressView(value: Double(mastered), total: Double(skills.count))
                         }
-                        Section("Skills") {
+                        HeadedSection("Skills") {
                             ForEach(skills) { s in
                                 VStack(alignment: .leading) {
                                     // Both read as part of the picker's name: one stop per skill.

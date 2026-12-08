@@ -19,6 +19,11 @@ private struct ScheduleListResponse: Decodable {
     }
 }
 
+/// A screen the Schedule opens (4.44.0).
+enum ScheduleRoute: Hashable {
+    case client(Int)
+}
+
 struct ScheduleView: View {
     @EnvironmentObject var api: API
     @EnvironmentObject private var lock: AppLock
@@ -106,7 +111,9 @@ struct ScheduleView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // 4.44.0: a RoutedStack, so a client's record opens through ScheduleRoute and Go › Back
+        // (Command-[) returns here on the Mac.
+        RoutedStack {
             ScrollViewReader { proxy in
                 List {
                     if let error {
@@ -140,6 +147,7 @@ struct ScheduleView: View {
                             }
                         } header: {
                             Text("Notes to write (\(max(unwritten.count, notesToWrite?.total ?? 0)))")
+                                .accessibilityAddTraits(.isHeader)
                         }
                     }
                     let ended = shownSessions.filter { $0.overdue == true }
@@ -150,6 +158,7 @@ struct ScheduleView: View {
                             ForEach(ended) { session in sessionRow(session) }
                         } header: {
                             Text("Ended — awaiting an outcome (\(ended.count))")
+                                .accessibilityAddTraits(.isHeader)
                         } footer: {
                             Text("Mark each one completed, cancelled or a no-show.")
                         }
@@ -161,6 +170,7 @@ struct ScheduleView: View {
                             ForEach(group.sessions) { session in sessionRow(session) }
                         } header: {
                             Text("\(group.title) (\(group.sessions.count))")
+                                .accessibilityAddTraits(.isHeader)
                         } footer: {
                             // Only the next upcomingLimit are sent: said, so the list is not taken
                             // for every booked session.
@@ -185,9 +195,17 @@ struct ScheduleView: View {
                 }
             }
             .navigationTitle("Schedule")
+            .routeDestination(for: ScheduleRoute.self) { route in
+                switch route {
+                case .client(let id): ClientDetailView(clientId: id)
+                }
+            }
+            #if !os(macOS)
+            // The row's VoiceOver action (on the Mac the row's own Open button does it).
             .navigationDestination(isPresented: $showingClient) {
                 if let openClientId { ClientDetailView(clientId: openClientId) }
             }
+            #endif
             .confirmationDialog(outcomeQuestion, isPresented: Binding(get: { pendingOutcome != nil },
                                                                       set: { if !$0 { pendingOutcome = nil } }),
                                 titleVisibility: .visible, presenting: pendingOutcome) { outcome in
@@ -226,6 +244,10 @@ struct ScheduleView: View {
                     }
                 }
             }
+            #if os(macOS)
+            // File › New Session (Command-N), 4.44.0.
+            .macNewCommand("New Session", enabled: offlineSince == nil) { showingNewSession = true }
+            #endif
             .sheet(isPresented: $showingNewSession, onDismiss: announceSheetResult) {
                 NewSessionSheet { message in
                     confirmation = message
@@ -601,6 +623,16 @@ struct ScheduleView: View {
         return mineOnly ? open.filter { $0.userId == nil || $0.userId == api.userId } : open
     }
 
+    /// The session summary's children: on the Mac it is one element (.ignore), its buttons being
+    /// siblings; on the iPhone as VoiceOverRows says.
+    private static var summaryChildren: AccessibilityChildBehavior {
+        #if os(macOS)
+        .ignore
+        #else
+        VoiceOverRows.children
+        #endif
+    }
+
     @ViewBuilder
     private func sessionRow(_ session: Session) -> some View {
         let instructor = (session.instructor ?? "").isEmpty ? nil : session.instructor
@@ -647,7 +679,9 @@ struct ScheduleView: View {
                 // A double-tap on the row only says so (as the Tasks and Bookings rows do): it used to
                 // be Mark completed, which for a tracked session opened the signature sheet, whose
                 // Cancel locks the app — a stray double-tap locked the person out.
-                .accessibilityElement(children: VoiceOverRows.children)
+                // 4.44.0: the summary holds only text, so it is one element on both platforms;
+                // the row's links and buttons stay separate elements after it.
+                .accessibilityElement(children: Self.summaryChildren)
                 .accessibilityLabel(sessionSummary(session, started: started))
                 .accessibilityFocused($focusedSession, equals: session.id)
                 .accessibilityAction { announceRowActions() }
@@ -677,9 +711,11 @@ struct ScheduleView: View {
                     if session.isRemote != true, let location = session.location, let url = mapsURL(location) {
                         Button("Directions to \(location)") { openURL(url) }
                     }
+                    #if !os(macOS)
                     if let cid = session.clientId, api.can("clients") {
                         Button("Open \(session.client)'s record") { openClientId = cid; showingClient = true }
                     }
+                    #endif
                 }
                 // 4.35.0: the row's links, also after its one VoiceOver stop (reached by swiping
                 // and on the rotor), each naming the session.
@@ -699,7 +735,8 @@ struct ScheduleView: View {
                         .accessibilityInputLabels(["Directions", "Directions to \(location)"])
                 }
                 if let cid = session.clientId, api.can("clients") {
-                    NavigationLink(destination: ClientDetailView(clientId: cid)) { Text("Open \(session.client)'s record") }
+                    // 4.44.0: a button in the row (OpenButton), never a row that opens on selection.
+                    OpenButton(value: ScheduleRoute.client(cid)) { Text("Open \(session.client)'s record") }
                         .font(.callout)
                         .frame(minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -1185,8 +1222,8 @@ struct NewSessionSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "New session") {
                 if let tracksError {
                     ErrorBanner(message: tracksError)
                     Button { Task { await loadTracks() } } label: {
@@ -1198,7 +1235,7 @@ struct NewSessionSheet: View {
                 // any refusal that carries warnings ("Authorization review:" or "Check before
                 // booking:"), with the website's prefix-neutral label.
                 if let authorizationWarning {
-                    Section("Check before booking") {
+                    HeadedSection("Check before booking") {
                         Text(authorizationWarning).font(.callout)
                         Toggle("I reviewed these warnings and approve this booking despite them.", isOn: $authorizationAcknowledged)
                     }
@@ -1517,7 +1554,7 @@ struct NewSessionSheet: View {
                     }
                     if hasWarnings || refusedPreview != nil {
                         let field = refusedPreview != nil ? "Book these sessions" : nil
-                        let advice = hasWarnings ? " To book it anyway, turn on the approval just below this message, then tap Schedule again." : ""
+                        let advice = hasWarnings ? Platform.pointerWords(" To book it anyway, turn on the approval just below this message, then tap Schedule again.") : ""
                         showFormError(message + advice, in: &self.error, field: field)
                         busy = false; return
                     }
@@ -1803,10 +1840,10 @@ struct CompleteSessionSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Complete session") {
                 if let choice = loggedChoice {
-                    Section("Hours already logged that day") {
+                    HeadedSection("Hours already logged that day") {
                         ForEach(Array(choice.entries.enumerated()), id: \.element.id) { index, entry in
                             Button { Task { await choose(.alreadyLogged(entry.id)) } } label: {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -1932,16 +1969,16 @@ struct MoveSessionSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
-                Section("Session with \(session.client)") {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Move session") {
+                HeadedSection("Session with \(session.client)") {
                     TypedDateTimeFields("New start", date: $start, entries: typed)
                     Stepper("Length: \(hours.formatted()) hours", value: $hours, in: 0.25...12, step: 0.25)
                         // One adjustable stop, as the New session form's Duration (4.30.0).
                         .voiceOverAdjustable("Length", value: hoursSpoken(hours), binding: $hours, in: 0.25...12, step: 0.25)
                 }
                 if !warnings.isEmpty {
-                    Section("Check before moving") {
+                    HeadedSection("Check before moving") {
                         ForEach(warnings, id: \.self) { Text($0) }
                         Button(busy ? "Moving…" : "Move anyway") { Task { await move(confirm: true) } }.disabled(busy)
                     }
@@ -2186,13 +2223,13 @@ struct GroupSessionSheet: View {
                 "location": "Location", "notes": "Notes", "meeting_url": "Meeting link"][key]
     }
 
-    static let warningsBanner = "This group booking needs your approval. Check the warnings below, then turn on the approval and tap Schedule group session again."
+    static let warningsBanner = Platform.pointerWords("This group booking needs your approval. Check the warnings below, then turn on the approval and tap Schedule group session again.")
 
     private static let fieldOrder = ["clients", "staff_id", "date", "time", "duration", "location", "notes", "meeting_url"]
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Schedule a group session") {
                 if let loadError {
                     ErrorBanner(message: loadError)
                     Button { Task { await loadChoices() } } label: {
@@ -2201,12 +2238,12 @@ struct GroupSessionSheet: View {
                 }
                 // Offered only once the server has named the warnings, just after the error.
                 if !warnings.isEmpty {
-                    Section("Check before booking") {
+                    HeadedSection("Check before booking") {
                         ForEach(warnings, id: \.self) { Text($0).font(.callout) }
                         Toggle("I reviewed these warnings and approve this group booking despite them", isOn: $approved)
                     }
                 }
-                Section("Clients (required: choose two or more)") {
+                HeadedSection("Clients (required: choose two or more)") {
                     if choices == nil && loadError == nil {
                         ProgressView("Loading clients…")
                     } else if choices != nil && clients.isEmpty {
@@ -2443,8 +2480,8 @@ struct GroupAttendanceSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Record attendance") {
                 if let loadError {
                     ErrorBanner(message: loadError)
                     Button { Task { await load() } } label: {
@@ -2454,7 +2491,7 @@ struct GroupAttendanceSheet: View {
                     ProgressView("Loading the group…")
                 }
                 if let group {
-                    Section("Group session of \(formatDateTime(group.startAt))") {
+                    HeadedSection("Group session of \(formatDateTime(group.startAt))") {
                         if let instructor = group.instructor, !instructor.isEmpty {
                             LabeledContent("Instructor", value: instructor)
                         }
@@ -2465,7 +2502,7 @@ struct GroupAttendanceSheet: View {
                         }
                     }
                     if group.canRecord {
-                        Section("Who attended? (untick anyone who did not come: they are recorded as No Show, with no hours logged)") {
+                        HeadedSection("Who attended? (untick anyone who did not come: they are recorded as No Show, with no hours logged)") {
                             ForEach(group.members) { m in
                                 Toggle("\(m.clientName) attended (" + (m.trackId != nil ? "hours logged to \(m.trackTitle ?? "their training track")" : "no training track, so no hours are logged") + ")",
                                        isOn: Binding(get: { attended.contains(m.sessionId) },

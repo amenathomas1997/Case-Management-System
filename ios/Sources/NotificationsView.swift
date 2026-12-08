@@ -132,6 +132,8 @@ struct NotificationsView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var destination: AlertDestination?
+    /// On the Mac, alerts open through the stack's path, so Go › Back (Command-[) returns here.
+    @Environment(\.stackRouter) private var router
     @State private var webPage: WebPage?
     @AccessibilityFocusState private var errorFocused: Bool
     /// Counts failed Mark as read taps: each scrolls to the error banner and focuses it.
@@ -201,6 +203,7 @@ struct NotificationsView: View {
         .navigationDestination(isPresented: Binding(get: { destination != nil }, set: { if !$0 { destination = nil } })) {
             if let destination { destination.screen }
         }
+        .routeDestination(for: AlertDestination.self) { $0.screen }
         .sheet(item: $webPage) { page in
             InAppWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
         }
@@ -236,6 +239,33 @@ struct NotificationsView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
+        let spoken = "\(item.unread ? "New. " : "")\(item.message). \(formatDateTime(item.createdAt))"
+        #if os(macOS)
+        // 4.44.0, on the Mac: the alert is its own button (Return or VO-Space opens it; no group
+        // to interact with), "opens in your browser" said in its name rather than a late hint,
+        // and an unread alert has a visible Mark as read button beside it, so marking one read
+        // is not only in VoiceOver's actions menu.
+        VStack(alignment: .leading, spacing: 6) {
+            if target != nil || webURL != nil {
+                Button { open(item, target: target, webURL: webURL) } label: { content }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spoken + (target == nil ? ". Opens in your browser" : ""))
+                    .accessibilityAddTraits(target == nil ? .isLink : .isButton)
+            } else {
+                content
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spoken)
+            }
+            if item.unread {
+                Button { Task { await markRead([item.id]) } } label: {
+                    Label("Mark as read", systemImage: "checkmark.circle")
+                }
+                .buttonStyle(.bordered)
+                .disabled(busy)
+            }
+        }
+        #else
         Group {
             if target != nil || webURL != nil {
                 Button { open(item, target: target, webURL: webURL) } label: { content }
@@ -248,18 +278,28 @@ struct NotificationsView: View {
         }
         // One stop: new or read, the message and when; opening and marking read are its actions.
         .accessibilityElement(children: VoiceOverRows.children)
-        .accessibilityLabel("\(item.unread ? "New. " : "")\(item.message). \(formatDateTime(item.createdAt))")
+        .accessibilityLabel(spoken)
         .accessibilityHint(target != nil ? "Opens the matching screen." : (webURL != nil ? "Opens the website page in the app." : ""))
         .accessibilityAddTraits(target != nil || webURL != nil ? .isButton : [])
         .accessibilityActions {
             if target != nil || webURL != nil { Button("Open") { open(item, target: target, webURL: webURL) } }
             if item.unread { Button("Mark as read") { Task { await markRead([item.id]) } } }
         }
+        #endif
     }
 
     private func open(_ item: AlertItem, target: AlertDestination?, webURL: URL?) {
         if item.unread { Task { await markRead([item.id], quietly: true) } }
-        if let target { destination = target }
+        #if os(macOS)
+        // 4.44.0: Schedule and Referrals are sections of the Mac's window, each with a stack of
+        // its own: they are opened in the sidebar rather than pushed inside Alerts' stack.
+        switch target {
+        case .schedule?: MacActions.shared.request(.section(.schedule)); return
+        case .referrals?: MacActions.shared.request(.section(.referrals)); return
+        default: break
+        }
+        #endif
+        if let target { if let router { router.open(target) } else { destination = target } }
         else if let webURL, !Platform.openInBrowserOnMac(webURL) { webPage = WebPage(url: webURL) }
     }
 

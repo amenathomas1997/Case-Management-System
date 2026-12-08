@@ -120,6 +120,43 @@ struct MacCallRecordingExtras: View {
     }
 }
 
+/// Pause, Resume and Stop for the menus (4.44.0): the menu bar item, the Dock menu, the lock
+/// screen and the app's Recording menu (MacApp's MacCommands) all go through these, so each
+/// way offers and does the same. Pause and Resume only while recording or paused, and never
+/// while the app is locked or in a client's hands; Stop whenever a recording is going (also
+/// while locked: VoiceOver then goes back to Unlock).
+@MainActor enum MacRecordingControl {
+    static var recorder: SessionRecorder { SessionRecorder.macShared }
+
+    /// A recording is going (starting with the notice, recording or paused).
+    static var isActive: Bool { recorder.isActive }
+    static var isPaused: Bool { recorder.phase == .paused }
+    /// "Pause Recording" or "Resume Recording", for a menu item.
+    static var pauseOrResumeTitle: String { isPaused ? "Resume Recording" : "Pause Recording" }
+
+    /// Whether Pause or Resume may be chosen now.
+    static func canPauseOrResume(lock: AppLock?) -> Bool {
+        let live = recorder.phase == .recording || recorder.phase == .paused
+        let away = lock.map { $0.locked || $0.handedOver } ?? false
+        return live && !away
+    }
+
+    static func pauseOrResume(lock: AppLock?) {
+        guard canPauseOrResume(lock: lock) else { return }
+        if isPaused { recorder.resume() } else { recorder.pause() }
+    }
+
+    /// Stops the recording (it reaches its note as the other ways do). While locked, VoiceOver
+    /// goes back to the lock screen's Unlock.
+    static func stop(lock: AppLock?) {
+        guard recorder.isActive else { return }
+        recorder.stop()
+        if lock?.locked == true {
+            NotificationCenter.default.post(name: .macRecordingStoppedOnLock, object: nil)
+        }
+    }
+}
+
 /// The menu bar item while recording (ML3, ML4): an AppKit status item, so its button reads
 /// "Recording, 12 minutes" with VoiceOver and it is there exactly while recording. Its menu: the
 /// time, "Call sound isn't being recorded" when so, Pause or Resume (not while the app is locked
@@ -190,12 +227,9 @@ struct MacCallRecordingExtras: View {
         menu.addItem(stop)
     }
 
-    @objc private func pauseOrResume() {
-        guard !locked else { return }
-        if recorder.phase == .paused { recorder.resume() } else { recorder.pause() }
-    }
+    @objc private func pauseOrResume() { MacRecordingControl.pauseOrResume(lock: lock) }
 
-    @objc private func stopRecording() { recorder.stop() }
+    @objc private func stopRecording() { MacRecordingControl.stop(lock: lock) }
 }
 
 extension Notification.Name {

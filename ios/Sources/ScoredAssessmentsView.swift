@@ -54,9 +54,10 @@ struct ScoredAssessmentsView: View {
     @State private var sheetResult: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a past assessment opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(ScoredRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
-            Section("Administer") {
+            HeadedSection("Administer") {
                 if instrumentsLoaded && instruments.isEmpty {
                     Text("No instruments defined.").foregroundStyle(Color.secondaryText)
                 } else if !instrumentsLoaded && error == nil {
@@ -68,14 +69,14 @@ struct ScoredAssessmentsView: View {
                     }
                 }
             }
-            Section("History") {
+            HeadedSection("History") {
                 if rowsLoaded && rows.isEmpty {
                     Text("None yet.").foregroundStyle(Color.secondaryText)
                 } else if !rowsLoaded && error == nil {
                     ProgressView("Loading history…")
                 }
                 ForEach(rows) { r in
-                    NavigationLink { ScoredDetailView(id: r.id) } label: {
+                    OpenRow(value: ScoredRoute.assessment(r.id)) {
                         VStack(alignment: .leading, spacing: 2) {
                             let score = scoreText(total: r.totalScore, maxScore: r.maxScore, pct: r.pct,
                                                   lowest: lowestTotal(items: r.itemCount, scaleMin: r.scaleMin, scaleMax: r.scaleMax))
@@ -85,6 +86,9 @@ struct ScoredAssessmentsView: View {
                     }
                 }
             }
+        }
+        .routeDestination(for: ScoredRoute.self) { route in
+            switch route { case .assessment(let id): ScoredDetailView(id: id) }
         }
         .navigationTitle("Scored assessments")
         .navigationBarTitleDisplayMode(.inline)
@@ -135,7 +139,7 @@ struct ScoredDetailView: View {
                                                              pct: d.assessment.pct, lowest: lowest(d)))
                     LabeledContent("Date", value: formatDate(d.assessment.assessedOn))
                 }
-                Section("Items") {
+                HeadedSection("Items") {
                     // Enumerate for stable unique ids: two items can share a label, and
                     // ScoredItemRow's id is the label, which would otherwise collapse rows.
                     ForEach(Array(d.items.enumerated()), id: \.offset) { _, it in
@@ -143,7 +147,7 @@ struct ScoredDetailView: View {
                             .accessibilityElement(children: .combine)
                     }
                 }
-                if let n = d.assessment.notes, !n.isEmpty { Section("Notes") { Text(n) } }
+                if let n = d.assessment.notes, !n.isEmpty { HeadedSection("Notes") { Text(n) } }
             } else if error == nil {
                 ProgressView("Loading assessment…")
             }
@@ -207,10 +211,10 @@ struct AdministerSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // 4.29.0: ErrorFocusForm, so at the accessibility text sizes each rating opens on a
             // screen of its own with the whole choice shown (ReadablePickers), not cut short.
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: instrument.name) {
                 TypedDateField("Assessment date", date: $date, entries: typed)
                 if !itemsLoaded && error == nil {
                     ProgressView("Loading items…")
@@ -302,3 +306,6 @@ struct AdministerSheet: View {
         }
     }
 }
+
+/// A scored assessment opened from the client's history (4.44.0).
+enum ScoredRoute: Hashable { case assessment(Int) }

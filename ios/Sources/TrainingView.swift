@@ -8,7 +8,8 @@ struct TrainingView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a module opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(TrainingRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if !loaded && error == nil { ProgressView("Loading your training…") }
             if loaded {
@@ -18,15 +19,18 @@ struct TrainingView: View {
             }
             ForEach(Array(items.enumerated()), id: \.offset) { _, m in
                 let id = m["id"] as? Int ?? 0
-                NavigationLink {
-                    TrainingTakeView(id: id, onPassed: { Task { await load() } })
-                } label: {
+                OpenRow(value: TrainingRoute.module(id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(m["title"] as? String ?? "Training").font(.body.weight(.semibold))
                         Text(((m["state"] as? String) == "needed" ? "To take: " + (m["why"] as? String ?? "").lowercased() : (m["why"] as? String ?? "")))
                             .font(.subheadline).foregroundStyle(Color.secondaryText)
                     }.accessibilityElement(children: .combine)
                 }
+            }
+        }
+        .routeDestination(for: TrainingRoute.self) { route in
+            switch route {
+            case .module(let id): TrainingTakeView(id: id, onPassed: { Task { await load() } })
             }
         }
         .navigationTitle("My training")
@@ -159,7 +163,7 @@ struct CredentialsView: View {
         .navigationTitle("My credentials")
         .task { await load() }
         .sheet(isPresented: $showEditor) {
-            NavigationStack { CredentialEditView(credential: editing ?? [:], types: types) { await load() } }
+            RoutedStack { CredentialEditView(credential: editing ?? [:], types: types) { await load() } }
         }
     }
 
@@ -197,7 +201,8 @@ struct CredentialEditView: View {
     var body: some View {
         // Errors are scrolled to and focused, on the field they are about (4.30.0); the pickers
         // open a screen of their own at the accessibility text sizes (ReadablePickers).
-        ErrorFocusForm(inNavigationStack: true, error: error) {
+        ErrorFocusForm(inNavigationStack: true, error: error,
+                       title: id > 0 ? (credential["name"] as? String ?? "Credential") : "Add a credential") {
             Picker("Credential (required)", selection: $type) {
                 Text("Choose one").tag("")
                 ForEach(types, id: \.self) { Text($0).tag($0) }
@@ -311,3 +316,6 @@ func credentialProblem(type: String, name: String, number: String, issuer: Strin
     if notes.trimmingCharacters(in: .whitespacesAndNewlines).count > 255 { return ("Notes", "Notes: keep this to 255 characters or fewer.") }
     return nil
 }
+
+/// A training module opened from My training (4.44.0).
+enum TrainingRoute: Hashable { case module(Int) }

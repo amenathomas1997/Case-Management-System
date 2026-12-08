@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.44.0' => [
+        'The Mac app works much better with VoiceOver and the keyboard. Arrowing through Clients and other lists no longer opens the first item: press Return (or VO-Space) to open the one you are on, and Command-[ to go back to the list, on the same row. Search results open their client, and the client record reads straight through without jumping to another screen.',
+        'Also on the Mac: section titles are headings, each sheet says its name, Return signs in, Command-Return sends a message, Command-N adds a new item, the Recording menu pauses and stops a recording, and a list row reads as one item with its buttons beside it. Locking after 2 minutes away keeps your place and what you typed, unless a sheet was open. The iPhone, Android and the website are unchanged.',
+    ],
     '4.43.0' => [
         'Dates and times in the iPhone, Mac and Android apps are now typed boxes that work well with VoiceOver and TalkBack, in place of the calendar and wheel pickers. Type a date as 12/8/2026, 12/8/26, 12/8, Dec 8 2026 or today, yesterday or tomorrow, and a time as 2:30 PM, 230p, 2 pm, 14:30 or noon. Each box says its format in its name and shows the date as 12/08/2026.',
         'If a box can\'t read what you typed, or the date is outside what the form allows, the error is tied to that box and said once, and the form won\'t save until it is fixed. A time without AM or PM is never guessed. Optional dates are one box you can leave empty, and a date with a time is two boxes. Nothing changes on the website.',

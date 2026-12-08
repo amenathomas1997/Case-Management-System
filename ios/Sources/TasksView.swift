@@ -110,6 +110,11 @@ struct TasksView: View {
     @State private var sheetResult: String?
     @State private var openClient: Int?
     @State private var openReferral: Int?
+    #if os(macOS)
+    /// 4.44.0: on the Mac a client or referral is opened on the section's path, so Go › Back
+    /// (Command-[) comes back here.
+    @Environment(\.stackRouter) private var router
+    #endif
     /// The website's due-date filter (4.36.0): any, overdue, today, week or none.
     @State private var due: String
     /// A task waiting for its permanent-delete confirmation (administrators, 4.36.0).
@@ -230,6 +235,14 @@ struct TasksView: View {
         .navigationDestination(isPresented: Binding(get: { openClient != nil }, set: { if !$0 { openClient = nil } })) {
             if let id = openClient { ClientDetailView(clientId: id) }
         }
+        #if os(macOS)
+        .routeDestination(for: TaskRoute.self) { route in
+            switch route {
+            case .client(let id): ClientDetailView(clientId: id)
+            case .referral(let id): ReferralDetailView(referralId: id)
+            }
+        }
+        #endif
         .navigationDestination(isPresented: Binding(get: { openReferral != nil }, set: { if !$0 { openReferral = nil } })) {
             if let id = openReferral { ReferralDetailView(referralId: id) }
         }
@@ -243,6 +256,18 @@ struct TasksView: View {
         }
         .screenRefreshable { await load() }
         .task { await load() }
+    }
+
+    /// Opens a task's client or referral: on the iPhone as before, on the Mac on the path.
+    private func open(_ route: TaskRoute) {
+        #if os(macOS)
+        if let router { router.open(route); return }
+        #endif
+        // The iPhone, or a Mac screen with no RoutedStack around it.
+        switch route {
+        case .client(let id): openClient = id
+        case .referral(let id): openReferral = id
+        }
     }
 
     private func openBulk() {
@@ -272,7 +297,7 @@ struct TasksView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // One VoiceOver stop per task, with its actions on the Actions rotor too.
-            .accessibilityElement(children: VoiceOverRows.children)
+            .accessibilityElement(children: RowSummary.children)
             .accessibilityLabel(task.spoken)
             .accessibilityFocused($focusedTask, equals: task.id)
             .accessibilityAction { announceRowActions() }
@@ -281,8 +306,8 @@ struct TasksView: View {
                     Button(task.isOpen ? "Mark done" : "Reopen") { Task { await setDone(task, reopen: !task.isOpen) } }
                 }
                 if task.isOpen && !task.automatic { Button("Edit task") { editing = task } }
-                if task.canOpenClient, let id = task.clientId { Button("Open client record") { openClient = id } }
-                if task.canOpenReferral, let id = task.referralId { Button("Open referral") { openReferral = id } }
+                if task.canOpenClient, let id = task.clientId { Button("Open client record") { open(.client(id)) } }
+                if task.canOpenReferral, let id = task.referralId { Button("Open referral") { open(.referral(id)) } }
                 if data?.canDelete == true { Button("Delete") { deleting = task } }
             }
             // 4.36.0: the buttons sit outside the row's one VoiceOver stop, so each is reached by
@@ -317,14 +342,14 @@ struct TasksView: View {
                 .accessibilityInputLabels(["Edit"])
         }
         if task.canOpenClient, let id = task.clientId {
-            Button("Open client record") { openClient = id }
+            Button("Open client record") { open(.client(id)) }
                 .buttonStyle(.borderless)
                 .frame(minHeight: 44)
                 .accessibilityLabel("Open client record for \(task.title)")
                 .accessibilityInputLabels(["Open client record"])
         }
         if task.canOpenReferral, let id = task.referralId {
-            Button("Open referral") { openReferral = id }
+            Button("Open referral") { open(.referral(id)) }
                 .buttonStyle(.borderless)
                 .frame(minHeight: 44)
                 .accessibilityLabel("Open referral for \(task.title)")
@@ -435,8 +460,8 @@ struct BulkCompleteSheet: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Complete several tasks") {
                 Section {
                     if tasks.isEmpty { Text("No open tasks.") }
                     ForEach(tasks) { task in
@@ -541,14 +566,14 @@ struct TaskEditSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
-                Section("What needs doing? (required)") {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: existing == nil ? "Add task" : "Edit task") {
+                HeadedSection("What needs doing? (required)") {
                     TextField("Task title", text: $title, axis: .vertical).lineLimit(1...3)
                         .accessibilityLabel("What needs doing, required")
                         .errorField("What needs doing")
                 }
-                Section("Details") {
+                HeadedSection("Details") {
                     TextField("Details", text: $details, axis: .vertical).lineLimit(2...6)
                 }
                 Section {
@@ -640,3 +665,6 @@ struct TaskEditSheet: View {
         } catch { idem.failed(error); busy = false; showFormError(error.localizedDescription, in: &self.error) }
     }
 }
+
+/// What a task's buttons open (4.44.0; on the Mac through the section's path).
+enum TaskRoute: Hashable { case client(Int), referral(Int) }

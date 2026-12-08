@@ -129,7 +129,7 @@ static_check(re.search(r'private var generatorSource: String \{.*?\(\[body_\] \+
 gen_button = re.search(r'Label\(genBusy \? "Generating[^"]*" : "Generate structured note", systemImage: "wand.and.stars"\)\s*\}(\.disabled\([^)]*\))', add_note)
 static_check(gen_button is not None and gen_button.group(1) == '.disabled(genBusy)',
              'the Generate structured note button is dimmed only while generating, never for an empty raw-notes box')
-static_check('showFormError("Raw notes:' in add_note and add_note.index('showFormError("Raw notes:') < add_note.index('"text": source')
+static_check('showFormError(Platform.pointerWords("Raw notes:' in add_note and add_note.index('showFormError(Platform.pointerWords("Raw notes:') < add_note.index('"text": source')
              and '.errorField("Raw notes")' in add_note,
              'Generate with nothing to work from says so at the Raw notes field instead of sending nothing')
 session_notes = swift_sources['SessionNotes.swift']
@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.43.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "74"') == 3,
-             'the app, widget and Mac app are version 4.43.0 (74)')
+static_check(project_yml.count('MARKETING_VERSION: "4.44.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "75"') == 3,
+             'the app, widget and Mac app are version 4.44.0 (75)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -197,7 +197,7 @@ static_check('body["outcome"] = outcome.value' in schedule_swift and '"completed
              'P9: completing sends the outcome and, when hours are logged that day, offers the website\'s two choices keeping the signature')
 move_sheet = schedule_swift[schedule_swift.index('struct MoveSessionSheet: View {'):]
 # 4.43.0: the new start is a typed date box and time box; a refused time is tied to the date box.
-static_check('ErrorFocusForm(inNavigationStack: true, error: error)' in move_sheet and 'TypedDateTimeFields("New start", date: $start, entries: typed)' in move_sheet
+static_check('ErrorFocusForm(inNavigationStack: true, error: error, title: "Move session")' in move_sheet and 'TypedDateTimeFields("New start", date: $start, entries: typed)' in move_sheet
              and 'field: aboutDate ? "New start date" : nil' in move_sheet,
              'P9: the Move session sheet uses ErrorFocusForm with its date tied')
 track_swift = swift_sources['TrackDetailView.swift']
@@ -571,15 +571,15 @@ rotor = row_tail[:row_tail.index('// 4.35.0: outside the row\'s one VoiceOver st
 outside = row_tail[len(rotor):]
 static_check(all('Label("%s"' % k in outside for k in ('Move session', 'Cancel the series', 'Cancel the whole group', 'Record attendance for the group'))
              and all('Button("%s")' % k in rotor for k in ('Move session', 'Cancel the whole group', 'Record attendance for the group'))
-             and '.accessibilityElement(children: VoiceOverRows.children)' not in outside
-             and row_fn.index('.accessibilityElement(children: VoiceOverRows.children)') < row_fn.index('let moreLayout'),
+             and '.accessibilityElement(children: Self.summaryChildren)' not in outside
+             and row_fn.index('.accessibilityElement(children: Self.summaryChildren)') < row_fn.index('let moreLayout'),
              'Review 4: Move session, Cancel the series, Cancel the whole group and Record attendance are reached by swiping (outside the row\'s one stop) and on the rotor')
 portal_row = between(portal_swift, '    @ViewBuilder private func row(_ r: PortalRequestItem, statuses: [String]) -> some View {', '\n    }\n')
 static_check(portal_row.index('.accessibilityElement(children: VoiceOverRows.children)') < portal_row.index('Label(r.offered.isEmpty ? "Offer times" : "Offer different times"')
              and 'Button(r.offered.isEmpty ? "Offer times" : "Offer different times") { offering = r }' in portal_row
              and '+ r.clientName + ", " + r.typeLabel.lowercased() + " request")' in portal_row,
              'Review 4: Offer times is reached by swiping (after the request\'s one stop), names the client, and stays on the rotor')
-summary_stop = row_fn[:row_fn.index('.accessibilityElement(children: VoiceOverRows.children)')]
+summary_stop = row_fn[:row_fn.index('.accessibilityElement(children: Self.summaryChildren)')]
 after_stop = row_fn[row_fn.index('.accessibilityActions {'):]
 after_rotor = after_stop[after_stop.index("// 4.35.0: Check in and the outcomes are separate buttons"):]
 static_check(all('Label("%s"' % k not in summary_stop for k in ('Check in', 'Mark completed', 'Cancel session', 'No-show'))
@@ -597,7 +597,7 @@ static_check(all(k not in summary_stop for k in ('Link("Join online"', 'Link(des
              and 'Link("Join online", destination: url)' in after_links and '.accessibilityLabel("Join \\(name) online")' in after_links
              and 'Link(destination: url) { Text("\\(location), directions")' in after_links
              and '.accessibilityLabel("Directions to \\(location), for the \\(name)")' in after_links
-             and 'NavigationLink(destination: ClientDetailView(clientId: cid))' in after_links
+             and 'OpenButton(value: ScheduleRoute.client(cid))' in after_links
              and ".accessibilityLabel(\"Open \\(session.client)'s record, from the \\(name)\")" in after_links
              and all(k in after_stop[:after_stop.index("// 4.35.0: the row's links")] for k in ('Button("Join online")', 'Button("Directions to \\(location)")', "Button(\"Open \\(session.client)'s record\")")),
              'Review 4: Join online, Directions and Open the client\'s record are links after the row\'s one VoiceOver stop, each naming the session, and stay on the rotor')
@@ -947,8 +947,8 @@ static_check(model_keys(api_swift, 'DashboardData') >= {'today', 'todayHeading',
              'R9-R12: the dashboard reads today, today_heading, tasks, week_text, the banners and client_id as the server sends them')
 static_check(all(t in dashboard_swift for t in ('TasksView(due: "overdue")', 'TasksView(due: "today")', 'case "sessions":', 'case "messages":',
                                                 'case "followups":', 'case "portal_requests":', 'Text("Nothing due today.")', '"Open the task list"',
-                                                'data.weekText', 'credentialsDue', 'NavigationLink { AgreementsView() } label: { dashboardRow("My agreements") }',
-                                                'NavigationLink { TrainingView() } label: { dashboardRow("My training") }',
+                                                'data.weekText', 'credentialsDue', 'SectionLink("agreements") { AgreementsView() } label: { dashboardRow("My agreements") }',
+                                                'SectionLink("training") { TrainingView() } label: { dashboardRow("My training") }',
                                                 '"A credential to renew"', '"\\(creds.count) credentials to renew"', '"Please read it and answer the questions."',
                                                 '"An agreement to sign"', '"\\(n) agreements to sign"', '"Please read and sign it."', '"Please read and sign them."',
                                                 '"Training to take"', '"\\(n) trainings to take"', 'list.map { $0.name + ", " + $0.words }.joined(separator: "; ") + "."',
@@ -1069,14 +1069,17 @@ static_check('    struct ComplianceRows<Row: Decodable>: Decodable {' in between
              'R22: each compliance section decodes row by row (one odd row never blanks the screen); the cut-off and consents lines are compliance.php\'s')
 static_check('struct TrackByIdView: View {' in search_swift and 'private struct TrackByIdView' not in search_swift
              and 'TrackByIdView(trackId: trackId, clientId: clientId)' in compliance_swift
-             and 'EquipmentDetailView(itemId: l.id, itemName: l.name)' in compliance_swift and 'ContractDetail(id: c.id' in compliance_swift
-             and 'ClientDetailView(clientId: clientId)' in compliance_swift
+             # 4.44.0: each row is an OpenRow whose ComplianceRoute the List's destination opens.
+             and 'OpenRow(value: ComplianceRoute.equipment(l.id, name: l.name, list: "loans"))' in compliance_swift
+             and 'EquipmentDetailView(itemId: id, itemName: name)' in compliance_swift
+             and 'OpenRow(value: ComplianceRoute.contract(c.id))' in compliance_swift and 'ContractDetail(id: id' in compliance_swift
+             and 'OpenRow(value: ComplianceRoute.client(clientId, list: list))' in compliance_swift and 'ClientDetailView(clientId: id)' in compliance_swift
              and '"Funds: \\(money(used)) of \\(money(authorized)) (\\(pct)%\\(pct >= 100 ? ", used up" : "")), \\(money(remaining)) remaining"' in compliance_swift,
              'R23: compliance rows open their track, item, contract or client; the funds line is the website\'s')
 
 # R24-R26: agreements, training, credentials.
 static_check('c["corrections_text"] as? String' in agreements_swift
-             and re.search(r'if let sid = a\["signature_id"\] as\? Int \{\s*NavigationLink\("Read your signed copy"\)', agreements_swift)
+             and re.search(r'if let sid = a\["signature_id"\] as\? Int \{\s*#if os\(macOS\)[^#]*OpenButton\(value: AgreementRoute\.signedCopy\(sid\)\)[^#]*#else\s*NavigationLink\("Read your signed copy"\)', agreements_swift)
              and "'corrections_text' =>" in php('inc/api_more.php') and 'staff_agreement_corrections_text(' in php('agreements.php'),
              'R24: the signed copy is offered whenever there is a signature, with the corrections note')
 static_check('($0["state"] as? String) != "done"' in training_swift,
@@ -1199,7 +1202,8 @@ static_check(decodes(equipment_swift, 'EquipmentDetailResponse', 'onLoan', 'inWo
              and titles_name_item(equipment_swift, ['Retire '])
              and 'A retired item can no longer be loaned out or reserved. It returns to service only through a Device reuse intake, which records its inspection, sanitizing and data wipe.' in equipment_swift
              and 'This item is retired. Start a Device reuse intake for it in AT services to put it back into service.' in status_section
-             and 'ATReuseModuleView()' in status_section and 'module = r.modules.first { $0.id == "reuse" }' in at_swift
+             # 4.44.0: the reuse intake opens through the stack's path (EquipmentReuseRoute).
+             and 'OpenButton(value: EquipmentReuseRoute.intake)' in status_section and 'ATReuseModuleView()' in equipment_swift and 'module = r.modules.first { $0.id == "reuse" }' in at_swift
              and perm437('set_equipment_status', 'equipment') and reads_input(act437('set_equipment_status') + equipment_status_php, 'equipment_id', 'to', 'confirm_retire')
              and sends(act437('set_equipment_status'), 'status', 'message', 'item')
              and 'status_actions' in api_case('equipment_detail')
@@ -1568,11 +1572,11 @@ timeline_view = between(clients_swift, 'struct ClientTimelineView: View {', '\n}
 static_check('let reply: MessageReply = try await api.call("review_referral", body: ["id": referralId])' in review_fn
              and 'confirmation = reply.message ?? "Marked as reviewed."' in review_fn
              and 'reply = try await api.call("client_timeline", query: ["client_id": String(clientId)])' in timeline_view
-             and 'Section("Time in each status")' in timeline_view and 'Text("Events (\\(reply.total ?? reply.events.count)), newest first")' in timeline_view
-             and 'ForEach(Array(timelineGroups(reply.events).enumerated()), id: \\.offset) { _, group in\n                    Section(group.month) {' in timeline_view
+             and 'HeadedSection("Time in each status")' in timeline_view and 'Text("Events (\\(reply.total ?? reply.events.count)), newest first")' in timeline_view
+             and 'ForEach(Array(timelineGroups(reply.events).enumerated()), id: \\.offset) { _, group in\n                    HeadedSection(group.month) {' in timeline_view
              and decodes(clients_swift, 'ClientTimelineReply', 'statusDays', 'events', 'total')
              and decodes(clients_swift, 'TimelineEvent', 'date', 'month', 'kind', 'text')
-             and 'NavigationLink { ClientTimelineView(clientId: clientId, clientName: detail.client.name) }' in clients_swift
+             and 'case .timeline: ClientTimelineView(clientId: clientId, clientName: detail.client.name)' in clients_swift
              and perm437('client_timeline', 'clients') and sends(act437('client_timeline'), 'status_days', 'events', 'total')
              and sends(api_case('review_referral'), 'changed', 'message') and 'referral_mark_reviewed(' in api_case('review_referral')
              and 'referral_mark_reviewed(' in php('referrals.php'),
@@ -1865,7 +1869,7 @@ static_check(all('("%s", ' % k in inv_query for k in ('status', 'agency', 'month
              and '"Show all invoices"' in invoices_swift
              and decodes(invoices_swift, 'InvoicesResponse', 'filters', 'agencies', 'heading', 'requested', 'found')
              and sends(invoices_case, 'filters', 'agencies', 'heading', 'requested', 'found') and 'invoice_list_filters(' in invoices_case
-             and 'InvoicesView(invoiceId: hit.id)' in search_swift and 'Invoices are worked on the Invoices screen' not in search_swift
+             and 'case .invoice(let id): InvoicesView(invoiceId: id)' in search_swift and 'return api.can("billing") ? .invoice(hit.id) : nil' in search_swift and 'Invoices are worked on the Invoices screen' not in search_swift
              and 'function invoice_filter_sql' not in php('invoices.php') and 'function invoice_filter_sql' in billing_php,
              'T2: the website\'s filters and one invoice by id; a search result opens it; the filter helpers live in billing.php')
 
@@ -3279,8 +3283,11 @@ lock441 = (ios441 / 'Mac' / 'MacAppLock.swift').read_text()
 app441 = (ios441 / 'Sources' / 'CaseManagementApp.swift').read_text()
 mac441 = (ios441 / 'Mac' / 'MacApp.swift').read_text()
 root441 = between(app441, 'struct RootView: View {', '.onAppear {')
-static_check(root441.index('Platform.isMac && (lock.locked') < root441.index('LoginView()') < root441.index('MacMainView()')
-             and 'MacLockedView(lock: lock)' in root441
+# 4.44.0: the signed-in window stays built under the lock (MacLockCover), not drawn, read, hit or
+# focused; the lock screen covers it and the title is held at the app's name (see the 4.44.0 block).
+static_check('MacLockCover(lock: lock, covered: lock.locked || (api.isSignedIn && !lock.hasUnlocked))' in root441
+             and root441.index('MacLockCover(') < root441.index('#else\n            content')
+             and 'MacLockedView(lock: lock)' in between(lock441, 'struct MacLockCover', '\n}\n')
              and '.navigationTitle(appDisplayName)' in lock441 and '.toolbar(.hidden, for: .windowToolbar)' in lock441
              and 'lockWindow' not in lock441 and 'hiddenWindows' not in lock441 and 'orderFront' not in lock441
              and 'for window in NSApp.windows where window !== main && window.isVisible' in lock441,
@@ -3291,7 +3298,8 @@ static_check('.keyboardShortcut(.defaultAction)' in between(lock441, 'struct Mac
              'L-H1: Return chooses Unlock, which has the keyboard and VoiceOver focus')
 cmds441 = between(mac441, 'struct MacCommands: Commands {', '\n}\n')
 static_check('&& !lock.handedOver' in cmds441 and 'private var canSwitch: Bool { ready && !window.sheetOpen }' in cmds441
-             and cmds441.count('.disabled(!canSwitch') == 8 and cmds441.count('.disabled(!ready)') == 2,
+             # 4.44.0: File › New (Command-N) is the ninth command that waits for an open sheet.
+             and cmds441.count('.disabled(!canSwitch') == 9 and cmds441.count('.disabled(!ready)') == 2,
              'L-H2/L-M1: no menu command while a client is signing; no section change while a sheet is open')
 static_check('if signedIn && unlocked { lockNow() }' in between(lock441, 'func endHandOver()', '\n    }\n')
              and 'return !lock.locked && !lock.handedOver && !macWindow.sheetOpen' in app441
@@ -3351,7 +3359,7 @@ static_check(cmds441.count('.disabled(!text.editing)') == 6 and 'NSApp.keyWindow
 
 # 4.41.0 lock re-review
 static_check('.accessibilityHidden(lock.handedOver)' in mac441 and 'if lock.handedOver {\n                Color(nsColor: .windowBackgroundColor).ignoresSafeArea()' in mac441
-             and '.toolbar(lock.handedOver ? .hidden : .automatic, for: .windowToolbar)' in mac441
+             and '.toolbar(lock.handedOver || lock.locked ? .hidden : .automatic, for: .windowToolbar)' in mac441
              and 'titleVisibility = .hidden' in between(lock441, 'func handOver()', '\n    }\n')
              and 'if lock.locked {\n                Color(nsColor' not in mac441,
              'H1: while a client signs, the window under the sheet is covered, hidden from VoiceOver, with no toolbar or title')
@@ -3488,7 +3496,9 @@ static_check('Toggle(RecordingRules.noticeToggleLabel, isOn: $recorder.noticeSai
 
 # R6: while recording.
 static_check('NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)' in ui442
-             and '@objc private func stopRecording() { recorder.stop() }' in between(ui442, 'final class MacRecordingStatusItem:', '\n}\n')
+             # 4.44.0: through MacRecordingControl, which the Recording menu uses too.
+             and '@objc private func stopRecording() { MacRecordingControl.stop(lock: lock) }' in between(ui442, 'final class MacRecordingStatusItem:', '\n}\n')
+             and 'recorder.stop()' in between(ui442, '@MainActor enum MacRecordingControl {', '\n}\n')
              and 'MacRecordingStatusItem.shared.attach(lock: lock)' in macapp442 and 'MenuBarExtra' not in macapp442
              and 'MacLockRecordingBar(recorder: SessionRecorder.macShared, clock: SessionRecorder.macShared.clock)' in lock442
              and 'recorder.stop()' in between(ui442, 'struct MacLockRecordingBar: View {', '\n}\n')
@@ -3921,3 +3931,371 @@ with tempfile.TemporaryDirectory(prefix='cms-443-') as tmp443:
     _r443 = subprocess.run([str(Path(tmp443) / 't'), str(root / 'tests/typed_dates_cases.json')], capture_output=True, text=True)
     print(_r443.stdout, end='')
     static_check(_r443.returncode == 0, '4.43.0: the typed date and time parse tables and the saving safety run as the apps run them')
+
+# ---------------------------------------------------------------------------------------------
+# 4.44.0 Mac accessibility: the Mac app with VoiceOver and the keyboard (WCAG 2.2 AA).
+# On the Mac a List is a table and a NavigationLink row opens as soon as it is selected (by an
+# arrow key or the VoiceOver cursor): arrowing into Clients opened the first client at once.
+# Lists now select by arrowing and open only on Return, double-click or VO-Space
+# (MacNavigation.swift: RoutedStack, OpeningList, OpenRow, OpenButton); the iPhone keeps its
+# NavigationLinks.
+src444 = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+mac444 = (root / 'ios/Mac/MacApp.swift').read_text()
+nav444 = src444['MacNavigation.swift']
+
+def blocks444(text, opener):
+    """The braces-balanced body after each `opener` (e.g. 'OpeningList(Int.self) {')."""
+    found, start = [], 0
+    while True:
+        i = text.find(opener, start)
+        if i < 0:
+            return found
+        j = text.index('{', i + len(opener) - 1)
+        depth, k = 0, j
+        while True:
+            if text[k] == '{':
+                depth += 1
+            elif text[k] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        found.append(text[j:k + 1])
+        start = k
+
+opening444 = [(name, body) for name, text in src444.items()
+              for body in blocks444(text, 'OpeningList(') if name != 'MacNavigation.swift']
+static_check(opening444 and all('NavigationLink' not in body for _, body in opening444),
+             '4.44.0: no NavigationLink inside an OpeningList (a row that opened on selection)'
+             + ''.join(' [%s]' % name for name, body in opening444 if 'NavigationLink' in body))
+static_check('NavigationLink(value: value) { label }' in between(nav444, 'struct OpenRow', '\n}\n')
+             and 'List(selection: $selection) { content }' in nav444 and 'primaryAction: { values in if let v = values.first { router?.open(v) } }' in nav444
+             and '.accessibilityAction { router.open(value) }' in nav444 and '.tag(value)' in nav444,
+             '4.44.0: on the Mac an OpenRow is selected by arrowing and opened by Return, double-click or VO-Space; on the iPhone it is the NavigationLink it was')
+
+clients444 = src444['ClientsView.swift']
+list444 = between(clients444, 'struct ClientsView: View {', 'struct ClientFiltersSheet: View {')
+record444 = between(clients444, 'struct ClientDetailView: View {', 'private struct ClientRecord: Decodable')
+static_check('RoutedStack {\n            OpeningList(Int.self) {' in list444 and 'OpenRow(value: client.id) {' in list444
+             and 'NavigationLink' not in list444 and '.navigationDestination(for: Int.self) { id in' in list444
+             and '.accessibilityElement(children: .combine)' in between(list444, 'OpenRow(value: client.id) {', '\n                }\n'),
+             '4.44.0: Clients is an OpeningList; arrowing or VoiceOver selects a client, her record opens only when asked; a row reads "Name, Status" as one item')
+static_check('#if os(macOS)\n                if filters != nil {\n                    Button { showingFilters = true }' in list444
+             and '#if !os(macOS)\n                if filters != nil {' in list444,
+             '4.44.0: on the Mac Filters is in the toolbar, not a list row')
+static_check('.searchable(text: $search, isPresented: $searchFocused, prompt: "Search clients")' in list444
+             and 'MacActions.shared.$findInClients' in list444 and '.macNewCommand("New Client"' in list444,
+             '4.44.0: Command-F puts focus in the Clients search field; Command-N is New Client')
+static_check('OpeningList(ClientRoute.self) {' in record444 and '.routeDestination(for: ClientRoute.self) { route in clientRouteScreen(route) }' in record444
+             and 'NavigationLink' not in record444 and 'enum ClientRoute: Hashable {' in clients444
+             and all('OpenRow(value: ClientRoute.%s' % k in record444 for k in ('signatures', 'scored', 'competency', 'history', 'timeline', 'track(track.id)'))
+             and all('HeadedSection("%s")' % k in record444 for k in ('Contact', 'Client portal', 'Releases of information', 'Progress tools', 'Training tracks'))
+             and 'HeadedSection(notesHeader)' in record444,
+             '4.44.0: reading down a client record never leaves it (ClientRoute links open when asked); its section titles are headings')
+note444 = between(record444, 'HeadedSection(notesHeader) {', '// The record carries the newest 50 notes')
+static_check(note444.index('#if os(macOS)') < note444.index('.accessibilityElement(children: .ignore)') < note444.index('.accessibilityLabel(noteSummary(note))')
+             and '#if !os(macOS)\n                        // VoiceOver: the whole note is one stop' in note444,
+             '4.44.0: on the Mac a note is one element with its Edit button as a sibling, not a labelled group to interact with')
+
+titles444 = {'ClientsView.swift': ['"Filter clients"', '"AI case summary"', '"Survey answers by phone"', '"Follow-up check"',
+                                   'editNote != nil ? "Edit note"'],
+             'ClientEditSheet.swift': ['existing == nil ? "New client" : "Edit client"', '"Record a tech assessment"', '"AI goal suggestions (draft)"'],
+             'ScheduleView.swift': ['"New session"', '"Complete session"', '"Move session"', '"Schedule a group session"', '"Record attendance"'],
+             'BookingsView.swift': ['"New booking"'], 'WaitlistView.swift': ['"Update waitlist entry"']}
+form444 = between(src444['ClientEditSheet.swift'], 'struct ErrorFocusForm<Content: View>: View {', '\n}\n')
+static_check('var title: String? = nil' in form444 and '#if os(macOS)\n                if let title { Section { MacSheetTitle(title) } }\n                #endif' in form444
+             and all('ErrorFocusForm(inNavigationStack: true, error: error, title: ' + t in src444[f] for f, ts in titles444.items() for t in ts)
+             and all('ErrorFocusForm(inNavigationStack: true, error: error) {' not in src444[f] for f in titles444),
+             '4.44.0: every sheet in Clients, Schedule, Bookings and Waitlist shows and reads its name as a heading on the Mac')
+
+search444 = src444['SearchView.swift']
+static_check('enum SearchRoute: Hashable {' in search444 and 'OpeningList(SearchRoute.self) {' in search444
+             and '.routeDestination(for: SearchRoute.self) { route in' in search444 and 'case .client(let id): ClientDetailView(clientId: id)' in search444
+             and 'NavigationLink' not in search444 and 'HeadedSection(group.heading)' in search444
+             and '.searchable(text: $query, isPresented: $fieldFocused' in search444 and 'MacActions.shared.$findInSearch' in search444,
+             '4.44.0: Search results open on the Mac (clients and notes too, through SearchRoute), only when asked; focus starts in the search field')
+
+static_check('Button("Back") { MacBack.shared.back() }\n                .keyboardShortcut("[", modifiers: .command)\n                .disabled(!ready || !back.canGoBack)' in mac444
+             and 'if selection == section { MacBack.shared.toRoot() } else { selection = section }' in mac444
+             and 'default: RoutedStack { stacked(section) }' in mac444 and 'NavigationStack {' not in mac444,
+             '4.44.0: Go › Back is Command-[; choosing the section shown returns to its first screen; every section has a RoutedStack')
+static_check('Button("Search") { MacActions.shared.request(.search) }\n                .keyboardShortcut("f", modifiers: .command)' in mac444
+             and 'case .clients: MacBack.shared.toRoot(); actions.findInClients += 1' in mac444 and 'Search Clients' not in mac444,
+             '4.44.0: Command-F is "Search": the Clients field on Clients, the Search section elsewhere')
+static_check('.keyboardShortcut("n", modifiers: .command)' in mac444 and 'final class MacNew: ObservableObject' in mac444
+             and 'CommandMenu("Recording")' in mac444 and '.keyboardShortcut("p", modifiers: [.command, .shift])' in mac444
+             and 'Button("Stop Recording") { MacRecordingControl.stop(lock: lock) }' in mac444
+             and 'MacRecordingControl.pauseOrResume(lock: lock)' in mac444 and 'recorder.pause()' not in mac444,
+             '4.44.0: File › New is the front screen\'s add button; a Recording menu pauses, resumes and stops from the keyboard')
+static_check('let section = MacSection(route)' in mac444 and 'navigation.dashboardRoute = nil' in mac444
+             and '#if !os(macOS)\n            // Opened from outside the screens' in src444['DashboardView.swift'],
+             '4.44.0: a reminder or the voice assistant opens its section on the Mac, never a screen pushed into the Dashboard')
+
+dash444 = src444['DashboardView.swift']
+actions444 = between(dash444, 'struct WorkflowActionsView: View {', '    private func load() async {')
+static_check('RoutedStack {\n            ScrollView {' in dash444 and 'OpeningList(ActionCenterRoute.self) {' in actions444 and 'NavigationLink' not in actions444
+             and 'Button { MacActions.shared.request(.section(.schedule)) } label: { dashboardRow(text) }' in dash444
+             and 'NavigationLink { ScheduleView() }' in between(dash444, 'private func scheduleLink(', '\n    }\n')
+             and 'Record links open the website in your browser' in actions444,
+             '4.44.0: the Action center opens rows only when asked; on the Mac the Today lines go to the Schedule section (no second stack inside the Dashboard)')
+
+refs444 = src444['ReferralsView.swift']
+static_check('RoutedStack {\n            OpeningList(Int.self) {' in refs444 and 'OpenRow(value: referral.id) {' in refs444
+             and 'OpenButton(value: ReferralsRoute.waitlist)' in refs444 and 'NavigationLink' not in between(refs444, 'struct ReferralsView: View {', 'private func load(announcing')
+             and '.accessibilityHint(Platform.isMac ? "" : Self.counselorEmailHelp)' in refs444 and '.accessibilityHidden(!Platform.isMac)' in refs444,
+             '4.44.0: Referrals is an OpeningList and its Waitlist opens on the path; on the Mac the help is read, not left in hints')
+sched444 = src444['ScheduleView.swift']
+static_check('RoutedStack {\n            ScrollViewReader { proxy in' in sched444 and 'OpenButton(value: ScheduleRoute.client(cid))' in sched444
+             and 'NavigationLink(destination: ClientDetailView' not in sched444
+             and '#if os(macOS)\n        .ignore\n        #else\n        VoiceOverRows.children' in sched444
+             and all('.accessibilityAddTraits(.isHeader)' in between(sched444, k, '}') for k in ('Text("Notes to write', 'Text("Ended — awaiting', 'Text("\\(group.title) (')),
+             '4.44.0: Schedule opens a record with a button in the row; on the Mac a session is one element with its buttons after it; day titles are headings')
+wait444 = src444['WaitlistView.swift']
+mac_wait444 = between(wait444, '    @ViewBuilder private func row(_ item: WaitlistItem) -> some View {', '#else')
+static_check('Double-tap' not in mac_wait444 and 'accessibilityHint' not in mac_wait444 and 'updateButton(item)' in mac_wait444
+             and '.accessibilityElement(children: .ignore)' in mac_wait444,
+             '4.44.0: on the Mac a waitlist entry is one element with Update after it, and no "Double-tap" hint')
+_keys444 = set(re.findall(r'onMac\("(\w+)"\)', dash444)) | set(re.findall(r'SectionLink\("(\w+)"\)', dash444))
+_valid444 = set(re.findall(r'\.(\w+)', between(mac444, 'let all: [MacSection] = [', ']')))
+static_check(len(_keys444) >= 25 and _keys444 <= _valid444 and 'NavigationLink {' not in between(dash444, 'var body: some View {\n        // 4.44.0: a RoutedStack', '.navigationDestination(for: Int.self)')
+             .replace('NavigationLink { ScheduleView() }', ''),
+             '4.44.0: on the Mac each Dashboard link to a tool opens its sidebar section (a valid MacSection key), never a push without the path %s' % sorted(_keys444 - _valid444))
+_picker444 = between(src444['BookingsView.swift'], 'struct NewRecordClientPicker: View {', 'private func load() async {')
+static_check('#if os(macOS)\n        Button { choosing = true } label:' in _picker444 and 'MacSheetTitle("Choose: \\(title)")' in _picker444,
+             '4.44.0: on the Mac the client picker row is a button that opens the list in a sheet, not a link row that opens on selection')
+
+# 4.44.0 Mac accessibility: TOOLS (the tool screens). Builder TOOLS's checks; NAV's block, when
+# it is added, starts "4.44.0 Mac accessibility" above these.
+tools444 = {n: swift_sources[n] for n in (
+    'AIToolsView.swift', 'ATServicesView.swift', 'AccommodationsView.swift', 'AgreementsView.swift', 'ComplianceView.swift',
+    'ContractsView.swift', 'CompetencyView.swift', 'CounselorsView.swift', 'DataQualityView.swift', 'DocReviewView.swift',
+    'DocumentsAndHomework.swift', 'EvalReportView.swift', 'FollowupsView.swift', 'IncidentsView.swift', 'InvoicesView.swift',
+    'KnowledgeView.swift', 'LettersView.swift', 'LogHoursView.swift', 'PipelineView.swift', 'PortalRequestsView.swift',
+    'ProcurementView.swift', 'ProgramsView.swift', 'ScoredAssessmentsView.swift', 'TasksView.swift', 'TrainingView.swift',
+    'UploadDocumentSheet.swift', 'UtilizationView.swift', 'AuthorizationsView.swift', 'Parity437.swift', 'SessionNotes.swift')}
+
+
+def _ifdef_at444(text, pos):
+    """The `#if` line whose block holds `pos`, or '' outside any (innermost, #else flips it)."""
+    stack = []
+    for m in re.finditer(r'^\s*(#if [^\n]*|#else|#endif)', text[:pos], re.M):
+        tok = m.group(1)
+        if tok.startswith('#if'):
+            stack.append(tok.strip())
+        elif tok == '#else' and stack:
+            top = stack.pop()
+            stack.append('#if !(' + top[4:] + ')')
+        elif tok == '#endif' and stack:
+            stack.pop()
+    return stack[-1] if stack else ''
+
+
+# Lists whose rows were NavigationLinks open a row only when asked on the Mac: an OpeningList of
+# the screen's route, OpenRow rows, and one navigationDestination for that route on the List.
+_routes444 = [('AIToolsView.swift', 'AIToolRoute'), ('ATServicesView.swift', 'ATModule'), ('ATServicesView.swift', 'ATRoute'),
+              ('AccommodationsView.swift', 'WorksiteRoute'), ('AgreementsView.swift', 'AgreementRoute'),
+              ('ComplianceView.swift', 'ComplianceRoute'), ('ContractsView.swift', 'ContractRoute'),
+              ('DataQualityView.swift', 'ClientCheckRoute'), ('DocReviewView.swift', 'DocReviewRoute'),
+              ('KnowledgeView.swift', 'KnowledgeRoute'), ('PipelineView.swift', 'PipelineRoute'),
+              ('ProcurementView.swift', 'DeviceRoute'), ('ProgramsView.swift', 'CohortRoute'),
+              ('ScoredAssessmentsView.swift', 'ScoredRoute'), ('TrainingView.swift', 'TrainingRoute')]
+static_check(all('OpeningList(%s.self) {' % r in tools444[f] and '.routeDestination(for: %s.self) { ' % r in tools444[f]
+                 and ('OpenRow(value: %s' % r in tools444[f] or (r == 'ATModule' and 'OpenRow(value: module) {' in tools444[f]))
+                 for f, r in _routes444),
+             '4.44.0: every tool list whose rows opened a screen is an OpeningList with OpenRow rows and one destination for its route')
+# The NavigationLinks left are inside a Form (button-like on the Mac) or the iPhone's own branch.
+_links444 = [(f, m.start()) for f, t in tools444.items() for m in re.finditer(r'NavigationLink[ ({]', t)]
+_allowed444 = ('NavigationLink("Recommendation report")', 'NavigationLink("Read your signed copy")',
+               'NavigationLink { AuthorizationReviewView(')
+static_check(all(tools444[f][p:p + 60].startswith(_allowed444) or (f == 'InvoicesView.swift' and _ifdef_at444(tools444[f], p) == '#if !(os(macOS))')
+                 for f, p in _links444)
+             and len(_links444) == 5,
+             '4.44.0: no List row in the tool screens is a NavigationLink on the Mac (the few left are in a Form, or the iPhone\'s invoice rows)')
+static_check(not any(re.search(r'(?<!Headed)Section\("', t) for t in tools444.values())
+             and all('HeadedSection("%s")' % h in tools444[f] for f, h in (('IncidentsView.swift', 'What happened (required)'),
+                                                                        ('ScoredAssessmentsView.swift', 'History'), ('ProcurementView.swift', 'Quotes'),
+                                                                        ('FollowupsView.swift', 'Upcoming'), ('ATServicesView.swift', 'Related records')))
+             and '.accessibilityAddTraits(.isHeader).accessibilityFocused($dueHeaderFocused)' in tools444['FollowupsView.swift']
+             and 'Text("Students (\\(d.members.count))").accessibilityAddTraits(.isHeader)' in tools444['ProgramsView.swift'],
+             '4.44.0: the tool screens\' section titles are headings on the Mac too (HeadedSection, or the heading trait)')
+
+# Long text: one LongTextBox, a TextEditor on both (coordinator decision: a multi-line field on
+# the Mac lets Return save the sheet mid-paragraph; Control-Tab leaves a text view).
+_long444 = between(tools444['AIToolsView.swift'], 'struct LongTextBox: View {', '\n}\n')
+static_check(not any('TextEditor(' in t for n, t in swift_sources.items() if n != 'AIToolsView.swift')
+             and tools444['AIToolsView.swift'].count('TextEditor(') == 1
+             and 'TextEditor(text: $text).frame(minHeight: minHeight)' in _long444
+             and 'TextField(' not in _long444 and '#if' not in _long444
+             and sum(t.count('LongTextBox(') for t in tools444.values()) == 10,
+             '4.44.0: every long text box is a LongTextBox, a TextEditor on the iPhone and the Mac (Return never saves the sheet mid-paragraph)')
+
+# Rows with buttons: on the Mac the words are one item and the buttons the next items, never a
+# labelled group around them; on the iPhone each row is still one stop with its rotor actions.
+_rowfiles444 = ('IncidentsView.swift', 'FollowupsView.swift', 'PortalRequestsView.swift', 'DocumentsAndHomework.swift',
+                'ProcurementView.swift', 'ProgramsView.swift')
+static_check(all(_ifdef_at444(tools444[f], m.start()) == '#if !os(macOS)'
+                 for f in _rowfiles444 for m in re.finditer(r'\.accessibilityElement\(children: VoiceOverRows\.children\)', tools444[f]))
+             and all(re.search(r'#if os\(macOS\)\s*(//[^\n]*\n\s*)*\.accessibility(Element\(children: \.ignore\)|Label\(|Focused\()', tools444[f])
+                     for f in _rowfiles444)
+             and '.accessibilityElement(children: RowSummary.children)' in tools444['TasksView.swift']
+             and re.search(r'enum RowSummary \{.*?#if os\(macOS\)\s*\.ignore\s*#else\s*VoiceOverRows\.children\s*#endif', tools444['AIToolsView.swift'], re.S),
+             '4.44.0: on the Mac a tool row\'s words are one item with its buttons beside it (Incidents, Follow-ups, Client requests, Homework, Quotes, Cohort students, Tasks)')
+_inv444 = between(tools444['InvoicesView.swift'], '    private func invoiceRow(_ inv: InvoiceItem) -> some View {', '\n    }\n')
+static_check(_ifdef_at444(_inv444, _inv444.index('OpenButton(value: InvoiceRoute.document(inv.id, number: inv.invoiceNumber))')) == '#if os(macOS)'
+             and '.accessibilityLabel("Open invoice \\(inv.invoiceNumber), \\(invoiceAmountLine(inv)), \\(invoiceStatusLine(inv))")' in _inv444
+             and 'OpenButton(value: InvoiceRoute.client(inv.clientId))' in _inv444
+             and '.routeDestination(for: InvoiceRoute.self) { route in' in tools444['InvoicesView.swift'],
+             '4.44.0: on the Mac each invoice is one row, its summary then Open client record, Open invoice (with amount and status) and Mark submitted')
+static_check('if let router { router.open(route); return }' in tools444['TasksView.swift'] and '.routeDestination(for: TaskRoute.self)' in tools444['TasksView.swift']
+             and not any(re.search(r'EnvironmentObject[^\n]*StackRouter', t) for t in tools444.values())
+             and 'OpenButton(value: PortalRoute.client(r.clientId))' in tools444['PortalRequestsView.swift']
+             and 'OpenRow(value: DocReviewRoute.note(client: item.clientId, note: item.noteId))' in tools444['DocReviewView.swift'],
+             '4.44.0: on the Mac Tasks, Client requests and Documentation review open a client on the section\'s path, so Go > Back returns')
+
+# Sheets: the Mac has no title bar, so each sheet's form draws its name (its navigationTitle's words).
+_untitled444 = [f for f, t in tools444.items()
+                if re.search(r'NavigationStack \{\s*(//[^\n]*\n\s*)*ErrorFocusForm\(inNavigationStack: true, error: error\) \{', t)]
+static_check(not _untitled444
+             and 'ErrorFocusForm(inNavigationStack: true, error: error, title: "Report incident")' in tools444['IncidentsView.swift']
+             and 'ErrorFocusForm(inNavigationStack: true, error: error, title: existing == nil ? "Add task" : "Edit task")' in tools444['TasksView.swift']
+             and 'Section { MacSheetTitle("Record follow-up") }' in tools444['FollowupsView.swift']
+             and 'MacSheetTitle("Case note")' in tools444['SessionNotes.swift']
+             and 'title: id > 0 ? (credential["name"] as? String ?? "Credential") : "Add a credential")' in tools444['TrainingView.swift'],
+             '4.44.0: every tool sheet shows and says its name at the top on the Mac %s' % _untitled444)
+
+# ---------------------------------------------------------------------------------------------
+# 4.44.0 Mac accessibility: SHELL (the window shell, lock, sign-in, rows, Alerts, Messages,
+# Equipment, tracks, Account, recording, the voice assistant). Builder SHELL's checks.
+sh444 = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+lock444 = (root / 'ios/Mac/MacAppLock.swift').read_text()
+rec444 = (root / 'ios/Mac/MacRecording.swift').read_text()
+root444 = between(sh444['CaseManagementApp.swift'], 'struct RootView: View {', '.onAppear {')
+cover444 = between(lock444, 'struct MacLockCover<Content: View>: View {', '\n}\n')
+
+# The lock keeps the signed-in window (4.41.0's guarantees hold: nothing of it drawn, read, hit,
+# focused or titled while locked; sheets, alerts and panels still closed, and never shown again).
+static_check(all(m in cover444 for m in ('.opacity(covered ? 0 : 1)', '.accessibilityHidden(covered)', '.allowsHitTesting(!covered)',
+                                         '.disabled(covered)', 'MacLockedView(lock: lock)', 'Color(nsColor: .windowBackgroundColor).ignoresSafeArea()'))
+             and cover444.index('content\n') < cover444.index('if covered {')
+             and 'MacMainView().id(api.userId).id(lock.closedWindows)' in root444 and 'MainTabs().id(api.userId)' in root444,
+             '4.44.0: the Mac window stays built under the lock, invisible, hidden from VoiceOver, disabled and not hit; the lock screen is opaque above it')
+_put444 = between(lock444, 'private func putAwayOtherWindows() {', '\n    }\n')
+static_check('if let parent = window.sheetParent { parent.endSheet(window) }' in _put444 and 'window.orderOut(nil)' in _put444
+             and 'if window.identifier != ReauthPresenter.windowID { closedOne = true }' in _put444 and 'if closedOne { closedWindows += 1 }' in _put444
+             and 'window.identifier = Self.windowID' in lock444,
+             '4.44.0: a lock still closes every sheet, alert and panel; one that closed any builds the window afresh, so SwiftUI cannot show it again')
+static_check("main.observe(\\.title" in lock444 and 'guard locked, window.title != appDisplayName else { return }' in lock444
+             and 'window.title = appDisplayName' in lock444 and 'titleObservation?.invalidate()' in between(lock444, 'private func releaseTitle()', '\n    }\n')
+             and 'holdTitle()' in between(lock444, 'private func refresh() {', '\n    }\n'),
+             '4.44.0: while locked the window title (Window menu, Dock menu, VoiceOver) stays the app\'s name, whatever the screen underneath sets')
+static_check('focusBeforeLock = responder' in lock444 and 'main.makeFirstResponder(responder)' in lock444,
+             '4.44.0: after the unlock, what had the keyboard focus has it again')
+
+# Rows: on the Mac the words are one item and the buttons the items beside them.
+helpers444 = sh444['AccessibilityHelpers.swift']
+static_check('func onPhoneRow<V: View>(@ViewBuilder _ apply: (Self) -> V) -> some View {\n        #if os(macOS)\n        self\n        #else\n        apply(self)'
+             in helpers444 and 'self.accessibilityElement(children: .ignore).accessibilityLabel(label)' in between(helpers444, 'func macRowSummary(', '\n    }\n'),
+             '4.44.0: onPhoneRow keeps the iPhone row as it was; macRowSummary makes a Mac row\'s words one item')
+_shellrows444 = ('EquipmentView.swift', 'TrackDetailView.swift', 'DocumentsToSign.swift', 'AccountView.swift')
+_bare444 = [(f, sh444[f][:m.start()].count('\n') + 1) for f in _shellrows444
+            for m in re.finditer(r'\.accessibilityElement\(children: VoiceOverRows\.children\)', sh444[f])
+            if '.onPhoneRow {' not in sh444[f][max(0, m.start() - 120):m.start()]]
+static_check(not _bare444 and sum(sh444[f].count('.onPhoneRow {') for f in _shellrows444) == 10
+             and sum(sh444[f].count('.macRowSummary(') for f in _shellrows444) >= 8,
+             '4.44.0: Equipment, tracks, Documents to sign and Account rows are no labelled groups on the Mac %s' % _bare444)
+alerts444 = between(sh444['NotificationsView.swift'], '@ViewBuilder private func row(_ item: AlertItem) -> some View {', '\n    }\n')
+_macalert444 = alerts444[alerts444.index('#if os(macOS)'):alerts444.index('#else')]
+static_check('Label("Mark as read", systemImage: "checkmark.circle")' in _macalert444 and 'VoiceOverRows' not in _macalert444
+             and 'Opens in your browser' in _macalert444 and 'accessibilityHint' not in _macalert444
+             and 'case .schedule?: MacActions.shared.request(.section(.schedule)); return' in sh444['NotificationsView.swift'],
+             '4.44.0: on the Mac an alert is its own button with a visible Mark as read beside it; Schedule and Referrals open their sections')
+
+# Lists that opened a screen on selection: an OpeningList with OpenRow rows (or OpenButton in a row).
+msgs444 = sh444['MessagesView.swift']
+equip444 = sh444['EquipmentView.swift']
+track444 = sh444['TrackDetailView.swift']
+static_check(msgs444.count('OpeningList(MessageRoute.self) {') == 2 and msgs444.count('.routeDestination(for: MessageRoute.self) { route in') == 2
+             and 'NavigationLink' not in msgs444 and 'RoutedStack {\n            OpeningList(MessageRoute.self) {' in msgs444
+             and '.onMac { $0.keyboardShortcut(.return, modifiers: .command) }' in msgs444 and 'Command-Return sends' in msgs444,
+             '4.44.0: Messages and Message a client open a conversation only when asked on the Mac; Command-Return sends')
+static_check('RoutedStack {\n            ScrollViewReader { proxy in\n                OpeningList(EquipmentRoute.self) {' in equip444
+             and 'OpenRow(value: EquipmentRoute.reservations)' in equip444 and 'OpenButton(value: EquipmentRoute.detail(item.id, item.name))' in equip444
+             and '.routeDestination(for: EquipmentRoute.self) { route in' in equip444
+             and 'NavigationLink' not in equip444 and 'OpenButton(value: EquipmentReuseRoute.intake)' in equip444
+             and '.routeDestination(for: EquipmentReuseRoute.self) { _ in ATReuseModuleView() }' in equip444,
+             '4.44.0: Equipment is an OpeningList (Reservations a row, Service & details a button in each item); reuse intake is on the path too')
+static_check('OpeningList(TrackRoute.self) {' in track444 and 'OpenRow(value: TrackRoute.amendment(track.id))' in track444
+             and 'OpenButton(value: TrackRoute.goalHistory(goal.id, goal.specificGoal))' in track444
+             and '.routeDestination(for: TrackRoute.self) { route in' in track444
+             and 'NavigationLink { AmendmentView' not in track444 and 'NavigationLink { GoalHistoryView' not in track444,
+             '4.44.0: a track\'s burn-down opens only when asked on the Mac, and a goal\'s History is a button, through the client\'s stack')
+_mine444 = ('EquipmentView.swift', 'TrackDetailView.swift', 'DocumentsToSign.swift', 'MessagesView.swift', 'NotificationsView.swift',
+            'AccountView.swift', 'SignatureView.swift', 'SessionRecording.swift', 'VoiceAssistant.swift', 'LoginView.swift')
+static_check(not any(re.search(r'(?<!Headed)Section\("', sh444[f]) for f in _mine444)
+             and not [f for f in _mine444 if re.search(r'NavigationStack \{\s*(//[^\n]*\n\s*)*ErrorFocusForm\(inNavigationStack: true, error: error\) \{', sh444[f])]
+             and 'MacSheetTitle("Message a client")' in msgs444 and 'MacSheetTitle("Choose a document")' in msgs444
+             and 'MacSheetTitle("Client signature")' in sh444['SignatureView.swift'] and 'MacSheetTitle("Voice assistant")' in sh444['VoiceAssistant.swift']
+             and 'MacSheetTitle("Report preview")' in track444 and 'title: "Loan out")' in equip444,
+             '4.44.0: the shell\'s sheets say their names at the top on the Mac, and their section titles are headings')
+
+# Sign in from the keyboard.
+login444 = sh444['LoginView.swift']
+static_check(login444.count('.onMac { $0.keyboardShortcut(.defaultAction) }') == 2 and '.onMac { $0.onSubmit { submitLogin() } }' in login444
+             and '.onMac { $0.onSubmit { submitCode() } }' in login444 and 'firstFieldFocused = .password' in login444
+             and 'guard !busy, codeDigits.count == 6 else { return }' in login444,
+             '4.44.0: on the Mac Return in the password signs in and in the code verifies; Continue and Verify are the default buttons')
+
+# Recording: one API for every menu; Space plays the recording.
+ctl444 = between(rec444, '@MainActor enum MacRecordingControl {', '\n}\n')
+static_check('static func pauseOrResume(lock: AppLock?)' in ctl444 and 'static func stop(lock: AppLock?)' in ctl444
+             and 'static func canPauseOrResume(lock: AppLock?) -> Bool' in ctl444 and 'static var pauseOrResumeTitle: String' in ctl444
+             and 'NotificationCenter.default.post(name: .macRecordingStoppedOnLock, object: nil)' in ctl444
+             and '.keyboardShortcut(.space, modifiers: [])' in sh444['SessionRecording.swift'],
+             '4.44.0: Pause, Resume and Stop go through MacRecordingControl (menu bar, Recording menu); Space plays or pauses a recording')
+
+# The voice assistant on the Mac.
+voice444 = sh444['VoiceAssistant.swift']
+static_check('NSSound(named: pendingConfirm != nil ? "Pop" : "Tink")?.play()' in voice444
+             and 'let fallback = min(60, 2.5 + Double(text.count) / 12)' in voice444 and 'let fallback = min(180, 6 + Double(text.count) / 4)' in voice444
+             and '$0.keyboardShortcut("m", modifiers: [.command, .shift])' in voice444
+             and voice444.count('Platform.pointerWords(') == 13
+             and all('pointerWords(' in line or line.strip().startswith(('//', '+ "'))
+                     for line in voice444.split('\n') if re.search(r'"[^"]*\b[Tt]ap (the|Open|Done|to)\b', line)),
+             '4.44.0: the Mac assistant cues listening with a sound, waits a reply\'s length for VoiceOver, has Command-Shift-M, and says click, not tap')
+with tempfile.TemporaryDirectory(prefix='cms-444-') as tmp444:
+    _pw444 = swift_func(sh444['PlatformCompat.swift'], 'static func pointerWords(_ text: String) -> String {')
+    (Path(tmp444) / 'main.swift').write_text(
+        'import Foundation\nfunc check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }\n'
+        + 'enum Platform {\n    ' + _pw444 + '\n}\n'
+        + 'check(Platform.pointerWords("Tap the microphone and speak after the tap.") == "Click the microphone and speak after the click.", "tap is click")\n'
+        + 'check(Platform.pointerWords("Double-tap for details, tapping twice.") == "Choose for details, clicking twice.", "double-tap is choose")\n'
+        + 'check(Platform.pointerWords("Tape and taps") == "Tape and clicks", "only whole words")\n')
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(tmp444) / 'm'), str(Path(tmp444) / 'main.swift'), '-o', str(Path(tmp444) / 't')], check=True)
+    _r444 = subprocess.run([str(Path(tmp444) / 't')], capture_output=True, text=True)
+    print(_r444.stdout, end='')
+    static_check(_r444.returncode == 0, '4.44.0: Platform.pointerWords says click and choose on the Mac')
+
+# Hints that the Mac may never read; an error never silent.
+static_check('Draw the signature here with the trackpad or mouse' in sh444['SignatureView.swift']
+             and '.onMac { $0.accessibilityLabel(title + ", opens in your browser") }' in sh444['AccountView.swift']
+             and 'MacAccessibility.announce(message, priority: .low)' not in between(sh444['CaseManagementApp.swift'], '@MainActor func claimFormErrorFocus(', '\n}\n')
+             and 'macFocusIsOnError' not in sh444['CaseManagementApp.swift'],
+             '4.44.0: the signature pad, web links and disabled buttons say on the Mac what the iPhone left in hints; an error is said once (no second announcement on the Mac)')
+
+# Review fixes: the iPhone keeps its closure links; the Mac routes never mix with closure pushes; the lock.
+_mn = (root / 'ios/Sources/MacNavigation.swift').read_text()
+static_check('func routeDestination<' in _mn and 'routes.has(V.self)' in _mn and 'NavigationLink { routes.screen(for: value) }' in _mn,
+             '4.44.0: on the iPhone OpenRow and OpenButton are closure links, as before 4.44.0')
+_src444 = {f.name: f.read_text() for f in (root / 'ios/Sources').glob('*.swift')}
+_new_value_dest = [n for n, t in _src444.items() if n != 'MacNavigation.swift'
+                   and re.search(r'\.navigationDestination\(for: (?!Int\.self)\w+\.self\)', t)]
+static_check(not _new_value_dest, '4.44.0: every new route type uses routeDestination (iPhone closure links): ' + ', '.join(_new_value_dest))
+static_check('OpenButton(value: AgreementRoute.signedCopy(sid))' in _src444['AgreementsView.swift']
+             and 'OpenButton(value: WorksiteRoute.report(' in _src444['AccommodationsView.swift']
+             and 'OpenButton(value: VoiceSearchRoute(query: q))' in _src444['VoiceAssistant.swift'],
+             '4.44.0: on the Mac a screen opened from a routed screen is a route too, so Back closes only it')
+_lk = (root / 'ios/Mac/MacAppLock.swift').read_text()
+static_check('MacMainWindow.shared.sheetBegan = {' in _lk and 'self?.sheetBegan?()' in _lk
+             and _lk.index('holdTitle()\n            putAwayOtherWindows()') > 0
+             and 'lock.handedOver || lock.locked ? .hidden : .automatic' in (root / 'ios/Mac/MacApp.swift').read_text(),
+             '4.44.0: a sheet opened while locked is put away, the toolbar is hidden and the title kept for the unlock')

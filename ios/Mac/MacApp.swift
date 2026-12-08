@@ -38,6 +38,11 @@ struct MacCommands: Commands {
     @ObservedObject var navigation: AppNavigation
     @ObservedObject var window = MacMainWindow.shared
     @ObservedObject var text = MacTextState.shared
+    /// 4.44.0: Go › Back follows the front navigation stack; File › New the front screen's add
+    /// button; the Recording menu the recorder's state.
+    @ObservedObject var back = MacBack.shared
+    @ObservedObject var newItem = MacNew.shared
+    @ObservedObject var recorder = SessionRecorder.macShared
 
     /// Signed in, unlocked, not asking to sign in again, and not in a client's hands (a
     /// signature or in-person signing is up): no command is offered to a signer.
@@ -48,15 +53,21 @@ struct MacCommands: Commands {
     private var canSwitch: Bool { ready && !window.sheetOpen }
 
     var body: some Commands {
-        // No new windows: the app has one.
-        CommandGroup(replacing: .newItem) {}
+        // No new windows: the app has one. File › New is the front screen's own add button
+        // (New Client, New Session, New Booking), named for it, while one is on screen.
+        CommandGroup(replacing: .newItem) {
+            Button(newItem.front?.title ?? "New") { newItem.run() }
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(!canSwitch || !(newItem.front?.enabled ?? false))
+        }
         CommandGroup(after: .appSettings) {
             Button("Sign Out…") { MacActions.shared.request(.signOut) }
                 .disabled(!ready)
         }
-        // Edit's own Find group is replaced, so Command-F is only Search Clients.
+        // Edit's own Find group is replaced. 4.44.0: Command-F is "Search": on Clients it puts
+        // focus in the Clients search field; anywhere else it opens Search (and focuses its field).
         CommandGroup(replacing: .textEditing) {
-            Button("Search Clients") { MacActions.shared.request(.search) }
+            Button("Search") { MacActions.shared.request(.search) }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(!canSwitch || !api.can("clients"))
             // The standard spelling and substitution items, sent to the text field being typed in.
@@ -99,6 +110,11 @@ struct MacCommands: Commands {
         }
         #endif
         CommandMenu("Go") {
+            // 4.44.0: back from a pushed screen (a client's record, a referral) to the one it
+            // came from, as the toolbar's back button does.
+            Button("Back") { MacBack.shared.back() }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!ready || !back.canGoBack)
             Button("Refresh") { MacRefresh.shared.run() }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(!ready)
@@ -116,6 +132,50 @@ struct MacCommands: Commands {
             Button("Alerts") { MacActions.shared.request(.section(.alerts)) }.disabled(!canSwitch)
             Button("Account settings") { MacActions.shared.request(.section(.account)) }.disabled(!canSwitch)
         }
+        // 4.44.0: while a session is being recorded, Pause or Resume and Stop from the keyboard
+        // (as the menu bar item and the Dock offer them). Stop works while locked, as there.
+        CommandMenu("Recording") {
+            Button(MacRecordingControl.pauseOrResumeTitle) { MacRecordingControl.pauseOrResume(lock: lock) }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(!MacRecordingControl.canPauseOrResume(lock: lock))
+            Button("Stop Recording") { MacRecordingControl.stop(lock: lock) }
+                .disabled(!MacRecordingControl.isActive)
+        }
+    }
+}
+
+/// File › New (Command-N), 4.44.0: the add button of the screen in front (the most recently
+/// shown one that has one), named for it. A screen offers it with `.macNewCommand`.
+@MainActor final class MacNew: ObservableObject {
+    static let shared = MacNew()
+    struct Item { let id: UUID; let title: String; let enabled: Bool; let action: @MainActor () -> Void }
+    @Published private(set) var items: [Item] = []
+    var front: Item? { items.last }
+
+    func set(_ item: Item) {
+        if let i = items.firstIndex(where: { $0.id == item.id }) { items[i] = item } else { items.append(item) }
+    }
+    func remove(_ id: UUID) { items.removeAll { $0.id == id } }
+    func run() { if let front, front.enabled { front.action() } }
+}
+
+struct MacNewCommand: ViewModifier {
+    let title: String
+    let enabled: Bool
+    let action: @MainActor () -> Void
+    @State private var id = UUID()
+    func body(content: Content) -> some View {
+        content
+            .onAppear { MacNew.shared.set(.init(id: id, title: title, enabled: enabled, action: action)) }
+            .onDisappear { MacNew.shared.remove(id) }
+            .onChange(of: enabled) { MacNew.shared.set(.init(id: id, title: title, enabled: enabled, action: action)) }
+    }
+}
+
+extension View {
+    /// Offers File › New `title` (Command-N) while this screen is in front.
+    func macNewCommand(_ title: String, enabled: Bool = true, action: @escaping @MainActor () -> Void) -> some View {
+        modifier(MacNewCommand(title: title, enabled: enabled, action: action))
     }
 }
 
@@ -178,6 +238,9 @@ enum MacTextCommand {
     static let shared = MacActions()
     enum Action: Hashable { case section(MacSection), search, signOut }
     @Published var pending: Action?
+    /// 4.44.0: Command-F on Clients (focus its search field) and on Search (focus its field).
+    @Published var findInClients = 0
+    @Published var findInSearch = 0
     func request(_ action: Action) { pending = action }
 }
 
@@ -317,7 +380,7 @@ struct MacMainView: View {
                 Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
             }
         }
-        .toolbar(lock.handedOver ? .hidden : .automatic, for: .windowToolbar)
+        .toolbar(lock.handedOver || lock.locked ? .hidden : .automatic, for: .windowToolbar)
         .modifier(SignedInBehaviour())
         .onAppear {
             // The section open last time, if this person may still open it.
@@ -338,9 +401,13 @@ struct MacMainView: View {
             guard !lock.handedOver else { return }
             if selection?.tab != tab { selection = MacSection(tab) }
         }
+        // 4.44.0: a Dashboard screen asked for from outside (a reminder, the voice assistant)
+        // is its own section here, so it is never pushed into the Dashboard's stack.
         .onReceive(navigation.$dashboardRoute.dropFirst()) { route in
-            guard !lock.handedOver else { return }
-            if route != nil, selection != .dashboard { selection = .dashboard }
+            guard !lock.handedOver, let route else { return }
+            navigation.dashboardRoute = nil
+            let section = MacSection(route)
+            if section.allowed(api) { selection = section }
         }
         // The website's version is checked again when the Mac wakes (the sidebar's update line).
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -375,8 +442,18 @@ struct MacMainView: View {
         // The menus are off in these cases; this also holds if a command slipped through.
         guard !lock.handedOver, !lock.locked else { return }
         switch action {
-        case .section(let section): if !window.sheetOpen, section.allowed(api) { selection = section }
-        case .search: if !window.sheetOpen, api.can("clients") { selection = .search }
+        case .section(let section):
+            guard !window.sheetOpen, section.allowed(api) else { return }
+            // 4.44.0: choosing the section already shown goes back to its first screen.
+            if selection == section { MacBack.shared.toRoot() } else { selection = section }
+        case .search:
+            guard !window.sheetOpen, api.can("clients") else { return }
+            // 4.44.0: on Clients, Command-F searches the list; on Search it returns to the field.
+            switch selection {
+            case .clients: MacBack.shared.toRoot(); actions.findInClients += 1
+            case .search: MacBack.shared.toRoot(); actions.findInSearch += 1
+            default: selection = .search
+            }
         case .signOut: confirmingSignOut = true
         }
     }
@@ -386,7 +463,8 @@ struct MacMainView: View {
     }
 
     /// The section's screen. The iPhone's tabs bring their own NavigationStack; the More tools
-    /// are pushed on the iPhone, so here they get one of their own.
+    /// are pushed on the iPhone, so here they get one of their own (4.44.0: a RoutedStack, so
+    /// their lists open a row only when asked and Go › Back works in them).
     @ViewBuilder private func detail(_ section: MacSection) -> some View {
         switch section {
         case .dashboard: DashboardView()
@@ -394,7 +472,7 @@ struct MacMainView: View {
         case .referrals: ReferralsView()
         case .schedule: ScheduleView()
         case .equipment: EquipmentView()
-        default: NavigationStack { stacked(section) }
+        default: RoutedStack { stacked(section) }
         }
     }
 
@@ -438,6 +516,16 @@ struct MacMainView: View {
 }
 
 extension MacSection {
+    /// The section a Dashboard route (AppNavigation) is on the Mac.
+    init(_ route: AppNavigation.DashboardRoute) {
+        switch route {
+        case .followups: self = .deviceFollowups
+        case .messages: self = .messages
+        case .tasks: self = .tasks
+        case .docReview: self = .documentationReview
+        }
+    }
+
     var webPage: MacWebPage? {
         switch self {
         case .userGuide: return .userGuide

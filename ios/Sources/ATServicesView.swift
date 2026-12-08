@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct ATModule: Decodable, Identifiable {
+struct ATModule: Decodable, Identifiable, Hashable {
     let id: String
     let label: String
     let description: String
@@ -114,14 +114,15 @@ struct ATServicesView: View {
     @State private var loaded = false
     @State private var error: String?
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a module opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(ATModule.self) {
             if let error { ErrorBanner(message: error) }
             if !loaded && error == nil { ProgressView("Loading AT services…") }
             if loaded && modules.isEmpty && error == nil {
                 Text("No AT services are available for your account.")
             }
             ForEach(modules) { module in
-                NavigationLink { ATModuleView(module: module) } label: {
+                OpenRow(value: module) {
                     VStack(alignment: .leading) {
                         Text(module.label).font(.headline)
                         // Primary, not secondary: grey caption text is about 3.4:1 on a white row.
@@ -129,7 +130,9 @@ struct ATServicesView: View {
                     }
                 }
             }
-        }.navigationTitle("AT services").task { await load() }.screenRefreshable { await load() }
+        }
+        .routeDestination(for: ATModule.self) { module in ATModuleView(module: module) }
+        .navigationTitle("AT services").task { await load() }.screenRefreshable { await load() }
     }
     private func load() async {
         do { let response: ATCatalogResponse = try await api.call("at_catalog"); modules = response.modules; error = nil; loaded = true }
@@ -150,7 +153,7 @@ struct ATModuleView: View {
         records.filter { search.isEmpty || ($0.title + " " + $0.status).localizedCaseInsensitiveContains(search) }
     }
     var body: some View {
-        List {
+        OpeningList(ATRoute.self) {
             if let error { ErrorBanner(message: error) }
             if let data {
                 let shown = matching(data.records)
@@ -164,10 +167,10 @@ struct ATModuleView: View {
                     // could not tell same-named ones apart).
                     Text("To add a trial option, open its device trial comparison and choose Add trial option under Related records.").font(.callout)
                 }
-                if module.id == "staff_profile" { NavigationLink("Find instructor matches") { ATMatchingView() } }
-                if module.id == "cost" && (api.can("admin") || api.can("billing")) { NavigationLink("Service profitability") { ATProfitabilityView() } }
+                if module.id == "staff_profile" { OpenRow(value: ATRoute.matching) { Text("Find instructor matches") } }
+                if module.id == "cost" && (api.can("admin") || api.can("billing")) { OpenRow(value: ATRoute.profitability) { Text("Service profitability") } }
                 ForEach(shown) { record in
-                    NavigationLink { ATRecordView(id: record.id) } label: {
+                    OpenRow(value: ATRoute.record(record.id)) {
                         VStack(alignment: .leading) {
                             Text(record.title)
                             // Primary, not secondary (grey caption text is about 3.4:1), and the
@@ -179,6 +182,14 @@ struct ATModuleView: View {
                 if data.records.isEmpty { Text("No records yet.") }
                 else if shown.isEmpty { Text("No records match \u{201C}\(search)\u{201D}.") }
             } else if error == nil { ProgressView() }
+        }
+        // Registered here only: a record's related records (ATRecordView) open the same routes.
+        .routeDestination(for: ATRoute.self) { route in
+            switch route {
+            case .record(let id): ATRecordView(id: id)
+            case .matching: ATMatchingView()
+            case .profitability: ATProfitabilityView()
+            }
         }
         .navigationTitle(module.label).searchable(text: $search)
         .onValueChange(of: search) { _ in Task { await searchChanged() } }
@@ -213,6 +224,9 @@ struct ATModuleView: View {
     }
 }
 
+/// What a module's list and a record's related records open (4.44.0).
+enum ATRoute: Hashable { case record(Int), matching, profitability }
+
 struct ATRecordView: View {
     @EnvironmentObject var api: API
     let id: Int
@@ -242,11 +256,13 @@ struct ATRecordView: View {
         return r.kind != "reuse" || r.status != "Redeployed"
     }
     var body: some View {
-        List {
+        // Its related records open through ATModuleView's destination for ATRoute (a record is
+        // only ever opened from its module), so nested records do not register it twice.
+        OpeningList(ATRoute.self) {
             if let error { ErrorBanner(message: error) }
             if let data {
                 Section { LabeledContent("Status", value: data.record.status).font(.headline); Text(data.description).font(.callout) }
-                Section("Record") {
+                HeadedSection("Record") {
                     ForEach(data.fields) { field in
                         if let value = data.record.values[field.key], !value.isEmpty {
                             // The caption is hidden from VoiceOver and its name is spoken with the
@@ -267,7 +283,7 @@ struct ATRecordView: View {
                     }
                 }
                 if !data.summary.isEmpty {
-                    Section("Current totals / equipment") {
+                    HeadedSection("Current totals / equipment") {
                         ForEach(data.summary.keys.sorted(), id: \.self) { key in
                             // A date ("Return due", "Returned", "Expires") is written out, as in the
                             // Record section, not read as digits and dashes.
@@ -278,7 +294,7 @@ struct ATRecordView: View {
                     }
                 }
                 if data.record.kind == "trial" {
-                    Section("Comparison report") {
+                    HeadedSection("Comparison report") {
                         Button { Task { await shareReport(data) } } label: {
                             Label(preparingShare ? "Preparing the report…" : "Share comparison and recommendation", systemImage: "square.and.arrow.up")
                         }
@@ -286,11 +302,11 @@ struct ATRecordView: View {
                     }
                 }
                 if let kind = childKind(data.record.kind) {
-                    Section("Related records") {
+                    HeadedSection("Related records") {
                         ForEach(data.children) { item in
                             // The comparison's recommended option says so in its own name, as on the web card.
                             let recommended = data.record.kind == "trial" && data.record.values["preferred_option"] == String(item.id)
-                            NavigationLink(item.title + (recommended ? " (recommended)" : "") + " · " + item.status) { ATRecordView(id: item.id) }
+                            OpenRow(value: ATRoute.record(item.id)) { Text(item.title + (recommended ? " (recommended)" : "") + " · " + item.status) }
                         }
                         // As on the website: only a published resource can be assigned (the server lists
                         // published resources only, so a draft's assignment could never be saved).
@@ -305,7 +321,7 @@ struct ATRecordView: View {
                     // As on the website: return is offered only while the linked loan is still
                     // out, and a new loaner only once it is back (the server refuses a second).
                     let loanOpen = data.record.values["loan_id"] != nil && data.summary["Returned"] == "Not returned"
-                    Section("Equipment") {
+                    HeadedSection("Equipment") {
                         if !loanOpen && (data.record.kind == "repair" && !["Resolved", "Cancelled"].contains(data.record.status) || data.record.kind == "reuse" && data.record.status == "Ready") {
                             Button("Issue equipment") { issuing = true }
                         }
@@ -479,10 +495,10 @@ struct ATEditSheet: View {
     /// The date boxes' unreadable text, which Save refuses (4.43.0).
     @State private var typed = TypedEntries()
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // ErrorFocusForm: Save is in the toolbar and the form is long, so a refused save is
             // scrolled to and given VoiceOver focus rather than left in a banner row off screen.
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: (record == nil ? "Add " : "Edit ") + atRecordNoun(kind)) {
                 // A caption that stays visible once the title is filled in (a placeholder alone
                 // disappears); the field carries the same name for VoiceOver.
                 VStack(alignment: .leading) {
@@ -511,7 +527,7 @@ struct ATEditSheet: View {
                         }
                     } else if field.type == "textarea" {
                         // The field carries the same name for VoiceOver, so the caption is not read twice.
-                        VStack(alignment: .leading) { Text(label).font(.caption).accessibilityHidden(true); TextEditor(text: binding).frame(minHeight: 90).accessibilityLabel(label) }
+                        VStack(alignment: .leading) { Text(label).font(.caption).accessibilityHidden(true); LongTextBox(label, text: binding, minHeight: 90).accessibilityLabel(label) }
                     } else if field.type == "date" {
                         // A typed date (4.43.0), MM/DD/YYYY; empty is no date.
                         TypedDateField(field.label, day: binding, entries: typed, required: field.required && !fixed,
@@ -619,8 +635,8 @@ struct ATIssueSheet: View {
     @State private var error: String?
     @State private var typed = TypedEntries()
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Issue equipment") {
                 if choices == nil && error == nil { ProgressView("Loading choices…") }
                 if let choices {
                     Picker("Client (required)", selection: $client) { Text("Choose…").tag(""); ForEach(choices.clients) { Text($0.label).tag($0.value) } }
@@ -681,7 +697,7 @@ struct ATMatchingView: View {
     @State private var typed = TypedEntries()
     var body: some View {
         ErrorFocusForm(inNavigationStack: true, error: error) {
-            Section("Match instructors") {
+            HeadedSection("Match instructors") {
                 // The website's labels (at_services.php); each field carries its own name for VoiceOver.
                 ATCaptionedField(label: "Expertise needed", text: $expertise)
                 ATCaptionedField(label: "Language / communication", text: $languages)
@@ -948,7 +964,7 @@ struct ATAIDraftPanel: View {
     @State private var error: String?
     @AccessibilityFocusState private var draftFocused: Bool
     var body: some View {
-        Section("Work on this with AI") {
+        HeadedSection("Work on this with AI") {
             Text("Draft, simplify, translate or revise. Review the result before applying it; drafting does not save or share the assignment.").font(.caption)
             Picker("Field to draft", selection: $field) { ForEach(targets) { Text($0.label).tag($0.key) } }
             VStack(alignment: .leading) {
@@ -970,7 +986,7 @@ struct ATAIDraftPanel: View {
                     Label("The AI stopped before finishing. Check the end, or ask for a shorter draft.", systemImage: "exclamationmark.triangle")
                         .font(.callout.weight(.semibold))
                 }
-                TextEditor(text: $draft).frame(minHeight: 140).accessibilityLabel(heading).accessibilityFocused($draftFocused)
+                LongTextBox(heading, text: $draft, minHeight: 140).accessibilityLabel(heading).accessibilityFocused($draftFocused)
                 Button("Use this draft for \(target)") {
                     // As on the website: the field's text is kept for Restore on the first draft,
                     // and again whenever it was changed by hand since the last draft went in, so

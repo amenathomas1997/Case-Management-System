@@ -46,8 +46,8 @@ struct UploadDocumentSheet: View {
     static let maxBytes = 25 * 1024 * 1024
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Upload document") {
                 Picker("Category", selection: $category) {
                     ForEach(docCategories, id: \.self) { Text($0) }
                 }
@@ -64,7 +64,7 @@ struct UploadDocumentSheet: View {
                 // The name and the note about leaving it blank stay visible once a title is typed.
                 CaptionedField(label: "Title (optional; the file name is used when blank)", text: $title, prompt: "File name")
 
-                Section("File") {
+                HeadedSection("File") {
                     if loadingPhoto {
                         ProgressView("Loading photo…")
                     }

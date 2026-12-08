@@ -48,7 +48,8 @@ struct ProcurementView: View {
     @State private var sheetResult: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a request opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(DeviceRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if loaded && rows.isEmpty {
                 Text("No device requests yet.").foregroundStyle(Color.secondaryText)
@@ -56,15 +57,20 @@ struct ProcurementView: View {
                 ProgressView("Loading device requests…")
             }
             ForEach(rows) { r in
-                NavigationLink {
-                    DeviceRequestDetail(id: r.id, onChanged: { Task { await load() } })
-                } label: {
+                OpenRow(value: DeviceRoute.request(r.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(r.deviceName).font(.body.weight(.semibold))
                         Text("\(r.clientName)\(r.category != nil ? " · \(r.category!)" : "")").font(.caption).foregroundStyle(Color.secondaryText)
                         Text(r.status).font(.caption2.weight(.semibold)).foregroundStyle(Color.brand)
                     }
                 }
+            }
+        }
+        .routeDestination(for: DeviceRoute.self) { route in
+            switch route {
+            case .request(let id): DeviceRequestDetail(id: id, onChanged: { Task { await load() } })
+            case .letter(let id, let note):
+                BuiltDocumentView(navigationTitle: "Justification letter", action: "device_letter", query: ["id": String(id)], noun: "letter", note: note)
             }
         }
         .navigationTitle("Procurement")
@@ -104,7 +110,8 @@ struct DeviceRequestDetail: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        List {
+        // The letter opens through ProcurementView's destination for DeviceRoute.
+        OpeningList(DeviceRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if let r = req {
                 Section {
@@ -124,31 +131,43 @@ struct DeviceRequestDetail: View {
                     if let n = r.notes, !n.isEmpty { Text("Note: \(n)") }
                 }
                 if let j = r.justification, !j.isEmpty {
-                    Section("Justification of need") { Text(j).font(.callout) }
+                    HeadedSection("Justification of need") { Text(j).font(.callout) }
                 }
                 // 4.37.0 (S4): the funding justification letter, as procurement.php's download.
                 Section {
-                    NavigationLink("Justification letter") {
-                        BuiltDocumentView(navigationTitle: "Justification letter", action: "device_letter", query: ["id": String(id)], noun: "letter",
-                                          note: ["Trained", "Denied", "Cancelled"].contains(r.status) ? nil : "Change the justification on the request, then open the letter again.")
+                    OpenRow(value: DeviceRoute.letter(id, note: ["Trained", "Denied", "Cancelled"].contains(r.status) ? nil
+                                                      : "Change the justification on the request, then open the letter again.")) {
+                        Text("Justification letter")
                     }
                 }
-                Section("Quotes") {
+                HeadedSection("Quotes") {
                     ForEach(quotes) { q in
                         // At accessibility text sizes the vendor, amount and Pick button stack, so
                         // the vendor column is not squeezed into a narrow strip beside them.
                         let layout = typeSize.isAccessibilitySize
                             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout())
+                        let spoken = [q.vendor, q.notes.flatMap { $0.isEmpty ? nil : $0 }, money(q.amount),
+                                      r.selectedQuoteId == q.id ? "Recommended quote" : nil].compactMap { $0 }.joined(separator: ", ")
                         layout {
                             VStack(alignment: .leading) {
                                 Text(q.vendor)
                                 if let n = q.notes, !n.isEmpty { Text(n).font(.caption).foregroundStyle(Color.secondaryText) }
                             }
+                            #if os(macOS)
+                            // 4.44.0: on the Mac the quote's words are one item and Pick is the
+                            // next one, not a group to interact with (the amount and the seal
+                            // are said here, so they are hidden below).
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(spoken)
+                            .accessibilityFocused($focusedQuote, equals: q.id)
+                            #endif
                             if !typeSize.isAccessibilitySize { Spacer() }
                             Text(money(q.amount)).font(.callout)
+                                .macAccessibilityHidden()
                             if r.selectedQuoteId == q.id {
                                 Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.brandTeal)
                                     .accessibilityLabel("Recommended quote")
+                                    .macAccessibilityHidden()
                             } else if r.status != "Trained" && r.status != "Denied" && r.status != "Cancelled" {
                                 // A large control: the regular bordered capsule is under 44 points tall.
                                 Button("Pick") {
@@ -159,12 +178,11 @@ struct DeviceRequestDetail: View {
                                 .accessibilityInputLabels(["Pick", "Pick \(q.vendor) quote"])
                             }
                         }
+                        #if !os(macOS)
                         // VoiceOver: one stop per quote (vendor, notes, amount, whether it is the
                         // recommended one); Pick is on the Actions rotor.
                         .accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel([q.vendor, q.notes.flatMap { $0.isEmpty ? nil : $0 }, money(q.amount),
-                                             r.selectedQuoteId == q.id ? "Recommended quote" : nil]
-                            .compactMap { $0 }.joined(separator: ", "))
+                        .accessibilityLabel(spoken)
                         .accessibilityActions {
                             if r.selectedQuoteId != q.id && r.status != "Trained" && r.status != "Denied" && r.status != "Cancelled" {
                                 Button("Pick") {
@@ -173,6 +191,7 @@ struct DeviceRequestDetail: View {
                             }
                         }
                         .accessibilityFocused($focusedQuote, equals: q.id)
+                        #endif
                     }
                     // The server refuses a new quote on a closed request (reopen it first).
                     if r.status != "Trained" && r.status != "Denied" && r.status != "Cancelled" {
@@ -183,7 +202,7 @@ struct DeviceRequestDetail: View {
                     // Every step stays available while the request is open, as on the website, so
                     // a skipped or wrong authorization, order or delivery can still be recorded.
                     // The server only ever moves the status forward, never back.
-                    Section("Advance") {
+                    HeadedSection("Advance") {
                         Button(isSet(r.authorizedAt) ? "Edit authorization" : "Record authorization") { action = .authorize }
                         Button(isSet(r.orderedAt) ? "Edit order" : "Record order") { action = .order }
                         Button(isSet(r.deliveredAt) ? "Edit delivery" : "Record delivery") { action = .deliver }
@@ -337,10 +356,10 @@ struct DeviceActionSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: action.rawValue.capitalized) {
                 switch action {
                 // Each field keeps a visible name above it: they are filled in from the stored
                 // request, and a placeholder alone disappears once a field holds a value.
@@ -452,10 +471,10 @@ struct DeviceQuoteSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "Add quote") {
                 // Visible names that stay once a field is filled; the required ones say so.
                 CaptionedField(label: "Vendor (required)", text: $vendor, errorName: "Vendor")
                 KeyboardCaptionedField(label: "Amount (required, digits, like 1250.00)", text: $amount, keyboard: .decimalPad, errorName: "Amount")
@@ -527,15 +546,15 @@ struct DeviceNewSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             // The error banner is the form's first row; it is scrolled into view and given
             // VoiceOver focus when a problem is reported (see ErrorFocusForm).
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: "New request") {
                 NewRecordClientPicker(title: "Client (required)", selection: $selectedClient, errorName: "Client")
                 CaptionedField(label: "Device / technology (required)", text: $deviceName, errorName: "Device / technology")
                 Picker("Category", selection: $category) { ForEach(deviceCategories, id: \.self) { Text($0) } }
-                Section("Justification of need") {
-                    TextEditor(text: $justification).frame(minHeight: 80).accessibilityLabel("Justification of need")
+                HeadedSection("Justification of need") {
+                    LongTextBox("Justification of need", text: $justification, minHeight: 80).accessibilityLabel("Justification of need")
                         .disabled(drafting)
                         .errorField("Justification of need")
                     // 4.37.0 (S5): the owner's rule, AI drafts on every staff-written text; the
@@ -637,8 +656,8 @@ struct DeviceCloseSheet: View {
     private var to: String { close == .deny ? "Denied" : "Cancelled" }
 
     var body: some View {
-        NavigationStack {
-            ErrorFocusForm(inNavigationStack: true, error: error) {
+        RoutedStack {
+            ErrorFocusForm(inNavigationStack: true, error: error, title: deviceCloseTitle(device: request.deviceName, to: to)) {
                 Section {
                     CaptionedField(label: "Reason (optional; up to 500 characters)", text: $reason, lines: 2...6, errorName: "Reason")
                     Text("It is closed until someone reopens it.")
@@ -680,3 +699,6 @@ func money(_ v: Double) -> String {
     let f = NumberFormatter(); f.numberStyle = .currency; f.currencyCode = "USD"
     return f.string(from: NSNumber(value: v)) ?? String(format: "$%.2f", v)
 }
+
+/// What the procurement list and a request open (4.44.0).
+enum DeviceRoute: Hashable { case request(Int), letter(Int, note: String?) }

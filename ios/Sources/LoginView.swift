@@ -86,7 +86,8 @@ struct LoginView: View {
     // Keyboard and VoiceOver focus for the code field, so the step change isn't silent.
     @FocusState private var codeFieldFocused: Bool
     /// The Mac's Start over: focus goes to the first field of the sign-in step (4.41.0).
-    enum FirstField: Hashable { case server, email }
+    /// 4.44.0: also the password, where Return in the email field goes on the Mac.
+    enum FirstField: Hashable { case server, email, password }
     @FocusState private var firstFieldFocused: FirstField?
     @AccessibilityFocusState private var firstFieldVoiceOverFocused: FirstField?
     @AccessibilityFocusState private var codeFieldVoiceOverFocused: Bool
@@ -119,7 +120,7 @@ struct LoginView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     ZStack {
@@ -182,10 +183,16 @@ struct LoginView: View {
                                 .keyboardType(.emailAddress)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
+                                // 4.44.0, on the Mac: Return goes on to the password, or signs
+                                // in when it is already typed.
+                                .onMac { $0.onSubmit { if password.isEmpty { firstFieldFocused = .password } else { submitLogin() } } }
                         }
                         SignInField(label: "Password") {
                             SecureField("Password", text: $password)
                                 .textContentType(.password)
+                                .focused($firstFieldFocused, equals: .password)
+                                // 4.44.0, on the Mac: Return in the password signs in.
+                                .onMac { $0.onSubmit { submitLogin() } }
                         }
                         Button(action: { Task { await login() } }) {
                             BusyLabel(title: "Continue", busy: busy)
@@ -194,6 +201,8 @@ struct LoginView: View {
                         .controlSize(.large)
                         .onBrandLabel()
                         .disabled(busy || microsoftBusy || email.isEmpty || password.isEmpty)
+                        // 4.44.0: the Mac's default button (Return), which Tab alone never reaches.
+                        .onMac { $0.keyboardShortcut(.defaultAction) }
                         .accessibilityLabel("Continue")
                         .accessibilityValue(busy ? "Signing in" : "")
                         // 4.39.0: below the password sign-in, as on the website's sign-in page.
@@ -243,6 +252,8 @@ struct LoginView: View {
                                 .font(.title2.monospaced())
                                 .focused($codeFieldFocused)
                                 .accessibilityFocused($codeFieldVoiceOverFocused)
+                                // 4.44.0, on the Mac: Return in the code verifies it.
+                                .onMac { $0.onSubmit { submitCode() } }
                                 // No hint (4.30.0): the instruction is said once, after focus
                                 // lands here (focusCodeField), and is the text above the field.
                         }
@@ -253,6 +264,7 @@ struct LoginView: View {
                         .controlSize(.large)
                         .onBrandLabel()
                         .disabled(busy || codeDigits.count != 6)
+                        .onMac { $0.keyboardShortcut(.defaultAction) }
                         .accessibilityLabel("Verify and sign in")
                         .accessibilityValue(busy ? "Working" : "")
                         // A fresh code without typing the password again (it is still held here).
@@ -341,6 +353,14 @@ struct LoginView: View {
             guard !awaitingCode else { return }
             await loadSignInOptions()
         }
+        #if os(macOS)
+        // 4.44.0: on the Mac the keyboard starts in the first empty field (the iPhone waits for
+        // a tap, as before).
+        .onAppear {
+            guard !awaitingCode else { return }
+            firstFieldFocused = asksForServer && serverAddress.isEmpty ? .server : (email.isEmpty ? .email : .password)
+        }
+        #endif
         // A build that asks for the server: asked again once a valid address is typed (as Android),
         // after a pause in typing.
         .task(id: serverAddress) {
@@ -445,6 +465,19 @@ struct LoginView: View {
             api.switchServer(to: serverAddress)
         }
         return true
+    }
+
+    /// Return in the email or password field on the Mac (4.44.0): as Continue, when Continue
+    /// could be chosen; once only (Return may also reach the default button).
+    private func submitLogin() {
+        guard !busy, !microsoftBusy, !email.isEmpty, !password.isEmpty else { return }
+        Task { guard !busy else { return }; await login() }
+    }
+
+    /// Return in the code field on the Mac (4.44.0): as Verify and sign in, when it could be chosen.
+    private func submitCode() {
+        guard !busy, codeDigits.count == 6 else { return }
+        Task { guard !busy else { return }; await verify() }
     }
 
     private func login() async {

@@ -50,7 +50,8 @@ struct PipelineView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
+        // 4.44.0: on the Mac a row opens on Return or VO-Space, not when arrowed onto.
+        OpeningList(PipelineRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if let d = data {
                 Section {
@@ -59,25 +60,31 @@ struct PipelineView: View {
                 }
                 if d.canSeeReferrals {
                     section("Referrals awaiting action", d.referrals, empty: "None waiting.") { r in
-                        NavigationLink { ReferralDetailView(referralId: r.id) } label: {
+                        OpenRow(value: PipelineRoute.referral(r.id)) {
                             entry(r, detail: "\(r.status) · \(r.daysText) · \(r.assignedName ?? "unassigned")", kind: "referral")
                         }
                     }
                 }
                 ForEach(d.stages) { stage in
                     section(stage.name, stage.clients, empty: "No clients in this stage.") { c in
-                        NavigationLink { ClientDetailView(clientId: c.id) } label: {
+                        OpenRow(value: PipelineRoute.client(c.id)) {
                             entry(c, detail: c.daysText + (c.instructor.map { " · \($0)" } ?? ""), kind: "client record")
                         }
                     }
                 }
                 section("Closed in last 90 days", d.closed, empty: "None.") { c in
-                    NavigationLink { ClientDetailView(clientId: c.id) } label: {
+                    OpenRow(value: PipelineRoute.closedClient(c.id)) {
                         entry(c, detail: c.status, kind: "client record")
                     }
                 }
             } else if error == nil {
                 ProgressView("Loading the pipeline…")
+            }
+        }
+        .routeDestination(for: PipelineRoute.self) { route in
+            switch route {
+            case .referral(let id): ReferralDetailView(referralId: id)
+            case .client(let id), .closedClient(let id): ClientDetailView(clientId: id)
             }
         }
         .navigationTitle("Intake progress")
@@ -111,3 +118,6 @@ struct PipelineView: View {
         catch { showFormError(error.localizedDescription, in: &self.error) }
     }
 }
+
+/// What an Intake progress row opens (4.44.0).
+enum PipelineRoute: Hashable { case referral(Int), client(Int), closedClient(Int) }
