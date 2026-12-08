@@ -194,7 +194,7 @@ page_header('AI assistant', $user, 'admin', [['admin.php', 'Administration']]);
     <fieldset>
       <legend>Session recording in the apps</legend>
       <div class="field">
-        <label><input type="checkbox" name="recording_enabled" value="1" <?= $recOn ? 'checked' : '' ?>> Let staff record sessions in the iPhone app (speech is turned into text on the phone; the audio never leaves it)</label>
+        <label><input type="checkbox" name="recording_enabled" value="1" <?= $recOn ? 'checked' : '' ?>> Let staff record sessions in the iPhone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member's microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)</label>
       </div>
       <div class="field">
         <label><input type="checkbox" name="recording_spoken_notice" value="1" <?= $noticeOn ? 'checked' : '' ?>> Say 'This session is being recorded for case notes.' when a recording starts</label>

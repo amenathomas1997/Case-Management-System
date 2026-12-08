@@ -1115,6 +1115,8 @@ CREATE TABLE `note_recordings` (
   `duration_seconds` int(10) unsigned NOT NULL,
   `consent_confirmed_at` datetime NOT NULL,
   `spoken_notice` tinyint(1) NOT NULL DEFAULT 0,
+  `mode` varchar(10) NOT NULL DEFAULT 'room',
+  `call_source` varchar(60) DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `note_id` (`note_id`),

@@ -1280,7 +1280,9 @@ struct AddNoteSheet: View {
     @State private var showingGenerator = false
 
     // Session recording (4.40.0)
-    @StateObject private var recorder = SessionRecorder()
+    /// Its own on the iPhone; on the Mac the app's one recorder (4.42.0), which carries on while
+    /// the app is locked and this editor is gone.
+    @StateObject private var recorder = SessionRecorder.forEditor()
     /// The recording this note is drafted from (made here, or opened with the editor).
     @State private var attached: RecordingMeta?
     /// Whether this iPhone can turn speech into text on the phone itself; nil until checked.
@@ -1319,6 +1321,23 @@ struct AddNoteSheet: View {
     private var recordingOffered: Bool {
         editNote == nil && addendumParent == nil && (api.recordingAllowed || attached != nil)
     }
+    /// A recording of this note's session is being made. On the iPhone the editor's recorder is
+    /// its own; on the Mac (4.42.0) the app's one recorder may be recording another client's
+    /// session, opened from another note.
+    private var recordingHere: Bool {
+        recorder.isActive && (!Platform.isMac || (recorder.meta?.clientId == clientId && recorder.meta?.sessionId == sessionId
+                                                  && editNote == nil && addendumParent == nil))
+    }
+    /// The server can take a call (me.recording.calls, 4.42.0); without it only the room is offered.
+    private var callsOffered: Bool { api.recording?.calls == true }
+    /// The Mac's "What to record" is a call.
+    private var recordingCall: Bool {
+        #if os(macOS)
+        return callsOffered && MacRecordingChoice.shared.call
+        #else
+        return false
+        #endif
+    }
     /// The session notes box and Generate structured note are on this form (also for a
     /// recording's transcript, which is never put in the note itself).
     private var generatorShown: Bool { editNote == nil && (api.aiHas("draft") || transcriptInBox || attached != nil) }
@@ -1327,8 +1346,8 @@ struct AddNoteSheet: View {
     /// sign-in or the app being closed does not lose it. Cleared once it is saved, queued
     /// offline or discarded.
     private var draftKey: String {
-        if let sessionId { return "note-\(clientId)-session-\(sessionId)" }
-        return addendumParent.map { "note-\(clientId)-addendum-\($0.id)" } ?? "note-\(clientId)"
+        if sessionId == nil, let addendumParent { return "note-\(clientId)-addendum-\(addendumParent.id)" }
+        return RecordingRules.noteDraftKey(clientId: clientId, sessionId: sessionId)
     }
 
     private func saveDraft() {
@@ -1364,6 +1383,14 @@ struct AddNoteSheet: View {
             if draft["transcript_in_box"] == "1", let text = meta.transcript, !text.isEmpty { insertTranscript(text) }
         }
         restoredDraft = true
+        #if os(macOS)
+        // MH3: a draft that only names a recording stopped elsewhere: its own announcement is made
+        // when it is attached (attachStoppedElsewhere), not this one.
+        let typed = ["subject", "body", "sec1", "sec2", "sec3", "sec4"].contains {
+            !(draft[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !($0 == "subject" && draft[$0] == initialSubject)
+        }
+        if !typed, let id = draft["recording_id"], RecordingStore.load(id)?.awaitingNote == true { return }
+        #endif
         // Said after the sheet has opened: its arrival moves VoiceOver focus.
         announceAfterDismiss("Your unsaved note for this client was restored.")
     }
@@ -1393,7 +1420,7 @@ struct AddNoteSheet: View {
                 || attachTrackId != (existing.trackId ?? 0)
         }
         return (!subject.isEmpty && subject != addendumSubject && subject != initialSubject) || !body_.isEmpty || sections.contains { !$0.isEmpty } || !messy.isEmpty || !homework.isEmpty
-            || attached != nil || recorder.isActive
+            || attached != nil || recordingHere
     }
 
     /// The subject an addendum starts with.
@@ -1473,6 +1500,8 @@ struct AddNoteSheet: View {
             var condensedNow = false
             if transcriptInBox && !messy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 genBody["source"] = "recording"
+                // 4.42.0: a call recorded on the Mac is labelled by speaker (the iPhone sends no mode).
+                if let mode = attached?.mode { genBody["mode"] = mode }
                 guard let condensed = try await condensedTranscript(source) else { genBusy = false; return }
                 genBody["text"] = condensed
                 condensedNow = RecordingRules.needsCondensing(source)
@@ -1537,9 +1566,10 @@ struct AddNoteSheet: View {
         for (i, part) in parts.enumerated() where done[i].isEmpty {
             if Task.isCancelled { condensingStatus = nil; announce("Condensing stopped. The parts already condensed are kept for when you generate again."); return nil }
             condensingStatus = RecordingRules.condensingStatus(part: i + 1, of: parts.count)
-            let r: CondensedPartReply = try await api.call("ai_condense_transcript", body: [
-                "client_id": clientId, "text": part, "part": i + 1, "parts": parts.count,
-            ])
+            var partBody: [String: Any] = ["client_id": clientId, "text": part, "part": i + 1, "parts": parts.count]
+            // 4.42.0: a call recorded on the Mac is labelled by speaker (the iPhone sends no mode).
+            if let mode = attached?.mode { partBody["mode"] = mode }
+            let r: CondensedPartReply = try await api.call("ai_condense_transcript", body: partBody)
             done[i] = r.text
             if var kept = attached {
                 kept.condensedKey = key
@@ -1668,7 +1698,9 @@ struct AddNoteSheet: View {
                 }
 
                 // 4.40.0: Record session, before the session notes box and Generate structured note.
-                if recordingOffered {
+                // MM1: the panel with Stop stays while this note's recording goes on, even if
+                // recording was turned off meanwhile.
+                if recordingOffered || (Platform.isMac && recordingHere) {
                     Section {
                         recordingSection
                     } header: { Text("Session recording") }
@@ -1761,7 +1793,7 @@ struct AddNoteSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(cancelLabel) {
-                        if recorder.isActive { askingStopToLeave = true }
+                        if recordingHere { askingStopToLeave = true }
                         else if hasChanges { askingDiscard = true } else { dismiss() }
                     }
                     .disabled(busy)
@@ -1784,7 +1816,7 @@ struct AddNoteSheet: View {
             .discardChangesGuard(hasChanges: hasChanges, busy: busy,
                                  question: editNote == nil ? "Discard this note?" : "Discard your changes to this note?",
                                  asking: $askingDiscard) {
-                if recorder.isActive { leaving = true; recorder.stop() }
+                if recordingHere { leaving = true; recorder.stop() }
                 clearDraft(); dismiss()
             }
             .onValueChange(of: subject) { _ in saveDraft() }
@@ -1799,12 +1831,21 @@ struct AddNoteSheet: View {
             .onValueChange(of: attached?.id) { _ in saveDraft() }
             // The escape gesture while recording asks about the recording, not about discarding.
             .onValueChange(of: askingDiscard) { asking in
-                if asking && recorder.isActive { askingDiscard = false; askingStopToLeave = true }
+                if asking && recordingHere { askingDiscard = false; askingStopToLeave = true }
             }
             // I-g: VoiceOver goes to Stop once the recording really starts.
             .onValueChange(of: recorder.startedCount) { _ in
+                guard recordingHere else { return }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
+                    recordingFocus = .stop
+                }
+            }
+            // 4.42.0 (the Mac): the call's controls went away ("Carry on with the microphone only").
+            .onValueChange(of: recorder.focusStopRequests) { _ in
+                guard recordingHere else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 300_000_000)
                     recordingFocus = .stop
                 }
             }
@@ -1812,13 +1853,20 @@ struct AddNoteSheet: View {
             // Checked again when the connection comes back (iOS 26: the speech model can download then).
             .onReceive(ConnectionWatcher.shared.$reconnects.dropFirst()) { _ in Task { await checkCanRecord() } }
             .onAppear {
-                recorder.onStop = { meta, reason in recordingStopped(meta, reason) }
+                // On the Mac, not while it records another client's session (that one, stopped,
+                // waits in Recordings on this Mac).
+                if !recorder.isActive || recordingHere {
+                    recorder.onStop = { meta, reason in recordingStopped(meta, reason) }
+                }
                 if let recording, attached == nil, existing == nil, addendumTo == nil {
                     attached = recording
                     if let text = recording.transcript, !text.isEmpty { insertTranscript(text) }
                     else { startTranscription(recording) }
                 }
                 restoreDraft()
+                #if os(macOS)
+                attachStoppedElsewhere()
+                #endif
                 if let existing, subject.isEmpty, body_.isEmpty, sections.allSatisfy({ $0.isEmpty }) {
                     noteType = existing.noteType
                     noteFormat = existing.noteFormat ?? "free"
@@ -1845,14 +1893,17 @@ struct AddNoteSheet: View {
         // On the sheet itself, not the form: a picker's own screen (accessibility text sizes)
         // must not stop a recording. Closed some other way (signed out, for example): it is kept.
         .onDisappear {
-            if recorder.isActive { leaving = true; recorder.stop() }
+            // The Mac's recording carries on when the editor goes because the app locked (the
+            // window then shows only the lock screen); it is stopped from the menu bar, the Dock,
+            // the lock screen or the editor opened again (4.42.0).
+            if recordingHere && !Platform.isMac { leaving = true; recorder.stop() }
             recorder.onStop = nil
             // I-d: closing the editor stops turning the recording into text, and condensing.
             transcribeTask?.cancel()
             genTask?.cancel()
         }
         // I-m: a swipe down while recording asks the same question as Cancel.
-        .background(DismissAttemptWatcher { if recorder.isActive { askingStopToLeave = true } })
+        .background(DismissAttemptWatcher { if recordingHere { askingStopToLeave = true } })
     }
 
     /// A session's note (4.31.0): once the sheet has settled, VoiceOver is put on the first
@@ -1868,7 +1919,7 @@ struct AddNoteSheet: View {
     }
 
     private func save() async {
-        if recorder.isActive {
+        if recordingHere {
             showFormError("Recording: stop the recording before saving the note.", in: &error)
             return
         }
@@ -2012,7 +2063,7 @@ struct AddNoteSheet: View {
 
     /// Record session, the recording panel, or what became of the recording.
     @ViewBuilder private var recordingSection: some View {
-        if recorder.isActive {
+        if recordingHere {
             RecordingPanel(recorder: recorder, clock: recorder.clock)
             Button {
                 recorder.stop()
@@ -2022,6 +2073,10 @@ struct AddNoteSheet: View {
             }
             .accessibilityLabel("Stop recording")
             .accessibilityFocused($recordingFocus, equals: .stop)
+            #if os(macOS)
+            // 4.42.0: a call: the notice to say, and anything stopping the call's sound.
+            MacCallRecordingExtras(recorder: recorder)
+            #endif
         } else if let attached {
             Text(Platform.onDevice("Recorded \(formatDateTime(attached.recordedAt)), \(RecordingRules.durationWords(attached.durationSeconds))\(attached.closedEarly == true ? ", stopped when the app closed" : ""). The recording stays on this iPhone."))
                 .accessibilityFocused($recordingFocus, equals: .recorded)
@@ -2057,7 +2112,21 @@ struct AddNoteSheet: View {
                     Text("The text from this recording could not be told apart from what was typed, so the whole box is replaced.")
                 }
             }
+        } else if recorder.isActive {
+            // The Mac only (MM2): the app's one recorder is recording another session.
+            Text("Another session is being recorded. Stop it to record this one; it is kept for its own note.")
+            Button {
+                recorder.stop()
+            } label: {
+                Label("Stop recording", systemImage: "stop.circle")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
         } else if canRecord == .yes {
+            #if os(macOS)
+            // 4.42.0: this room, or a call on this Mac and which app's sound (a server that can
+            // take calls: me.recording.calls).
+            if callsOffered { MacRecordChoiceView() }
+            #endif
             Button { Task { await prepareToRecord() } } label: {
                 Label(consentBusy ? "Starting…" : RecordingRules.recordLabel(voiceOver: voiceOverOn), systemImage: "record.circle")
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -2067,7 +2136,7 @@ struct AddNoteSheet: View {
                 voiceOverOn = A11y.isVoiceOverRunning
             }
             .alert("Record this session with \(clientName.isEmpty ? "this client" : clientName)?", isPresented: $askingConsent) {
-                Button("Everyone agreed, record") { Task { await consentGiven() } }
+                Button(RecordingRules.consentButton(call: recordingCall)) { Task { await consentGiven() } }
                     .keyboardShortcut(.defaultAction)
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -2094,12 +2163,17 @@ struct AddNoteSheet: View {
             return
         }
         guard await OnDeviceTranscriber.microphoneAllowed() else {
-            showFormError("Recording: microphone access is off. Turn it on in Settings › \(appDisplayName) › Microphone, then try again.", in: &error)
+            showFormError(Platform.isMac
+                ? "Recording: microphone access is off. Turn it on in System Settings › Privacy & Security › Microphone, then try again."
+                : "Recording: microphone access is off. Turn it on in Settings › \(appDisplayName) › Microphone, then try again.", in: &error)
             return
         }
-        if #unavailable(iOS 26) {
+        // MM5: also on macOS 14 and 15 (SFSpeechRecognizer there too).
+        if #unavailable(iOS 26, macOS 26) {
             guard await OnDeviceTranscriber.speechAllowed() else {
-                showFormError("Recording: Speech Recognition is off. Turn it on in Settings › \(appDisplayName) › Speech Recognition, then try again.", in: &error)
+                showFormError(Platform.isMac
+                    ? "Recording: Speech Recognition is off. Turn it on in System Settings › Privacy & Security › Speech Recognition, then try again."
+                    : "Recording: Speech Recognition is off. Turn it on in Settings › \(appDisplayName) › Speech Recognition, then try again.", in: &error)
                 return
             }
         }
@@ -2116,6 +2190,14 @@ struct AddNoteSheet: View {
         var body: [String: Any] = ["client_id": clientId, "idem_key": UUID().uuidString]
         if attachTrackId > 0 { body["track_id"] = attachTrackId }
         if let sessionId { body["session_id"] = sessionId }
+        // 4.42.0: the Mac says how it records: mode "room", or "call" with call_source (the app's
+        // name). The iPhone sends neither (the server takes the room).
+        #if os(macOS)
+        let call = recordingCall
+        let source = MacRecordingChoice.shared.source
+        let mode = call ? "call" : "room"
+        for (key, value) in RecordingRules.modeFields(mode: mode, callSource: source.name) { body[key] = value }
+        #endif
         var confirmed = local
         switch await api.confirmRecordingConsent(body) {
         case .refused(let message):
@@ -2127,14 +2209,27 @@ struct AddNoteSheet: View {
             break
         }
         let spoken = api.recording?.spokenNotice ?? true
-        let meta = RecordingMeta(id: UUID().uuidString, owner: api.userId, server: API.base.absoluteString,
+        var meta = RecordingMeta(id: UUID().uuidString, owner: api.userId, server: API.base.absoluteString,
                                  clientId: clientId, clientName: clientName,
                                  trackId: attachTrackId > 0 ? attachTrackId : nil, sessionId: sessionId,
                                  recordedAt: local, startedAt: Date(), durationSeconds: 0,
                                  consentConfirmedAt: confirmed, spokenNotice: spoken)
         recordingNotice = nil
+        var speak = spoken
+        #if os(macOS)
+        meta.mode = mode
+        meta.callSource = call ? RecordingRules.callSourceText(source.name) : nil
+        recorder.callChoice = call ? source : nil
+        // A call: the app cannot speak into it. The staff member says the notice and ticks "I said
+        // the notice", which starts unticked (MH1): spoken_notice is no until it is ticked.
+        if call {
+            speak = false
+            meta.spokenNotice = false
+        }
+        #endif
+        recorder.onStop = { meta, reason in recordingStopped(meta, reason) }
         do {
-            try recorder.begin(meta, spokenNotice: spoken)
+            try recorder.begin(meta, spokenNotice: speak)
         } catch {
             showFormError("Recording: " + SessionRecorder.RecordingError.couldNotStart.localizedDescription, in: &self.error)
         }
@@ -2144,6 +2239,8 @@ struct AddNoteSheet: View {
     /// "Recorded …" line, the stop is said once after that, then it is turned into text. Uses the
     /// metadata the recorder hands over (I-c: the phone may be locked).
     private func recordingStopped(_ meta: RecordingMeta, _ reason: SessionRecorder.StopReason) {
+        // The Mac's one recorder: only this note's session is attached here.
+        guard !Platform.isMac || (meta.clientId == clientId && meta.sessionId == sessionId) else { return }
         switch reason {
         case .cancelled:
             return
@@ -2177,6 +2274,31 @@ struct AddNoteSheet: View {
             startTranscription(meta)
         }
     }
+
+    #if os(macOS)
+    /// MH3: a recording of this note's session stopped while no editor was open for it (the app
+    /// locked, the window closed, Stop from the menu bar, the Dock or the lock screen) is attached
+    /// here as if Stop had been chosen here: the shared recorder's, or the one named in the draft.
+    private func attachStoppedElsewhere() {
+        // Never in place of a recording already attached or passed in (only the same one, as a
+        // restored draft attaches it first).
+        guard editNote == nil, addendumParent == nil, recording == nil else { return }
+        var ids: [String] = []
+        if recorder.phase == .stopped, let id = recorder.meta?.id { ids.append(id) }
+        if let id = DraftStore.load(key: draftKey, owner: api.userId)?["recording_id"] { ids.append(id) }
+        for id in ids {
+            guard attached == nil || attached?.id == id,
+                  var meta = RecordingStore.load(id), meta.awaitingNote == true, !meta.noteSaved, meta.owner == api.userId,
+                  meta.server == API.base.absoluteString, meta.clientId == clientId, meta.sessionId == sessionId else { continue }
+            let reason = SessionRecorder.StopReason(keptName: meta.stopReason)
+            meta.awaitingNote = nil
+            meta.stopReason = nil
+            RecordingStore.save(meta)
+            recordingStopped(meta, reason)
+            return
+        }
+    }
+    #endif
 
     /// Whether this iPhone can record (I1, I-i), until it can.
     private func checkCanRecord() async {
@@ -2236,7 +2358,7 @@ struct AddNoteSheet: View {
                 transcribeTask?.cancel()
             }
             announceQueued(Platform.onDevice("Turning the recording into text on this iPhone…"))
-            let text = try await OnDeviceTranscriber.transcribe(RecordingStore.audioURL(meta.id)) { done, soFar in
+            let text = try await OnDeviceTranscriber.transcribe(meta) { done, soFar in
                 transcribeProgress = done
                 transcriptSoFar = soFar
             }

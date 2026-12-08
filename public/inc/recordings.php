@@ -1,7 +1,10 @@
 <?php
 /**
- * Session recordings made in the iPhone app and turned into case notes (4.40.0). The Mac app
- * (4.41.0) does not record yet; its wording is here for when it does (4.42.0).
+ * Session recordings made in the iPhone app and turned into case notes (4.40.0). From 4.42.0 the
+ * Mac app records too: a session in the room (the microphone, as on the iPhone), or a call
+ * (Zoom, FaceTime, Teams, Remote Incident Manager or any app's sound) together with the staff
+ * member's microphone. A recording's mode is "room" or "call"; a call names the app its sound came
+ * from (call_source). An app that sends no mode (the iPhone app, 4.40.0 on) means "room".
  *
  * The phone records the session, turns the speech into text on the phone itself and keeps the
  * audio for RECORDING_KEEP_DAYS days. Neither the audio nor the transcript is ever stored here:
@@ -28,12 +31,27 @@ const RECORDING_PART_CHARS = 18000;
 const RECORDING_MAX_PARTS = 20;
 const RECORDING_TOO_LONG_MSG = 'That recording is too long to turn into one note. Split the session into shorter recordings.';
 
+/** The refusal of a call recording (consent or note) before mig_4.42.0 has run. */
+const RECORDING_CALL_UPGRADE_MSG = 'This website needs its database upgrade (4.42.0) before a note from a call recording can be saved.';
+/** The longest name of a call's sound source (call_source), as note_recordings keeps it. */
+const RECORDING_CALL_SOURCE_CHARS = 60;
+
 /** Whether the note_recordings table exists (mig_4.40.0): before the upgrade, notes show as before. */
 function recording_ready(): bool {
     static $ready = null;
     if ($ready !== null) return $ready;
     try { db()->query('SELECT id FROM note_recordings LIMIT 0'); $ready = true; }
     catch (PDOException $e) { if ($e->getCode() !== '42S02') throw $e; $ready = false; }
+    return $ready;
+}
+
+/** Whether note_recordings has mode and call_source (mig_4.42.0): before the upgrade, a room recording is saved as in 4.40.0. */
+function recording_mode_ready(): bool {
+    static $ready = null;
+    if ($ready !== null) return $ready;
+    if (!recording_ready()) return $ready = false;
+    try { db()->query('SELECT mode, call_source FROM note_recordings LIMIT 0'); $ready = true; }
+    catch (PDOException $e) { if ($e->getCode() !== '42S22') throw $e; $ready = false; }
     return $ready;
 }
 
@@ -47,9 +65,10 @@ function recording_spoken_notice(): bool {
     return (setting('recording_spoken_notice') ?? '1') !== '0';
 }
 
-/** The settings the apps read (the me action's "recording"). */
+/** The settings the apps read (the me action's "recording"). calls (4.42.0): whether a call may be
+ *  recorded (the database has mig_4.42.0); the Mac app offers only the room without it. */
 function recording_app_settings(): array {
-    return ['enabled' => recording_enabled(), 'spoken_notice' => recording_spoken_notice(), 'keep_days' => RECORDING_KEEP_DAYS];
+    return ['enabled' => recording_enabled(), 'spoken_notice' => recording_spoken_notice(), 'keep_days' => RECORDING_KEEP_DAYS, 'calls' => recording_mode_ready()];
 }
 
 /** A length in words: "1 hour 5 minutes", "45 minutes", "under a minute". */
@@ -74,6 +93,7 @@ function recording_duration_short(int $seconds): string {
  * Pat Lee at 2:05 PM). The recording stayed on that phone."
  */
 function recording_summary(array $r): string {
+    if (recording_row_mode($r) === 'call') return recording_call_summary($r);
     $recTs = strtotime((string)$r['recorded_at']);
     $conTs = strtotime((string)$r['consent_confirmed_at']);
     // The time alone when the agreement was confirmed on the day of the recording, else the date too.
@@ -82,6 +102,76 @@ function recording_summary(array $r): string {
     return 'Drafted from a session recording made in the ' . (string)$r['app'] . ' on ' . fmt_date((string)$r['recorded_at'])
         . ' (' . recording_duration_words((int)$r['duration_seconds']) . '). Everyone on the session agreed to be recorded (confirmed by '
         . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . '). The recording stayed on that ' . ((string)$r['app'] === 'Mac app' ? 'Mac' : 'phone') . '.';
+}
+
+/** A recording row's mode: "call", or "room" for every other value (a row from before mig_4.42.0 has none). */
+function recording_row_mode(array $r): string {
+    return ($r['mode'] ?? null) === 'call' ? 'call' : 'room';
+}
+
+/**
+ * The line for a call (4.42.0): "Drafted from a recording of a call made in the Mac app on Dec 8,
+ * 2026 (45 minutes), with the sound from zoom.us and the staff member's microphone. Everyone on
+ * the call agreed to be recorded (confirmed by Pat Lee at 2:05 PM). The recording stayed on that Mac."
+ */
+function recording_call_summary(array $r): string {
+    $recTs = strtotime((string)$r['recorded_at']);
+    $conTs = strtotime((string)$r['consent_confirmed_at']);
+    $when = $conTs !== false && $recTs !== false && date('Y-m-d', $conTs) === date('Y-m-d', $recTs) ? date('g:i A', $conTs) : fmt_datetime((string)$r['consent_confirmed_at']);
+    $name = trim((string)($r['recorded_by_name'] ?? ''));
+    $source = trim((string)($r['call_source'] ?? ''));
+    return 'Drafted from a recording of a call made in the ' . (string)$r['app'] . ' on ' . fmt_date((string)$r['recorded_at'])
+        . ' (' . recording_duration_words((int)$r['duration_seconds']) . '), with the sound from ' . ($source !== '' ? $source : 'the call') . ' and the staff member\'s microphone.'
+        . ' Everyone on the call agreed to be recorded (confirmed by ' . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . ').'
+        . ' The recording stayed on that ' . ((string)$r['app'] === 'Mac app' ? 'Mac' : 'phone') . '.';
+}
+
+/**
+ * A recording's mode and call source as an app sent them (recording_consent's and ai_*'s top-level
+ * values, or add_note's recording object): [mode, call_source, null] or [null, null, the refusal
+ * naming the field]. A missing (or null) mode is "room", as every app before 4.42.0 records.
+ * call_source is needed for a call and refused for a room recording; it is the plain name of the
+ * app the call's sound came from: trimmed, 1 to 60 characters, with no line breaks or control characters.
+ * $withSource false (ai_condense_transcript, ai_generate_note) reads the mode alone.
+ */
+function recording_mode_input(array $in, bool $withSource = true): array {
+    $mode = $in['mode'] ?? null;
+    if ($mode === null) $mode = 'room';
+    if ($mode !== 'room' && $mode !== 'call') return [null, null, 'The recording mode (mode) must be "room" (the microphone in the room) or "call" (a call\'s sound with the microphone).'];
+    if (!$withSource) return [$mode, null, null];
+    $has = array_key_exists('call_source', $in) && $in['call_source'] !== null;
+    if ($mode === 'room') {
+        if ($has) return [null, null, 'The call\'s sound source (call_source) is sent only with a call recording (mode "call"). Leave it out for a recording in the room.'];
+        return ['room', null, null];
+    }
+    if (!$has) return [null, null, 'The call\'s sound source (call_source) is needed for a call recording: the name of the app the call\'s sound came from, for example zoom.us.'];
+    $src = $in['call_source'];
+    if (!is_string($src) || !mb_check_encoding($src, 'UTF-8')) return [null, null, 'The call\'s sound source (call_source) must be text: the name of the app the call\'s sound came from.'];
+    // Unicode white space too (a no-break or ideographic space), so a source of spaces alone is refused.
+    $src = (string)preg_replace('/^[\s\p{Z}]+|[\s\p{Z}]+$/u', '', $src);
+    if (preg_match('/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u', $src)) return [null, null, 'The call\'s sound source (call_source) must be plain text, without line breaks or control characters.'];
+    $len = mb_strlen($src);
+    if ($len < 1 || $len > RECORDING_CALL_SOURCE_CHARS) return [null, null, 'The call\'s sound source (call_source) must be 1 to ' . RECORDING_CALL_SOURCE_CHARS . ' characters.'];
+    return ['call', $src, null];
+}
+
+/** What recording_consent's audit entry adds for a call (4.42.0): " (a call, sound from zoom.us)"; nothing for the room. */
+function recording_call_words(string $mode, ?string $source): string {
+    return $mode === 'call' ? ' (a call, sound from ' . (string)$source . ')' : '';
+}
+
+/** Who agreed, in recording_consent's audit entry: "everyone on the call" for a call (4.42.0), as before for the room. */
+function recording_consent_who(string $mode): string {
+    return $mode === 'call' ? 'everyone on the call' : 'everyone on the session';
+}
+
+/**
+ * What the AI is told about a call's transcript (4.42.0; added to the condensing and the note
+ * generator's instructions in call mode only, so a room recording's are as before).
+ */
+function recording_call_prompt_rule(): string {
+    return 'The transcript is labelled: lines from the staff member\'s microphone start "Staff member:" and lines from the call\'s sound start "Others on the call:". '
+        . '"Others on the call" may include a remote screen reader\'s speech (for example during Remote Incident Manager support): that speech describes the other computer\'s screen and is not something the client said, so use it only as context for what was being worked on.';
 }
 
 /** The recording rows of these notes, by note id, each with recorded_by_name. Empty before the upgrade. */
@@ -102,7 +192,9 @@ function recording_api(?array $r): ?array {
     return ['recorded_at' => (string)$r['recorded_at'], 'duration_seconds' => (int)$r['duration_seconds'],
         'consent_confirmed_at' => (string)$r['consent_confirmed_at'], 'spoken_notice' => (int)$r['spoken_notice'] === 1,
         'app' => (string)$r['app'], 'recorded_by_name' => $r['recorded_by_name'] !== null ? (string)$r['recorded_by_name'] : null,
-        'summary' => recording_summary($r)];
+        'summary' => recording_summary($r),
+        // 4.42.0: "room" (also for a row from before the upgrade) or "call", and the call's sound source (null for the room).
+        'mode' => recording_row_mode($r), 'call_source' => recording_row_mode($r) === 'call' && ($r['call_source'] ?? null) !== null ? (string)$r['call_source'] : null];
 }
 
 /** The summary line as the website shows it under a note's heading ('' for a note without a recording). */
@@ -139,13 +231,36 @@ function recording_input(mixed $raw): array {
     if ($con < $rec - 12 * 3600) return [null, 'The time everyone\'s agreement was confirmed (consent_confirmed_at) is more than 12 hours before the recording started (recorded_at). Confirm again when you start recording.'];
     $spoken = $raw['spoken_notice'] ?? null;
     if (!is_bool($spoken)) return [null, 'Whether the recording notice was spoken (spoken_notice) must be true or false.'];
-    return [['recorded_at' => date('Y-m-d H:i:s', $rec), 'duration_seconds' => $dur, 'consent_confirmed_at' => date('Y-m-d H:i:s', $con), 'spoken_notice' => $spoken], null];
+    // 4.42.0: a call recorded in the Mac app; no mode (the iPhone app) is the room.
+    [$mode, $source, $modeErr] = recording_mode_input($raw);
+    if ($modeErr !== null) return [null, $modeErr];
+    return [['recorded_at' => date('Y-m-d H:i:s', $rec), 'duration_seconds' => $dur, 'consent_confirmed_at' => date('Y-m-d H:i:s', $con), 'spoken_notice' => $spoken,
+        'mode' => $mode, 'call_source' => $source], null];
 }
 
 /** Save a note's recording row (inside the note's transaction) and audit it on the client. */
 function recording_save(int $noteId, int $clientId, array $v, int $userId, string $app): void {
-    db()->prepare('INSERT INTO note_recordings (note_id, recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice) VALUES (?,?,?,?,?,?,?)')
-        ->execute([$noteId, $userId, mb_substr($app, 0, 60), $v['recorded_at'], $v['duration_seconds'], $v['consent_confirmed_at'], $v['spoken_notice'] ? 1 : 0]);
+    $mode = ($v['mode'] ?? 'room') === 'call' ? 'call' : 'room';
+    if (!recording_mode_ready()) {
+        // Before mig_4.42.0 (add_note refuses a call until then): the row as 4.40.0 saved it.
+        db()->prepare('INSERT INTO note_recordings (note_id, recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice) VALUES (?,?,?,?,?,?,?)')
+            ->execute([$noteId, $userId, mb_substr($app, 0, 60), $v['recorded_at'], $v['duration_seconds'], $v['consent_confirmed_at'], $v['spoken_notice'] ? 1 : 0]);
+        $mode = 'room';
+    } else db()->prepare('INSERT INTO note_recordings (note_id, recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice, mode, call_source) VALUES (?,?,?,?,?,?,?,?,?)')
+        ->execute([$noteId, $userId, mb_substr($app, 0, 60), $v['recorded_at'], $v['duration_seconds'], $v['consent_confirmed_at'], $v['spoken_notice'] ? 1 : 0,
+            $mode, $mode === 'call' ? (string)$v['call_source'] : null]);
+    if ($mode === 'call') {
+        // The consent time comes before the source, and the source is cut if need be, so the whole
+        // line fits the audit log's 255 characters and the confirmed time is never lost.
+        $head = 'Case note drafted from a recording of a call made in the ' . $app . ' on ' . fmt_date($v['recorded_at'])
+            . ' (' . recording_duration_short((int)$v['duration_seconds']) . '). Everyone on the call agreed to be recorded (confirmed ' . fmt_datetime($v['consent_confirmed_at']) . '). Sound from ';
+        $tail = ' and the staff member\'s microphone.';
+        $source = (string)$v['call_source'];
+        $room = 255 - mb_strlen($head) - mb_strlen($tail);
+        if (mb_strlen($source) > $room) $source = rtrim(mb_substr($source, 0, max(1, $room - 1))) . "\u{2026}";
+        audit($userId, 'note.recording', 'client', $clientId, $head . $source . $tail);
+        return;
+    }
     audit($userId, 'note.recording', 'client', $clientId, 'Case note drafted from a session recording made in the ' . $app . ' on ' . fmt_date($v['recorded_at'])
         . ' (' . recording_duration_short((int)$v['duration_seconds']) . '). Everyone on the session agreed to be recorded (confirmed ' . fmt_datetime($v['consent_confirmed_at']) . ').');
 }
@@ -156,9 +271,10 @@ function recording_save(int $noteId, int $clientId, array $v, int $userId, strin
  * redacted as the note generator redacts them, asked to stay within its share of the 18,000
  * characters the joined parts may take. Returns ['ok', 'text', 'error'].
  */
-function recording_condense_part(string $part, int $n, int $of, ?array $client, int $userId): array {
+function recording_condense_part(string $part, int $n, int $of, ?array $client, int $userId, string $mode = 'room'): array {
     $budget = intdiv(RECORDING_PART_CHARS, max(1, $of));
     $sys = 'This is part ' . $n . ' of ' . $of . ' of a transcript of a session between a staff member and a client of an assistive technology and vocational rehabilitation service. '
+        . ($mode === 'call' ? recording_call_prompt_rule() . ' ' : '')
         . 'Write down every fact, skill practised, problem, decision, plan and follow-up in plain sentences. Leave out small talk. Do not add anything that was not said. '
         . 'Use at most ' . $budget . ' characters.' . ai_plain_text_rule();
     // About 4 characters a token, with room to finish the last sentence.

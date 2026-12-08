@@ -369,7 +369,7 @@ if ($postMax > 0 && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $postMax) {
 const API_ARRAY_INPUT_KEYS = ['scores', 'levels', 'present', 'homework', 'values', 'history', 'params', 'sections', 'answers', 'custom', 'info', 'orig',
     'client_ids', 'tracks', 'listed', 'attended', 'times', 'task_ids',
     'attachment',   // 4.37.0: a tech assessment's report attachment ({name, data})
-    'recording',   // 4.40.0: add_note's session recording ({recorded_at, duration_seconds, consent_confirmed_at, spoken_notice})
+    'recording',   // 4.40.0: add_note's session recording ({recorded_at, duration_seconds, consent_confirmed_at, spoken_notice}; 4.42.0 mode, call_source)
     'invoice_ids', 'plan_days'];   // 4.38.0: several drafts submitted at once; the days of the week of a booking plan   // custom and info: 4.25.0 (custom fields, release requests); orig: 4.28.0 (a stale save's opened values); 4.35.0: a group's clients and tracks, its attendance, the times offered (inc/api_435.php)
 // A decoded JSON body takes many times its own size in memory, so a body larger than
 // this is decoded only once the caller's token has been checked (below): only the
@@ -1376,6 +1376,7 @@ switch ($action) {
             if ($addendumTo !== null) fail('A session recording cannot be attached to an addendum. Save it as a new note instead.', 422);
             [$noteRecording, $recErr] = recording_input($input['recording']);
             if ($recErr !== null) fail($recErr, 422);
+            if ($noteRecording['mode'] === 'call' && !recording_mode_ready()) fail(RECORDING_CALL_UPGRADE_MSG, 422);
         }
         // A note may be attached to one of the client's own training tracks.
         $trackId = (int)($input['track_id'] ?? 0) ?: null;
@@ -4874,6 +4875,11 @@ switch ($action) {
         // parts the app condensed one by one with ai_condense_transcript, joined: up to 24,000 characters,
         // in one AI call as any note. Accepted while recording is turned off (it only stops new recordings).
         $fromRecording = ($input['source'] ?? null) === 'recording';
+        // mode (4.42.0): "call" for a call recorded in the Mac app, whose transcript is labelled by
+        // speaker; the AI is told so. None (the iPhone app) or "room" leaves the instructions as before.
+        [$recMode, , $recModeErr] = recording_mode_input($input, false);
+        if ($recModeErr !== null) fail($recModeErr, 422);
+        if ($recMode === 'call' && !$fromRecording) fail('A call\'s mode (mode "call") is sent only with a transcript from a recording (source "recording").', 422);
         if ($fromRecording && is_string($input['text'] ?? null) && mb_strlen(trim($input['text'])) > RECORDING_TEXT_LIMIT) fail(RECORDING_TOO_LONG_MSG, 422);
         $messy = api_text($input, 'text', $fromRecording ? RECORDING_TEXT_LIMIT : 20000, 'The session notes');
         $fmt = (string)($input['note_format'] ?? '');
@@ -4889,9 +4895,9 @@ switch ($action) {
         $c = db()->prepare('SELECT * FROM clients WHERE id = ?'); $c->execute([$cid]);
         $client = $c->fetch() ?: null;
         if ($client === null) fail('Client not found.', 404);
-        $res = ai_generate_case_note($messy, $fmt, $client, $userId);
+        $res = ai_generate_case_note($messy, $fmt, $client, $userId, $recMode === 'call' ? recording_call_prompt_rule() : '');
         audit($userId, 'ai.draft', 'client', $cid, $fromRecording
-            ? 'case note generator from a session recording' . api_via_suffix() . ', ' . number_format(mb_strlen($messy)) . ' characters'
+            ? 'case note generator from a ' . ($recMode === 'call' ? 'recording of a call' : 'session recording') . api_via_suffix() . ', ' . number_format(mb_strlen($messy)) . ' characters'
             : 'case note generator' . api_via_suffix());
         if (!$res['ok']) fail($res['error'] !== '' ? api_ai_error($res['error']) : 'The note could not be generated.');
         out(['ok' => true, 'format' => $fmt, 'labels' => NOTE_FORMATS[$fmt],
@@ -4922,7 +4928,12 @@ switch ($action) {
             if ($sOwner === false) fail('That session was not found.', 422);
             if ((int)$sOwner !== $cid) fail('That session belongs to a different client.', 422);
         }
-        audit($userId, 'recording.consent', 'client', $cid, 'Recording started in the ' . api_app_name() . '; the staff member confirmed everyone on the session agreed to be recorded.');
+        // 4.42.0: mode "room" (also when the app sends none, as the iPhone app) or "call", with the
+        // call's sound source; the audit entry names a call: "... agreed to be recorded (a call, sound from zoom.us)."
+        [$recMode, $recSource, $recModeErr] = recording_mode_input($input);
+        if ($recModeErr !== null) fail($recModeErr, 422);
+        if ($recMode === 'call' && !recording_mode_ready()) fail(RECORDING_CALL_UPGRADE_MSG, 422);
+        audit($userId, 'recording.consent', 'client', $cid, 'Recording started in the ' . api_app_name() . '; the staff member confirmed ' . recording_consent_who($recMode) . ' agreed to be recorded' . recording_call_words($recMode, $recSource) . '.');
         out(['ok' => true, 'confirmed_at' => date('Y-m-d H:i:s')]);
     }
 
@@ -4941,12 +4952,15 @@ switch ($action) {
         $text = is_string($input['text'] ?? null) ? trim($input['text']) : '';
         if ($text === '') fail('Send the part of the transcript to condense (text).', 422);
         if (mb_strlen($text) > RECORDING_PART_CHARS) fail('The part of the transcript (text) is too long (maximum ' . number_format(RECORDING_PART_CHARS) . ' characters).', 422);
+        // mode (4.42.0): "call" adds the labelled-speaker sentences to the instructions; none (the iPhone app) is the room.
+        [$recMode, , $recModeErr] = recording_mode_input($input, false);
+        if ($recModeErr !== null) fail($recModeErr, 422);
         api_require_client($cid, $userId);
         $c = db()->prepare('SELECT * FROM clients WHERE id = ?'); $c->execute([$cid]);
         $client = $c->fetch() ?: null;
         if ($client === null) fail('Client not found.', 404);
-        $res = recording_condense_part($text, $part, $parts, $client, $userId);
-        audit($userId, 'ai.draft', 'client', $cid, 'session recording condensed, part ' . $part . ' of ' . $parts . api_via_suffix());
+        $res = recording_condense_part($text, $part, $parts, $client, $userId, $recMode);
+        audit($userId, 'ai.draft', 'client', $cid, ($recMode === 'call' ? 'recording of a call' : 'session recording') . ' condensed, part ' . $part . ' of ' . $parts . api_via_suffix());
         if (!$res['ok']) fail($res['error'] !== '' ? api_ai_error($res['error']) : 'That part of the recording could not be condensed.');
         out(['ok' => true, 'text' => $res['text']]);
     }

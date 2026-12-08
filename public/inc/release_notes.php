@@ -6,6 +6,11 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.42.0' => [
+        'Record sessions in the Mac app: an in-person session with the Mac\'s microphone, or a call on the Mac with your microphone and the call\'s sound, from Zoom, FaceTime, Microsoft Teams, Remote Incident Manager (with its voice conversation setting on), a browser or any other app. The transcript says which lines are yours ("Staff member") and which are the others on the call.',
+        'As on the iPhone, you confirm everyone agreed before each recording, the Mac turns speech into text on the Mac itself, the audio stays only on that Mac for 30 days, and only the text goes to the AI when you make the note. The first call recording asks for the Mac\'s System Audio Recording permission. A menu bar item, the Dock and the lock screen let you stop a recording at any time.',
+        'Administrators can give a Mac app download page on Phone apps, so their own Mac app points staff to it when a newer version is out.',
+    ],
     '4.41.0' => [
         'A Mac app for the whole system, built from the same code as the iPhone app: a sidebar with every section, menus and keyboard shortcuts (Command-F to search, Command-R to refresh), Touch ID or your Mac password to unlock, signing documents with the trackpad or mouse, and Choose a file for photos and documents. It works fully with VoiceOver and the keyboard.',
         'The Mac app is a direct download, signed and checked by Apple; your administrator gives you the link. Phones and Macs signed in to the app are listed on My Account, and a lost Mac can be signed out or wiped the same way as a phone. Recording sessions on the Mac comes in the next release.',

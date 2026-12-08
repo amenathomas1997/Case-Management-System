@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.41.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "72"') == 3,
-             'the app, widget and Mac app are version 4.41.0 (72)')
+static_check(project_yml.count('MARKETING_VERSION: "4.42.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "73"') == 3,
+             'the app, widget and Mac app are version 4.42.0 (73)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -548,8 +548,8 @@ static_check('static func notesWithMembers(_ notes: [SessionNoteTarget], group: 
              and '"Next: \\(name), \\(index + 1) of \\(total)."' in schedule_swift
              and 'cancelLabel: "Skip for now")' in schedule_swift
              and 'if groupNoteIndex + 1 < groupNotes.count {' in schedule_swift
-             # 4.40.0: a recording in progress is asked about first (Stop recording?).
-             and re.search(r'Button\(cancelLabel\) \{\s*if recorder\.isActive \{ askingStopToLeave = true \}\s*else if hasChanges \{ askingDiscard = true \} else \{ dismiss\(\) \}', clients_swift)
+             # 4.40.0: a recording in progress is asked about first (Stop recording?); 4.42.0 this note's.
+             and re.search(r'Button\(cancelLabel\) \{\s*if recordingHere \{ askingStopToLeave = true \}\s*else if hasChanges \{ askingDiscard = true \} else \{ dismiss\(\) \}', clients_swift)
              and 'cancelLabel: request.cancelLabel, onSaved: onSaved)' in swift_sources['SessionNotes.swift'],
              'Review 2: each note after a group is linked to the member\'s track and session, and every note is walked through ("Next: …, N of M", Skip for now)')
 # Review item 3: Reload refreshes the 4.35.0 fields and orig carries them.
@@ -2308,7 +2308,7 @@ enum RecordingStore {
     static func sweep() {}
     static func removeAll() { try? FileManager.default.removeItem(at: directory) }
 }
-''' + '\n'.join(swift_decl(_rec, head) for head in ('struct RecordingSettings:', 'struct NoteRecording:', 'enum RecordingRules {',
+''' + '\n'.join(swift_decl(_rec, head) for head in ('struct RecordingSettings:', 'struct NoteRecording:', 'struct TimedText:', 'enum RecordingRules {',
                                                      'enum RecordingSettingsCache {')) + '\n'
 prefix += ('enum SpeechController {\n    enum ConfirmAnswer: Equatable { case yes, no, unclear }\n'
            + voice[c:d].replace('nonisolated static func', 'static func', 1) + '}\n')
@@ -2741,10 +2741,10 @@ recordings_php = php('inc/recordings.php')
 
 # I10: the reply keys the app reads, as the server sends them.
 static_check('var recording: RecordingSettings?' in between(api_swift, 'struct MeResponse: Decodable {', '\n}\n')
-             and coding_keys(rec_swift, 'RecordingSettings') == {'enabled', 'spokenNotice', 'keepDays'}
+             and coding_keys(rec_swift, 'RecordingSettings') == {'enabled', 'spokenNotice', 'keepDays', 'calls'}
              and 'recording = me.recording' in swift_func(api_swift, 'func refreshMe() async {')
              and 'recording = nil' in swift_func(api_swift, 'func clearIdentity() {'),
-             '4.40.0 I1: me.recording (enabled, spoken_notice, keep_days) is read, and forgotten with the account')
+             '4.40.0 I1: me.recording (enabled, spoken_notice, keep_days; 4.42.0 calls) is read, and forgotten with the account')
 static_check('reply["confirmed_at"] as? String' in rec_swift
              and 'let summary: String?' in between(rec_swift, 'struct NoteRecording: Decodable {', '\n}\n')
              and 'recording = try? c.decodeIfPresent(NoteRecording.self, forKey: .recording)' in api_swift
@@ -2820,7 +2820,8 @@ static_check('SpeechTranscriber(locale: supported, preset: .transcription)' in r
              and 'case .supported:' in capability and 'guard online else {' in capability
              and 'downloadAndInstall()' in capability and 'return .needsModel(' in capability
              and 'Recording needs the speech model for \\(language). Connect to the internet once so the iPhone can download it.' in note_sheet
-             and 'if #unavailable(iOS 26) {' in swift_func(note_sheet, 'private func prepareToRecord() async {'),
+             # 4.42.0 MM5: and on macOS 14 and 15 (SFSpeechRecognizer there too) it is asked.
+             and 'if #unavailable(iOS 26, macOS 26) {' in swift_func(note_sheet, 'private func prepareToRecord() async {'),
              '4.40.0 I-i: iOS 26 downloads a missing speech model when online, says so when offline, and asks no Speech Recognition permission')
 recognizer_fn = swift_func(rec_swift, 'private static func withRecognizer(')
 static_check('RecordingRules.partEnd(start: start, total: total, sampleRate: rate, quietBlocks: quiet, blockFrames: blockFrames)' in recognizer_fn
@@ -2830,9 +2831,10 @@ static_check('RecordingRules.partEnd(start: start, total: total, sampleRate: rat
              '4.40.0 I-e/I-d: iOS 16-25 parts of at most 50 seconds cut at the quietest moment, each with a 120-second limit, cancellable')
 static_check('Recording needs an iPhone that can turn speech into text on the phone itself. This iPhone can\'t, so recording is off.' in note_sheet
              and 'editNote == nil && addendumParent == nil && (api.recordingAllowed || attached != nil)' in note_sheet
-             and 'var recordingAllowed: Bool { !Platform.isMac && recording?.enabled == true && recordingDraft }' in rec_swift
+             # 4.42.0: the Mac too (4.41.0 had !Platform.isMac here); the iPhone's rule is unchanged.
+             and 'var recordingAllowed: Bool { recording?.enabled == true && recordingDraft }' in rec_swift
              and 'recordingDraft = aiHas("draft")' in api_swift
-             and note_sheet.index('if recordingOffered {') < note_sheet.index('if generatorShown {')
+             and note_sheet.index('if recordingOffered || (Platform.isMac && recordingHere) {') < note_sheet.index('if generatorShown {')
              and 'body_ = RecordingRules.appending' not in note_sheet,
              '4.40.0 I1/I2/I-h: Record session only for a new note with the AI draft feature; the transcript never goes into the note itself')
 
@@ -2903,9 +2905,9 @@ static_check('UIApplication.didBecomeActiveNotification' in rec_swift and 'self?
              and 'pausedSaid = false' in between(rec_swift, 'case .began:', 'case .ended:')
              and 'announce("Recording cancelled.")' in finish_fn,
              '4.40.0 I-l/F9: still paused by a call is said once per interruption, on return if not before; a stop during the notice says Recording cancelled')
-static_check('.background(DismissAttemptWatcher { if recorder.isActive { askingStopToLeave = true } })' in note_sheet
+static_check('.background(DismissAttemptWatcher { if recordingHere { askingStopToLeave = true } })' in note_sheet
              and 'presentationControllerDidAttemptToDismiss' in rec_swift
-             and 'if asking && recorder.isActive { askingDiscard = false; askingStopToLeave = true }' in note_sheet,
+             and 'if asking && recordingHere { askingDiscard = false; askingStopToLeave = true }' in note_sheet,
              '4.40.0 I-m: a swipe down or the escape gesture while recording asks Stop recording?')
 static_check(account_swift.count('recordingsRemoved(RecordingStore.countAll())') == 2 and 'RecordingStore.count(owner' not in between(account_swift, 'confirmingSignOut, titleVisibility', 'func accountSection'),
              '4.40.0 I-n: the sign-out confirmations count every recording on the phone')
@@ -2920,8 +2922,8 @@ static_check(all(x in record_settings for x in ('AVFormatIDKey: Int(kAudioFormat
              and 'kAudioFormatMPEG4AAC' in between(store_src, 'static let keptSettings', ']\n') and 'static let keptExtension = "m4a"' in store_src,
              '4.40.0 F5: recorded as 16 kHz mono 16-bit linear PCM in CAF (readable after a crash), kept as AAC in M4A')
 static_check('RecordingStore.convertWhenReady(current.id)' in finish_fn
-             and 'try await waitForProtectedData()' in convert_fn and 'await convertToAAC(from: caf, to: m4a)' in convert_fn
-             and 'if converted {' in convert_fn and 'try? FileManager.default.removeItem(at: caf)' in between(convert_fn, 'if converted {', '} else {')
+             and 'try await waitForProtectedData()' in convert_fn and ': await convertToAAC(from: caf, to: m4a)' in convert_fn
+             and 'if converted {' in convert_fn and 'try? fm.removeItem(at: caf)' in between(convert_fn, 'if converted {', '} else {')
              and 'let check = try AVAudioFile(forReading: target)' in store_src
              and 'convertWhenReady(id)' in recover and 'await RecordingStore.finishConversion(meta.id)' in transcribe_fn
              and 'try? FileManager.default.removeItem(at: m4aURL(id))' in swift_func(store_src, 'static func delete(_ id: String) {'),
@@ -2978,7 +2980,9 @@ static_check('A note from this recording was already saved. Write another note f
 # I3/I4: wording.
 static_check('"Record this session with \\(clientName.isEmpty ? "this client" : clientName)?"' in note_sheet
              and 'Only continue if everyone on this session agreed to be recorded. The recording stays on this iPhone and is deleted after' in note_sheet
-             and 'Button("Everyone agreed, record")' in note_sheet and '.keyboardShortcut(.defaultAction)' in note_sheet
+             # 4.42.0: through consentButton, "Everyone agreed, record" on the iPhone (call false).
+             and 'Button(RecordingRules.consentButton(call: recordingCall))' in note_sheet and '.keyboardShortcut(.defaultAction)' in note_sheet
+             and 'call ? "Everyone on the call agreed, record" : "Everyone agreed, record"' in rec_swift
              and '"This session is being recorded for case notes."' in rec_swift,
              '4.40.0 I3: the consent question, its buttons and the spoken notice use the shared wording')
 static_check('announce("Recording paused. Choose Resume to go on.")' in rec_swift
@@ -3010,6 +3014,7 @@ run440 = 'import Foundation\nimport CryptoKit\nenum Platform { static func onDev
     swift_decl(rec_swift, 'struct NoteRecording:'),
     swift_decl(rec_swift, 'struct RecordingConsentReply:'),
     swift_decl(rec_swift, 'struct CondensedPartReply:'),
+    swift_decl(rec_swift, 'struct TimedText:'),
     swift_decl(rec_swift, 'enum RecordingRules {'),
     swift_decl(rec_swift, 'enum RecordingSettingsCache {'),
 ]) + r'''
@@ -3156,8 +3161,13 @@ static_check('CaseManagementMac:' in proj441.split('schemes:', 1)[1] if 'schemes
 rec441 = (ios441 / 'Sources' / 'SessionRecording.swift').read_text()
 acct441 = (ios441 / 'Sources' / 'AccountView.swift').read_text()
 api441 = (ios441 / 'Sources' / 'API.swift').read_text()
-static_check('!Platform.isMac && recording?.enabled == true' in rec441, '4.41.0: recording is never offered on the Mac')
-static_check(_re441.search(r'#if os\(iOS\)[^#]*RecordingsView', acct441) is not None, '4.41.0: the Recordings list is iPhone only')
+# 4.42.0 replaces 4.41.0's "never on the Mac": the same server and AI draft gate on both.
+static_check('!Platform.isMac' not in between(rec441, 'var recordingAllowed: Bool', '\n')
+             and 'var recordingAllowed: Bool { recording?.enabled == true && recordingDraft }' in rec441,
+             '4.42.0 R1: recording is offered on the Mac, with the server\'s recording.enabled and the AI note generator as on the iPhone')
+static_check(_re441.search(r'#if os\(iOS\)[^#]*RecordingsView', acct441) is None
+             and 'LabeledContent(Platform.onDevice("Recordings on this iPhone")' in acct441,
+             '4.42.0 R7: Recordings on this Mac (Account) on the Mac too')
 static_check('if key == "voice" { return false }' in api441.split('func aiHas', 1)[1].split('\n    }', 1)[0],
              '4.41.0: the voice assistant is not offered on the Mac')
 raw441 = [p.name for p in (ios441 / 'Sources').glob('*.swift') if p.name != 'PlatformCompat.swift'
@@ -3168,7 +3178,10 @@ rel441 = (ios441 / 'mac-release.sh').read_text()
 static_check('notarytool submit' in rel441 and '--keychain-profile "$PROFILE"' in rel441 and '--wait' in rel441
              and 'stapler staple' in rel441 and 'ditto -c -k --keepParent' in rel441 and 'developer-id' in (ios441 / 'MacExportOptions.plist').read_text(),
              '4.41.0: the Mac release script signs with Developer ID, notarizes, staples and zips')
-static_check('--password' not in rel441 and '--apple-id' not in rel441 and not _re441.search(r'echo[^\n]*(PASSWORD|SECRET|TOKEN)', rel441, _re441.I),
+# --apple-id only where the script offers to save the profile: Apple's own tool asks for the password.
+static_check('--password' not in rel441 and all('notarytool store-credentials' in l for l in rel441.split('\n') if '--apple-id' in l)
+             # Never a password, secret or token variable echoed (the words may appear in instructions).
+             and not _re441.search(r'(echo|printf)[^\n]*\$\{?\w*(PASSWORD|SECRET|TOKEN)', rel441, _re441.I),
              '4.41.0: the release script uses the keychain profile and never prints a notary password')
 mac441 = (ios441 / 'Mac' / 'MacApp.swift').read_text()
 static_check('A newer Mac app, ' in mac441 and 'CMSMacDownloadURL' in mac441 and 'minWidth: 900, minHeight: 600' in mac441,
@@ -3351,3 +3364,374 @@ static_check('guard let self, !self.screenLocked else { return }' in lock441 and
              and '.onReceive(navigation.$tab.dropFirst())' in mac441
              and 'recordingsRemoved(RecordingStore.countAll())' in between(mac441, 'struct MacMainView: View {', '\n    private func handle('),
              'L1/L2/L5/L6/L7/L8: screen lock, windows put away, Help menu, same-tab reminders, sign-out words, observers removed')
+
+# 4.42.0 (R1-R11): the Mac app records calls (a Core Audio process tap and the microphone) and the room.
+ios442 = Path('ios')
+rec442 = (ios442 / 'Sources' / 'SessionRecording.swift').read_text()
+notes442 = (ios442 / 'Sources' / 'ClientsView.swift').read_text()
+cap442 = (ios442 / 'Mac' / 'MacCallCapture.swift').read_text()
+ui442 = (ios442 / 'Mac' / 'MacRecording.swift').read_text()
+lock442 = (ios442 / 'Mac' / 'MacAppLock.swift').read_text()
+macapp442 = (ios442 / 'Mac' / 'MacApp.swift').read_text()
+app442 = (ios442 / 'Sources' / 'CaseManagementApp.swift').read_text()
+proj442 = (ios442 / 'project.yml').read_text()
+macplist442 = (ios442 / 'Mac' / 'Info.plist').read_text()
+mac_target442 = proj442.split('  CaseManagementMac:', 1)[1].split('\n  CaseManagementWidget:', 1)[0]
+consent442 = swift_func(notes442, 'private func consentGiven() async {')
+
+# R1: on, sandboxed, the usage description, the entitlement.
+# 4.42.0 final fix 8: it names all sound on this Mac too.
+capture_text = ('Sound from the call app you choose (for example Zoom, FaceTime, Teams or Remote Incident Manager), or all sound on this Mac '
+                'if you choose that, is recorded with your microphone when you record a session. Recordings stay on this Mac.')
+static_check('NSAudioCaptureUsageDescription: ' + capture_text in mac_target442
+             and '<key>NSAudioCaptureUsageDescription</key>\n\t<string>' + capture_text + '</string>' in macplist442
+             and 'NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record. Recordings stay on this Mac.' in mac_target442
+             and 'NSSpeechRecognitionUsageDescription:' in mac_target442
+             and 'com.apple.security.device.audio-input: true' in mac_target442 and 'com.apple.security.app-sandbox: true' in mac_target442
+             and 'ENABLE_HARDENED_RUNTIME: YES' in mac_target442 and 'ENABLE_APP_SANDBOX: YES' in mac_target442
+             and 'NSAudioCaptureUsageDescription' not in proj442.split('  CaseManagementMac:', 1)[0],
+             '4.42.0 R1: the Mac app stays sandboxed with hardened runtime, has the microphone entitlement and says why it records call sound')
+
+# R1/R11: the iPhone is unchanged.
+static_check('var recordingAllowed: Bool { recording?.enabled == true && recordingDraft }' in rec442
+             and '@StateObject private var recorder = SessionRecorder.forEditor()' in notes442
+             and '#else\n        return SessionRecorder()\n        #endif' in swift_func(rec442, 'static func forEditor() -> SessionRecorder {')
+             and 'if recordingHere && !Platform.isMac { leaving = true; recorder.stop() }' in notes442
+             and 'recorder.isActive && (!Platform.isMac || (' in notes442
+             and between(consent442, '#if os(macOS)', '#endif').count('modeFields') == 1
+             and 'speak = false' in between(consent442, '#if os(macOS)\n        meta.mode', '#endif')
+             and 'return false' in between(notes442, 'private var recordingCall: Bool {', '\n    }\n').split('#else', 1)[1],
+             '4.42.0 R1/R9: the iPhone keeps its own recorder, stops when the editor closes, speaks the notice and sends no mode')
+
+# R2: the quiet pickers.
+static_check('Picker("What to record", selection: $choice.call)' in ui442 and 'Text("This room (microphone)").tag(false)' in ui442
+             and 'Text("A call on this Mac and my microphone").tag(true)' in ui442
+             and 'Picker("Call sound from", selection: $choice.sourceID)' in ui442 and 'Text("All sound on this Mac").tag("")' in ui442
+             and 'ForEach(choice.apps) { app in Text(app.name).tag(app.id) }' in ui442
+             and 'announce' not in between(ui442, 'struct MacRecordChoiceView: View {', '\n}\n')
+             and 'onChange' not in between(ui442, 'struct MacRecordChoiceView: View {', '\n}\n')
+             and '$0.activationPolicy == .regular' in ui442 and 'RecordingRules.rememberedSource(stored, running: apps.map(\\.id))' in ui442
+             and 'if callsOffered { MacRecordChoiceView() }' in notes442,
+             '4.42.0 R2: What to record and Call sound from are quiet pickers with plain app names, remembered (All sound when that app is not running)')
+
+# R3: the tap, the excluded processes, the real-time thread and the teardown.
+static_check(all(s in cap442 for s in ('CATapDescription(monoGlobalTapButExcludeProcesses: processes)', 'CATapDescription(monoMixdownOfProcesses: processes)',
+                                       'description.muteBehavior = .unmuted', 'description.isPrivate = true', 'AudioHardwareCreateProcessTap(description, &created)',
+                                       'kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tapUID', 'kAudioAggregateDeviceIsPrivateKey: true',
+                                       'AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil)', 'AudioDeviceStart(device, proc)',
+                                       'kAudioHardwarePropertyProcessObjectList', 'kAudioProcessPropertyBundleID', 'kAudioProcessPropertyPID',
+                                       'kAudioHardwarePropertyDefaultOutputDevice', 'self?.rebuild()', 'kAudioTapPropertyDescription')),
+             '4.42.0 R3: a private, unmuted Core Audio process tap in a private aggregate device, rebuilt when the output device changes')
+excl442 = swift_func(cap442, 'static func excluded(from list: [Entry]) -> [AudioObjectID] {')
+static_check('RecordingRules.excludedFromAllSound($0.bundleID, own: own)' in excl442 and '$0.pid == me' in excl442
+             and 'let me = getpid()' in excl442 and 'Bundle.main.bundleIdentifier' in excl442
+             and all('"' + b + '"' in between(rec442, 'static let excludedSoundBundleIDs', ']\n')
+                     for b in ('com.apple.VoiceOver', 'com.apple.speech', 'com.apple.speech.speechsynthesisd', 'com.apple.speech.synthesis.SpeechSynthesisServer', 'com.apple.sirittsd'))
+             and '"com.apple.facetime": ["com.apple.avconferenced"]' in rec442,
+             '4.42.0 R2/R3: All sound leaves out this app, VoiceOver and the system\'s speech (found by bundle ID at run time); FaceTime takes in avconferenced')
+# The block's body (after its parameters).
+ioproc442 = between(cap442, 'AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) {', '\n        }\n').split(' in\n', 1)[1]
+ring_write442 = swift_func(cap442, 'func write(_ source: UnsafePointer<Float>, frames: Int, stride: Int, hostTime: UInt64) {')
+_forbidden442 = ('Array(', 'append', '.write(from', 'Dispatch', 'lock', 'NSLock', 'print(', 'String(', 'allocate', 'self.', 'self?', 'try', 'Data(', 'AVAudio', '[Float]')
+static_check(ioproc442.count('ring.write(') == 1 and not any(f in ioproc442 for f in _forbidden442)
+             and not any(f in ring_write442 for f in _forbidden442) and 'cms_atomic_store(counters, written + Int64(count))' in ring_write442
+             and 'static inline void cms_atomic_store' in (ios442 / 'Mac' / 'MacAudioAtomics.h').read_text()
+             and 'memory_order_release' in (ios442 / 'Mac' / 'MacAudioAtomics.h').read_text()
+             and 'SWIFT_OBJC_BRIDGING_HEADER: Mac/MacAudioAtomics.h' in mac_target442
+             and 'samples = .allocate(capacity: size)' in between(cap442, 'init(capacity: Int) {', '\n    }\n'),
+             '4.42.0 R3: the real-time IOProc only copies into a ring buffer allocated before it starts (no allocation, lock, file work or messaging), with release/acquire atomics')
+teardown442 = swift_func(cap442, 'private func destroyAggregate() {') + swift_func(cap442, 'private func destroyTap() {')
+static_check(teardown442.index('AudioDeviceStop(') < teardown442.index('AudioDeviceDestroyIOProcID(') < teardown442.index('AudioHardwareDestroyAggregateDevice(')
+             < teardown442.index('AudioHardwareDestroyProcessTap(')
+             and swift_func(cap442, 'private func destroyTap() {').index('destroyAggregate()') < swift_func(cap442, 'private func destroyTap() {').index('AudioHardwareDestroyProcessTap(')
+             and 'AudioObjectRemovePropertyListenerBlock' in teardown442
+             and 'capture?.stop()' in swift_func(cap442, 'func stop() {\n        guard state != .stopped') if 'func stop() {\n        guard state != .stopped' in cap442 else False,
+             '4.42.0 R3: the tap is taken down in reverse order (stop, IOProc, aggregate device, tap) on stop, failure and quit')
+static_check('func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {' in ui442
+             and 'alert.messageText = question.title' in ui442 and 'recorder.stopForQuit()\n        return .terminateNow' in ui442
+             and '@NSApplicationDelegateAdaptor(MacAppDelegate.self)' in app442,
+             '4.42.0 R6: quitting while recording asks once, then stops cleanly')
+static_check('static let recordSettings' in rec442 and 'try AVAudioFile(forWriting: url, settings: RecordingStore.recordSettings, commonFormat: .pcmFormatFloat32' in cap442
+             and 'MacCallWriter' in cap442 and 'let queue = DispatchQueue(label: "cms.recording.writer"' in cap442,
+             '4.42.0 R3/R4: both channels are written on a serial queue as 16 kHz mono 16-bit linear PCM CAF files, as the iPhone records')
+
+# R3: the permission.
+static_check('Button("Open System Settings") { MacPrivacySettings.openSystemAudio() }' in ui442
+             and 'Button("Carry on with the microphone only") { recorder.carryOnMicrophoneOnly() }' in ui442
+             and 'x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture' in cap442
+             and '.accessibilityFocused($problemFocused)' in ui442
+             and 'RecordingRules.callStartFailedMessage(appName: appDisplayName)' in cap442
+             and 'RecordingRules.noCallSoundMessage(appName: appDisplayName)' in cap442,
+             '4.42.0 R3: a call sound that cannot be recorded (or is silent) says so once, with Open System Settings; never silently')
+
+# R4: the microphone in call mode.
+static_check('try input.setVoiceProcessingEnabled(true)' in cap442
+             and 'AVAudioVoiceProcessingOtherAudioDuckingConfiguration(\n                enableAdvancedDucking: false, duckingLevel: .min)' in cap442
+             and 'makeEngine(voiceProcessing: false)' in cap442 and 'Wear headphones.' in rec442 and 'Text(RecordingRules.echoWarning)' in ui442
+             and 'AVAudioRecorder(url: url, settings: RecordingStore.recordSettings)' in rec442,
+             '4.42.0 R4: call mode records the microphone with echo cancellation (ducking at its least), without it if it fails (headphones suggested); the room as before')
+
+# R5: the notice.
+static_check('Toggle(RecordingRules.noticeToggleLabel, isOn: $recorder.noticeSaid)' in ui442
+             and 'announceQueued(RecordingRules.sayNotice)' in rec442
+             and 'if answeredNotice { current.spokenNotice = noticeSaid }' in rec442
+             and 'noticeSaid' not in consent442 and 'meta.spokenNotice = false' in consent442,
+             '4.42.0 R5/MH1: in a call the staff member says the notice (announced once); spoken_notice is "I said the notice", which starts unticked')
+
+# R6: while recording.
+static_check('NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)' in ui442
+             and '@objc private func stopRecording() { recorder.stop() }' in between(ui442, 'final class MacRecordingStatusItem:', '\n}\n')
+             and 'MacRecordingStatusItem.shared.attach(lock: lock)' in macapp442 and 'MenuBarExtra' not in macapp442
+             and 'MacLockRecordingBar(recorder: SessionRecorder.macShared, clock: SessionRecorder.macShared.clock)' in lock442
+             and 'recorder.stop()' in between(ui442, 'struct MacLockRecordingBar: View {', '\n}\n')
+             and 'RecordingRules.elapsedLabel(clock.seconds, paused: recorder.phase == .paused)' in ui442
+             and 'func applicationDockMenu(_ sender: NSApplication) -> NSMenu?' in ui442 and 'title: "Stop recording"' in ui442
+             and 'beginActivity(options: [.idleSystemSleepDisabled, .userInitiated]' in rec442
+             and 'static let macShared = SessionRecorder()' in rec442,
+             '4.42.0 R6: the menu bar item, the Dock menu and the lock screen each stop the recording; the Mac stays awake; the recorder outlives the locked editor')
+
+# R7: storage.
+static_check('AVNumberOfChannelsKey: 2' in between(rec442, 'static let keptCallSettings', ']\n')
+             and 'convertCallToAAC(mic: caf, call: call, to: m4a)' in rec442 and 'check.fileFormat.channelCount == 2' in rec442
+             and 'try? fm.removeItem(at: call)' in between(swift_func(rec442, '@MainActor static func convertWhenReady(_ id: String) {'), 'if converted {', '} else {')
+             and 'var isCall = load(id)?.isCall == true && hasFrames(call)' in rec442
+             and 'for suffix in channelSuffixes { try? FileManager.default.removeItem(at: channelURL(id, suffix)) }' in rec442
+             and '.map { recordingId(fileName: $0) }).count' in rec442 and 'let id = recordingId(fileName: name)' in rec442
+             and 'var mode: String? = nil' in rec442 and 'var callSource: String? = nil' in rec442,
+             '4.42.0 R7: a call is kept as two-channel AAC (microphone, call), the CAF files kept until it converts; channel files are counted, swept and deleted with their recording')
+
+# R8, R9: transcription and the requests.
+static_check('guard Platform.isMac, RecordingStore.hasCallChannel(meta) else {' in rec442
+             and 'OnDeviceTranscriber.transcribe(meta) { done, soFar in' in notes442 and 'OnDeviceTranscriber.transcribe(meta) { done, partial in' in rec442
+             and rec442.count('request.requiresOnDeviceRecognition = true') == 2 and 'requiresOnDeviceRecognition = false' not in rec442,
+             '4.42.0 R8: a call is made into text one channel at a time on the Mac only (never server recognition), merged into labelled lines')
+static_check('for (key, value) in RecordingRules.modeFields(mode: mode, callSource: callSource) { payload[key] = value }' in rec442
+             and 'for (key, value) in RecordingRules.modeFields(mode: mode, callSource: source.name) { body[key] = value }' in consent442
+             and consent442.index('modeFields') < consent442.index('await api.confirmRecordingConsent(body)')
+             and 'if let mode = attached?.mode { partBody["mode"] = mode }' in notes442
+             and 'if let mode = attached?.mode { genBody["mode"] = mode }' in between(notes442, 'genBody["source"] = "recording"', 'guard let condensed')
+             and 'let mode: String?\n    let callSource: String?' in rec442,
+             '4.42.0 R9: mode and call_source go to recording_consent and add_note\'s recording; mode to ai_condense_transcript and ai_generate_note; the reply fields are optional')
+
+# R10: the Mac's wording.
+static_check('static func consentButton(call: Bool) -> String { call ? "Everyone on the call agreed, record" : "Everyone agreed, record" }' in rec442
+             and 'announceQueued(linked ? RecordingRules.stoppedElsewhereMessage(kept) : RecordingRules.stoppedToRecordingsMessage(kept))' in rec442
+             and 'System Settings › Privacy & Security › Microphone' in notes442,
+             '4.42.0 R10: the Mac\'s consent button and wording')
+
+# 4.42.0 review fixes (fixes-4420.md, MAC).
+resume442 = between(cap442, 'case .paused:\n            guard let engine else { return false }', 'case .ready:')
+static_check(resume442.index('engine.start()') < resume442.index('writer.ring.setPaused(false)')
+             and 'guard (try? engine.start()) != nil else { return false }' in resume442
+             and 'announce("The recording could not go on. It is still paused.' in rec442,
+             '4.42.0 CH3: on resume the microphone starts first; the call is taken again only after, and a failed start stays paused and says so')
+noticefn442 = swift_func(rec442, 'private func noticeChanged() {')
+static_check('@Published var noticeSaid = false { didSet { noticeChanged() } }' in rec442
+             and 'current.spokenNotice = noticeSaid' in noticefn442 and 'RecordingStore.save(current)' in noticefn442
+             and 'noticeSaid = false' in swift_func(rec442, 'func begin(_ newMeta: RecordingMeta, spokenNotice: Bool) throws {')
+             and 'let answeredNotice = startedAsCall' in rec442 and 'noticeSaid = true' not in rec442 + ui442 + notes442,
+             '4.42.0 MH1: "I said the notice" starts unticked every time, is saved with the recording as it changes, and is the note\'s spoken_notice')
+carry442 = swift_func(rec442, 'func carryOnMicrophoneOnly() {')
+static_check('if !kept {\n            current.mode = "room"' in carry442 and 'focusStopRequests += 1' in carry442 and 'callSoundDropped = true' in carry442
+             and 'var showsCallExtras: Bool { isActive && startedAsCall }' in rec442 and 'if recorder.showsCallExtras {' in ui442
+             and 'return writer.callRecorded' in cap442 and 'var callRecorded: Bool { ring.everHeard }' in cap442
+             and '.onValueChange(of: recorder.focusStopRequests)' in notes442,
+             '4.42.0 MH2/CH2: the microphone only keeps any call sound recorded (else it becomes the room), keeps the notice toggle and moves VoiceOver to Stop')
+rebuild442 = swift_func(cap442, 'private func rebuild(attempt: Int = 0) {')
+static_check('destroyTap()' not in rebuild442 and 'destroyAggregate()' in rebuild442 and '(attempt == 0 ? 0.5 : 2)' in rebuild442
+             and 'report(.deviceChanged(retrying: true))' in rebuild442 and 'report(.deviceChanged(retrying: false))' in rebuild442
+             and 'case startFailed' in cap442 and 'case silent(offerMicrophoneOnly: Bool)' in cap442,
+             '4.42.0 CH2: a fault is told apart from silence; a failed rebuild keeps the tap and tries again after 0.5 and 2 seconds, then on the next output change')
+static_check('keepForItsNote(&current)' in rec442 and 'current.awaitingNote = true' in rec442 and 'fields["recording_id"] = current.id' in rec442
+             and 'attachStoppedElsewhere()' in notes442 and 'meta.awaitingNote == true, !meta.noteSaved' in notes442
+             and 'recordingStopped(meta, reason)' in swift_func(notes442, 'private func attachStoppedElsewhere() {')
+             and 'return RecordingRules.noteDraftKey(clientId: clientId, sessionId: sessionId)' in notes442,
+             '4.42.0 MH3: a recording stopped with its note closed reaches that note when it is next opened (also after a relaunch, through its draft)')
+issue442 = swift_func(rec442, 'private func callIssueChanged(_ issue: MacCallIssue?) {')
+static_check('announceQueued(' in issue442 and 'NSApp.isActive' in issue442 and 'RecordingRules.callSoundBackMessage' in issue442
+             and 'if let line = recorder.callStatusLine { Text(line) }' in ui442 and 'if let line = recorder.callStatusLine {' in swift_func(ui442, 'func menuNeedsUpdate(_ menu: NSMenu) {'),
+             '4.42.0 MH4: call-sound problems show on the lock screen and in the menu bar menu, are said once when no editor is in front, and clear when it returns')
+static_check('&& editNote == nil && addendumParent == nil))' in notes442 and 'if recordingOffered || (Platform.isMac && recordingHere) {' in notes442
+             and notes442.index('} else if let attached {') < notes442.index('Text("Another session is being recorded.')
+             and 'Label("Stop recording", systemImage: "stop.circle")' in between(notes442, 'Text("Another session is being recorded.', '} else if canRecord == .yes {'),
+             '4.42.0 MM1/MM2: only a new note\'s editor records; Stop stays while recording; an attached recording comes first; another session\'s recording can be stopped')
+static_check('Button("Try again") { recorder.retryCallSound() }' in ui442 and 'func retryNow() {' in cap442
+             and 'Privacy_AudioCapture' in cap442 and 'Privacy_ScreenCapture' not in cap442.split('enum MacPrivacySettings', 1)[1].split('\n', 3)[3],
+             '4.42.0 MM4: Try again makes a new tap; System Settings opens at System Audio Recording')
+static_check('guard let self, !self.voiceProcessingOff else { return }' in rec442 and 'announceQueued(RecordingRules.echoWarning)' in rec442
+             and '.onValueChange(of: issue.message) { _ in focusProblem() }' in ui442
+             and 'NotificationCenter.default.post(name: .macRecordingStoppedOnLock, object: nil)' in ui442
+             and '.onReceive(NotificationCenter.default.publisher(for: .macRecordingStoppedOnLock))' in lock442,
+             '4.42.0 ML1/ML2: the echo warning is said once; VoiceOver moves when the problem changes and after the lock screen\'s Stop')
+static_check('button.setAccessibilityLabel(label)' in ui442 and 'NSStatusBar.system.removeStatusItem(item)' in ui442
+             and 'if !locked && (recorder.phase == .recording || recorder.phase == .paused) {' in ui442 and '$0.locked || $0.handedOver' in ui442,
+             '4.42.0 ML3/ML4: the menu bar item reads its time with VoiceOver, is there exactly while recording, and offers only Stop while locked')
+static_check('kAEQuitReason' in ui442 and 'NSWorkspace.willPowerOffNotification' in ui442 and 'RecordingRules.quitQuestion(seconds:' in ui442
+             and 'NSWorkspace.willSleepNotification' in rec442 and 'NSWorkspace.didWakeNotification' in rec442,
+             '4.42.0 ML5/ML6: quitting names the length (or nothing kept), logging out or shutting down stops without asking; sleep is not counted')
+static_check('if current.isCall && callChoice == nil {\n            current.mode = "room"' in rec442
+             and 'guard Platform.isMac, RecordingStore.hasCallChannel(meta) else {' in rec442,
+             '4.42.0 ML9: a call with no source, or with no call channel, is made into text as one voice')
+static_check('private var callsOffered: Bool { api.recording?.calls == true }' in notes442 and 'return callsOffered && MacRecordingChoice.shared.call' in notes442
+             and '"calls": settings.calls' in rec442,
+             '4.42.0: call mode only when the server says me.recording.calls')
+static_check('kAudioTapPropertyFormat), (output, kAudioDevicePropertyNominalSampleRate)' in cap442 and '(aggregate, kAudioDevicePropertyNominalSampleRate)' in cap442
+             and 'kAudioDevicePropertyIOProcStreamUsage' in cap442 and 'kAudioStreamPropertyVirtualFormat' in cap442
+             and 'Self.lastInputFormat(device) ?? Self.tapFormat(tap)' in cap442,
+             '4.42.0 CH1: a change of rate or format rebuilds; the rate is the tap stream\'s own; the output device\'s inputs are left off')
+static_check('func beginSegment(host: UInt64) {' in cap442 and 'writer.beginSegment(host: mach_absolute_time())' in cap442
+             and 'host: time.isHostTimeValid ? time.hostTime : 0' in cap442 and 'time.mFlags.contains(.hostTimeValid) ? time.mHostTime : 0' in cap442
+             and 'if let anchor = ring.anchor() {' in cap442 and 'padMic' not in cap442,
+             '4.42.0 CM1: both channels are placed by host time (start, resume, rebuild, microphone restart, a full ring)')
+static_check('if source.bundleID != nil && processes.isEmpty { return }' in cap442 and 'guard tap != kAudioObjectUnknown, let description = tapDescription else { makeTap(); return }' in cap442
+             and 'if status == noErr { appliedProcesses = processes }' in cap442,
+             '4.42.0 CM2/CL2: an app with nothing playing yet waits for the process list (never called a refusal); the list compares with what was applied')
+static_check('writer.ring.resetHeard()' in swift_func(cap442, 'private func rebuilt() {') and 'startSilenceCheck()' in swift_func(cap442, 'private func rebuilt() {')
+             and 'silent >= Double(RecordingRules.silentDropSeconds)' in cap442,
+             '4.42.0 CM3: silence is watched again after a rebuild; the microphone only is offered after 60 seconds of it')
+tapstop442 = between(cap442, '    func stop() {\n        writer.ring.setPaused(true)', '\n    }\n')
+static_check('queue.async' in tapstop442 and 'queue.sync' not in tapstop442 and 'capture?.stop()' in cap442,
+             '4.42.0 CL3: stopping never waits on the tap\'s queue (macOS may be asking for permission on it)')
+static_check(rec442.count('pending?.stop()') == 2 and 'try? FileManager.default.removeItem(at: micURL)' in cap442
+             and 'guard throttle.due() else { return }' in rec442 and 'catch TranscriptionError.unreadable {\n            return []' in rec442,
+             '4.42.0 CL5/CL6/CL7/CL8: the notice phase\'s recorder is stopped; no lone microphone file; merges at most once a second; an unreadable channel is silent')
+
+# 4.42.0 final fixes (re-review).
+finish442 = swift_func(rec442, 'private func finish(_ reason: StopReason) {')
+static_check('func stopForQuit() {' in rec442 and 'if onStop == nil || quitting {' in finish442
+             and 'linked = keepForItsNote(&current)' in finish442
+             and finish442.index('keepForItsNote(&current)') < finish442.index('RecordingStore.save(current)') < finish442.index('onStop?(current, reason)')
+             and ui442.count('stopForQuit()') == 3 and 'recorder.stop()\n        return .terminateNow' not in ui442,
+             '4.42.0 final 1: quitting, logging out or shutting down links the recording to its note\'s draft at once, even with the editor open')
+keep442 = swift_func(rec442, 'private func keepForItsNote(_ current: inout RecordingMeta) -> Bool {')
+attach442 = swift_func(notes442, 'private func attachStoppedElsewhere() {')
+static_check('RecordingRules.draftTakesRecording(draftRecordingId: fields["recording_id"], newId: current.id' in keep442
+             and 'fields["transcript_in_box"] = ""' in keep442
+             and keep442.index('else { return false }') < keep442.index('current.awaitingNote = true')
+             and 'guard editNote == nil, addendumParent == nil, recording == nil else { return }' in attach442
+             and 'attached == nil || attached?.id == id' in attach442 and 'meta.server == API.base.absoluteString' in attach442
+             and 'SessionRecorder.StopReason(keptName: meta.stopReason)' in attach442 and 'current.stopReason = reason.keptName' in finish442
+             and 'RecordingRules.stoppedToRecordingsMessage(kept)' in finish442,
+             '4.42.0 final 2: a recording stopped elsewhere never replaces one attached or in a draft; its stop reason and server are kept')
+convert442 = swift_func(rec442, '@MainActor static func convertWhenReady(_ id: String) {')
+static_check('var isCall = load(id)?.isCall == true && hasFrames(call)' in convert442 and 'await !hasSound(call)' in convert442
+             and 'kept.mode = "room"' in convert442 and 'try? fm.removeItem(at: call)' in between(convert442, 'if converted {', '} else {')
+             and 'guard meta.isCall else { return false }' in swift_func(rec442, 'nonisolated static func hasCallChannel(_ meta: RecordingMeta) -> Bool {')
+             and 'if current.isCall && !callHeard {\n            current.mode = "room"' in finish442
+             and 'var callRecorded: Bool { ring.everHeard }' in cap442 and 'cms_atomic_store(counters + 8, 1)' in cap442
+             and 'resetHeard' not in between(cap442, 'var everHeard: Bool', '\n'),
+             '4.42.0 final 3: one rule: a call if and only if call sound was heard; a room recording is one channel and its call file is dropped')
+static_check('try mic.pad(to: min(at, self.padLimit(rate: mic.sampleRate)), slack: self.slack)' in cap442
+             and 'try call.pad(to: min(at, padLimit(rate: call.sampleRate)), slack: slack)' in cap442
+             and 'segmentFrame + Int64(((Date().timeIntervalSince(segmentWall) + 5) * rate).rounded())' in cap442
+             and 'queue.sync { [self] in' in swift_func(cap442, 'func beginSegment(host: UInt64) {'),
+             '4.42.0 final 4/5: no silence pad goes past the wall-clock time since the stretch began plus 5 seconds; a resume\'s stretch begins before the ring takes sound')
+static_check('case stoppedHearing' in cap442 and 'lastHeard = watchSeconds' in cap442 and 'watchSeconds += min(3,' in cap442
+             and 'RecordingRules.appClosedMessage(name)' in cap442 and 'NSWorkspace.didTerminateApplicationNotification' in cap442
+             and 'inFront ? priority : .high' in (ios442 / 'Sources' / 'PlatformCompat.swift').read_text(),
+             '4.42.0 final 6/7/9: silence is watched all through (by the clock); the chosen app quitting is said once; announcements reach VoiceOver from behind')
+
+run442 = 'import Foundation\nimport CryptoKit\nenum Platform { static func onDevice(_ text: String) -> String { text } }\n' + '\n'.join([
+    swift_decl(rec442, 'struct NoteRecording:'),
+    swift_decl(rec442, 'struct TimedText:'),
+    swift_decl(rec442, 'enum RecordingRules {'),
+    swift_decl(rec442, 'struct RecordingSettings:'),
+    swift_decl(rec442, 'struct RecordingMeta:'),
+]) + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+func t(_ s: Double, _ e: Double, _ x: String) -> TimedText { TimedText(start: s, end: e, text: x) }
+// R8: the labelled merge.
+let merged = RecordingRules.mergeLabelled(
+    staff: [t(0, 1.5, "Hello, can you hear me?"), t(1.6, 2.4, "Good."), t(9, 10, "Open the Start menu."), t(12.5, 13, "Then press Enter.")],
+    others: [t(3, 4, "Yes, I can."), t(4.2, 5, "JAWS says"), t(5.1, 6, "Start menu, open."), t(9, 9.5, "Okay.")])
+check(merged == "Staff member: Hello, can you hear me? Good.\nOthers on the call: Yes, I can. JAWS says Start menu, open.\nStaff member: Open the Start menu.\nOthers on the call: Okay.\nStaff member: Then press Enter.",
+      "the channels merge in time order; a new line when the speaker changes or after a pause over 2 seconds; the staff member first at the same moment")
+check(RecordingRules.mergeLabelled(staff: [t(0, 1, "Recording started."), t(1.2, 2, "  ")], others: []) == "", "the app's own phrases and empty pieces leave no line")
+check(RecordingRules.mergeLabelled(staff: [], others: [t(0, 1, "One."), t(3.5, 4, "Two.")]) == "Others on the call: One.\nOthers on the call: Two.", "a pause over 2 seconds starts a new line")
+check(RecordingRules.mergeLabelled(staff: [], others: [t(0, 1, "One."), t(3, 4, "Two.")]) == "Others on the call: One. Two.", "a pause of 2 seconds does not")
+// R9: the request fields.
+check(RecordingRules.modeFields(mode: nil, callSource: "zoom.us").isEmpty, "the iPhone sends no mode and no call_source")
+check(RecordingRules.modeFields(mode: "room", callSource: "zoom.us") as? [String: String] == ["mode": "room"], "the room never sends call_source")
+check(RecordingRules.modeFields(mode: "call", callSource: " zoom.us\n") as? [String: String] == ["mode": "call", "call_source": "zoom.us"], "a call sends mode and the app's name")
+check(RecordingRules.callSourceText(String(repeating: "é", count: 70)).unicodeScalars.count == 60
+      && RecordingRules.callSourceText("Zoom\u{200B}\u{0007} Workplace") == "Zoom Workplace" && RecordingRules.callSourceText("\n") == "another app",
+      "call_source is plain text of 1 to 60 characters")
+var meta = RecordingMeta(id: "x", owner: 1, server: "s", clientId: 2, clientName: "Synthetic Client", trackId: nil, sessionId: nil,
+                         recordedAt: "2026-12-08 10:00:00", startedAt: Date(), durationSeconds: 60, consentConfirmedAt: "2026-12-08 09:59:50", spokenNotice: true)
+check(Set(meta.notePayload.keys) == ["recorded_at", "duration_seconds", "consent_confirmed_at", "spoken_notice"], "an iPhone recording's add_note object is as in 4.40.0")
+meta.mode = "call"; meta.callSource = "FaceTime"
+check(meta.notePayload["mode"] as? String == "call" && meta.notePayload["call_source"] as? String == "FaceTime", "a Mac call's add_note object has mode and call_source")
+let enc = JSONEncoder(); let dec = JSONDecoder()
+let old = try! JSONSerialization.jsonObject(with: try! enc.encode(meta)) as! [String: Any]
+var oldOnly = old; oldOnly.removeValue(forKey: "mode"); oldOnly.removeValue(forKey: "callSource")
+check((try? dec.decode(RecordingMeta.self, from: JSONSerialization.data(withJSONObject: oldOnly)))?.mode == nil, "a recording kept by 4.40.0 or 4.41.0 still opens (as the room)")
+let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+let callNote = try! d.decode(NoteRecording.self, from: Data(#"{"summary":"Drafted.","mode":"call","call_source":"zoom.us"}"#.utf8))
+let roomNote = try! d.decode(NoteRecording.self, from: Data(#"{"summary":"Drafted."}"#.utf8))
+check(callNote.callSource == "zoom.us" && callNote.mode == "call" && roomNote.mode == nil, "recording_api's mode and call_source are read when sent, optional otherwise")
+// R2/R3: the processes.
+let own = "org.example.cms.mac"
+check(["com.apple.VoiceOver", "com.apple.speech", "com.apple.speech.speechsynthesisd", "com.apple.speech.synthesis.SpeechSynthesisServer",
+       "com.apple.sirittsd", "org.example.cms.mac", "com.example.VoiceOverAudioSplit"].allSatisfy { RecordingRules.excludedFromAllSound($0, own: own) }
+      && !["us.zoom.xos", "com.apple.FaceTime", "com.apple.avconferenced", "com.microsoft.teams2", "com.pneumasolutions.rim", "", "com.apple.Safari"]
+          .contains { RecordingRules.excludedFromAllSound($0, own: own) },
+      "All sound leaves out this app, VoiceOver and the system's speech, and nothing a call plays")
+check(RecordingRules.playsSoundFor("com.apple.avconferenced", app: "com.apple.FaceTime") && RecordingRules.playsSoundFor("com.microsoft.teams2.helper", app: "com.microsoft.teams2")
+      && RecordingRules.playsSoundFor("com.pneumasolutions.rim.helper.Plugin", app: "com.pneumasolutions.rim") && RecordingRules.playsSoundFor("us.zoom.xos", app: "us.zoom.xos")
+      && !RecordingRules.playsSoundFor("com.apple.avconferenced", app: "us.zoom.xos") && !RecordingRules.playsSoundFor("com.microsoft.teams2x", app: "com.microsoft.teams2"),
+      "a chosen app takes in its helpers (FaceTime: avconferenced) and nothing else")
+check(RecordingRules.rememberedSource("us.zoom.xos", running: ["us.zoom.xos"]) == "us.zoom.xos" && RecordingRules.rememberedSource("us.zoom.xos", running: []) == "",
+      "the remembered app, or All sound when it is not running")
+check(RecordingRules.consentButton(call: false) == "Everyone agreed, record" && RecordingRules.consentButton(call: true) == "Everyone on the call agreed, record", "the consent buttons")
+// 4.42.0 review fixes.
+check(RecordingRules.noCallSoundMessage(appName: "CMS").hasPrefix("No call sound yet.") && RecordingRules.noCallSoundMessage(appName: "CMS").contains("turn on CMS under System Audio Recording Only")
+      && RecordingRules.noCallSoundMessage(appName: "CMS").contains("reopening ends this recording")
+      && RecordingRules.callStartFailedMessage(appName: "CMS").hasPrefix("Call sound couldn't be recorded. Choose Try again.")
+      && RecordingRules.deviceChangedMessage(retrying: true) == "Call sound stopped being recorded because the sound device changed. Trying again…",
+      "CH2/CM3/MM4: silence, a fault and a device change each have their own words; reopening is said to end the recording")
+check(RecordingRules.silentCallSeconds == 20 && RecordingRules.silentDropSeconds == 60, "CM3: no call sound shown after 20 seconds, the microphone only offered after 60")
+check(RecordingRules.playsSoundFor("org.mozilla.plugincontainer", app: "org.mozilla.firefox")
+      && RecordingRules.playsSoundFor("com.google.Chrome.helper.renderer", app: "com.google.Chrome.app.abcdef")
+      && RecordingRules.playsSoundFor("com.microsoft.edgemac.helper", app: "com.microsoft.edgemac.app.xyz")
+      && RecordingRules.playsSoundFor("com.brave.Browser.helper", app: "com.brave.Browser.app.xyz")
+      && !RecordingRules.playsSoundFor("com.google.Chrome.helper", app: "com.microsoft.edgemac.app.xyz"),
+      "CM2: Firefox takes in its plugin-container; a Chromium web app its browser's helpers")
+let procs: [(pid: Int32, bundleID: String)] = [(10, "com.apple.WebKit.GPU"), (11, "us.zoom.xos"), (12, "com.apple.Safari")]
+check(RecordingRules.soundProcesses(app: "us.zoom.xos", pid: 11, in: procs) == [1]
+      && RecordingRules.soundProcesses(app: "org.example.webviewapp", pid: 99, in: procs) == [0]
+      && RecordingRules.soundProcesses(app: "us.zoom.xos", pid: 11, in: [(pid: Int32(12), bundleID: "com.apple.Safari")]).isEmpty,
+      "CM2: an app with no audio process of its own takes in WebKit's GPU process; with none at all the tap waits")
+check(RecordingRules.noteDraftKey(clientId: 4, sessionId: 9) == "note-4-session-9" && RecordingRules.noteDraftKey(clientId: 4, sessionId: nil) == "note-4",
+      "MH3: a recording stopped elsewhere is named in its note's own draft")
+check(RecordingRules.stoppedElsewhereMessage(600).hasSuffix(". Open the note to write it.") && !RecordingRules.stoppedElsewhereMessage(600).contains("Synthetic"),
+      "MH3: the stop said with no note open names no client")
+check(RecordingRules.noticeToggleLabel.hasPrefix("Say: \u{201C}This session is being recorded for case notes.\u{201D}"), "ML1: the words to say are in the toggle's label (one stop)")
+check(RecordingRules.quitQuestion(seconds: 2520, starting: false).title == "Stop the 42-minute recording and quit?"
+      && RecordingRules.quitQuestion(seconds: 30, starting: false).title == "Stop the recording and quit?"
+      && RecordingRules.quitQuestion(seconds: 0, starting: true).detail == "Nothing has been recorded yet, so nothing is kept.",
+      "ML5: quitting names the recording's length, or says nothing is kept before it starts")
+check(RecordingRules.callStatusLine == "Call sound isn't being recorded", "MH4: the menu bar and lock screen line names no client")
+check(RecordingRules.draftTakesRecording(draftRecordingId: nil, newId: "b", otherUnsaved: { _ in true })
+      && RecordingRules.draftTakesRecording(draftRecordingId: "b", newId: "b", otherUnsaved: { _ in true })
+      && !RecordingRules.draftTakesRecording(draftRecordingId: "a", newId: "b", otherUnsaved: { _ in true })
+      && RecordingRules.draftTakesRecording(draftRecordingId: "a", newId: "b", otherUnsaved: { _ in false }),
+      "final 2: a draft keeps another unsaved recording; it takes one when it names none, the same one, or one already saved or gone")
+check(RecordingRules.stoppedToRecordingsMessage(60).hasSuffix(". Open Recordings to write its note."), "final 2: the second recording waits in Recordings")
+check(RecordingRules.appClosedMessage("Zoom") == "Zoom closed; recording all sound on this Mac is not started automatically.", "final 7: the chosen app closing is said plainly")
+let sd = JSONDecoder(); sd.keyDecodingStrategy = .convertFromSnakeCase
+let withCalls = try! sd.decode(RecordingSettings.self, from: Data(#"{"enabled":true,"spoken_notice":true,"keep_days":30,"calls":true}"#.utf8))
+let noCalls = try! sd.decode(RecordingSettings.self, from: Data(#"{"enabled":true,"spoken_notice":true,"keep_days":30}"#.utf8))
+check(withCalls.calls && !noCalls.calls, "me.recording.calls is read; missing (an older server) means only the room")
+var waiting = meta; waiting.awaitingNote = true
+let waitingJSON = try! JSONSerialization.jsonObject(with: try! enc.encode(waiting)) as! [String: Any]
+var waitingOld = waitingJSON; waitingOld.removeValue(forKey: "awaitingNote")
+check((try? dec.decode(RecordingMeta.self, from: JSONSerialization.data(withJSONObject: waitingJSON)))?.awaitingNote == true
+      && (try? dec.decode(RecordingMeta.self, from: JSONSerialization.data(withJSONObject: waitingOld)))?.awaitingNote == nil,
+      "MH3: a recording waiting for its note is remembered; older recordings still open")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-442-') as tmp442:
+    (Path(tmp442) / 'main.swift').write_text(run442)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(tmp442) / 'm'), str(Path(tmp442) / 'main.swift'), '-o', str(Path(tmp442) / 't')], check=True)
+    _r442 = subprocess.run([str(Path(tmp442) / 't')], capture_output=True, text=True)
+    print(_r442.stdout, end='')
+    static_check(_r442.returncode == 0, '4.42.0 R8/R9/R11: the labelled merge, the request fields and the process lists run as the app runs them')

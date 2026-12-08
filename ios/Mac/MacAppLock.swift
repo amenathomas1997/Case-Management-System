@@ -374,6 +374,10 @@ struct MacLockedView: View {
 
     var body: some View {
         LockOverlay(lock: lock)
+            // 4.42.0: a recording carries on while locked; it can be stopped here.
+            .safeAreaInset(edge: .bottom) {
+                MacLockRecordingBar(recorder: SessionRecorder.macShared, clock: SessionRecorder.macShared.clock)
+            }
             .navigationTitle(appDisplayName)
             .toolbar(.hidden, for: .windowToolbar)
     }
@@ -392,6 +396,13 @@ struct MacUnlockButton: ViewModifier {
             .accessibilityFocused($voiceOverFocused)
             .onAppear {
                 focused = true
+                Task {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    voiceOverFocused = true
+                }
+            }
+            // 4.42.0: the lock screen's Stop recording goes away: VoiceOver comes back here.
+            .onReceive(NotificationCenter.default.publisher(for: .macRecordingStoppedOnLock)) { _ in
                 Task {
                     try? await Task.sleep(nanoseconds: 300_000_000)
                     voiceOverFocused = true

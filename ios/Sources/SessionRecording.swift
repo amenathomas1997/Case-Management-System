@@ -16,11 +16,14 @@ struct RecordingSettings: Decodable, Equatable {
     let enabled: Bool
     let spokenNotice: Bool
     let keepDays: Int
+    /// 4.42.0: the server can take a call recorded on the Mac (its database has the columns).
+    /// Missing (an older server): the Mac offers only the room.
+    let calls: Bool
     /// Days a recording is kept until the server says (RecordingRules.defaultKeepDays reads it).
     static let defaultKeepDays = 30
-    private enum CodingKeys: String, CodingKey { case enabled, spokenNotice, keepDays }
-    init(enabled: Bool, spokenNotice: Bool, keepDays: Int) {
-        self.enabled = enabled; self.spokenNotice = spokenNotice; self.keepDays = keepDays
+    private enum CodingKeys: String, CodingKey { case enabled, spokenNotice, keepDays, calls }
+    init(enabled: Bool, spokenNotice: Bool, keepDays: Int, calls: Bool = false) {
+        self.enabled = enabled; self.spokenNotice = spokenNotice; self.keepDays = keepDays; self.calls = calls
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -28,6 +31,7 @@ struct RecordingSettings: Decodable, Equatable {
         spokenNotice = (try? c.decode(Bool.self, forKey: .spokenNotice)) ?? true
         let days = (try? c.decode(Int.self, forKey: .keepDays)) ?? Self.defaultKeepDays
         keepDays = days > 0 ? days : Self.defaultKeepDays
+        calls = (try? c.decodeIfPresent(Bool.self, forKey: .calls)) ?? false
     }
 }
 
@@ -41,6 +45,9 @@ struct NoteRecording: Decodable {
     let app: String?
     let recordedByName: String?
     let summary: String?
+    /// 4.42.0: "room" or "call", and for a call the app its sound came from (nil from older servers).
+    let mode: String?
+    let callSource: String?
 }
 
 /// recording_consent's reply: when the server noted the confirmation (its own time).
@@ -56,6 +63,14 @@ struct CondensedPartReply: Decodable {
 }
 
 // MARK: - Pure rules (compiled and run by tests/ios_api_regression.py)
+
+/// A piece of a transcript with where it is in the recording, in seconds (4.42.0: a call recorded
+/// on the Mac is made into text one channel at a time, then the two are merged in time order).
+struct TimedText: Equatable {
+    let start: Double
+    let end: Double
+    let text: String
+}
 
 enum RecordingRules {
     /// The longest recording (6 hours); add_note refuses longer.
@@ -265,6 +280,223 @@ enum RecordingRules {
         let chosen = (server?.count == 19 ? server! : local)
         return chosen > recordedAt ? recordedAt : chosen
     }
+
+    // MARK: 4.42.0: the Mac records a call (its sound and the microphone) or the room
+
+    /// The two speakers of a call's transcript: channel 1 (the microphone) and channel 2 (the call).
+    static let staffLabel = "Staff member:"
+    static let othersLabel = "Others on the call:"
+    /// One speaker's speech goes on a new line after a pause longer than this (seconds).
+    static let linePause = 2.0
+    /// call_source: the app's name as the server takes it, at most this many characters.
+    static let callSourceMaxChars = 60
+    /// call_source for "All sound on this Mac".
+    static let allSoundSource = "all apps on this Mac"
+    /// The call-mode notice the staff member says (the app cannot speak into the call).
+    static let sayNotice = "Say: \u{201C}This session is being recorded for case notes.\u{201D}"
+    /// Seconds of only silence from the call before the app says it may not be allowed to record it.
+    static let silentCallSeconds = 20
+
+    /// The consent question's button.
+    static func consentButton(call: Bool) -> String { call ? "Everyone on the call agreed, record" : "Everyone agreed, record" }
+
+    /// The two channels' text merged in time order, one line per turn: "Staff member: …" or
+    /// "Others on the call: …". A new line each time the speaker changes, or after a pause of
+    /// over 2 seconds; the app's own phrases are taken out and empty lines dropped. At the same
+    /// moment the staff member comes first.
+    static func mergeLabelled(staff: [TimedText], others: [TimedText]) -> String {
+        let pieces = (staff.map { (who: 0, piece: $0) } + others.map { (who: 1, piece: $0) })
+            .enumerated()
+            .sorted { a, b in
+                if a.element.piece.start != b.element.piece.start { return a.element.piece.start < b.element.piece.start }
+                if a.element.who != b.element.who { return a.element.who < b.element.who }
+                return a.offset < b.offset
+            }
+            .map { $0.element }
+        var lines: [(who: Int, text: String)] = []
+        var lastEnd = -Double.infinity
+        for (who, piece) in pieces {
+            let text = piece.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty { continue }
+            if let last = lines.last, last.who == who, piece.start - lastEnd <= linePause {
+                lines[lines.count - 1].text = last.text + " " + text
+                lastEnd = max(lastEnd, piece.end)
+            } else {
+                lines.append((who, text))
+                lastEnd = piece.end
+            }
+        }
+        return lines.compactMap { line -> String? in
+            let text = removingOwnPhrases(line.text)
+            return text.isEmpty ? nil : (line.who == 0 ? staffLabel : othersLabel) + " " + text
+        }.joined(separator: "\n")
+    }
+
+    /// The app's name as call_source: plain text (no control, format, private-use or separator
+    /// characters), trimmed, cut to 60 characters.
+    static func callSourceText(_ name: String?) -> String {
+        var plain = String.UnicodeScalarView()
+        plain.append(contentsOf: (name ?? "").unicodeScalars.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .privateUse, .surrogate, .lineSeparator, .paragraphSeparator: return false
+            default: return true
+            }
+        })
+        let trimmed = String(plain).trimmingCharacters(in: .whitespacesAndNewlines)
+        var cut = String.UnicodeScalarView()
+        cut.append(contentsOf: trimmed.unicodeScalars.prefix(callSourceMaxChars))
+        let text = String(cut).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "another app" : text
+    }
+
+    /// How a recording was made, for recording_consent and add_note's recording object: nothing
+    /// from the iPhone (no mode: the server takes the room, as before); the Mac sends "room", or
+    /// "call" with call_source (never call_source for the room: the server refuses it).
+    static func modeFields(mode: String?, callSource: String?) -> [String: Any] {
+        guard let mode else { return [:] }
+        guard mode == "call" else { return ["mode": "room"] }
+        return ["mode": "call", "call_source": callSourceText(callSource)]
+    }
+
+    /// "All sound on this Mac" leaves out the app itself, VoiceOver and the system's speech. These
+    /// bundle IDs are matched against Core Audio's process list at run time (exactly, or as the
+    /// start of a helper's ID): VoiceOver; the speech synthesis daemon (signed "com.apple.speech",
+    /// com.apple.speech.speechsynthesisd); the older System Speech server; and Siri's voices,
+    /// which the system's speech can use. Any process whose bundle ID names VoiceOver is left out
+    /// too (VoiceOver's helpers, and tools that play its speech on another output).
+    static let excludedSoundBundleIDs = ["com.apple.VoiceOver", "com.apple.speech", "com.apple.speech.speechsynthesisd",
+                                         "com.apple.speech.synthesis.SpeechSynthesisServer", "com.apple.sirittsd"]
+
+    static func excludedFromAllSound(_ bundleID: String, own: String) -> Bool {
+        let id = bundleID.lowercased()
+        guard !id.isEmpty else { return false }
+        let mine = own.lowercased()
+        if !mine.isEmpty && (id == mine || id.hasPrefix(mine + ".")) { return true }
+        if id.contains("voiceover") { return true }
+        return excludedSoundBundleIDs.contains { id == $0.lowercased() || id.hasPrefix($0.lowercased() + ".") }
+    }
+
+    /// Processes that play an app's sound for it: FaceTime's calls are played by avconferenced;
+    /// Safari's pages by WebKit's processes (shared with other apps that show web pages, such as
+    /// Mail and Messages); Firefox's pages by its plugin-container processes.
+    static let soundHelpers: [String: [String]] = [
+        "com.apple.facetime": ["com.apple.avconferenced"],
+        "com.apple.safari": ["com.apple.webkit.gpu", "com.apple.webkit.webcontent"],
+        "org.mozilla.firefox": ["org.mozilla.plugincontainer"],
+        "org.mozilla.firefoxdeveloperedition": ["org.mozilla.plugincontainer"],
+        "org.mozilla.nightly": ["org.mozilla.plugincontainer"],
+    ]
+    /// Chromium browsers: a web app installed from one (com.google.Chrome.app.<id>) plays its
+    /// sound through the browser's helpers (com.google.Chrome.helper…).
+    static let chromiumBrowsers = ["com.google.chrome", "com.microsoft.edgemac", "com.brave.browser"]
+    /// An app that shows a call in a web view (WKWebView) and has no audio process of its own:
+    /// its sound is played by WebKit's GPU process (which also plays other apps' web pages).
+    static let webViewSoundProcesses = ["com.apple.webkit.gpu"]
+
+    /// Whether a process (by bundle ID) plays sound for the chosen app: the app itself, its
+    /// helpers (IDs that start with the app's, such as com.microsoft.teams2.helper or
+    /// com.pneumasolutions.rim.helper.Plugin), a system helper above, or a Chromium web app's
+    /// browser helpers.
+    static func playsSoundFor(_ processBundleID: String, app: String) -> Bool {
+        let p = processBundleID.lowercased(), a = app.lowercased()
+        guard !p.isEmpty, !a.isEmpty else { return false }
+        if p == a || p.hasPrefix(a + ".") { return true }
+        if (soundHelpers[a] ?? []).contains(p) { return true }
+        return chromiumBrowsers.contains { a.hasPrefix($0 + ".app.") && p.hasPrefix($0 + ".helper") }
+    }
+
+    /// The processes (by index in `processes`: each one's PID and bundle ID) whose sound is the
+    /// chosen app's: its own process, its helpers; when it has none of its own, WebKit's GPU
+    /// process (an app with a web view). Empty: nothing to record yet (the tap waits).
+    static func soundProcesses(app: String, pid: Int32?, in processes: [(pid: Int32, bundleID: String)]) -> [Int] {
+        let own = processes.indices.filter { i in
+            (pid.map { $0 > 0 && $0 == processes[i].pid } ?? false) || playsSoundFor(processes[i].bundleID, app: app)
+        }
+        if !own.isEmpty { return own }
+        return processes.indices.filter { webViewSoundProcesses.contains(processes[$0].bundleID.lowercased()) }
+    }
+
+    /// The remembered "Call sound from" choice, or "" (All sound) when that app is not running.
+    static func rememberedSource(_ stored: String, running: [String]) -> String {
+        running.contains(stored) ? stored : ""
+    }
+
+    /// Where a stopped recording's note draft is kept (the case-note editor's own key, for a new
+    /// note: never an edit or an addendum), so the recording reaches the note after a relaunch.
+    static func noteDraftKey(clientId: Int, sessionId: Int?) -> String {
+        if let sessionId { return "note-\(clientId)-session-\(sessionId)" }
+        return "note-\(clientId)"
+    }
+
+    /// "I said the notice": the words to say are in its label, so it is one stop.
+    static let noticeToggleLabel = sayNotice + " I said it"
+    /// Said once when echo cancellation could not be turned on.
+    static let echoWarning = "Echo cancellation is not available on this Mac, so the call's sound from the speakers may be recorded with your voice. Wear headphones."
+    /// Shown in the menu bar's menu and on the lock screen (no client data) while the call's sound
+    /// is not being recorded.
+    static let callStatusLine = "Call sound isn't being recorded"
+    /// After a call-sound problem, once it is heard again.
+    static let callSoundBackMessage = "Call sound is being recorded again."
+    /// Seconds of only silence before the microphone only is offered.
+    static let silentDropSeconds = 60
+
+    /// What reopening the app means for the recording (macOS can ask for it after the permission
+    /// is turned on).
+    static let reopenNote = "If macOS asks to quit and reopen the app, reopening ends this recording; what was recorded so far is kept."
+
+    /// The tap or its device could not be made or started (not a refusal: macOS gives a refused
+    /// app silence, see noCallSoundMessage).
+    static func callStartFailedMessage(appName: String) -> String {
+        "Call sound couldn't be recorded. Choose Try again. If it still isn't recorded, open System Settings, Privacy & Security, Screen & System Audio Recording, and check that \(appName) is turned on under System Audio Recording Only. " + reopenNote
+    }
+
+    /// The sound device changed and the call's sound could not be picked up again (yet).
+    static func deviceChangedMessage(retrying: Bool) -> String {
+        retrying
+            ? "Call sound stopped being recorded because the sound device changed. Trying again…"
+            : "Call sound isn't being recorded because the sound device changed. Choose Try again, or change the sound output back."
+    }
+
+    /// After 20 seconds of only silence from the call: it may not have started, or the Mac may not
+    /// allow it to be recorded (macOS gives an app that is not allowed only silence).
+    static func noCallSoundMessage(appName: String) -> String {
+        "No call sound yet. The call may not have started, or System Audio Recording may be off: open System Settings, Privacy & Security, Screen & System Audio Recording, and turn on \(appName) under System Audio Recording Only, then choose Try again. " + reopenNote
+    }
+
+    /// Stopped from the menu bar, the Dock or the lock screen, with no case note open for it.
+    static func stoppedElsewhereMessage(_ seconds: Int) -> String {
+        stoppedMessage(seconds) + ". Open the note to write it."
+    }
+
+    /// Stopped with no note open, when its note's draft already holds another recording.
+    static func stoppedToRecordingsMessage(_ seconds: Int) -> String {
+        stoppedMessage(seconds) + ". Open Recordings to write its note."
+    }
+
+    /// Whether a note's draft takes a stopped recording: it names none, names this one, or names
+    /// one that is gone or whose note was saved. Never another unsaved recording.
+    static func draftTakesRecording(draftRecordingId: String?, newId: String, otherUnsaved: (String) -> Bool) -> Bool {
+        guard let existing = draftRecordingId, !existing.isEmpty, existing != newId else { return true }
+        return !otherUnsaved(existing)
+    }
+
+    /// The chosen call app quit mid-recording (said once; nothing switches by itself).
+    static func appClosedMessage(_ name: String) -> String {
+        "\(name) closed; recording all sound on this Mac is not started automatically."
+    }
+
+    /// Call sound was heard, then none for a minute.
+    static let callSoundStoppedMessage = "Call sound stopped being recorded: nothing has come from the call for a minute. If the call is still going, choose Try again."
+
+    /// Quitting while recording: the question, what it means, and the button that quits.
+    static func quitQuestion(seconds: Int, starting: Bool) -> (title: String, detail: String, quit: String) {
+        if starting {
+            return ("Quit before the recording starts?", "Nothing has been recorded yet, so nothing is kept.", "Quit")
+        }
+        let minutes = seconds / 60
+        let title = minutes < 1 ? "Stop the recording and quit?" : "Stop the \(minutes)-minute recording and quit?"
+        return (title, "What was recorded is kept on this Mac.", "Stop and Quit")
+    }
 }
 
 // MARK: - Settings kept for opening offline (I-j)
@@ -276,7 +508,7 @@ enum RecordingSettingsCache {
         guard user > 0 else { return }
         guard let settings else { UserDefaults.standard.removeObject(forKey: key); return }
         UserDefaults.standard.set(["enabled": settings.enabled, "spoken_notice": settings.spokenNotice,
-                                   "keep_days": settings.keepDays, "draft": draft], forKey: key)
+                                   "keep_days": settings.keepDays, "calls": settings.calls, "draft": draft], forKey: key)
     }
 
     static func load(server: String, user: Int) -> (settings: RecordingSettings, draft: Bool)? {
@@ -292,8 +524,8 @@ enum RecordingSettingsCache {
 extension API {
     /// Record session may be started: the server allows it and the AI draft feature is there (I-h),
     /// as last known for this server and user when the app opened offline (I-j).
-    /// Never on the Mac in 4.41.0 (no Record session there; 4.42.0 brings recording to the Mac).
-    var recordingAllowed: Bool { !Platform.isMac && recording?.enabled == true && recordingDraft }
+    /// The same on the Mac from 4.42.0 (4.41.0 never offered it there).
+    var recordingAllowed: Bool { recording?.enabled == true && recordingDraft }
 }
 
 // MARK: - Storage
@@ -328,14 +560,28 @@ struct RecordingMeta: Codable, Identifiable, Equatable {
     /// Condensed parts (C1), kept for Try again: valid for the transcript with this SHA-256.
     var condensedKey: String?
     var condensedParts: [String]?
+    /// 4.42.0: how it was made on the Mac: "room" (the microphone) or "call" (the call's sound on
+    /// channel 2, the microphone on channel 1); nil on the iPhone (the room). For a call, the name
+    /// of the app its sound came from.
+    var mode: String? = nil
+    var callSource: String? = nil
+    /// 4.42.0 (the Mac): stopped with no case note open for it (from the menu bar, the Dock or the
+    /// lock screen); its note's editor attaches it when it next opens, as if Stop were chosen there.
+    var awaitingNote: Bool? = nil
+    /// Why it stopped when no case note was open ("limit", "noSpace", "failed"; nil: Stop), so its
+    /// note's editor says the same as it would have said then.
+    var stopReason: String? = nil
 
     /// Only part of the recording is text.
     var transcriptPartial: Bool { transcript != nil && transcriptComplete == false }
+    var isCall: Bool { mode == "call" }
 
-    /// add_note's `recording` object (S6).
+    /// add_note's `recording` object (S6), with mode and call_source from the Mac (4.42.0).
     var notePayload: [String: Any] {
-        ["recorded_at": recordedAt, "duration_seconds": max(1, min(durationSeconds, RecordingRules.maxSeconds)),
-         "consent_confirmed_at": consentConfirmedAt, "spoken_notice": spokenNotice]
+        var payload: [String: Any] = ["recorded_at": recordedAt, "duration_seconds": max(1, min(durationSeconds, RecordingRules.maxSeconds)),
+                                      "consent_confirmed_at": consentConfirmedAt, "spoken_notice": spokenNotice]
+        for (key, value) in RecordingRules.modeFields(mode: mode, callSource: callSource) { payload[key] = value }
+        return payload
     }
 }
 
@@ -365,6 +611,19 @@ enum RecordingStore {
         AVNumberOfChannelsKey: 1,
         AVEncoderBitRateKey: 24_000,
     ]
+    /// A call recorded on the Mac (4.42.0), kept as AAC in two channels: 1 the microphone (the
+    /// staff member), 2 the call's sound (the others on the call); about 18 MB an hour.
+    static let keptCallSettings: [String: Any] = [
+        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: 16_000,
+        AVNumberOfChannelsKey: 2,
+        AVEncoderBitRateKey: 40_000,
+    ]
+    /// A call's sound is recorded beside the microphone's CAF file as <uuid>-call.caf; the two
+    /// channels are written out as <uuid>-staff.caf and <uuid>-others.caf while they are turned
+    /// into text, then deleted.
+    static let callSuffix = "-call"
+    static let channelSuffixes = ["-call", "-staff", "-others"]
 
     static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -382,6 +641,17 @@ enum RecordingStore {
     }
 
     static func cafURL(_ id: String) -> URL { directory.appendingPathComponent(id + "." + audioExtension) }
+    /// The call's sound while it is recorded (4.42.0, the Mac).
+    static func callURL(_ id: String) -> URL { directory.appendingPathComponent(id + callSuffix + "." + audioExtension) }
+    /// A channel of a call written out to be turned into text (deleted after).
+    static func channelURL(_ id: String, _ suffix: String) -> URL { directory.appendingPathComponent(id + suffix + "." + audioExtension) }
+    /// The recording a file in the folder belongs to: its name without the extension and any
+    /// channel suffix.
+    static func recordingId(fileName: String) -> String {
+        let base = (fileName as NSString).deletingPathExtension
+        for suffix in channelSuffixes where base.hasSuffix(suffix) { return String(base.dropLast(suffix.count)) }
+        return base
+    }
     static func m4aURL(_ id: String) -> URL { directory.appendingPathComponent(id + "." + keptExtension) }
     /// The recording to play or turn into text: the AAC copy once made, else the CAF file.
     static func audioURL(_ id: String) -> URL {
@@ -435,6 +705,7 @@ enum RecordingStore {
     static func delete(_ id: String) {
         try? FileManager.default.removeItem(at: cafURL(id))
         try? FileManager.default.removeItem(at: m4aURL(id))
+        for suffix in channelSuffixes { try? FileManager.default.removeItem(at: channelURL(id, suffix)) }
         try? FileManager.default.removeItem(at: metaURL(id))
     }
 
@@ -459,7 +730,7 @@ enum RecordingStore {
             let id = String(name.dropLast(5))
             guard id != active, var meta = load(id) else { continue }
             if meta.finished == false {
-                if let file = try? AVAudioFile(forReading: cafURL(id)) {
+                if let file = (try? AVAudioFile(forReading: cafURL(id))) ?? (try? AVAudioFile(forReading: callURL(id))) {
                     meta.durationSeconds = RecordingRules.recoveredDuration(frames: file.length, sampleRate: file.fileFormat.sampleRate,
                                                                             saved: meta.durationSeconds)
                 } else {
@@ -469,7 +740,7 @@ enum RecordingStore {
                 meta.closedEarly = true
                 save(meta)
             }
-            if fm.fileExists(atPath: cafURL(id).path) { convertWhenReady(id) }
+            if fm.fileExists(atPath: cafURL(id).path) || fm.fileExists(atPath: callURL(id).path) { convertWhenReady(id) }
         }
     }
 
@@ -479,27 +750,70 @@ enum RecordingStore {
     /// Converts a stopped recording's CAF file to AAC once the phone is unlocked, in background
     /// time that ends (and stops the conversion, leaving the CAF file for next time) if it runs out.
     @MainActor static func convertWhenReady(_ id: String) {
-        guard conversions[id] == nil, FileManager.default.fileExists(atPath: cafURL(id).path) else { return }
+        let fm = FileManager.default
+        guard conversions[id] == nil, fm.fileExists(atPath: cafURL(id).path) || fm.fileExists(atPath: callURL(id).path) else { return }
         let time = BackgroundTime()
         conversions[id] = Task { @MainActor in
             defer { conversions[id] = nil; time.end() }
             do { try await waitForProtectedData() } catch { return }
             time.begin("Saving a recording") { conversions[id]?.cancel() }
-            let caf = cafURL(id), m4a = m4aURL(id)
-            let converted = await convertToAAC(from: caf, to: m4a)
+            let caf = cafURL(id), m4a = m4aURL(id), call = callURL(id)
+            // 4.42.0: one rule: a recording is a call if and only if call sound was heard. A call
+            // becomes one file of two channels (the microphone, then the call); a recording of
+            // the room is the microphone only, and any call file (padding) is dropped. A call
+            // left by a closed app whose call file holds only silence becomes the room here.
+            var isCall = load(id)?.isCall == true && hasFrames(call)
+            if isCall, await !hasSound(call) {
+                isCall = false
+                if var kept = load(id) {
+                    kept.mode = "room"
+                    kept.callSource = nil
+                    save(kept)
+                }
+            }
+            let converted = isCall ? await convertCallToAAC(mic: caf, call: call, to: m4a) : await convertToAAC(from: caf, to: m4a)
             // Deleted (or every recording removed) meanwhile: nothing is left behind.
-            guard FileManager.default.fileExists(atPath: metaURL(id).path) else {
-                try? FileManager.default.removeItem(at: caf)
-                try? FileManager.default.removeItem(at: m4a)
+            guard fm.fileExists(atPath: metaURL(id).path) else {
+                try? fm.removeItem(at: caf)
+                try? fm.removeItem(at: call)
+                try? fm.removeItem(at: m4a)
                 return
             }
             if converted {
                 protect(m4a)
-                try? FileManager.default.removeItem(at: caf)
+                try? fm.removeItem(at: caf)
+                try? fm.removeItem(at: call)
             } else {
-                try? FileManager.default.removeItem(at: m4a)
+                try? fm.removeItem(at: m4a)
             }
         }
+    }
+
+    /// A CAF file that holds any audio.
+    nonisolated static func hasFrames(_ url: URL) -> Bool {
+        ((try? AVAudioFile(forReading: url))?.length ?? 0) > 0
+    }
+
+    /// Whether a CAF file holds any sound (a sample not 0), read in 10-second pieces.
+    nonisolated static func hasSound(_ url: URL) async -> Bool {
+        guard let file = try? AVAudioFile(forReading: url),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 160_000) else { return false }
+        while file.framePosition < file.length {
+            if Task.isCancelled { return true }
+            guard (try? file.read(into: buffer, frameCount: 160_000)) != nil, buffer.frameLength > 0,
+                  let data = buffer.floatChannelData?[0] else { return false }
+            for i in 0..<Int(buffer.frameLength) where data[i] != 0 { return true }
+        }
+        return false
+    }
+
+    /// The recording has a call's channel (4.42.0, the Mac): it is a call (call sound was heard),
+    /// and its call CAF file holds audio or its kept copy has two channels. A recording of the
+    /// room is one channel, whatever call file is beside it.
+    nonisolated static func hasCallChannel(_ meta: RecordingMeta) -> Bool {
+        guard meta.isCall else { return false }
+        if hasFrames(callURL(meta.id)) { return true }
+        return ((try? AVAudioFile(forReading: m4aURL(meta.id)))?.fileFormat.channelCount ?? 0) >= 2
     }
 
     /// Waits for a conversion under way (the text is made from the kept copy).
@@ -539,6 +853,58 @@ enum RecordingStore {
         }
     }
 
+    /// A call (4.42.0): the microphone's and the call's CAF files written out as one AAC file of
+    /// two channels (1 the microphone, 2 the call), the shorter padded with silence, then opened
+    /// again to check it has both channels and the longer one's length (within a second).
+    nonisolated static func convertCallToAAC(mic: URL, call: URL, to target: URL) async -> Bool {
+        try? FileManager.default.removeItem(at: target)
+        let staff = try? AVAudioFile(forReading: mic)
+        let others = try? AVAudioFile(forReading: call)
+        guard let first = staff ?? others else { return false }
+        let rate = first.processingFormat.sampleRate
+        let frames = max(staff?.length ?? 0, others?.length ?? 0)
+        guard frames > 0, (staff?.processingFormat.sampleRate ?? rate) == rate, (others?.processingFormat.sampleRate ?? rate) == rate,
+              let stereo = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else { return false }
+        do {
+            try writeCallAAC(staff, others, frames: frames, format: stereo, to: target)
+            let check = try AVAudioFile(forReading: target)
+            let kept = Double(check.length) / check.fileFormat.sampleRate
+            return check.length > 0 && check.fileFormat.channelCount == 2 && abs(kept - Double(frames) / rate) < 1
+        } catch {
+            return false
+        }
+    }
+
+    /// In 10-second pieces; the output file is closed when this returns.
+    nonisolated private static func writeCallAAC(_ staff: AVAudioFile?, _ others: AVAudioFile?, frames: Int64,
+                                                 format: AVAudioFormat, to target: URL) throws {
+        let output = try AVAudioFile(forWriting: target, settings: keptCallSettings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let chunk = AVAudioFrameCount(max(1, format.sampleRate * 10))
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk),
+              let left = out.floatChannelData?[0], let right = out.floatChannelData?[1] else { throw CancellationError() }
+        func reader(_ file: AVAudioFile?) -> AVAudioPCMBuffer? {
+            file.flatMap { AVAudioPCMBuffer(pcmFormat: $0.processingFormat, frameCapacity: chunk) }
+        }
+        let a = reader(staff), b = reader(others)
+        var done: Int64 = 0
+        while done < frames {
+            if Task.isCancelled { throw CancellationError() }
+            let count = AVAudioFrameCount(min(Int64(chunk), frames - done))
+            for (file, buffer, channel) in [(staff, a, left), (others, b, right)] {
+                var got = 0
+                if let file, let buffer, file.framePosition < file.length {
+                    try file.read(into: buffer, frameCount: min(count, AVAudioFrameCount(file.length - file.framePosition)))
+                    got = Int(buffer.frameLength)
+                    if let data = buffer.floatChannelData?[0] { channel.update(from: data, count: got) }
+                }
+                if got < Int(count) { (channel + got).update(repeating: 0, count: Int(count) - got) }
+            }
+            out.frameLength = count
+            try output.write(from: out)
+            done += Int64(count)
+        }
+    }
+
     /// Deletes recordings older than the days they are kept (at launch and on coming back to the
     /// foreground). A recording still being made is left alone.
     @MainActor static func sweep(now: Date = Date()) {
@@ -548,7 +914,7 @@ enum RecordingStore {
         let names = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
         for name in names {
             let url = directory.appendingPathComponent(name)
-            let id = (name as NSString).deletingPathExtension
+            let id = recordingId(fileName: name)
             if id == active { continue }
             let started = load(id)?.startedAt
                 ?? (try? fm.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
@@ -571,7 +937,7 @@ enum RecordingStore {
     static func countAll() -> Int {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return Set(names.filter { $0.hasSuffix("." + audioExtension) || $0.hasSuffix("." + keptExtension) }
-            .map { ($0 as NSString).deletingPathExtension }).count
+            .map { recordingId(fileName: $0) }).count
     }
 
     /// Waits until protected files can be read again (the phone unlocked); cancellable (I-c).
@@ -619,6 +985,19 @@ enum RecordingStore {
     @Published var seconds = 0
 }
 
+/// What records a session's audio: AVAudioRecorder (the iPhone, and the room on the Mac), or on the
+/// Mac a call's sound with the microphone (MacCallRecorder, 4.42.0). Both write 16 kHz mono 16-bit
+/// linear PCM in CAF files, readable if the app is closed mid-recording.
+@MainActor protocol SessionAudioSource: AnyObject {
+    var url: URL { get }
+    var currentTime: TimeInterval { get }
+    func record() -> Bool
+    func pause()
+    func stop()
+}
+
+extension AVAudioRecorder: SessionAudioSource {}
+
 /// Records one session to 16 kHz mono 16-bit audio in a CAF file with AVAudioRecorder (converted
 /// to AAC once stopped). Pauses (never resumes by
 /// itself) on an interruption, stops at 6 hours or when space runs out, and keeps going with the
@@ -635,9 +1014,9 @@ enum RecordingStore {
     @Published private(set) var startedCount = 0
     let clock = RecordingClock()
     private(set) var meta: RecordingMeta?
-    private var recorder: AVAudioRecorder?
+    private var recorder: SessionAudioSource?
     /// Made and ready, waiting for "Recording started" to be said before record() (I-f).
-    private var pending: AVAudioRecorder?
+    private var pending: SessionAudioSource?
     private var pendingWait: Task<Void, Never>?
     private var timer: Timer?
     private let synth = AVSpeechSynthesizer()
@@ -655,9 +1034,54 @@ enum RecordingStore {
     private var segmentStart: Date?
     /// Told when the recording stops, with what was kept.
     var onStop: ((RecordingMeta, StopReason) -> Void)?
+    /// Goes up when VoiceOver should go to the editor's Stop (the controls it was on went away).
+    @Published private(set) var focusStopRequests = 0
 
     var activeId: String? { phase == .idle || phase == .stopped ? nil : meta?.id }
     var isActive: Bool { phase == .notice || phase == .recording || phase == .paused }
+
+    #if os(macOS)
+    /// 4.42.0: the Mac's one recorder. It belongs to the app, not to a case-note editor, so a
+    /// recording carries on while the app is locked (the window then shows only the lock screen)
+    /// and can be stopped from the menu bar, the Dock or the lock screen.
+    static let macShared = SessionRecorder()
+    /// Where a call's sound comes from; set by the editor before begin() for a call.
+    var callChoice: MacCallSource?
+    /// The recording began as a call: the app did not speak the notice, so spoken_notice is the
+    /// staff member's "I said the notice" (MH1), whatever becomes of the call's sound.
+    @Published private(set) var startedAsCall = false
+    /// "I said the notice": unticked at the start of every call, never ticked for the staff
+    /// member; each change is saved with the recording at once, so a crash keeps the answer.
+    @Published var noticeSaid = false { didSet { noticeChanged() } }
+    /// Why the call's sound is not being recorded, or nil.
+    @Published private(set) var callIssue: MacCallIssue?
+    /// "Carry on with the microphone only" was chosen: the call's sound is no longer recorded.
+    @Published private(set) var callSoundDropped = false
+    /// Echo cancellation could not be turned on for the microphone (headphones are suggested).
+    @Published private(set) var voiceProcessingOff = false
+    /// Keeps the Mac from idle sleep while recording.
+    private var activity: NSObjectProtocol?
+    /// The Mac went to sleep while recording: that time is not counted (ML6).
+    private var asleep = false
+    /// The app is quitting (stopForQuit).
+    private var quitting = false
+    private var workspaceObservers: [NSObjectProtocol] = []
+    var isCallRecording: Bool { isActive && meta?.isCall == true }
+    /// The call's extras (the notice, problems) are shown.
+    var showsCallExtras: Bool { isActive && startedAsCall }
+    /// Shown in the menu bar's menu and on the lock screen while the call's sound is not recorded.
+    var callStatusLine: String? { callIssue == nil ? nil : RecordingRules.callStatusLine }
+    #endif
+
+    /// The recorder a case-note editor uses: its own on the iPhone (as before); on the Mac the
+    /// app's one recorder (macShared).
+    static func forEditor() -> SessionRecorder {
+        #if os(macOS)
+        return macShared
+        #else
+        return SessionRecorder()
+        #endif
+    }
 
     private var wallSeconds: TimeInterval { wallBefore + (segmentStart.map { Date().timeIntervalSince($0) } ?? 0) }
     private var seconds: Int { RecordingRules.recordedDuration(recorderSeconds: recorder?.currentTime ?? 0, wallSeconds: wallSeconds) }
@@ -679,6 +1103,13 @@ enum RecordingStore {
         try session.setActive(true)
         #endif
         meta = newMeta
+        #if os(macOS)
+        startedAsCall = newMeta.isCall
+        callSoundDropped = false
+        callIssue = nil
+        noticeSaid = false
+        asleep = false
+        #endif
         lastSavedMinute = 0
         wallBefore = 0
         segmentStart = nil
@@ -707,13 +1138,19 @@ enum RecordingStore {
     /// The recorder is made, then "Recording started" is said, and only then does it record, so
     /// the announcement is not in the recording (3 seconds at most waiting for VoiceOver).
     private func prepareRecorder() {
-        guard let current = meta else { return }
+        guard var current = meta else { return }
+        #if os(macOS)
+        // ML9: a call with no source chosen is recorded as the room (one channel).
+        if current.isCall && callChoice == nil {
+            current.mode = "room"
+            current.callSource = nil
+            meta = current
+        }
+        #endif
         let dir = RecordingStore.prepareDirectory()
-        let url = dir.appendingPathComponent(current.id + "." + RecordingStore.audioExtension)
-        guard let r = try? AVAudioRecorder(url: url, settings: RecordingStore.recordSettings), r.prepareToRecord() else {
+        guard let r = makeSource(current, in: dir) else {
             finish(.couldNotStart); return
         }
-        r.delegate = self
         pending = r
         #if os(iOS)
         guard UIAccessibility.isVoiceOverRunning else { beginRecording(); return }
@@ -731,6 +1168,31 @@ enum RecordingStore {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             self?.beginRecording()
         }
+    }
+
+    /// The recorder for this recording: AVAudioRecorder for the room; on the Mac, the call's sound
+    /// and the microphone for a call (4.42.0).
+    private func makeSource(_ current: RecordingMeta, in dir: URL) -> SessionAudioSource? {
+        #if os(macOS)
+        if current.isCall, let choice = callChoice {
+            let call = MacCallRecorder(micURL: RecordingStore.cafURL(current.id), callURL: RecordingStore.callURL(current.id), source: choice)
+            call.onFailure = { [weak self, weak call] in
+                guard let call else { return }
+                self?.recorderFailed(ObjectIdentifier(call))
+            }
+            call.onCallIssue = { [weak self] issue in self?.callIssueChanged(issue) }
+            call.onVoiceProcessingOff = { [weak self] in
+                guard let self, !self.voiceProcessingOff else { return }
+                self.voiceProcessingOff = true
+                announceQueued(RecordingRules.echoWarning)
+            }
+            return call.prepare() ? call : nil
+        }
+        #endif
+        let url = dir.appendingPathComponent(current.id + "." + RecordingStore.audioExtension)
+        guard let r = try? AVAudioRecorder(url: url, settings: RecordingStore.recordSettings), r.prepareToRecord() else { return nil }
+        r.delegate = self
+        return r
     }
 
     private func beginRecording() {
@@ -754,6 +1216,14 @@ enum RecordingStore {
         startedCount += 1
         startTimer()
         if !A11y.isVoiceOverRunning { announce("Recording started") }
+        #if os(macOS)
+        activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated], reason: "Recording a session")
+        if current.isCall {
+            RecordingStore.protect(RecordingStore.callURL(current.id))
+            // The app cannot speak into the call: the staff member says the notice (said once).
+            announceQueued(RecordingRules.sayNotice)
+        }
+        #endif
     }
 
     func pause() {
@@ -774,10 +1244,99 @@ enum RecordingStore {
         if recorder.record() {
             segmentStart = Date()
             phase = .recording
+        } else {
+            #if os(macOS)
+            // CH3: still paused (nothing is recorded while Paused shows).
+            announce("The recording could not go on. It is still paused. Check the microphone, then choose Resume again.")
+            #endif
         }
     }
 
     func stop() { finish(.staff) }
+
+    #if os(macOS)
+    /// The call's sound stopped being recorded (or none came yet), or it is heard again (nil).
+    /// Moving to it in the editor reads it; it is also said once when no editor is in front.
+    private func callIssueChanged(_ issue: MacCallIssue?) {
+        guard showsCallExtras, !callSoundDropped, callIssue != issue else { return }
+        let had = callIssue != nil
+        let sameWords = callIssue?.message == issue?.message
+        callIssue = issue
+        let editorInFront = onStop != nil && NSApp.isActive
+        if let issue {
+            // Said once: not again when only what is offered changes (the microphone only, at 60 s).
+            if !editorInFront && !sameWords { announceQueued(onStop == nil ? RecordingRules.callStatusLine + "." : issue.message) }
+        } else if had {
+            announceQueued(RecordingRules.callSoundBackMessage)
+        }
+    }
+
+    private func noticeChanged() {
+        guard startedAsCall, var current = meta, current.spokenNotice != noticeSaid else { return }
+        current.spokenNotice = noticeSaid
+        meta = current
+        // Saved at once while recording (in the notice phase it is saved when recording starts).
+        if recorder != nil { RecordingStore.save(current) }
+    }
+
+    /// Try again: a new tap for the call's sound.
+    func retryCallSound() {
+        guard isCallRecording, !callSoundDropped else { return }
+        callIssue = nil
+        (recorder as? MacCallRecorder)?.retryCallSound()
+    }
+
+    /// "Carry on with the microphone only": the call's sound stops being recorded. If any was
+    /// recorded it is kept (CH2) and the recording stays a call; otherwise it becomes a recording
+    /// of the room (one channel). "I said the notice" stays, and VoiceOver goes to Stop.
+    func carryOnMicrophoneOnly() {
+        guard isCallRecording, var current = meta else { return }
+        // One rule: a call only if call sound was heard; silence alone becomes the room.
+        let kept = ((recorder as? MacCallRecorder)?.dropCallSound() ?? false) || ((pending as? MacCallRecorder)?.dropCallSound() ?? false)
+        if !kept {
+            current.mode = "room"
+            current.callSource = nil
+        }
+        meta = current
+        if recorder != nil { RecordingStore.save(current) }
+        callIssue = nil
+        callSoundDropped = true
+        focusStopRequests += 1
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            announceQueued(kept ? "Only the microphone is recorded from now on. The call sound recorded so far is kept." : "Only the microphone is recorded now.")
+        }
+    }
+
+    /// A stopped recording no case note was open for: marked to be attached by its note's
+    /// editor, and named in that note's draft so it is found after a relaunch (MH3).
+    /// Whether it was linked: a draft already naming another recording whose note is not saved
+    /// is left alone, and this one waits in Recordings on this Mac. Written at once (also when
+    /// the app is quitting, so the link is there after a relaunch).
+    @discardableResult
+    private func keepForItsNote(_ current: inout RecordingMeta) -> Bool {
+        let key = RecordingRules.noteDraftKey(clientId: current.clientId, sessionId: current.sessionId)
+        var fields = DraftStore.load(key: key, owner: current.owner) ?? [:]
+        guard RecordingRules.draftTakesRecording(draftRecordingId: fields["recording_id"], newId: current.id,
+                                                 otherUnsaved: { RecordingStore.load($0).map { !$0.noteSaved } ?? false }) else { return false }
+        current.awaitingNote = true
+        if fields["recording_id"] != current.id {
+            fields["recording_id"] = current.id
+            // The box's transcript flag belonged to the draft's earlier recording.
+            fields["transcript_in_box"] = ""
+        }
+        DraftStore.save(fields, key: key, owner: current.owner)
+        return true
+    }
+
+    /// Quitting, logging out or shutting down: stopped now, and linked to its note's draft at
+    /// once even with the editor open (its own draft write would come too late).
+    func stopForQuit() {
+        quitting = true
+        finish(.staff)
+        quitting = false
+    }
+    #endif
 
     /// Every recording is being removed (sign-out, wipe): stop without telling the editor.
     func abandon() {
@@ -785,6 +1344,9 @@ enum RecordingStore {
         noticeFallback?.cancel()
         pendingWait?.cancel()
         synth.stopSpeaking(at: .immediate)
+        #if os(macOS)
+        pending?.stop()
+        #endif
         pending = nil
         recorder?.stop()
         recorder = nil
@@ -806,10 +1368,21 @@ enum RecordingStore {
         if phase == .notice { synth.stopSpeaking(at: .immediate) }
         let kept = seconds
         let hadRecorder = recorder != nil
+        #if os(macOS)
+        // One rule: a call only if call sound was heard.
+        let callHeard = (recorder as? MacCallRecorder)?.callHeard ?? false
+        #endif
         endSegment()
         recorder?.stop()
         recorder = nil
+        #if os(macOS)
+        // CL5: a recorder made in the notice phase is stopped too (its files closed).
+        pending?.stop()
+        #endif
         pending = nil
+        #if os(macOS)
+        let answeredNotice = startedAsCall
+        #endif
         endSession()
         guard var current = meta else { phase = .idle; return }
         if !hadRecorder {
@@ -824,11 +1397,37 @@ enum RecordingStore {
         }
         current.durationSeconds = kept
         current.finished = true
+        #if os(macOS)
+        // A call (MH1): spoken_notice is whether the staff member ticked "I said the notice",
+        // also after "Carry on with the microphone only"; never yes by default.
+        if answeredNotice { current.spokenNotice = noticeSaid }
+        if current.isCall && !callHeard {
+            current.mode = "room"
+            current.callSource = nil
+        }
+        // MH3: no case note is open for it (or the app is quitting): its note's editor attaches
+        // it when it next opens.
+        var linked = true
+        if onStop == nil || quitting {
+            current.stopReason = reason.keptName
+            linked = keepForItsNote(&current)
+        }
+        #endif
         RecordingStore.save(current)
         RecordingStore.convertWhenReady(current.id)
         meta = current
         phase = .stopped
         clock.seconds = kept
+        #if os(macOS)
+        // Stopped from the menu bar, the Dock or the lock screen with no case note open for it:
+        // said once (no client's name), after VoiceOver has moved to what is left on screen.
+        if onStop == nil {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                announceQueued(linked ? RecordingRules.stoppedElsewhereMessage(kept) : RecordingRules.stoppedToRecordingsMessage(kept))
+            }
+        }
+        #endif
         onStop?(current, reason)
     }
 
@@ -864,6 +1463,17 @@ enum RecordingStore {
 
     private func endSession() {
         timer?.invalidate(); timer = nil
+        #if os(macOS)
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+        callIssue = nil
+        voiceProcessingOff = false
+        callChoice = nil
+        startedAsCall = false
+        callSoundDropped = false
+        workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        workspaceObservers = []
+        #endif
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         #if os(iOS)
@@ -876,6 +1486,17 @@ enum RecordingStore {
         observers.forEach(NotificationCenter.default.removeObserver)
         #if os(macOS)
         observers = []
+        // ML6: time asleep is not counted (the audio's own clock stops too).
+        workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspaceObservers = [
+            workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.wentToSleep() }
+            },
+            workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.wokeUp() }
+            },
+        ]
         #else
         let center = NotificationCenter.default
         observers = [
@@ -893,6 +1514,21 @@ enum RecordingStore {
         ]
         #endif
     }
+
+    #if os(macOS)
+    private func wentToSleep() {
+        guard phase == .recording, !asleep else { return }
+        asleep = true
+        endSegment()
+        saveDuration()
+    }
+
+    private func wokeUp() {
+        guard asleep else { return }
+        asleep = false
+        if phase == .recording { segmentStart = Date() }
+    }
+    #endif
 
     #if os(iOS)
     /// A call or Siri: the recording pauses and stays paused until Resume is chosen.
@@ -934,6 +1570,27 @@ enum RecordingStore {
     enum RecordingError: LocalizedError {
         case couldNotStart
         var errorDescription: String? { "The recording could not start. Check that no other app is using the microphone, then try again." }
+    }
+}
+
+extension SessionRecorder.StopReason {
+    /// Kept with a recording stopped while no note was open ("limit", "noSpace", "failed"; nil:
+    /// Stop), and read back by its note's editor.
+    var keptName: String? {
+        switch self {
+        case .limit: return "limit"
+        case .noSpace: return "noSpace"
+        case .failed: return "failed"
+        default: return nil
+        }
+    }
+    init(keptName: String?) {
+        switch keptName {
+        case "limit": self = .limit
+        case "noSpace": self = .noSpace
+        case "failed": self = .failed
+        default: self = .staff
+        }
     }
 }
 
@@ -1141,21 +1798,21 @@ enum OnDeviceTranscriber {
         return RecordingRules.rmsBlocks(samples, blockSize: Int(blockFrames))
     }
 
-    /// One recognition, answered once: its text, a timeout after 120 seconds, or a cancel.
-    private final class Recognition: @unchecked Sendable {
+    /// One recognition, answered once: its text (or timed pieces), a timeout after 120 seconds, or a cancel.
+    private final class Recognition<Value>: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<String, Error>?
-        private var outcome: Result<String, Error>?
+        private var continuation: CheckedContinuation<Value, Error>?
+        private var outcome: Result<Value, Error>?
         var task: SFSpeechRecognitionTask?
 
-        func wait(_ c: CheckedContinuation<String, Error>) {
+        func wait(_ c: CheckedContinuation<Value, Error>) {
             lock.lock()
             if let outcome { lock.unlock(); c.resume(with: outcome); return }
             continuation = c
             lock.unlock()
         }
 
-        func finish(_ result: Result<String, Error>) {
+        func finish(_ result: Result<Value, Error>) {
             lock.lock()
             guard outcome == nil else { lock.unlock(); return }
             outcome = result
@@ -1169,7 +1826,7 @@ enum OnDeviceTranscriber {
     }
 
     private static func recognize(_ recognizer: SFSpeechRecognizer, _ request: SFSpeechAudioBufferRecognitionRequest) async throws -> String {
-        let one = Recognition()
+        let one = Recognition<String>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
                 one.wait(c)
@@ -1180,6 +1837,217 @@ enum OnDeviceTranscriber {
                         // A part with no speech in it (a silence) is not a failure.
                         let code = (error as NSError).code
                         one.finish(code == 1110 || code == 203 ? .success("") : .failure(error))
+                    }
+                }
+                Task {
+                    try? await Task.sleep(nanoseconds: partTimeout)
+                    one.finish(.failure(TranscriptionError.timedOut))
+                }
+            }
+        } onCancel: {
+            one.finish(.failure(CancellationError()))
+        }
+    }
+
+    // MARK: 4.42.0: a call recorded on the Mac, one channel at a time
+
+    /// The text of a recording: a call recorded on the Mac is labelled by speaker (channel 1 the
+    /// staff member's microphone, channel 2 the call); anything else as before.
+    /// A recording with no call channel (the room, or a call whose sound never came: ML9) is
+    /// turned into text as one voice.
+    static func transcribe(_ meta: RecordingMeta, progress: @escaping @MainActor (Double, String) -> Void) async throws -> String {
+        guard Platform.isMac, RecordingStore.hasCallChannel(meta) else {
+            return try await transcribe(RecordingStore.audioURL(meta.id), progress: progress)
+        }
+        return try await transcribeCall(meta.id, progress: progress)
+    }
+
+    /// The labelled text so far at most once a second (CL7): merging is redone from the start
+    /// each time, so it is not done for every piece.
+    @MainActor private final class Throttle {
+        private var last = Date.distantPast
+        func due() -> Bool {
+            let now = Date()
+            guard now.timeIntervalSince(last) >= 1 else { return false }
+            last = now
+            return true
+        }
+    }
+
+    /// One channel's timed text; a channel that cannot be read counts as silent (CL8), so the
+    /// other is still made into text.
+    private static func channelText(_ url: URL, progress: @escaping @MainActor (Double, [TimedText]) -> Void) async throws -> [TimedText] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        do {
+            return try await timedText(url, progress: progress)
+        } catch TranscriptionError.unreadable {
+            return []
+        }
+    }
+
+    /// Each channel made into timed text on the Mac only, then merged in time order ("Staff
+    /// member:" and "Others on the call:" lines). The kept AAC file's channels are written out to
+    /// two CAF files beside it for this and deleted after; before it is made, the CAF files.
+    private static func transcribeCall(_ id: String, progress: @escaping @MainActor (Double, String) -> Void) async throws -> String {
+        let fm = FileManager.default
+        let staffURL: URL, othersURL: URL
+        var written: [URL] = []
+        defer { for url in written { try? fm.removeItem(at: url) } }
+        if fm.fileExists(atPath: RecordingStore.m4aURL(id).path) {
+            staffURL = RecordingStore.channelURL(id, "-staff")
+            othersURL = RecordingStore.channelURL(id, "-others")
+            written = [staffURL, othersURL]
+            do { try splitChannels(RecordingStore.m4aURL(id), into: [staffURL, othersURL]) } catch { throw TranscriptionError.unreadable }
+            written.forEach(RecordingStore.protect)
+        } else {
+            staffURL = RecordingStore.cafURL(id)
+            othersURL = RecordingStore.callURL(id)
+        }
+        let throttle = await Throttle()
+        let staff = try await channelText(staffURL) { done, pieces in
+            guard throttle.due() else { return }
+            progress(done / 2, RecordingRules.mergeLabelled(staff: pieces, others: []))
+        }
+        let others = try await channelText(othersURL) { done, pieces in
+            guard throttle.due() else { return }
+            progress(0.5 + done / 2, RecordingRules.mergeLabelled(staff: staff, others: pieces))
+        }
+        return RecordingRules.mergeLabelled(staff: staff, others: others)
+    }
+
+    /// A two-channel file written out as one mono CAF file per channel (16 kHz 16-bit, as recorded).
+    private static func splitChannels(_ source: URL, into targets: [URL]) throws {
+        let input = try AVAudioFile(forReading: source)
+        let format = input.processingFormat
+        guard Int(format.channelCount) >= targets.count,
+              let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1) else { throw TranscriptionError.unreadable }
+        let outputs = try targets.map {
+            try AVAudioFile(forWriting: $0, settings: RecordingStore.recordSettings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        }
+        let chunk = AVAudioFrameCount(max(1, format.sampleRate * 10))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk),
+              let one = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: chunk), let target = one.floatChannelData?[0] else { throw TranscriptionError.unreadable }
+        while input.framePosition < input.length {
+            try Task.checkCancellation()
+            try input.read(into: buffer, frameCount: chunk)
+            if buffer.frameLength == 0 { break }
+            for (channel, output) in outputs.enumerated() {
+                guard let data = buffer.floatChannelData?[channel] else { continue }
+                target.update(from: data, count: Int(buffer.frameLength))
+                one.frameLength = buffer.frameLength
+                try output.write(from: one)
+            }
+        }
+    }
+
+    /// One channel's speech as timed pieces, on the device only (as transcribe).
+    private static func timedText(_ url: URL, progress: @escaping @MainActor (Double, [TimedText]) -> Void) async throws -> [TimedText] {
+        if #available(iOS 26, macOS 26, *) {
+            return try await timedWithAnalyzer(url, progress: progress)
+        }
+        return try await timedWithRecognizer(url, progress: progress)
+    }
+
+    @available(iOS 26, macOS 26, *)
+    private static func timedWithAnalyzer(_ url: URL, progress: @escaping @MainActor (Double, [TimedText]) -> Void) async throws -> [TimedText] {
+        guard SpeechTranscriber.isAvailable,
+              let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else { throw TranscriptionError.notOnDevice }
+        let transcriber = SpeechTranscriber(locale: supported, preset: .transcription)
+        // The language model, if not on the Mac yet (a download of the model only; no audio is sent).
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await request.downloadAndInstall()
+        }
+        let file: AVAudioFile
+        do { file = try AVAudioFile(forReading: url) } catch { throw TranscriptionError.unreadable }
+        let total = Double(file.length) / max(1, file.processingFormat.sampleRate)
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let collector = Task { () -> [TimedText] in
+            var pieces: [TimedText] = []
+            for try await result in transcriber.results {
+                let start = CMTimeGetSeconds(result.range.start)
+                let end = CMTimeGetSeconds(CMTimeRangeGetEnd(result.range))
+                pieces.append(TimedText(start: start.isFinite ? start : 0, end: end.isFinite ? end : 0, text: String(result.text.characters)))
+                await progress(total > 0 && end.isFinite ? min(1, end / total) : 0, pieces)
+            }
+            return pieces
+        }
+        try await withTaskCancellationHandler {
+            do {
+                if let end = try await analyzer.analyzeSequence(from: file) {
+                    try await analyzer.finalizeAndFinish(through: end)
+                } else {
+                    await analyzer.cancelAndFinishNow()
+                }
+            } catch {
+                collector.cancel()
+                throw error
+            }
+        } onCancel: {
+            collector.cancel()
+            Task { await analyzer.cancelAndFinishNow() }
+        }
+        try Task.checkCancellation()
+        return try await collector.value
+    }
+
+    /// macOS 14 and 15: in parts of at most 50 seconds cut at quiet moments, as withRecognizer,
+    /// each word with its time in the recording.
+    private static func timedWithRecognizer(_ url: URL, progress: @escaping @MainActor (Double, [TimedText]) -> Void) async throws -> [TimedText] {
+        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.supportsOnDeviceRecognition else { throw TranscriptionError.notOnDevice }
+        guard await speechAllowed() else { throw TranscriptionError.notAllowed }
+        let file: AVAudioFile
+        do { file = try AVAudioFile(forReading: url) } catch { throw TranscriptionError.unreadable }
+        let format = file.processingFormat
+        let rate = format.sampleRate
+        let total = file.length
+        let blockFrames = max(1, Int64(rate * RecordingRules.quietBlockSeconds))
+        var pieces: [TimedText] = []
+        var start: Int64 = 0
+        while start < total {
+            try Task.checkCancellation()
+            let window = Int64(rate * RecordingRules.partSeconds)
+            var quiet: [Float] = []
+            if total - start > window {
+                let searchFrames = Int64(rate * RecordingRules.quietSearchSeconds)
+                quiet = loudness(file, from: start + window - searchFrames, count: searchFrames, blockFrames: blockFrames)
+            }
+            let end = RecordingRules.partEnd(start: start, total: total, sampleRate: rate, quietBlocks: quiet, blockFrames: blockFrames)
+            let count = AVAudioFrameCount(end - start)
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { throw TranscriptionError.unreadable }
+            file.framePosition = start
+            do { try file.read(into: buffer, frameCount: count) } catch { throw TranscriptionError.unreadable }
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            // The audio never leaves the Mac: on-device recognition only, always.
+            request.requiresOnDeviceRecognition = true
+            request.shouldReportPartialResults = false
+            request.addsPunctuation = true
+            request.taskHint = .dictation
+            request.append(buffer)
+            request.endAudio()
+            let offset = Double(start) / rate
+            pieces += try await recognizeTimed(recognizer, request).map {
+                TimedText(start: offset + $0.start, end: offset + $0.end, text: $0.text)
+            }
+            start = end
+            await progress(Double(start) / Double(max(1, total)), pieces)
+        }
+        return pieces
+    }
+
+    private static func recognizeTimed(_ recognizer: SFSpeechRecognizer, _ request: SFSpeechAudioBufferRecognitionRequest) async throws -> [TimedText] {
+        let one = Recognition<[TimedText]>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<[TimedText], Error>) in
+                one.wait(c)
+                one.task = recognizer.recognitionTask(with: request) { result, error in
+                    if let result, result.isFinal {
+                        one.finish(.success(result.bestTranscription.segments.map {
+                            TimedText(start: $0.timestamp, end: $0.timestamp + $0.duration, text: $0.substring)
+                        }))
+                    } else if let error {
+                        // A part with no speech in it (a silence) is not a failure.
+                        let code = (error as NSError).code
+                        one.finish(code == 1110 || code == 203 ? .success([]) : .failure(error))
                     }
                 }
                 Task {
@@ -1328,6 +2196,7 @@ func recordingSummary(_ meta: RecordingMeta, now: Date = Date()) -> String {
     let left = RecordingRules.daysLeft(startedAt: meta.startedAt, now: now, keepDays: RecordingStore.keepDays)
     let deleted = left == 0 ? "deleted today" : "deleted in \(left) day\(left == 1 ? "" : "s")"
     var text = "\(meta.clientName.isEmpty ? "Client" : meta.clientName), \(formatDateTime(meta.recordedAt)), \(RecordingRules.durationWords(meta.durationSeconds))"
+    if meta.isCall { text += ", a call with sound from \(meta.callSource ?? RecordingRules.allSoundSource)" }
     if meta.closedEarly == true { text += ", stopped when the app closed" }
     text += ", \(deleted)"
     if meta.noteSaved { text += ", note saved" }
@@ -1451,7 +2320,7 @@ struct RecordingsView: View {
                 try Task.checkCancellation()
                 time.begin("Turning a recording into text") { expired = true; redoTask?.cancel() }
                 announce(Platform.onDevice("Turning the recording into text on this iPhone…"))
-                let text = try await OnDeviceTranscriber.transcribe(RecordingStore.audioURL(meta.id)) { done, partial in
+                let text = try await OnDeviceTranscriber.transcribe(meta) { done, partial in
                     redoProgress = done
                     soFar = partial
                 }

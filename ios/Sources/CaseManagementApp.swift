@@ -11,6 +11,10 @@ struct CaseManagementApp: App {
     @StateObject private var lock = AppLock()
 
     @StateObject private var navigation = AppNavigation.shared
+    #if os(macOS)
+    /// 4.42.0: the Dock menu's Stop recording, and quitting while recording (Mac/MacRecording.swift).
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
+    #endif
 
     init() {
         // A document left in tmp by a crash or a kill during a preview must not outlive the launch.

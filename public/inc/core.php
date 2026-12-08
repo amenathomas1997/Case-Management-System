@@ -27,7 +27,7 @@ foreach ($configPaths as $p) {
 }
 if (!$CONFIG) { http_response_code(500); exit('Configuration missing.'); }
 
-const APP_VERSION = '4.41.0';
+const APP_VERSION = '4.42.0';
 
 date_default_timezone_set(($CONFIG['app']['timezone'] ?? null) ?: 'America/Chicago'); // db() sets each SQL session to this offset
 
@@ -576,7 +576,9 @@ function trash_row(string $table, int $id, ?int $userId, string $label): bool {
         // A note drafted from a session recording (4.40.0) keeps its recording row with it, so a
         // restore brings the note's recording line back (the row itself goes with the note).
         if ($table === 'client_notes' && function_exists('recording_ready') && recording_ready()) {
-            $rq = $pdo->prepare('SELECT recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice, created_at FROM note_recordings WHERE note_id = ?');
+            // 4.42.0: a call's mode and sound source go with it (once mig_4.42.0 has added them).
+            $rq = $pdo->prepare('SELECT recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice, created_at'
+                . (recording_mode_ready() ? ', mode, call_source' : '') . ' FROM note_recordings WHERE note_id = ?');
             $rq->execute([$id]);
             if ($rec = $rq->fetch(PDO::FETCH_ASSOC)) $row['__note_recording'] = $rec;
         }
@@ -641,9 +643,17 @@ function restore_trash(int $id): ?array {
             // The person who recorded it may have been removed meanwhile: the line then names no one.
             $by = $noteRecording['recorded_by'] ?? null;
             if ($by !== null) { $uq = $pdo->prepare('SELECT id FROM users WHERE id = ?'); $uq->execute([(int)$by]); if (!$uq->fetchColumn()) $by = null; }
-            $pdo->prepare('INSERT INTO note_recordings (note_id, recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice, created_at) VALUES (?,?,?,?,?,?,?,?)')
-                ->execute([(int)$payload['id'], $by, (string)$noteRecording['app'], (string)$noteRecording['recorded_at'], (int)$noteRecording['duration_seconds'],
-                    (string)$noteRecording['consent_confirmed_at'], (int)$noteRecording['spoken_notice'], (string)($noteRecording['created_at'] ?? date('Y-m-d H:i:s'))]);
+            $recValues = [(int)$payload['id'], $by, (string)$noteRecording['app'], (string)$noteRecording['recorded_at'], (int)$noteRecording['duration_seconds'],
+                (string)$noteRecording['consent_confirmed_at'], (int)$noteRecording['spoken_notice'], (string)($noteRecording['created_at'] ?? date('Y-m-d H:i:s'))];
+            if (function_exists('recording_mode_ready') && recording_mode_ready()) {
+                // 4.42.0: a call keeps its mode and sound source; a row trashed before the upgrade has none (the room).
+                $recMode = ($noteRecording['mode'] ?? null) === 'call' ? 'call' : 'room';
+                $pdo->prepare('INSERT INTO note_recordings (note_id, recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice, created_at, mode, call_source) VALUES (?,?,?,?,?,?,?,?,?,?)')
+                    ->execute(array_merge($recValues, [$recMode, $recMode === 'call' && isset($noteRecording['call_source']) ? (string)$noteRecording['call_source'] : null]));
+            } else {
+                $pdo->prepare('INSERT INTO note_recordings (note_id, recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice, created_at) VALUES (?,?,?,?,?,?,?,?)')
+                    ->execute($recValues);
+            }
         }
         $pdo->prepare('DELETE FROM trash WHERE id=?')->execute([$id]);
         $pdo->commit(); return $row + ['repriced' => $repriced];

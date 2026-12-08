@@ -37,6 +37,7 @@ function appkit_values(): array {
         'spoken_name' => (string)(setting('appkit_spoken_name') ?: $name),
         'signin_title' => (string)(setting('appkit_signin_title') ?: $name),
         'apple_team' => (string)(setting('appkit_apple_team') ?: ''),
+        'mac_download_url' => (string)(setting('appkit_mac_download_url') ?: ''),
     ];
 }
 
@@ -49,7 +50,7 @@ function appkit_mac_id(string $appId): string {
 /** Checks posted values. Returns [values, errors by field]. */
 function appkit_check(array $in): array {
     $v = [];
-    foreach (['app_id', 'display_name', 'spoken_name', 'signin_title', 'apple_team'] as $k) $v[$k] = trim(is_string($in[$k] ?? null) ? $in[$k] : '');
+    foreach (['app_id', 'display_name', 'spoken_name', 'signin_title', 'apple_team', 'mac_download_url'] as $k) $v[$k] = trim(is_string($in[$k] ?? null) ? $in[$k] : '');
     $e = [];
     // Valid for both stores: Android refuses hyphens, Apple refuses underscores, and every part starts with a letter.
     // At most 96 characters (4.41.0), so the Mac app's (with ".mac") stays within the 100 a sign-in with Microsoft allows.
@@ -63,6 +64,12 @@ function appkit_check(array $in): array {
     }
     $v['apple_team'] = strtoupper($v['apple_team']);
     if ($v['apple_team'] !== '' && !preg_match('/^[A-Z0-9]{10}$/', $v['apple_team'])) $e['apple_team'] = 'The Apple team ID is 10 letters and numbers (Apple Developer, Membership), or leave it empty.';
+    // 4.42.0: where staff download the Mac app (optional). The Mac app's "Download" button opens it
+    // when the website is newer than the app; it goes into a build file, so a plain https address only.
+    if ($v['mac_download_url'] !== '' && (strlen($v['mac_download_url']) > 300 || !preg_match('`^https://[A-Za-z0-9.-]+(:\d+)?(/[A-Za-z0-9._~%!&\'()*+,;=:@/?#-]*)?$`', $v['mac_download_url'])
+        || filter_var($v['mac_download_url'], FILTER_VALIDATE_URL) === false || str_contains($v['mac_download_url'], '"'))) {
+        $e['mac_download_url'] = 'The Mac app download page must be a web address starting with https://, up to 300 characters, or leave it empty.';
+    }
     return [$v, $e];
 }
 
@@ -124,6 +131,8 @@ function appkit_readme(array $v): string {
     $org = trim((string)(brand('name') ?: cfg('name')));
     $team = $v['apple_team'] !== '' ? $v['apple_team'] : 'your 10-character team ID (Apple Developer, Membership)';
     $macId = appkit_mac_id($v['app_id']);
+    $macUrl = (string)($v['mac_download_url'] ?? '');
+    $macDownload = $macUrl !== '' ? "This kit sets it to `{$macUrl}` (CMS_MAC_DOWNLOAD_URL in ios/project.yml), so put each new zip there." : 'This kit has none, so no Download button is shown: give the page on Administration, Phone apps, and download a new kit, or set CMS_MAC_DOWNLOAD_URL in ios/project.yml.';
     return <<<MD
 # {$v['display_name']}: your own phone and Mac apps
 
@@ -178,11 +187,11 @@ The Mac app is built from the iPhone app's source (the CaseManagementMac scheme)
 1. In Xcode, open Settings, Accounts, choose your team, then Manage Certificates, and add a **Developer ID Application** certificate (only the team's Account Holder can make it).
 2. Make an app-specific password at account.apple.com (Sign-In and Security, App-Specific Passwords), then store it once for the notary service, in Terminal:
    `xcrun notarytool store-credentials cms-notary --apple-id your-apple-id@example.org --team-id {$team}`
-   It asks for the app-specific password and keeps it in your keychain; it is never written into the source.
+   It asks for the app-specific password and keeps it in your keychain; it is never written into the source. If you skip this, mac-release.sh offers to do it when it first runs.
 3. The Mac app's ID is {$macId} (CMS_MAC_BUNDLE_ID in ios/project.yml). If Xcode asks, let it register this ID in your developer account (Certificates, Identifiers & Profiles); the Mac app is not added to App Store Connect.
-4. From the ios folder, run `xcodegen generate`, then `./mac-release.sh`. It builds the Mac app, signs it, sends it to Apple to be checked, attaches Apple's approval (stapling) and makes a zip named after your app and its version in ios/build/mac.
+4. From the ios folder, run `./mac-release.sh`. It checks what is missing first (it offers to install xcodegen and to save the notarization profile), then builds the Mac app, signs it, sends it to Apple to be checked, attaches Apple's approval (stapling) and makes a zip named after your app and its version in ios/build/mac.
 5. Put the zip where your staff can download it (your intranet, a shared drive, or a release page). Staff download it, open it, and drag the app to Applications. They sign in as on the iPhone.
-6. To have the app tell staff when a newer version is out, set CMS_MAC_DOWNLOAD_URL in ios/project.yml to the page where you put the zip (it is empty in this kit, so no Download button is shown).
+6. When the website is newer than a staff member's Mac app, the app says so with a Download button that opens your Mac app download page. {$macDownload}
 
 Raise the build number before each new upload: cms.versionCode in android/gradle.properties, CURRENT_PROJECT_VERSION in ios/project.yml (the iPhone and Mac apps share it). The stores refuse a number they have seen.
 
@@ -222,9 +231,9 @@ function appkit_build(array $v): string {
             'CMS_BUNDLE_ID' => $v['app_id'], 'CMS_TEAM' => appkit_yaml($v['apple_team']), 'CMS_DISPLAY_NAME' => appkit_yaml($v['display_name']),
             'CMS_SPOKEN_NAME' => appkit_yaml($v['spoken_name']), 'CMS_SIGNIN_TITLE' => appkit_yaml($v['signin_title']), 'CMS_DEFAULT_SERVER' => appkit_yaml(appkit_server()),
         ], ':');
-        // 4.41.0: the Mac app's ID, and no download page (the built-in one is this project's own
-        // releases, not the organisation's), when the source has them.
-        $zip->addFromString('ios/project.yml', appkit_set_lines_if_present($py, ['CMS_MAC_BUNDLE_ID' => appkit_mac_id($v['app_id']), 'CMS_MAC_DOWNLOAD_URL' => appkit_yaml('')]));
+        // 4.41.0: the Mac app's ID, and (4.42.0) the organisation's own Mac download page, or none:
+        // the built-in one is this project's own releases, not the organisation's.
+        $zip->addFromString('ios/project.yml', appkit_set_lines_if_present($py, ['CMS_MAC_BUNDLE_ID' => appkit_mac_id($v['app_id']), 'CMS_MAC_DOWNLOAD_URL' => appkit_yaml($v['mac_download_url'] ?? '')]));
         // The organisation's own icon, when it uploaded one (Settings, Branding).
         foreach (APPKIT_ANDROID_ICONS as $dir => $px) {
             if (($png = appkit_icon($px, false)) !== null) $zip->addFromString("android/app/src/main/res/mipmap-$dir/ic_launcher.png", $png);

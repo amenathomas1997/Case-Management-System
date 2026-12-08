@@ -43,7 +43,7 @@ page_header('Phone apps', $user, 'admin', [['admin.php', 'Administration']]);
   <h2 id="kit-h" tabindex="-1">Your app kit</h2>
   <form method="post" action="phone_apps.php" class="stacked" novalidate><?= csrf_field() ?>
     <?php // 4.29.0: a refused kit is announced (focus moves here); the messages that already name their box get no second label. ?>
-    <?= form_error_summary(['display_name' => '', 'spoken_name' => '', 'signin_title' => '', 'app_id' => 'App ID', 'apple_team' => '']) ?>
+    <?= form_error_summary(['display_name' => '', 'spoken_name' => '', 'signin_title' => '', 'app_id' => 'App ID', 'apple_team' => '', 'mac_download_url' => '']) ?>
     <div class="field"><label for="display_name">Name under the icon <span class="hint">short: phones cut off about 12 characters</span></label>
       <input type="text" id="display_name" name="display_name" maxlength="30" value="<?= $val('display_name') ?>" <?= field_aria('display_name') ?>><?= field_error('display_name') ?></div>
     <div class="field"><label for="spoken_name">How screen readers say the app's name</label>
@@ -54,6 +54,8 @@ page_header('Phone apps', $user, 'admin', [['admin.php', 'Administration']]);
       <input type="text" id="app_id" name="app_id" maxlength="96" autocapitalize="none" spellcheck="false" value="<?= $val('app_id') ?>" <?= field_aria('app_id') ?>><?= field_error('app_id') ?></div>
     <div class="field"><label for="apple_team">Apple team ID <span class="hint">optional; 10 letters and numbers from Apple Developer, Membership</span></label>
       <input type="text" id="apple_team" name="apple_team" maxlength="10" autocapitalize="characters" spellcheck="false" value="<?= $val('apple_team') ?>" <?= field_aria('apple_team') ?>><?= field_error('apple_team') ?></div>
+    <div class="field"><label for="mac_download_url">Mac app download page <span class="hint">optional; the https address where you put the Mac app for staff, which the app opens when a newer version is out</span></label>
+      <input type="url" id="mac_download_url" name="mac_download_url" maxlength="300" autocapitalize="none" spellcheck="false" value="<?= $val('mac_download_url') ?>" <?= field_aria('mac_download_url') ?>><?= field_error('mac_download_url') ?></div>
     <button type="submit" name="download_kit" value="1" class="btn btn-primary">Download the app kit (zip)</button>
   </form>
 </section>

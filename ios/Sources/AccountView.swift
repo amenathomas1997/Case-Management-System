@@ -736,13 +736,12 @@ struct AccountView: View {
             NavigationLink { OfflineEntriesView() } label: {
                 LabeledContent("Offline entries", value: api.pendingSync == 0 ? "None waiting" : "\(api.pendingSync) waiting")
             }
-            // 4.40.0: session recordings kept on this iPhone (play, write the note, delete).
-            #if os(iOS)
+            // 4.40.0: session recordings kept on this iPhone (play, write the note, delete); 4.42.0
+            // on the Mac too.
             NavigationLink { RecordingsView() } label: {
-                LabeledContent("Recordings on this iPhone", value: recordingCount == 0 ? "None" : "\(recordingCount)")
+                LabeledContent(Platform.onDevice("Recordings on this iPhone"), value: recordingCount == 0 ? "None" : "\(recordingCount)")
             }
             .onAppear { recordingCount = RecordingStore.count(owner: api.userId) }
-            #endif
         } header: { sectionHeader(Platform.onDevice("This iPhone")) }
     }
 

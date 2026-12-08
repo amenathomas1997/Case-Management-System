@@ -182,13 +182,16 @@ enum A11y {
 }
 
 #if os(macOS)
-/// VoiceOver on the Mac: an announcement is posted for the app's main window.
+/// VoiceOver on the Mac: an announcement is posted for the app's main window. 4.42.0: while
+/// another app is in front (a recording's call in Zoom), it is posted for the app itself at high
+/// priority, so it can still be said.
 enum MacAccessibility {
     static func announce(_ text: String, priority: NSAccessibilityPriorityLevel) {
         let post = {
-            let element: Any = NSApp.mainWindow ?? NSApp as Any
+            let inFront = NSApp.isActive
+            let element: Any = inFront ? (NSApp.mainWindow ?? NSApp as Any) : NSApp as Any
             NSAccessibility.post(element: element, notification: .announcementRequested,
-                                 userInfo: [.announcement: text, .priority: priority.rawValue])
+                                 userInfo: [.announcement: text, .priority: (inFront ? priority : .high).rawValue])
         }
         if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
     }

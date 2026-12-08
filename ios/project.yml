@@ -87,8 +87,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID)
-        MARKETING_VERSION: "4.41.0"
-        CURRENT_PROJECT_VERSION: "72"
+        MARKETING_VERSION: "4.42.0"
+        CURRENT_PROJECT_VERSION: "73"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
@@ -125,8 +125,9 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
   # 4.41.0: the Mac app. The iPhone app's Sources are shared (Sources/PlatformCompat.swift lets
-  # them build for macOS); Mac/ holds what only the Mac has (its window, sidebar and menus). Not
-  # on the Mac: the widget, Siri shortcuts and the UI tests; session recording comes in 4.42.0.
+  # them build for macOS); Mac/ holds what only the Mac has (its window, sidebar and menus, and
+  # from 4.42.0 recording a call's sound: Mac/MacCallCapture.swift). Not on the Mac: the widget,
+  # Siri shortcuts, the voice assistant and the UI tests.
   # Direct download, signed with Developer ID and notarized (not the Mac App Store).
   CaseManagementMac:
     type: application
@@ -148,7 +149,8 @@ targets:
         com.apple.security.network.client: true
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.files.downloads.read-write: true
-        # The microphone: session recording comes to the Mac in 4.42.0 (nothing listens in 4.41.0).
+        # The microphone, for session recording (4.42.0). A call's sound (a Core Audio process tap)
+        # needs no entitlement: macOS asks the staff member once (System Audio Recording Only).
         com.apple.security.device.audio-input: true
         keychain-access-groups: [$(AppIdentifierPrefix)$(CMS_MAC_BUNDLE_ID)]
     settings:
@@ -158,12 +160,14 @@ targets:
         # display name before zipping, and the menu bar and Dock use CFBundleName below.
         PRODUCT_NAME: CaseManagementMac
         PRODUCT_MODULE_NAME: CaseManagementMac
-        MARKETING_VERSION: "4.41.0"
-        CURRENT_PROJECT_VERSION: "72"
+        MARKETING_VERSION: "4.42.0"
+        CURRENT_PROJECT_VERSION: "73"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_APP_SANDBOX: YES
+        # 4.42.0: C11 atomics for the recording's real-time ring buffer (Mac/MacCallCapture.swift).
+        SWIFT_OBJC_BRIDGING_HEADER: Mac/MacAudioAtomics.h
         COMBINE_HIDPI_IMAGES: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: $(CMS_APP_ICON)
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -183,6 +187,8 @@ targets:
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record. Recordings stay on this Mac.
         NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this Mac; recordings never leave it.
+        # 4.42.0: a call's sound, through a Core Audio process tap (Screen & System Audio Recording).
+        NSAudioCaptureUsageDescription: Sound from the call app you choose (for example Zoom, FaceTime, Teams or Remote Incident Manager), or all sound on this Mac if you choose that, is recorded with your microphone when you record a session. Recordings stay on this Mac.
         ITSAppUsesNonExemptEncryption: false
   # Home-screen widget: today's session count, the next start time and whether it is checked in
   # (no client names). Shares TodaySnapshot (Sources/WidgetShared.swift) with the app.
@@ -202,8 +208,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID).widget
-        MARKETING_VERSION: "4.41.0"
-        CURRENT_PROJECT_VERSION: "72"
+        MARKETING_VERSION: "4.42.0"
+        CURRENT_PROJECT_VERSION: "73"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)

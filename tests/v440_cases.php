@@ -99,10 +99,10 @@ $setting440('recording_enabled', null); $setting440('recording_spoken_notice', n
 
 /* ---- S1/S2: the settings, off by default, and the app's settings reply ---- */
 [$st, $d] = $req440('GET', 'me');
-check($st === 200 && ($d['recording'] ?? null) === ['enabled' => false, 'spoken_notice' => true, 'keep_days' => 30] && RECORDING_KEEP_DAYS === 30,
-    'S1/S2: recording is off by default; me sends recording {enabled false, spoken_notice true, keep_days 30}');
+check($st === 200 && ($d['recording'] ?? null) === ['enabled' => false, 'spoken_notice' => true, 'keep_days' => 30, 'calls' => true] && RECORDING_KEEP_DAYS === 30,
+    'S1/S2: recording is off by default; me sends recording {enabled false, spoken_notice true, keep_days 30; 4.42.0: calls true once the database can keep a call}');
 [$code, $out] = $page440('ai', []);
-$recLabel440 = 'Let staff record sessions in the iPhone app (speech is turned into text on the phone; the audio never leaves it)';
+$recLabel440 = 'Let staff record sessions in the iPhone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member\'s microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)';   // 4.42.0: the Mac too
 $noticeLabel440 = 'Say \'This session is being recorded for case notes.\' when a recording starts';
 check(str_contains($out, '<legend>Session recording in the apps</legend>')
     && str_contains($out, '<label><input type="checkbox" name="recording_enabled" value="1" > ' . $recLabel440 . '</label>')
@@ -112,7 +112,7 @@ check(str_contains($out, '<legend>Session recording in the apps</legend>')
 $aiForm440 = ['save_ai' => '1', 'ai_enabled' => '1', 'ai_provider' => 'openai', 'ai_model' => '', 'ai_base_url' => '', 'ai_api_key' => '', 'ai_redact' => '1', 'feat' => ['draft' => '1']];
 [$code, $out] = $page440('ai', [], $aiForm440 + ['recording_enabled' => '1', 'recording_spoken_notice' => '1']);
 [$st, $d] = $req440('GET', 'me');
-check(setting('recording_enabled') === '1' && $d['recording'] === ['enabled' => true, 'spoken_notice' => true, 'keep_days' => 30]
+check(setting('recording_enabled') === '1' && $d['recording'] === ['enabled' => true, 'spoken_notice' => true, 'keep_days' => 30, 'calls' => true]
     && $audits440('recording.config') === 1 && $lastAudit440('recording.config') === 'Session recording in the apps on (changed); spoken notice on',
     'S1/S2: turning recording on is saved, audited on its own, and the apps read enabled true');
 [$code, $out] = $page440('ai', [], $aiForm440 + ['recording_enabled' => '1']);
@@ -343,7 +343,8 @@ $summary440 = 'Drafted from a session recording made in the iPhone app on ' . fm
     . $adminName440 . ' at ' . date('g:i A', strtotime($consentAt440)) . '). The recording stayed on that phone.';
 [$st, $d] = $req440('GET', 'client', [], ['id' => $cA440]);
 $byId = array_column($d['notes'], null, 'id');
-$expect440 = ['recorded_at' => $recAt440, 'duration_seconds' => 3900, 'consent_confirmed_at' => $consentAt440, 'spoken_notice' => true, 'app' => 'iPhone app', 'recorded_by_name' => $adminName440, 'summary' => $summary440];
+$expect440 = ['recorded_at' => $recAt440, 'duration_seconds' => 3900, 'consent_confirmed_at' => $consentAt440, 'spoken_notice' => true, 'app' => 'iPhone app', 'recorded_by_name' => $adminName440, 'summary' => $summary440,
+    'mode' => 'room', 'call_source' => null];   // 4.42.0: an iPhone recording (no mode sent) is the room
 check($st === 200 && ($byId[$recNote440]['recording'] ?? null) === $expect440 && array_key_exists('recording', $byId[$parent440]) && $byId[$parent440]['recording'] === null,
     'S7: the client action sends each note\'s recording (with its summary line), null for a note without one');
 [$st, $d] = $req440('GET', 'track_notes', [], ['track_id' => $tA440]);
@@ -393,14 +394,14 @@ check(!in_array('note_recordings', CLIENT_MERGE_TABLES, true) && (int)$one440("S
 // privacy.php loads inc/ai.php itself, so it is rendered with the real core (no AI call is made from here on).
 file_put_contents($tmp . '/core.php', $originalCore440);
 [$code, $out] = $page440('privacy', []);
-check(str_contains($out, 'The recording is made and kept only on the staff member\'s phone, for 30 days') && str_contains($out, 'The phone turns the speech into text itself. Only that text goes to')
+check(str_contains($out, 'The recording is made and kept only on the staff member\'s phone or Mac, for 30 days') && str_contains($out, 'The phone or Mac turns the speech into text itself. Only that text goes to')   // 4.42.0: or Mac
     && str_contains($out, 'only when the staff member chooses Generate'), 'S8: with recording on, the privacy notice says where recordings are kept, for how long, and what goes to the AI provider');
 [$code, $out] = $page440('vendors', []);
-check(str_contains($out, 'Session recordings in the iPhone app are made and kept only on the staff member\'s phone for 30 days and turned into text on the phone'), 'S8: the vendor agreements page says the same');
+check(str_contains($out, 'Session recordings in the iPhone and Mac apps, including calls recorded on a Mac, are made and kept only on the staff member\'s phone or Mac for 30 days and turned into text there'), 'S8: the vendor agreements page says the same (4.42.0: the Mac too)');
 putenv('CMS_TEST_ANON=1'); putenv('CMS_TEST_SESSION=' . json_encode(['lang' => 'es']));
 [$code, $out] = $page440('privacy', ['lang' => 'es']);
 putenv('CMS_TEST_ANON'); putenv('CMS_TEST_SESSION');
-check(str_contains($out, 'La grabación se hace y se guarda solo en el teléfono del miembro del personal, durante 30 días') && str_contains($out, 'El teléfono mismo convierte la voz en texto. Solo ese texto va a'),
+check(str_contains($out, 'La grabación se hace y se guarda solo en el teléfono o la Mac del miembro del personal, durante 30 días') && str_contains($out, 'El teléfono o la Mac misma convierte la voz en texto. Solo ese texto va a'),   // 4.42.0: or Mac
     'S8: the Spanish privacy notice says the same with recording on');
 $setting440('recording_enabled', '0');
 [$code, $out] = $page440('privacy', []);
@@ -408,8 +409,8 @@ check(!str_contains($out, 'only on the staff member\'s phone'), 'S8: with record
 $setting440('recording_enabled', '1');
 
 /* ---- S5: the table, its migration and the schema version ---- */
-check(file_get_contents($root . '/dist/migrations/mig_4.40.0.sql') === file_get_contents($root . '/public/inc/migrations/mig_4.40.0.sql') && DB_SCHEMA_VERSION === '4.40.0',
-    'S5: the migration ships in both places and the files need database 4.40.0');
+check(file_get_contents($root . '/dist/migrations/mig_4.40.0.sql') === file_get_contents($root . '/public/inc/migrations/mig_4.40.0.sql') && version_compare(DB_SCHEMA_VERSION, '4.40.0', '>='),
+    'S5: the migration ships in both places and the files need database 4.40.0 or later');
 $fks440 = $db->query("SELECT CONSTRAINT_NAME, REFERENCED_TABLE_NAME, DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='note_recordings' ORDER BY CONSTRAINT_NAME")->fetchAll(PDO::FETCH_NUM);
 check($fks440 === [['fk_noterec_note', 'client_notes', 'CASCADE'], ['fk_noterec_user', 'users', 'SET NULL']]
     && (int)$one440("SELECT NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='note_recordings' AND INDEX_NAME='note_id'") === 0

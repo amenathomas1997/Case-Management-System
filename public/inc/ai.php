@@ -587,8 +587,9 @@ function ai_run(string $feature, string $system, string $prompt, int $maxTokens 
  * a clean structured note in the chosen format (BIRP/PAIP/SOAP), plus clarifying
  * questions and any homework the notes imply. Returns
  * ['ok', 'sections'=>[4 strings], 'questions'=>[strings], 'homework'=>[['title','instructions','due']], 'error'].
+ * $extraRule (4.42.0): one more instruction, for a call recording's labelled transcript.
  */
-function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $actorId): array {
+function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $actorId, string $extraRule = ''): array {
     $blank = ['ok' => false, 'error' => '', 'sections' => ['', '', '', ''], 'questions' => [], 'homework' => []];
     if (!isset(NOTE_FORMATS[$fmt]) || $fmt === 'free') $fmt = 'BIRP';
     $labels = NOTE_FORMATS[$fmt];
@@ -601,7 +602,9 @@ function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $
         . 'Keep every fact; never invent names, dates, hours, or outcomes — where a detail is missing, leave a [bracketed] placeholder. '
         . '"questions" lists short, specific things the clinician likely left out or that are ambiguous and are needed for a complete note (empty array if the note is already complete). '
         . '"homework" lists any practice, assignment, or task the client is to do before the next session, taken only from the notes (empty array if none); '
-        . '"due" is a date written YYYY-MM-DD (today is ' . date('Y-m-d') . ') only when the notes give one, otherwise "".';
+        . '"due" is a date written YYYY-MM-DD (today is ' . date('Y-m-d') . ') only when the notes give one, otherwise "".'
+        // 4.42.0: what a call recording's transcript is (recording_call_prompt_rule); nothing is added otherwise.
+        . ($extraRule !== '' ? ' ' . $extraRule : '');
     // Room for four full sections, which run about as long as the notes themselves.
     $res = ai_run('draft', $sys, "Messy session notes:\n\n" . $messy, max(1600, ai_output_tokens($messy, 1.6)), $client, $actorId);
     if (!$res['ok']) { $blank['error'] = $res['error']; return $blank; }

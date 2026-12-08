@@ -22,6 +22,8 @@ struct MacScenes: Scene {
                 .environmentObject(navigation)
                 .tint(.brand)
                 .frame(minWidth: 900, minHeight: 600)
+                // 4.42.0: while recording, the time with Pause or Resume and Stop in the menu bar.
+                .onAppear { MacRecordingStatusItem.shared.attach(lock: lock) }
         }
         .defaultSize(width: 1180, height: 780)
         .commands { MacCommands(api: api, lock: lock, navigation: navigation) }
