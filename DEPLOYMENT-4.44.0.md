@@ -86,3 +86,5 @@ Web 4.44.0 (version number and release notes only), iPhone app 4.44.0 (build 75)
 - Account's and Authorizations' screens opened from their forms are not on Command-[, but their toolbar Back works.
 
 **Rollback.** Reinstall the 4.43.0 apps from the v4.43.0 tag. The website change is only the version number and release notes.
+
+**Published (not deployed), 2026-12-08:** GitHub release v4.44.0 (https://github.com/amenathomas1997/Case-Management-System/releases/tag/v4.44.0) with cms-update-4.44.0.zip, its signature (verified) and cms_dist-4.44.0.tar.gz. CI passed after one rerun: a PDF letterhead layout test failed once on the PHP job, though this release has no website change. The packages hold no private files and no brand text. Rehearsed over 4.43.0: 3 files replaced, the database stays at 4.42.0, and the sign-in page loads. The Mac app was built and signed from the tag; notarization waits on the owner (the keychain profile was not reachable from the build shell).
