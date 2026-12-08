@@ -65,3 +65,33 @@ Before giving the Mac app to staff, sign in on one Mac and check:
 1. Lock it, then try the Window menu, the Dock and Command-M.
 2. Hand it over for a signature and look behind the signing sheet.
 3. Cancel Touch ID once.
+
+## Published (not deployed)
+
+2026-12-08, from tag v4.41.0 (ff3b989), after CI passed all three jobs. As with 4.40.0, the first attempt of the iOS and Mac job was cancelled because GitHub had no Mac build machine free; the rerun passed. That job now also builds the Mac app.
+
+**Before publishing**
+- The full suite passed on the final code:
+  - 3,700 checks;
+  - the browser check on 410 pages;
+  - the iPhone and Mac builds with 0 warnings each, and 451 app checks;
+  - the Android build, tests and lint;
+  - the brand check.
+
+**The GitHub release v4.41.0 (latest, not a pre-release) carries:**
+- the install bundle, built from a clean checkout of the tag;
+- the signed update package: 369 files, signature verified.
+- Neither package has private files or former brand text, including the archives inside them.
+
+**Rehearsed:** installed with the 4.40.0 updater onto a copy of a 4.40.0 site.
+- The signature verified, the plan showed no problems, and the backup was made first.
+- 38 files were replaced, and the database stayed at 4.40.0 as expected.
+- The sign-in page then served 4.41.0 with no errors.
+- On that test layout the updater asked for the cron files to be copied by hand; no cron file changed in this release.
+
+**Still to do, for the owner:**
+- Build, sign and notarize the Mac app with `ios/mac-release.sh` and your Developer ID (MAC-APP.md).
+- Put the download link in the app kit.
+- Try the lock checks above on one Mac.
+
+The live site stays as it is until an administrator installs it with Software update.
