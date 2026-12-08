@@ -79,3 +79,32 @@ Web 4.42.0, iPhone app 4.42.0 (build 73), Mac app 4.42.0 (build 73), Android app
 - **VoiceOver:** announcements while another app is in front.
 
 Before giving the Mac app to staff, record one short call with headphones and VoiceOver on.
+
+## Published (not deployed)
+
+2026-12-08, from tag v4.42.0 (fc46519), after CI passed all three jobs on the first attempt, including the iPhone and Mac builds.
+
+**Before publishing**
+- The full suite passed on the final code:
+  - 3,747 checks;
+  - the browser check on 410 pages;
+  - the iPhone and Mac builds with 0 warnings each, and 523 app checks;
+  - the Android build, tests and lint;
+  - the brand check.
+
+**The GitHub release v4.42.0 (latest, not a pre-release) carries:**
+- the install bundle, built from a clean checkout of the tag;
+- the signed update package: 370 files, including the migration, signature verified.
+- Neither package has private files or former brand text, including the archives inside them.
+
+**Rehearsed:** installed with the 4.41.0 updater onto a copy of a 4.41.0 site (database at 4.40.0).
+- The signature verified, the plan showed no problems, and the backup was made first.
+- The database change applied: note_recordings gained mode (default 'room') and call_source, and the schema is now 4.42.0.
+- 16 files were replaced, and the sign-in page then served 4.42.0 with no errors.
+- On that test layout the updater asked for the cron files to be copied by hand; no cron file changed in this release.
+
+**Still to do, for the owner:**
+- Build the 4.42.0 Mac app with `ios/mac-release.sh` and the 4.42.0 iPhone app with `ios/testflight.sh`, both from this tag.
+- Record one short call with headphones and VoiceOver on, after allowing System Audio Recording.
+
+The live site stays as it is until an administrator installs it with Software update.
