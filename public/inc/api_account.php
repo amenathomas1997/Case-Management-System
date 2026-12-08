@@ -31,7 +31,7 @@ function api_account_reauth(int $userId, $password, string $wrong): ?string {
     if ($r === 'ok') return null;
     if ($r === 'locked') fail(API_REAUTH_LOCKED_MSG, 429);
     if ($r === 'lockout') {
-        audit($userId, 'reauth.lockout', 'user', $userId, 'signed out after 5 wrong passwords in 15 minutes (mobile app)');
+        audit($userId, 'reauth.lockout', 'user', $userId, 'signed out after 5 wrong passwords in 15 minutes ' . (app_request_is_mac() ? '(Mac app)' : '(mobile app)'));
         db()->prepare('DELETE FROM api_tokens WHERE user_id = ? AND wipe_requested_at IS NULL')->execute([$userId]);
         sso_codes_revoke((int)$userId);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
         // 403, not 401: the app replays a request after a 401 sign-in, which would resend
@@ -76,8 +76,11 @@ function api_totp_pending_clear(int $userId): void {
 }
 
 // api_account_devices() is in inc/api_436.php (a repeated device_action rebuilds the list before this file loads).
-/** device_action with lost: a wrong password (an empty one says "Enter your password to confirm this change. Nothing was changed."). */
+/** device_action with lost: a wrong password (an empty one says "Enter your password to confirm this change. Nothing was changed.").
+ *  4.41.0: "the Mac" when the session to report is the Mac app's. */
 const API_DEVICE_LOST_WRONG_PASSWORD = 'Password incorrect — the phone was not reported lost.';
+const API_DEVICE_LOST_WRONG_PASSWORD_MAC = 'Password incorrect — the Mac was not reported lost.';
+/** The phone apps' introduction to the list (unchanged); the Mac app gets the website's (APP_DEVICES_INTRO, phones and Macs). */
 const API_ACCOUNT_DEVICES_INTRO = 'If a phone is lost or stolen, choose Report lost and wipe: the next time it connects, the app removes its drafts, unsent offline entries and saved lists, and signs out.';
 
 if (!in_array($action, ['account', 'app_devices'], true) && $_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST for changes.', 405);
@@ -116,7 +119,7 @@ switch ($action) {
              + api_account_connections_out($userId));
 
     case 'app_devices':
-        out(['ok' => true, 'intro' => API_ACCOUNT_DEVICES_INTRO, 'devices' => api_account_devices($userId, (int)$tok['id'])]);
+        out(['ok' => true, 'intro' => app_request_is_mac() ? APP_DEVICES_INTRO : API_ACCOUNT_DEVICES_INTRO, 'devices' => api_account_devices($userId, (int)$tok['id'])]);
 
     case 'device_action': {
         // The person's own phones only (app_device_action checks the owner), audited with
@@ -125,16 +128,21 @@ switch ($action) {
         // re-checks the account password from the app (4.36.0 review), as logout_all does.
         $devId = $input['device_id'] ?? null;
         $devId = is_int($devId) ? $devId : (is_string($devId) && ctype_digit(trim($devId)) ? (int)trim($devId) : 0);
-        if ($devId < 1) out(['ok' => false, 'error' => 'Choose a phone.', 'errors' => ['device_id' => 'Choose a phone.']], 422);
-        if ($devId === (int)$tok['id']) fail('This is the phone you are using. Use Sign out to sign out of it.', 409);
+        // 4.41.0: the Mac app's own words ("Choose a phone or Mac.", "This is the Mac you are
+        // using."), and each message names the kind of device acted on (app_device_noun).
+        $chooseMsg = app_request_is_mac() ? 'Choose a phone or Mac.' : 'Choose a phone.';
+        if ($devId < 1) out(['ok' => false, 'error' => $chooseMsg, 'errors' => ['device_id' => $chooseMsg]], 422);
+        if ($devId === (int)$tok['id']) fail('This is the ' . app_device_noun($tok) . ' you are using. Use Sign out to sign out of it.', 409);
+        $devNoun = app_device_noun_for($devId, $userId);
         $lost = api_bool($input['lost'] ?? false);
         if ($lost) {
-            $pwErr = api_account_reauth($userId, $input['password'] ?? '', API_DEVICE_LOST_WRONG_PASSWORD);
+            $pwErr = api_account_reauth($userId, $input['password'] ?? '', $devNoun === 'Mac' ? API_DEVICE_LOST_WRONG_PASSWORD_MAC : API_DEVICE_LOST_WRONG_PASSWORD);
             if ($pwErr !== null) api_account_refused(['errors' => ['password' => $pwErr]]);
         }
-        $done = app_device_action($devId, $userId, $lost, $userId, ' (mobile)');
-        if (!$done) fail(app_device_action_message(false, $lost), 409);
-        out(['ok' => true, 'lost' => $lost, 'message' => app_device_action_message(true, $lost), 'devices' => api_account_devices($userId, (int)$tok['id'])]);
+        $done = app_device_action($devId, $userId, $lost, $userId, api_via_suffix());
+        if (!$done) fail(app_device_action_message(false, $lost, $devNoun), 409);
+        // device ("phone" or "Mac") is kept with the retry marker, so a repeat says the same.
+        out(['ok' => true, 'lost' => $lost, 'device' => $devNoun, 'message' => app_device_action_message(true, $lost, $devNoun), 'devices' => api_account_devices($userId, (int)$tok['id'])]);
     }
 
     case 'save_alert_settings': {

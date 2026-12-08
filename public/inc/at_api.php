@@ -65,7 +65,7 @@ try {
             if($preferredTitle!==null)$lines[]='Recommended option: '.$preferredTitle;
             $lines[]=(string)($r['details']['rationale']??'')!==''?(string)$r['details']['rationale']:'No recommendation finalized.';
             array_push($lines,'','Scores are recorded staff observations, not a validated clinical assessment.');
-            audit($userId,'at.report','at_record',(int)$r['id'],'mobile');
+            audit($userId,'at.report','at_record',(int)$r['id'],api_via_word());
             out(['ok'=>true,'title'=>$reportTitle,'text'=>implode("\n",$lines)]);
         case 'at_matches':out(['ok'=>true,'matches'=>at_matches($_GET,$userId)]);
         case 'at_profitability':

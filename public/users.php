@@ -175,7 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                   . ' (if they have none, use "Email password reset link" below) and choose "Link Microsoft account" under My Account.'
                 : '')
             . ($emailChanged ? ' Any password reset link or sign-in code sent to the old address no longer works.' : '')
-            . (!$active ? ' They were signed out of the mobile app.' : '')
+            . (!$active ? ' They were signed out of the phone and Mac apps.' : '')
             . ($offersWithdrawn ? ' ' . $offersWithdrawn . ' time(s) offered with them on client requests were withdrawn; each client\'s instructor, or the administrators, were told to offer new times.' : ''));
         redirect('users.php?id=' . $uid);
     }
@@ -222,13 +222,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect('users.php?id=' . $uid);
         }
         send_app_mail($target['email'], 'Your sign-in methods were reset',
-            "Hello {$target['name']},\n\nAn administrator reset your authenticator app and passkeys for " . cfg('name') . ", and signed you out of the mobile app"
+            "Hello {$target['name']},\n\nAn administrator reset your authenticator app and passkeys for " . cfg('name') . ", and signed you out of the phone and Mac apps"
             . ($browsersEnded ? ' and of every web browser' : '') . ".\n"
             . "You can sign in with your password and an emailed code, then set them up again under My Account.\n"
             . "If you did not expect this, contact your administrator.\n");
         audit($user['id'], 'user.reset_2fa', 'user', $uid, 'TOTP cleared, ' . $pk->rowCount() . ' passkey(s) removed, ' . $app->rowCount() . ' app session(s) signed out');
         // 4.27.0 ends their browser sessions too (the session epoch), so no reset link is needed for that.
-        flash("Authenticator app and passkeys were reset for {$target['name']}, and they were signed out of the mobile app ({$app->rowCount()} session(s))"
+        flash("Authenticator app and passkeys were reset for {$target['name']}, and they were signed out of the phone and Mac apps ({$app->rowCount()} session(s))"
             . ($browsersEnded ? ' and of every web browser where they were signed in' : '') . '. They can sign in with their password and an emailed code.'
             . ($browsersEnded ? '' : ' A browser where they are already signed in stays signed in until it times out; to end those too, use "Email password reset link" so they set a new password.'));
         redirect('users.php?id=' . $uid);
@@ -260,16 +260,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $d->execute([$uid]);
         sso_codes_revoke((int)$uid);   // 4.39.0: and the app's unredeemed Microsoft sign-in codes
         audit($user['id'], 'user.revoke_app', 'user', $uid, $d->rowCount() . ' app session(s)');
-        flash('Signed ' . $target['name'] . ' out of the mobile app everywhere (' . $d->rowCount() . ' session(s)).');
+        flash('Signed ' . $target['name'] . ' out of the app on every phone and Mac (' . $d->rowCount() . ' session(s)).');
         redirect('users.php?id=' . $uid);
     }
 
-    // One phone at a time (3.0.39): sign it out, or report it lost so it wipes itself.
+    // One phone (or Mac, 4.41.0) at a time (3.0.39): sign it out, or report it lost so it wipes itself.
     if (isset($_POST['device_signout']) || isset($_POST['device_lost'])) {
         $lost = isset($_POST['device_lost']);
+        $devNoun = app_device_noun_for((int)($_POST['device_id'] ?? 0), $uid);
         $ok = app_device_action((int)($_POST['device_id'] ?? 0), $uid, $lost, (int)$user['id']);
-        flash($ok ? ($lost ? 'Reported lost. The next time that phone connects, the app removes everything it keeps and signs out.' : 'That phone is signed out of the app.')
-            : 'That phone was already signed out or reported lost.', $ok ? 'success' : 'error');
+        flash($ok ? ($lost ? 'Reported lost. The next time that ' . $devNoun . ' connects, the app removes everything it keeps and signs out.' : 'That ' . $devNoun . ' is signed out of the app.')
+            : 'That ' . $devNoun . ' was already signed out or reported lost.', $ok ? 'success' : 'error');
         redirect('users.php?id=' . $uid . '#phones-h');
     }
 
@@ -550,7 +551,7 @@ page_header('Users', $user, 'admin', [['admin.php', 'Administration']]);
     <button type="submit" name="save_user" value="1" class="btn btn-primary">Save changes</button>
   </form>
 
-  <h3 id="phones-h">Phones signed in to the app</h3>
+  <h3 id="phones-h"><?= h(APP_DEVICES_HEADING) ?></h3>
   <?= app_devices_html(app_devices((int)$edit['id']), 'users.php', ['uid' => (int)$edit['id']]) ?>
 
   <h3>Account recovery</h3>
@@ -560,9 +561,9 @@ page_header('Users', $user, 'admin', [['admin.php', 'Administration']]);
     <button type="submit" name="send_reset" value="1" class="btn btn-secondary"
       onclick="return confirm(<?= h(json_encode('Email ' . $edit['email'] . ' a password reset link?', JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP)) ?>);">Email password reset link</button>
     <button type="submit" name="reset_2fa" value="1" class="btn btn-secondary"
-      onclick="return confirm('Reset their authenticator app, remove all passkeys and sign them out of the mobile app? They are signed out of every web browser too, and emailed; they can sign in again with their password and an emailed code.');">Reset authenticator &amp; passkeys</button>
+      onclick="return confirm('Reset their authenticator app, remove all passkeys and sign them out of the phone and Mac apps? They are signed out of every web browser too, and emailed; they can sign in again with their password and an emailed code.');">Reset authenticator &amp; passkeys</button>
     <button type="submit" name="revoke_app" value="1" class="btn btn-secondary"
-      onclick="return confirm('Sign this user out of the mobile app on every device?');">Sign out of mobile app</button>
+      onclick="return confirm('Sign this user out of the app on every phone and Mac?');">Sign out of the phone and Mac apps</button>
     <?php if ((string)$edit['cal_token'] !== ''): ?>
     <button type="submit" name="clear_calfeed" value="1" class="btn btn-secondary"
       onclick="return confirm('Turn off their calendar subscription address? Calendars subscribed to it stop receiving sessions; they can create a new one under My Account.');">Turn off calendar address</button>

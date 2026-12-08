@@ -187,9 +187,9 @@ struct NotificationsView: View {
         }
         // A failed Mark as read from further down: the banner is scrolled into view (a List never
         // draws an off-screen row, which then can't take focus), then VoiceOver is put on it.
-        .onChange(of: revealError) { _ in
+        .onValueChange(of: revealError) { _ in
             DispatchQueue.main.async {
-                withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo("alertsError", anchor: .top) }
+                withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo("alertsError", anchor: .top) }
             }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 400_000_000)
@@ -204,7 +204,7 @@ struct NotificationsView: View {
         .sheet(item: $webPage) { page in
             InAppWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
         // The undo button goes at 15 minutes: a timer while the screen is open, and a check on
         // coming back to the app (a suspended timer may not have fired).
@@ -214,7 +214,7 @@ struct NotificationsView: View {
             guard !Task.isCancelled, undoOffer?.madeAt == offer.madeAt else { return }
             undoOffer = nil
         }
-        .onChange(of: scenePhase) { phase in
+        .onValueChange(of: scenePhase) { phase in
             if phase == .active, let offer = undoOffer, !offer.stillOffered { undoOffer = nil }
         }
     }
@@ -260,7 +260,7 @@ struct NotificationsView: View {
     private func open(_ item: AlertItem, target: AlertDestination?, webURL: URL?) {
         if item.unread { Task { await markRead([item.id], quietly: true) } }
         if let target { destination = target }
-        else if let webURL { webPage = WebPage(url: webURL) }
+        else if let webURL, !Platform.openInBrowserOnMac(webURL) { webPage = WebPage(url: webURL) }
     }
 
     private func markRead(_ ids: [Int], quietly: Bool = false) async {

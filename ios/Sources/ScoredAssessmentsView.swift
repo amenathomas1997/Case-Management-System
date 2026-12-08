@@ -88,7 +88,7 @@ struct ScoredAssessmentsView: View {
         }
         .navigationTitle("Scored assessments")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
         .sheet(item: $administering, onDismiss: announceSheetResult) { ins in
             AdministerSheet(clientId: clientId, instrument: ins) { sheetResult = "Assessment saved."; Task { await load() } }

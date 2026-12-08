@@ -1,7 +1,9 @@
 import SwiftUI
 import LocalAuthentication
+#if os(iOS)
 import SafariServices
 import WidgetKit
+#endif
 
 @main
 struct CaseManagementApp: App {
@@ -20,6 +22,10 @@ struct CaseManagementApp: App {
     }
 
     var body: some Scene {
+        #if os(macOS)
+        // 4.41.0: the Mac app's window, sidebar and menus (Mac/MacApp.swift).
+        MacScenes(api: api, lock: lock, navigation: navigation)
+        #else
         WindowGroup {
             RootView()
                 // The secondary level of text (a LabeledContent's value, and anything else in
@@ -34,6 +40,7 @@ struct CaseManagementApp: App {
                 .environmentObject(navigation)
                 .tint(.brand)
         }
+        #endif
     }
 }
 
@@ -118,57 +125,95 @@ struct RootView: View {
     @EnvironmentObject var lock: AppLock
     @StateObject private var reauth = ReauthPresenter()
 
+    /// On the Mac the sign-in-again sheet never goes over the lock screen or a client's signing
+    /// screen; it is asked for once unlocked, or once the signing is over. The iPhone as before.
+    private var mayAskToSignIn: Bool {
+        #if os(macOS)
+        return !lock.locked && !lock.handedOver
+        #else
+        return true
+        #endif
+    }
+
     var body: some View {
         Group {
-            if !api.isSignedIn {
+            if Platform.isMac && (lock.locked || (api.isSignedIn && !lock.hasUnlocked)) {
+                // 4.41.0: on the Mac the locked window draws the lock screen and nothing else
+                // (no sidebar, screen, sheet, toolbar or title of a record), so no way of
+                // bringing the window back can show what is under the lock.
+                #if os(macOS)
+                MacLockedView(lock: lock)
+                #endif
+            } else if !api.isSignedIn {
                 LoginView()
             } else if lock.hasUnlocked {
                 // Once built, the tabs stay in the hierarchy while the app is locked: the lock
                 // screen is drawn in its own window above them (see AppLock), so an open sheet
                 // or a half-written note is still there after Face ID. A different account gets
                 // tabs of its own (never the previous account's screens).
+                #if os(macOS)
+                MacMainView().id(api.userId)
+                #else
                 MainTabs().id(api.userId)
+                #endif
             } else {
                 // Signed in but not unlocked yet this launch: nothing to show under the lock.
                 Color(.systemBackground).ignoresSafeArea()
             }
         }
+        #if os(macOS)
+        .background(MacWindowReader())
+        #endif
         .onAppear {
             lock.start(signedIn: api.isSignedIn)
             // A scene iOS connected afresh (after disconnecting the old one in the background)
             // has a new presenter with no window: a sign-in that was already being asked for is
             // shown again here, since onChange below does not fire for a value already set.
-            if api.reauthRequired { reauth.show(api) }
+            if api.reauthRequired, mayAskToSignIn { reauth.show(api) }
         }
-        .onChange(of: api.isSignedIn) { signedIn in
+        .onValueChange(of: api.isSignedIn) { signedIn in
             lock.signedInChanged(signedIn)
+            #if os(iOS)
             // Signed out: the home-screen widget's day summary goes with the account.
             if !signedIn { TodaySnapshot.clear(); WidgetCenter.shared.reloadTimelines(ofKind: TodaySnapshot.widgetKind) }
+            #endif
         }
         // Website pages opened inside the app (Action center) keep their own cookies: they go
         // whenever the account changes or signs out, so the next person is not signed in to the
         // website as the last one.
-        .onChange(of: api.userId) { _ in
+        .onValueChange(of: api.userId) { _ in
+            #if os(iOS)
             SFSafariViewController.DataStore.default.clearWebsiteData()
             // Another account's day is not this one's: the widget waits for this account's schedule.
             TodaySnapshot.clear()
             WidgetCenter.shared.reloadTimelines(ofKind: TodaySnapshot.widgetKind)
+            #endif
         }
         // An expired session asks for sign-in above everything that is open, instead of
         // replacing it, so nothing typed is lost (see API.expireSession).
-        .onChange(of: api.reauthRequired) { needed in
-            if needed { reauth.show(api) } else { reauth.hide() }
+        .onValueChange(of: api.reauthRequired) { needed in
+            if needed { if mayAskToSignIn { reauth.show(api) } } else { reauth.hide() }
         }
-        .onChange(of: lock.locked) { locked in
+        #if os(macOS)
+        .onValueChange(of: lock.handedOver) { _ in
+            if mayAskToSignIn, api.reauthRequired { reauth.show(api) }
+        }
+        #endif
+        .onValueChange(of: lock.locked) { locked in
             // Unlocking gives the windows underneath back to VoiceOver; sign-in keeps them hidden.
+            #if os(macOS)
+            // The Mac asks to sign in again only once unlocked (never over the lock screen).
+            if !locked, mayAskToSignIn, api.reauthRequired { reauth.show(api) }
+            #else
             if !locked { reauth.reassert() }
+            #endif
         }
         // VoiceOver started or stopped: every screen observes the API, so this redraws their
         // rows (VoiceOverRows.children) for the one now running, without rebuilding them.
-        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
+        .onReceive(A11y.voiceOverStatusChanges) { _ in
             api.objectWillChange.send()
         }
-        .alert("This phone can't lock the app",
+        .alert(Platform.isMac ? "This Mac can't lock the app" : "This phone can't lock the app",
                isPresented: Binding(get: { lock.protectionWarning != nil },
                                     set: { if !$0 { lock.protectionWarning = nil } })) {
             Button("OK", role: .cancel) {}
@@ -178,7 +223,8 @@ struct RootView: View {
     }
 }
 
-/// App lock and app-switcher privacy cover.
+#if os(iOS)
+/// App lock and app-switcher privacy cover (the Mac's is Mac/MacAppLock.swift).
 ///
 /// Both are drawn in a separate window above everything the app presents — tabs, sheets,
 /// dialogs, Quick Look — instead of replacing the tabs. That keeps unsaved work alive across a
@@ -609,6 +655,8 @@ final class ReauthPresenter: ObservableObject {
     }
 }
 
+#endif
+
 /// What the overlay window shows: the lock screen, or a plain cover while the app is inactive.
 struct LockOverlay: View {
     @ObservedObject var lock: AppLock
@@ -673,6 +721,9 @@ struct LockScreen: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .onBrandLabel()
+                #if os(macOS)
+                .modifier(MacUnlockButton())
+                #endif
             Spacer(minLength: 0)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -681,13 +732,10 @@ struct LockScreen: View {
     }
 }
 
+#if os(iOS)
 struct MainTabs: View {
     @EnvironmentObject var api: API
-    @EnvironmentObject var lock: AppLock
     @EnvironmentObject var navigation: AppNavigation
-    @State private var showingOfflineEntries = false
-    /// A sync notice that changed while the app was locked: said once the lock is gone.
-    @State private var unannouncedSync: String?
 
     var body: some View {
         // Tabs mirror the website's permission groups; the server enforces
@@ -717,6 +765,38 @@ struct MainTabs: View {
                     .tag(AppNavigation.Tab.equipment)
             }
         }
+        .modifier(SignedInBehaviour())
+    }
+}
+#endif
+
+/// What the signed-in app does whatever its layout (the iPhone's tabs, the Mac's sidebar): the
+/// first refresh and uploads, uploads on coming back and on reconnecting, requests to go
+/// somewhere, and the offline sync notice above the screens.
+struct SignedInBehaviour: ViewModifier {
+    @EnvironmentObject var api: API
+    @EnvironmentObject var lock: AppLock
+    @EnvironmentObject var navigation: AppNavigation
+    #if os(macOS)
+    @ObservedObject private var macWindow = MacMainWindow.shared
+    #endif
+    @State private var showingOfflineEntries = false
+
+    /// Whether a tapped reminder or other request may change the screen now. On the Mac also not
+    /// while a client is signing (4.41.0) or while a sheet is open (it would lose what is in it):
+    /// the request waits until then.
+    private var mayNavigate: Bool {
+        #if os(macOS)
+        return !lock.locked && !lock.handedOver && !macWindow.sheetOpen
+        #else
+        return !lock.locked
+        #endif
+    }
+    /// A sync notice that changed while the app was locked: said once the lock is gone.
+    @State private var unannouncedSync: String?
+
+    func body(content: Content) -> some View {
+        content
         .task {
             // 4.40.0: a recording the app closed during is recovered (I-a), and recordings past
             // the days they are kept go, at launch.
@@ -725,9 +805,9 @@ struct MainTabs: View {
             await api.refreshMe()
             await api.flushQueue()
             // A reminder tapped to launch the app: go there now that the permissions are known.
-            if !lock.locked { navigation.apply(api) }
+            if mayNavigate { navigation.apply(api) }
         }
-        .onChange(of: scenePhase) { phase in
+        .onValueChange(of: scenePhase) { phase in
             // Coming back to the foreground retries anything written offline (not while the
             // phone is in a signer's hands: it uploads once the owner unlocks).
             if phase == .active, !lock.handedOver { Task { await api.flushQueue() } }
@@ -741,10 +821,10 @@ struct MainTabs: View {
         }
         // A tapped reminder or a voice "open …" while the app is unlocked; while locked it
         // waits for the unlock below.
-        .onChange(of: navigation.pending) { pending in
-            if pending != nil, !lock.locked { navigation.apply(api) }
+        .onValueChange(of: navigation.pending) { pending in
+            if pending != nil, mayNavigate { navigation.apply(api) }
         }
-        .onChange(of: lock.locked) { locked in
+        .onValueChange(of: lock.locked) { locked in
             // The tabs are no longer rebuilt on every unlock (which used to re-run the task
             // above), so the name and permission set are refreshed here instead.
             if !locked {
@@ -755,7 +835,7 @@ struct MainTabs: View {
                     await api.refreshMe()
                     if !handedOver { await api.flushQueue() }
                 }
-                navigation.apply(api)
+                if mayNavigate { navigation.apply(api) }
                 if !lock.handedOver, let message = unannouncedSync {
                     unannouncedSync = nil
                     // After VoiceOver has settled back on the screen (AppLock restores its place).
@@ -768,7 +848,13 @@ struct MainTabs: View {
         }
         // The signing screen has gone (4.28.0): what waited uploads, and a notice is said, once
         // the app is also unlocked.
-        .onChange(of: lock.handedOver) { handedOver in
+        #if os(macOS)
+        // A request that waited for a sheet to close goes now.
+        .onValueChange(of: macWindow.sheetOpen) { open in
+            if !open, mayNavigate { navigation.apply(api) }
+        }
+        #endif
+        .onValueChange(of: lock.handedOver) { handedOver in
             guard !handedOver, !lock.locked else { return }
             Task { await api.flushQueue() }
             if let message = unannouncedSync {
@@ -781,7 +867,7 @@ struct MainTabs: View {
         }
         // The sync notice is spoken when its text changes, never again just because the banner
         // was redrawn (returning to the app re-runs the upload); not over the lock screen.
-        .onChange(of: api.syncError) { message in
+        .onValueChange(of: api.syncError) { message in
             guard let message, !api.syncNoticeDismissed else { unannouncedSync = nil; return }
             if lock.locked || lock.handedOver { unannouncedSync = message } else { announce(message) }
         }
@@ -806,7 +892,7 @@ struct MainTabs: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
-                        .accessibilityHint("Lists the entries kept on this phone, with what the server said, to retry, copy or discard.")
+                        .accessibilityHint(Platform.onDevice("Lists the entries kept on this phone, with what the server said, to retry, copy or discard."))
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
@@ -821,7 +907,7 @@ struct MainTabs: View {
                             .foregroundStyle(.black)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Shows the entries waiting on this phone.")
+                    .accessibilityHint(Platform.onDevice("Shows the entries waiting on this phone."))
                 }
             }
         }
@@ -941,7 +1027,7 @@ extension View {
 /// (e.g. a successful action that just refreshes a list). No-op when VoiceOver
 /// isn't running.
 @MainActor func announce(_ message: String) {
-    UIAccessibility.post(notification: .announcement, argument: message)
+    A11y.announce(message)
 }
 
 /// Text whose parts carry a language (AttributedString.languageIdentifier) as VoiceOver speech:
@@ -958,7 +1044,7 @@ func speechString(_ text: AttributedString) -> NSAttributedString {
 
 /// An announcement read in the language its parts are marked with.
 @MainActor func announce(_ message: AttributedString) {
-    UIAccessibility.post(notification: .announcement, argument: speechString(message))
+    A11y.announce(speechString(message))
 }
 
 /// For the result of a sheet, called once the sheet has gone (a sheet's onDismiss): closing
@@ -1030,6 +1116,10 @@ func speechString(_ text: AttributedString) -> NSAttributedString {
 @MainActor func claimFormErrorFocus(_ message: String) {
     formErrorClaimed = formErrorSerial
     formErrorAnnounced = (message, Date())
+    #if os(macOS)
+    // The Mac cannot say which element VoiceOver is on: the focus move reads the message.
+    return
+    #else
     guard UIAccessibility.isVoiceOverRunning else { return }
     Task { @MainActor in
         // After the screens' focus moves (400 ms, or 700 ms when ErrorFocusForm falls back
@@ -1037,10 +1127,12 @@ func speechString(_ text: AttributedString) -> NSAttributedString {
         try? await Task.sleep(nanoseconds: 1_300_000_000)
         if !voiceOverIsOnError(message) { announce(message) }
     }
+    #endif
 }
 
 /// Whether VoiceOver's focused element reads `message`: the banner ("Error: <message>") or the
 /// field it is about (its label ends "Error: <the message after the field's name>").
+#if os(iOS)
 @MainActor private func voiceOverIsOnError(_ message: String) -> Bool {
     guard let element = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject else { return false }
     let label = (element.accessibilityLabel ?? "").lowercased()
@@ -1052,6 +1144,7 @@ func speechString(_ text: AttributedString) -> NSAttributedString {
     }
     return false
 }
+#endif
 
 struct ErrorBanner: View {
     let message: String
@@ -1068,7 +1161,7 @@ struct ErrorBanner: View {
         guard announces else { return }
         if let said = formErrorAnnounced, said.message == text, Date().timeIntervalSince(said.at) < 2 { return }
         if let spoken, String(spoken.characters) == text { announce(spoken); return }
-        UIAccessibility.post(notification: .announcement, argument: text)
+        A11y.announce(text)
     }
 
     /// "Error: " and the message, the prefix in the message's own language.
@@ -1091,7 +1184,7 @@ struct ErrorBanner: View {
             .accessibilityLabel(label)
             .onAppear { announceIfNeeded(message) }
             // A banner that is already on screen and gets a new message must be heard too.
-            .onChange(of: message) { announceIfNeeded($0) }
+            .onValueChange(of: message) { announceIfNeeded($0) }
     }
 }
 

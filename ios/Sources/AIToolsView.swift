@@ -352,8 +352,8 @@ struct RemediateView: View {
                 .accessibilityValue(busy ? "In progress" : "").disabled(busy)
             if let result { AIResultCard(text: result, caption: resultCaption, incomplete: resultIncomplete, reveal: $reveal) }
         }
-        .onChange(of: mode) { _ in if !busy { result = nil } }
-        .onChange(of: content) { _ in if !busy { result = nil } }
+        .onValueChange(of: mode) { _ in if !busy { result = nil } }
+        .onValueChange(of: content) { _ in if !busy { result = nil } }
         .navigationTitle("Remediation").navigationBarTitleDisplayMode(.inline)
     }
     private func run() async {
@@ -452,9 +452,9 @@ struct TranslateView: View {
                              incomplete: resultIncomplete, reveal: $reveal)
             }
         }
-        .onChange(of: lang) { _ in if !busy { result = nil } }
-        .onChange(of: otherLanguage) { _ in if !busy { result = nil } }
-        .onChange(of: content) { _ in if !busy { result = nil } }
+        .onValueChange(of: lang) { _ in if !busy { result = nil } }
+        .onValueChange(of: otherLanguage) { _ in if !busy { result = nil } }
+        .onValueChange(of: content) { _ in if !busy { result = nil } }
         .navigationTitle("Translate").navigationBarTitleDisplayMode(.inline)
     }
     private func run() async {
@@ -528,9 +528,9 @@ struct CurriculumGenView: View {
                              notice: notice, reveal: $reveal)
             }
         }
-        .onChange(of: tech) { _ in if !busy { result = nil } }
-        .onChange(of: level) { _ in if !busy { result = nil } }
-        .onChange(of: focus) { _ in if !busy { result = nil } }
+        .onValueChange(of: tech) { _ in if !busy { result = nil } }
+        .onValueChange(of: level) { _ in if !busy { result = nil } }
+        .onValueChange(of: focus) { _ in if !busy { result = nil } }
         .navigationTitle("Curriculum").navigationBarTitleDisplayMode(.inline)
         .modifier(ReadablePickers(inNavigationStack: true))   // choices not cut short at large text sizes
     }
@@ -567,7 +567,7 @@ struct AskCaseloadView: View {
                 .accessibilityValue(busy ? "In progress" : "").disabled(busy || question.isEmpty)
             if let result { AIResultCard(text: result, notice: notice, reveal: $reveal) }
         }
-        .onChange(of: question) { _ in if !busy { result = nil } }
+        .onValueChange(of: question) { _ in if !busy { result = nil } }
         .navigationTitle("Ask your caseload").navigationBarTitleDisplayMode(.inline)
     }
     private func run() async {
@@ -608,8 +608,8 @@ struct KBAskView: View {
                              footer: sources.isEmpty ? nil : "Grounded in: " + sources.map { $0.title }.joined(separator: ", "), reveal: $reveal)
             }
         }
-        .onChange(of: question) { _ in if !busy { result = nil; sources = [] } }
-        .onChange(of: general) { _ in if !busy { result = nil; sources = [] } }
+        .onValueChange(of: question) { _ in if !busy { result = nil; sources = [] } }
+        .onValueChange(of: general) { _ in if !busy { result = nil; sources = [] } }
         .navigationTitle("Knowledge-base assistant").navigationBarTitleDisplayMode(.inline)
     }
     private func run() async {

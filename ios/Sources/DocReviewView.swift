@@ -63,7 +63,7 @@ struct DocReviewView: View {
         .navigationDestination(isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } })) {
             if let opening { ClientDetailView(clientId: opening.clientId, focusNoteId: opening.noteId) }
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 

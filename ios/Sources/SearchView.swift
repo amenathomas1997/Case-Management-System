@@ -86,7 +86,7 @@ struct SearchView: View {
                     prompt: "Clients, notes, referrals, tracks, goals")
         .onSubmit(of: .search) { Task { await run(submitted: true) } }
         .task { if !searched && groups.isEmpty && query.count >= 2 { await run() } }
-        .onChange(of: query) { newValue in
+        .onValueChange(of: query) { newValue in
             let typed = UUID()
             requestID = typed
             groups = []

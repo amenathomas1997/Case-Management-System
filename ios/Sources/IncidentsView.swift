@@ -126,10 +126,10 @@ struct IncidentsView: View {
             // The banner is the list's first row: a failed status change on an incident further
             // down would otherwise leave it off screen, where a List never draws it, so it was
             // neither seen nor heard. Scroll it into view once it exists, then put VoiceOver on it.
-            .onChange(of: error) { message in
+            .onValueChange(of: error) { message in
                 guard let message else { return }
                 claimFormErrorFocus(message)   // VoiceOver is put on the banner, which reads it
-                DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
+                DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     focusedIncident = errorFocus
@@ -165,7 +165,7 @@ struct IncidentsView: View {
         .sheet(item: $reportingPrivacy, onDismiss: announceSheetResult) { prefill in
             PrivacyIncidentSheet(prefill: prefill) { message in sheetResult = message }
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 

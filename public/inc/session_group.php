@@ -226,7 +226,7 @@ function session_group_book(array $clientIds, array $trackPicks, array $f, ?stri
         [['name' => 'invite.ics', 'mime' => 'text/calendar; method=REQUEST', 'bytes' => $ics]]);
     // An approval is recorded only when there were warnings to approve, with them.
     audit($actor['id'], 'session.schedule', 'group', null, 'group of ' . count($clientIds)
-        . ($authLines ? ' — authorization exception approved: ' . implode(' ', $authLines) : '') . ($channel !== 'website' ? ' (' . $channel . ')' : ''));
+        . ($authLines ? ' — authorization exception approved: ' . implode(' ', $authLines) : '') . ($channel !== 'website' ? ' (' . app_channel_word($channel) . ')' : ''));
     $noTrack = [];
     foreach ($clientIds as $cid) if ($trackIds[$cid] === null) $noTrack[] = $members[$cid]['name'];
     $res['ids'] = $groupSessionIds;
@@ -371,7 +371,7 @@ function session_group_complete(string $uid, array $listed, array $attended, ?fl
         . ($noShows ? ', No Show: client #' . implode(', #', array_map(fn($s) => (int)$s['client_id'], $noShows)) : '')
         . ($refused ? ', ' . count($refused) . ' left Scheduled (track has no hourly rate)' : '')
         . ($alreadyLogged ? ', ' . count($alreadyLogged) . ' left Scheduled (hours already logged that day)' : '')
-        . ($channel !== 'website' ? ' (' . $channel . ')' : ''));
+        . ($channel !== 'website' ? ' (' . app_channel_word($channel) . ')' : ''));
     $res['message'] = 'Group session of ' . fmt_datetime($startAt) . ': '
         . ($done > 0 ? "completed for {$done} client(s) — hours logged for {$logged}." : 'nobody was recorded as attending.')
         . ($noShows ? ' Recorded as No Show, with no hours logged: ' . implode(', ', array_column($noShows, 'client_name')) . '.' : '')

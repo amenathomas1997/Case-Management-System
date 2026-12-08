@@ -41,7 +41,7 @@ if (page_lang() === 'es') {
 }
 ?>
 <h1>Privacy notice</h1>
-<p>This notice explains what information <?= h($org) ?> keeps about you, why, who it is shared with, and the choices you have. It covers this website (including the referral form, the client portal and the counselor portal) and the staff iPhone app.</p>
+<p>This notice explains what information <?= h($org) ?> keeps about you, why, who it is shared with, and the choices you have. It covers this website (including the referral form, the client portal and the counselor portal) and the staff iPhone and Mac apps.</p>
 <p>Last updated <?= h(fmt_date(PRIVACY_UPDATED)) ?>.</p>
 <?php if ($operator !== '' || $address !== '' || $law !== ''): ?>
 <p><?php if ($operator !== '' || $address !== ''): ?><?= h($org) ?><?= $operator !== '' ? ' is run by ' . h($operator) : '' ?><?= $address !== '' ? ', ' . h($address) : '' ?>.<?php endif; ?><?php if ($law !== ''): ?> We follow <?= h($law) ?>.<?php endif; ?></p>
@@ -58,7 +58,7 @@ if (page_lang() === 'es') {
   <li><a href="#keep">How long we keep it</a></li>
   <li><a href="#choices">Your choices</a></li>
 <?php if ($hipaa): ?>  <li><a href="#hipaa">Your rights under HIPAA</a></li><?php endif; ?>
-  <li><a href="#iphone">The staff iPhone app</a></li>
+  <li><a href="#iphone">The staff iPhone and Mac apps</a></li>
 <?php if ($extraHeading !== ''): ?>  <li><a href="#extra"><?= wording_html('privacy_extra_heading') ?></a></li>
 <?php endif; ?>  <li><a href="#contact">Questions and requests</a></li>
 </ul></nav>
@@ -174,16 +174,17 @@ if (page_lang() === 'es') {
 </section>
 <?php endif; ?>
 
-<section aria-labelledby="iphone"><h2 id="iphone">The staff iPhone app</h2>
+<section aria-labelledby="iphone"><h2 id="iphone">The staff iPhone and Mac apps</h2>
 <p>The iPhone app is for <?= h($org) ?> staff. It connects only to this website over an encrypted connection.</p>
 <ul>
-  <li>Your sign-in is kept in the iPhone's Keychain. Unsent notes, hours and drafts are kept in protected app storage, are not included in iPhone backups, and are removed after 14 days or when you sign out. On an iPhone without a passcode the app keeps none of them.</li>
+  <li>Your sign-in is kept in the iPhone's Keychain. Unsent notes, hours and drafts are kept in protected app storage and are not included in iPhone backups. Drafts are removed after 14 days or when you sign out. Unsent entries are kept until they are sent, for up to 30 days, and are removed when the phone is wiped or the server is changed. On an iPhone without a passcode the app keeps none of them.</li>
   <li>If a phone is lost, staff can report it lost from the website: the next time it connects, the app removes everything it keeps and signs out.</li>
-  <li>The app asks to use Face ID (to lock the app), the camera (to scan documents), the microphone and speech recognition (for the voice assistant<?= $recordingOn ? ' and session recording' : '' ?>), and Photos (only to save a document image you choose).</li>
+  <li>On the iPhone, the app asks to use Face ID (to lock the app), the camera (to scan documents), the microphone and speech recognition (for the voice assistant<?= $recordingOn ? ' and session recording' : '' ?>), and Photos (only to save a document image you choose).</li>
   <?php if ($recordingOn): ?>
   <li>Staff can record a session in the app, only after confirming each time that everyone on the session agreed to be recorded. The recording is made and kept only on the staff member's phone, for <?= RECORDING_KEEP_DAYS ?> days, and then deleted; it is never uploaded and is not included in iPhone backups. The phone turns the speech into text itself. Only that text goes to <?= $aiOn ? h($aiProvider) : 'the AI service' ?>, and only when the staff member chooses Generate to draft the case note, which they review and edit before saving. The note says it was drafted from a recording.</li>
   <?php endif; ?>
-  <li>The app contains no analytics, advertising or tracking, and does not collect your location.</li>
+  <li>The same app runs on a Mac, for staff. There your sign-in is kept in the Mac's keychain, and unsent notes, hours and drafts in the app's own sandboxed storage, which is left out of backups and protected by FileVault when it is on. Drafts are removed after 14 days or when you sign out. Unsent entries are kept until they are sent, for up to 30 days, and are removed when the Mac is wiped or the server is changed. The app can lock with Touch ID or the Mac's password, and a lost Mac can be reported lost in the same way as a phone. In this version the Mac app does not use the microphone or speech recognition, and does not record sessions.</li>
+  <li>The apps contain no analytics, advertising or tracking, and do not collect your location.</li>
 </ul>
 </section>
 

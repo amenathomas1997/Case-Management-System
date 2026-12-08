@@ -166,7 +166,7 @@ function signature_sign_in_person(array $r, string $typed, ?string $png, ?int $s
     $when = time();
     if ($signedAt !== null && $signedAt !== '') {
         $t = strtotime($signedAt);
-        if ($t === false || $t < $started - 86400 || $t > time() + 86400) return 'The time it was signed on the phone is not believable, so it was not recorded. Sign it again.';
+        if ($t === false || $t < $started - 86400 || $t > time() + 86400) return 'The time it was signed on the ' . app_device_word() . ' is not believable, so it was not recorded. Sign it again.';
         $when = max($started, min($t, time()));
         if (time() - $when > 7 * 86400) return 'This signature reached us more than a week after it was signed, so it was not recorded. Sign it again.';
     }
@@ -183,7 +183,7 @@ function signature_sign_in_person(array $r, string $typed, ?string $png, ?int $s
     $_SERVER['REMOTE_ADDR'] ??= '';
     $who = null;
     if ($staff) { $u = db()->prepare('SELECT name FROM users WHERE id = ?'); $u->execute([$staff]); $who = (string)($u->fetchColumn() ?: 'staff'); }
-    $late = $when < time() - 120 ? ' Signed on the phone with no connection at ' . date('F j, Y g:i A', $when) . ' and received ' . date('F j, Y g:i A') . '.' : '';
+    $late = $when < time() - 120 ? ' Signed on the ' . app_device_word() . ' with no connection at ' . date('F j, Y g:i A', $when) . ' and received ' . date('F j, Y g:i A') . '.' : '';
     if (!signature_sign($r, $typed, ' Signed in person' . ($who ? ' on the device of ' . $who : '') . ($stored ? ', with a drawn signature' : '') . '.' . $late, date('Y-m-d H:i:s', $when))) { if ($stored) @unlink(cfg('upload_dir') . '/' . $stored); return 'This document is already signed.'; }
     db()->prepare('UPDATE client_signatures SET signature_path = ? WHERE id = ?')->execute([$stored, (int)$r['id']]);
     if ($staff) audit($staff, 'signature.signed_in_person', 'client', (int)$r['client_id'], (string)$r['title'] . ' signed by ' . $typed);

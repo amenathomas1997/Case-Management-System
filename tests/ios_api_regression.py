@@ -120,7 +120,7 @@ static_check(re.search(r'var initialSubject: String\? = nil\s*\n\s*var sessionId
 static_check(add_note.index('payload["session_id"]') < add_note.index('try api.enqueue("add_note", body: payload'),
              'a session\'s note kept offline is queued with its session_id')
 static_check('.accessibilityFocused($focusedField, equals: 0)' in add_note and '.accessibilityFocused($focusedField, equals: 100 + i)' in add_note
-             and '.accessibilitySpeechQueueAnnouncement: true' in add_note,
+             and 'A11y.announce(message, queued: true)' in add_note,
              'a session\'s note puts VoiceOver on the first field to write, then says where it is (queued, not cutting off the field)')
 # 4.33.0: Generate structured note works from rough notes typed or dictated straight into the note.
 static_check(re.search(r'private var generatorSource: String \{.*?\(\[body_\] \+ sections\)', add_note, re.S)
@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.40.0"') == 2 and project_yml.count('CURRENT_PROJECT_VERSION: "71"') == 2,
-             'the app and widget are version 4.40.0 (71)')
+static_check(project_yml.count('MARKETING_VERSION: "4.41.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "72"') == 3,
+             'the app, widget and Mac app are version 4.41.0 (72)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -203,7 +203,7 @@ static_check('body["billing_mode"] = billingMode' in track_swift and 'body["auth
              and 'rsaDefaults' in track_swift and 'r.rsaDefault(for: serviceType)' in track_swift and 'r.defaults?.billingMode' in track_swift
              and '"hourly_rate": "Hourly billing rate"' in track_swift and 'func moneyInput' in track_swift
              and 'showFormError(message, in: &self.error, field: Self.errorFields[key])' in track_swift
-             and re.search(r'\.onChange\(of: serviceType\) \{ now in.*?rsaCategory = form\.rsaDefault\(for: now\)', track_swift, re.S),
+             and re.search(r'\.onValueChange\(of: serviceType\) \{ now in.*?rsaCategory = form\.rsaDefault\(for: now\)', track_swift, re.S),
              'P11: the track form offers Who pays and the dollar amount, starts from the website\'s defaults and ties the rate error')
 # 4.38.0: the date refusal is tied through NewSessionSheet's errors map ("date": "Starts").
 static_check('refusedDuplicate = ($0["duplicate"] as? Bool) == true' in schedule_swift
@@ -660,7 +660,7 @@ static_check(all(l in client_php for l in ('Primary focus / tech recommended', '
              'Parity: tech assessment labels are client.php\'s; phone survey comments are limited to 2000 characters as the website')
 static_check('if message.hasPrefix("IPE amendment date") { return "IPE amended on" }' in edit_sheet
              and 'message.hasPrefix("The date of birth")' in edit_sheet
-             and re.search(r'\.onChange\(of: \[name, dob, phone, email\]\) \{ _ in\s*if duplicateRefused \{ duplicateRefused = false; notDuplicate = false \}', edit_sheet),
+             and re.search(r'\.onValueChange\(of: \[name, dob, phone, email\]\) \{ _ in\s*if duplicateRefused \{ duplicateRefused = false; notDuplicate = false \}', edit_sheet),
              'P3/P4: IPE amendment and date-of-birth refusals are tied to their fields; changing the details resets "This is a different person"')
 static_check('Button { Task { await loadForm() } }' in report_sheet and '.disabled(busy || !formLoaded || formLoadFailed)' in report_sheet,
              'P35: a report form that fails to load (not an older server) offers Try again and sends nothing meanwhile')
@@ -760,7 +760,7 @@ training_swift = swift_sources['TrainingView.swift']
 search_swift = swift_sources['SearchView.swift']
 
 # R1: phones signed in to the app.
-phones = between(account_swift, '@ViewBuilder private func phonesSection(', '} header: { sectionHeader("Phones signed in to the app") }\n        }\n    }')
+phones = between(account_swift, '@ViewBuilder private func phonesSection(', '} header: { sectionHeader("Phones and Macs signed in to the app") }\n        }\n    }')
 device_action = swift_func(account_swift, 'private func deviceAction(_ device: AppDevice, lost: Bool) async {')
 lost_sheet = between(account_swift, 'private struct ReportLostSheet: View {', '\n}\n')
 lost_report = swift_func(lost_sheet, 'private func report() async {')
@@ -790,16 +790,17 @@ static_check('var body: [String: Any] = ["device_id": device.id, "lost": true]' 
              'R1: Report lost and wipe sends the account password (never kept, not in the retry key), and its refusal is said on that field')
 static_check(re.search(r'canSignOut = !thisPhone && ', account_swift) and re.search(r'canReportLost = !thisPhone && ', account_swift)
              and device_case.index("$devId === (int)$tok['id']") < device_case.index('app_device_action(')
-             and 'This is the phone you are using. Use Sign out to sign out of it.' in device_case
+             and ('This is the phone you are using. Use Sign out to sign out of it.' in device_case
+                  or "app_device_noun($tok) . ' you are using. Use Sign out to sign out of it.'" in device_case)
              and "'can_sign_out' => !$this_phone" in devices_fn and "'can_report_lost' => !$this_phone" in devices_fn,
              'R1: the phone in use is never offered Sign out or Report lost (app and server), and the server refuses it before acting')
-static_check(all(t in account_swift for t in ('"Phones signed in to the app"', 'Button("Sign out \\(device.name)")',
+static_check(all(t in account_swift for t in ('"Phones and Macs signed in to the app"', 'Button("Sign out \\(device.name)")',
                                               'Button("Report lost and wipe \\(device.name)", role: .destructive)',
                                               '"Sign \\($0.name) out of the app?"', 'Button("Sign it out", role: .destructive)',
                                               '"Whoever uses it has to sign in again. Entries not yet sent from it stay on it."',
                                               'Text("Report \\(device.name) lost?")', 'Text(busy ? "Reporting…" : "Report lost and wipe")',
                                               'Entries not yet sent are lost.', '"Not signed in to the mobile app on any phone."',
-                                              'Text("Phones signed in to the app: \\(s.appSessions)")',
+                                              'Text("Phones and Macs signed in to the app: \\(s.appSessions)")',
                                               'Button("Report a privacy incident for \\(lostDeviceName)")',
                                               'PrivacyIncidentPrefill(kind: "Lost or stolen device", what: "\\(lostDeviceName) was lost or stolen.")'))
              and no_hint(phones) and '.accessibilityActions' not in phones
@@ -863,7 +864,7 @@ static_check(all(t in mobile for t in ('"Your mobile number"', 'label: "Mobile n
                                        '"Text me when an urgent alert comes in (at most one text every 15 minutes, never with client details)"',
                                        '"Save mobile number"', 'Picker("Email me about alerts"', '"Save alert emails"', '.textContentType(.telephoneNumber)'))
              and '("now", "Urgent ones at once, and daily"), ("daily", "Once a day"), ("off", "Never")' in account_swift
-             and no_hint(mobile) and '.onChange' not in mobile,
+             and no_hint(mobile) and '.onChange' not in mobile and '.onValueChange' not in mobile,
              'R3: the mobile and alert sections use the website\'s labels, a quiet picker and no hint')
 
 # R5: calendar and online meetings, read-only.
@@ -1583,7 +1584,7 @@ static_check(all(s in referrals_swift for s in ('Picker("Status", selection: $st
              and 'the rest are on the website\'s Referrals page' not in referrals_swift
              and 'Text(heading).font(.headline)' in referrals_swift and '(\\(total ?? referrals.count))' not in referrals_swift
              and decodes(referrals_swift, 'ReferralRow', 'contactText', 'contactOverdue') and decodes(referrals_swift, 'ReferralsResponse', 'heading')
-             and '.onChange(of: statusFilter)' in referrals_swift and '.pickerStyle(' not in referrals_swift
+             and '.onValueChange(of: statusFilter)' in referrals_swift and '.pickerStyle(' not in referrals_swift
              and reads_input(api_case('referrals'), 'who') and sends(api_case('referrals'), 'heading', 'limit')
              and 'contact_text' in api_case('referrals') + php('inc/referral_request.php')
              and 'referral_who_sql(' in api_case('referrals') and 'referral_who_sql(' in php('referrals.php'),
@@ -2227,6 +2228,13 @@ enum Keychain {
     static func save(_ value: String, for key: String) {}
     static func load(_ key: String) -> String { "" }
 }
+// API.swift built for macOS takes its Mac branches (4.41.0): the Mac clipboard is not touched here.
+@MainActor enum MacPasteboard {
+    static func copy(_ text: String) -> Int { 0 }
+    static func clear(ifStill count: Int?) {}
+}
+// The iPhone's wording is checked here; the Mac's is checked with PlatformCompat.swift itself.
+enum Platform { static func onDevice(_ text: String) -> String { text } }
 final class StubProtocol: URLProtocol, @unchecked Sendable {
     static var status = 200
     static var count = 0
@@ -2822,7 +2830,7 @@ static_check('RecordingRules.partEnd(start: start, total: total, sampleRate: rat
              '4.40.0 I-e/I-d: iOS 16-25 parts of at most 50 seconds cut at the quietest moment, each with a 120-second limit, cancellable')
 static_check('Recording needs an iPhone that can turn speech into text on the phone itself. This iPhone can\'t, so recording is off.' in note_sheet
              and 'editNote == nil && addendumParent == nil && (api.recordingAllowed || attached != nil)' in note_sheet
-             and 'var recordingAllowed: Bool { recording?.enabled == true && recordingDraft }' in rec_swift
+             and 'var recordingAllowed: Bool { !Platform.isMac && recording?.enabled == true && recordingDraft }' in rec_swift
              and 'recordingDraft = aiHas("draft")' in api_swift
              and note_sheet.index('if recordingOffered {') < note_sheet.index('if generatorShown {')
              and 'body_ = RecordingRules.appending' not in note_sheet,
@@ -2881,7 +2889,7 @@ static_check('.voiceChat' not in rec_swift and 'EchoCancelled' not in rec_swift 
              and 'r.record()' in swift_func(rec_swift, 'private func beginRecording() {')
              and 'RecordingRules.removingOwnPhrases(text)' in rec_swift,
              '4.40.0 I-f/F6: the ordinary audio mode (no voice processing or echo cancellation); recording starts only after "Recording started" was said; the app\'s own phrases are taken out')
-static_check('RecordingRules.recordLabel(voiceOver: voiceOverOn)' in note_sheet and 'UIAccessibility.voiceOverStatusDidChangeNotification' in note_sheet,
+static_check('RecordingRules.recordLabel(voiceOver: voiceOverOn)' in note_sheet and '.onReceive(A11y.voiceOverStatusChanges)' in note_sheet,
              '4.40.0 F6: the Record session label asks for headphones while VoiceOver is on')
 static_check('.accessibilityFocused($recordingFocus, equals: .stop)' in note_sheet and '.accessibilityFocused($recordingFocus, equals: .recorded)' in note_sheet
              and '.accessibilityFocused($recordingFocus, equals: .box)' in note_sheet
@@ -2975,7 +2983,7 @@ static_check('"Record this session with \\(clientName.isEmpty ? "this client" : 
              '4.40.0 I3: the consent question, its buttons and the spoken notice use the shared wording')
 static_check('announce("Recording paused. Choose Resume to go on.")' in rec_swift
              and '"Recording stopped, " + durationWords(seconds)' in rec_swift
-             and 'announceQueued("Turning the recording into text on this iPhone…")' in note_sheet
+             and 'announceQueued(Platform.onDevice("Turning the recording into text on this iPhone…"))' in note_sheet
              and 'announceQueued("The recording is now text in the session notes box.")' in note_sheet
              and 'Stop recording? The recording so far is kept on this iPhone.' in note_sheet
              and 'Button("Stop and leave"' in note_sheet and 'Button("Keep recording"' in note_sheet
@@ -2997,7 +3005,7 @@ static_check(mic in project_yml and speech in project_yml and mic in info_plist 
              and re.search(r'<key>UIBackgroundModes</key>\s*<array>\s*<string>audio</string>', info_plist),
              '4.40.0 I9: the microphone and speech descriptions, and background audio, in project.yml and Info.plist')
 
-run440 = 'import Foundation\nimport CryptoKit\n' + '\n'.join([
+run440 = 'import Foundation\nimport CryptoKit\nenum Platform { static func onDevice(_ text: String) -> String { text } }\n' + '\n'.join([
     swift_decl(rec_swift, 'struct RecordingSettings:'),
     swift_decl(rec_swift, 'struct NoteRecording:'),
     swift_decl(rec_swift, 'struct RecordingConsentReply:'),
@@ -3129,3 +3137,217 @@ with tempfile.TemporaryDirectory(prefix='cms-440-') as tmp440:
     run = subprocess.run([str(Path(tmp440) / 't')], capture_output=True, text=True)
     print(run.stdout, end='')
     static_check(run.returncode == 0, '4.40.0: the split rule, part cache key, quiet cuts, crash-recovery length, refusals and kept settings run as the app runs them')
+
+# 4.41.0 (M7): the Mac app
+import re as _re441
+ios441 = Path('ios')
+proj441 = (ios441 / 'project.yml').read_text()
+mac_target = proj441.split('  CaseManagementMac:', 1)[1] if '  CaseManagementMac:' in proj441 else ''
+static_check('platform: macOS' in mac_target and 'path: Sources' in mac_target and 'path: Mac' in mac_target
+             and 'AppIntents.swift' in mac_target and 'WidgetShared.swift' in mac_target,
+             '4.41.0: a native Mac target shares the iPhone Sources (widget and iPhone-only App Intents left out)')
+static_check('macOS: "14.2"' in proj441, '4.41.0: the Mac app needs macOS 14.2 or later')
+static_check(all(k in mac_target for k in ('com.apple.security.app-sandbox: true', 'com.apple.security.network.client: true',
+             'com.apple.security.files.user-selected.read-write: true', 'com.apple.security.files.downloads.read-write: true',
+             'com.apple.security.device.audio-input: true', 'keychain-access-groups', 'ENABLE_HARDENED_RUNTIME: YES')),
+             '4.41.0: the Mac app is sandboxed with hardened runtime and only the entitlements it needs')
+static_check('CaseManagementMac:' in proj441.split('schemes:', 1)[1] if 'schemes:' in proj441 else False,
+             '4.41.0: a shared CaseManagementMac scheme builds it')
+rec441 = (ios441 / 'Sources' / 'SessionRecording.swift').read_text()
+acct441 = (ios441 / 'Sources' / 'AccountView.swift').read_text()
+api441 = (ios441 / 'Sources' / 'API.swift').read_text()
+static_check('!Platform.isMac && recording?.enabled == true' in rec441, '4.41.0: recording is never offered on the Mac')
+static_check(_re441.search(r'#if os\(iOS\)[^#]*RecordingsView', acct441) is not None, '4.41.0: the Recordings list is iPhone only')
+static_check('if key == "voice" { return false }' in api441.split('func aiHas', 1)[1].split('\n    }', 1)[0],
+             '4.41.0: the voice assistant is not offered on the Mac')
+raw441 = [p.name for p in (ios441 / 'Sources').glob('*.swift') if p.name != 'PlatformCompat.swift'
+          and 'UIAccessibility.post(notification: .announcement' in p.read_text()]
+static_check(not raw441, '4.41.0: shared views announce through A11y, not a raw UIAccessibility announcement (' + ', '.join(raw441) + ')')
+static_check('"Mac \\(version) (\\(build))"' in api441, '4.41.0: the Mac app sends "Mac <version> (<build>)" as X-App-Version')
+rel441 = (ios441 / 'mac-release.sh').read_text()
+static_check('notarytool submit' in rel441 and '--keychain-profile "$PROFILE"' in rel441 and '--wait' in rel441
+             and 'stapler staple' in rel441 and 'ditto -c -k --keepParent' in rel441 and 'developer-id' in (ios441 / 'MacExportOptions.plist').read_text(),
+             '4.41.0: the Mac release script signs with Developer ID, notarizes, staples and zips')
+static_check('--password' not in rel441 and '--apple-id' not in rel441 and not _re441.search(r'echo[^\n]*(PASSWORD|SECRET|TOKEN)', rel441, _re441.I),
+             '4.41.0: the release script uses the keychain profile and never prints a notary password')
+mac441 = (ios441 / 'Mac' / 'MacApp.swift').read_text()
+static_check('A newer Mac app, ' in mac441 and 'CMSMacDownloadURL' in mac441 and 'minWidth: 900, minHeight: 600' in mac441,
+             '4.41.0: the Mac window is at least 900 by 600 and the sidebar offers a newer Mac app')
+
+# 4.41.0: nothing on the Mac calls it an iPhone or a phone. Every shared string that names the
+# device goes through Platform.onDevice (or the signing screen's t/said/tx, which use it), or a
+# Platform.isMac choice; iOS-only code (#if os(iOS), or the #else of #if os(macOS)) may say iPhone.
+def _ios_only441(lines):
+    out, stack = set(), []
+    for i, l in enumerate(lines):
+        s = l.strip()
+        if s.startswith('#if'):
+            stack.append('ios' if s == '#if os(iOS)' else ('mac' if s == '#if os(macOS)' else 'other')); continue
+        if s.startswith('#else') and stack:
+            stack[-1] = {'ios': 'mac', 'mac': 'ios'}.get(stack[-1], 'other'); continue
+        if s.startswith('#endif') and stack:
+            stack.pop(); continue
+        if 'ios' in stack: out.add(i)
+    return out
+def _literals441(line):
+    res, i, n = [], 0, len(line)
+    def string(j):
+        j += 1
+        while j < n:
+            if line[j] == '\\' and j + 1 < n and line[j + 1] == '(':
+                j = interp(j + 2); continue
+            if line[j] == '\\': j += 2; continue
+            if line[j] == '"': return j + 1
+            j += 1
+        return n
+    def interp(j):
+        depth = 1
+        while j < n:
+            c = line[j]
+            if c == '"': j = string(j); continue
+            if c == '(': depth += 1
+            elif c == ')':
+                depth -= 1
+                if depth == 0: return j + 1
+            j += 1
+        return n
+    while i < n:
+        if line.startswith('//', i): break
+        if line[i] == '"':
+            e = string(i); res.append((i, e)); i = e
+        else: i += 1
+    return res
+_dev441 = _re441.compile(r"iPhone|[Tt]his phone|the phone|any phone|teléfono")
+_bare441 = []
+for _p in sorted((ios441 / 'Sources').glob('*.swift')):
+    if _p.name == 'PlatformCompat.swift': continue
+    _lines = _p.read_text().split('\n'); _skip = _ios_only441(_lines)
+    for _i, _l in enumerate(_lines):
+        if _i in _skip or _l.strip().startswith('//'): continue
+        for _s, _e in _literals441(_l):
+            if not _dev441.search(_l[_s:_e]): continue
+            # Earlier lines count only when this line carries on the same expression.
+            _cont = _l.strip().startswith(('?', ':', '+', '"', '&&', '||'))
+            _ctx = (('\n'.join(_lines[max(0, _i - 2):_i]) + '\n') if _cont else '') + _l[:_s]
+            if not _re441.search(r'Platform\.onDevice\(|\bsaid\(|\btx\(|\bt\(|Platform\.isMac \?', _ctx):
+                _bare441.append(f'{_p.name}:{_i + 1}')
+static_check(not _bare441, '4.41.0: every shared string that names the device goes through Platform.onDevice (' + ', '.join(_bare441[:8]) + ')')
+static_check('private func t(_ en: String, _ es: String) -> String { Platform.onDevice(spanish ? es : en) }'
+             in (ios441 / 'Sources' / 'DocumentsToSign.swift').read_text(), '4.41.0: the signing screen words the device for the Mac in English and Spanish')
+_od441 = '''
+check(Platform.onDevice("Entries stay on this phone. This iPhone has no passcode, so set a passcode in Settings.")
+      == "Entries stay on this Mac. This Mac has no login password, so set a login password in System Settings.", "device, passcode and Settings")
+check(Platform.onDevice("Turn on Notifications in the iPhone's Settings. Hand the phone to Jo Sample.") == "Turn on Notifications in System Settings. Hand the Mac to Jo Sample.",
+      "the iPhone's Settings and the phone")
+check(Platform.onDevice("Not signed in to the mobile app on any phone.") == "Not signed in to the app on any device.", "the devices list")
+check(Platform.onDevice("Este teléfono no tiene conexión. Por favor, devuelva el teléfono.") == "Este Mac no tiene conexión. Por favor, devuelva el Mac.", "Spanish")
+check(Platform.onDevice("Enter survey answers taken by phone") == "Enter survey answers taken by phone", "a phone call is still a phone")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-441-') as tmp441:
+    # swiftc here builds for macOS, so onDevice takes its Mac branch.
+    _fn441 = swift_func((ios441 / 'Sources' / 'PlatformCompat.swift').read_text(), 'static func onDevice(_ text: String) -> String {')
+    (Path(tmp441) / 'main.swift').write_text('import Foundation\nfunc check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }\n'
+                                            + 'enum Platform {\n    ' + _fn441 + '\n}\n' + _od441)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(tmp441) / 'm'), str(Path(tmp441) / 'main.swift'), '-o', str(Path(tmp441) / 't')], check=True)
+    _r = subprocess.run([str(Path(tmp441) / 't')], capture_output=True, text=True)
+    print(_r.stdout, end='')
+    static_check(_r.returncode == 0, '4.41.0: on the Mac the device is called this Mac, with System Settings and a login password')
+
+# 4.41.0 review fixes (L-H1, L-H2, L-M1..M5, low)
+lock441 = (ios441 / 'Mac' / 'MacAppLock.swift').read_text()
+app441 = (ios441 / 'Sources' / 'CaseManagementApp.swift').read_text()
+mac441 = (ios441 / 'Mac' / 'MacApp.swift').read_text()
+root441 = between(app441, 'struct RootView: View {', '.onAppear {')
+static_check(root441.index('Platform.isMac && (lock.locked') < root441.index('LoginView()') < root441.index('MacMainView()')
+             and 'MacLockedView(lock: lock)' in root441
+             and '.navigationTitle(appDisplayName)' in lock441 and '.toolbar(.hidden, for: .windowToolbar)' in lock441
+             and 'lockWindow' not in lock441 and 'hiddenWindows' not in lock441 and 'orderFront' not in lock441
+             and 'for window in NSApp.windows where window !== main && window.isVisible' in lock441,
+             'L-H1: while locked the Mac window draws only the lock screen (no sidebar, sheet, toolbar or record title); other windows are put away, nothing is brought back')
+static_check('.keyboardShortcut(.defaultAction)' in between(lock441, 'struct MacUnlockButton', '\n}\n')
+             and '.focused($focused)' in lock441 and '.accessibilityFocused($voiceOverFocused)' in lock441
+             and '.modifier(MacUnlockButton())' in app441,
+             'L-H1: Return chooses Unlock, which has the keyboard and VoiceOver focus')
+cmds441 = between(mac441, 'struct MacCommands: Commands {', '\n}\n')
+static_check('&& !lock.handedOver' in cmds441 and 'private var canSwitch: Bool { ready && !window.sheetOpen }' in cmds441
+             and cmds441.count('.disabled(!canSwitch') == 8 and cmds441.count('.disabled(!ready)') == 2,
+             'L-H2/L-M1: no menu command while a client is signing; no section change while a sheet is open')
+static_check('if signedIn && unlocked { lockNow() }' in between(lock441, 'func endHandOver()', '\n    }\n')
+             and 'return !lock.locked && !lock.handedOver && !macWindow.sheetOpen' in app441
+             and 'guard !lock.handedOver else { return }' in mac441,
+             'L-H2: a signing screen closed any way but its own close() locks the Mac; reminders and other requests wait')
+static_check('Timer(timeInterval: TimeInterval(Self.graceSeconds)' in lock441 and 'RunLoop.main.add(timer, forMode: .common)' in lock441 and 'private func awayTimeUp()' in lock441
+             and '"com.apple.screenIsUnlocked"' in lock441 and '"com.apple.screenIsLocked"' in lock441 and 'screensDidSleepNotification' in lock441,
+             'L-M2: the Mac locks when 2 minutes away are up, even with the window on screen')
+static_check('nonisolated static var phoneCanKeepClientData: Bool {\n        LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)\n    }'
+             in (ios441 / 'Sources' / 'API.swift').read_text(),
+             'L-M3: a Mac with no login password keeps no client data, as an iPhone with no passcode')
+static_check('static var hidesRowButtons' in (ios441 / 'Sources' / 'PlatformCompat.swift').read_text()
+             and not any('accessibilityHidden(A11y.isVoiceOverRunning)' in p.read_text() for p in (ios441 / 'Sources').glob('*.swift')),
+             'L-M4: no button is hidden from VoiceOver on the Mac')
+static_check('webRow("User guide", "book.closed", .userGuide)' in mac441 and '.tag(section)' in between(mac441, 'private func webRow(', '\n    }\n')
+             and 'CommandGroup(replacing: .help)' in cmds441 and 'CommandGroup(replacing: .textEditing)' in cmds441,
+             'L-M5/low: the website rows are sidebar rows and Help menu items; Command-F is only Search Clients')
+static_check(' (macOS \\(os.majorVersion).\\(os.minorVersion))' in (ios441 / 'Sources' / 'API.swift').read_text()
+             and 'SCDynamicStoreCopyComputerName(nil, nil)' in (ios441 / 'Sources' / 'API.swift').read_text(),
+             'low: the Mac is named "<computer name> (macOS X.Y)"')
+static_check('NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record. Recordings stay on this Mac.' in proj441
+             and 'NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this Mac; recordings never leave it.' in proj441
+             and 'voice assistant' not in between(proj441, 'path: Mac/Info.plist', 'ITSAppUsesNonExemptEncryption'),
+             'low: the Mac usage texts')
+static_check('PRODUCT_NAME: CaseManagementMac' in mac_target or 'PRODUCT_NAME: CaseManagementMac' in proj441.split('  CaseManagementMac:', 1)[1],
+             'low: the scheme names the product it builds (CaseManagementMac.app)')
+static_check('org.nspasteboard.ConcealedType' in (ios441 / 'Sources' / 'PlatformCompat.swift').read_text()
+             and 'org.nspasteboard.TransientType' in (ios441 / 'Sources' / 'PlatformCompat.swift').read_text(),
+             'low: copied client text is marked concealed and transient on the Mac')
+static_check('grep -F "($TEAM)\\""' in rel441 and 'OUT="$START/$1"' in rel441 and 'SAFE_NAME="${NAME//\\//-}"' in rel441
+             and '(submission $ID)' in rel441, 'low: the release script checks the team, reads the folder from where it was run, and names a failed submission')
+_upd441 = swift_func(mac441, 'static func isNewer(_ version: String, than current: String) -> Bool {')
+with tempfile.TemporaryDirectory(prefix='cms-441u-') as tmpu:
+    (Path(tmpu) / 'main.swift').write_text('import Foundation\nfunc check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }\n'
+        + 'enum MacUpdate {\n    ' + _upd441 + '\n}\n'
+        + 'check(!MacUpdate.isNewer("4.41.1", than: "4.41.0") && !MacUpdate.isNewer("4.41.0", than: "4.41.0"), "a website-only patch never offers the Mac app")\n'
+        + 'check(MacUpdate.isNewer("4.42.0", than: "4.41.0") && MacUpdate.isNewer("5.0.0", than: "4.41.0") && MacUpdate.isNewer("4.10.0", than: "4.9.3"), "a newer major.minor does, compared as numbers")\n'
+        + 'check(!MacUpdate.isNewer("4.40.9", than: "4.41.0") && !MacUpdate.isNewer("", than: "4.41.0"), "an older or missing version does not")\n')
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(tmpu) / 'm'), str(Path(tmpu) / 'main.swift'), '-o', str(Path(tmpu) / 't')], check=True)
+    _ru = subprocess.run([str(Path(tmpu) / 't')], capture_output=True, text=True)
+    print(_ru.stdout, end='')
+    static_check(_ru.returncode == 0, 'low: the update line compares only major.minor of server_version')
+
+static_check(all(s in cmds441 for s in ('Menu("Spelling and Grammar")', 'Button("Show Spelling and Grammar") { MacTextCommand.send("showGuessPanel:") }',
+             '.keyboardShortcut(":", modifiers: .command)', 'Button("Check Document Now") { MacTextCommand.send("checkSpelling:") }',
+             '.keyboardShortcut(";", modifiers: .command)', 'Toggle("Check Spelling While Typing", isOn: text.binding(\\.spellingWhileTyping, "toggleContinuousSpellChecking:"))',
+             'Toggle("Smart Quotes", isOn: text.binding(\\.smartQuotes, "toggleAutomaticQuoteSubstitution:"))',
+             '"toggleContinuousSpellChecking:"', '"toggleGrammarChecking:"',
+             '"toggleAutomaticSpellingCorrection:"', 'Menu("Substitutions")', '"orderFrontSubstitutionsPanel:"',
+             '"toggleAutomaticQuoteSubstitution:"', '"toggleAutomaticDashSubstitution:"', '"toggleAutomaticTextReplacement:"'))
+             and 'NSApp.sendAction(Selector(selector), to: nil, from: nil)' in mac441
+             and cmds441.count('.keyboardShortcut("f"') == 1,
+             'low: Edit keeps Spelling and Grammar and Substitutions; Command-F is only Search Clients')
+static_check(cmds441.count('.disabled(!text.editing)') == 6 and 'NSApp.keyWindow?.firstResponder as? NSTextView' in mac441
+             and 'NSMenu.didBeginTrackingNotification' in mac441 and 'view.isAutomaticTextReplacementEnabled' in mac441,
+             'low: the six on/off Edit items show whether they are on for the text being edited, and are off with no text field')
+
+# 4.41.0 lock re-review
+static_check('.accessibilityHidden(lock.handedOver)' in mac441 and 'if lock.handedOver {\n                Color(nsColor: .windowBackgroundColor).ignoresSafeArea()' in mac441
+             and '.toolbar(lock.handedOver ? .hidden : .automatic, for: .windowToolbar)' in mac441
+             and 'titleVisibility = .hidden' in between(lock441, 'func handOver()', '\n    }\n')
+             and 'if lock.locked {\n                Color(nsColor' not in mac441,
+             'H1: while a client signs, the window under the sheet is covered, hidden from VoiceOver, with no toolbar or title')
+static_check('return !lock.locked && !lock.handedOver' in between(app441 := (ios441 / 'Sources' / 'CaseManagementApp.swift').read_text(), 'private var mayAskToSignIn: Bool {', '\n    }\n')
+             and 'if api.reauthRequired, mayAskToSignIn { reauth.show(api) }' in app441
+             and 'if needed { if mayAskToSignIn { reauth.show(api) } } else { reauth.hide() }' in app441
+             and 'if !locked, mayAskToSignIn, api.reauthRequired { reauth.show(api) }' in app441,
+             'M1: the Mac never asks to sign in again over the lock or a signing screen; it asks once unlocked')
+_cb441 = between(lock441, 'private func cameBack(', '\n    }\n')
+static_check('guard !authenticating, awaySince == nil' in lock441 and 'guard !authenticating else { return }' in _cb441
+             and 'needsPrompt = true' not in _cb441 and 'awaySince = nil' in between(lock441, 'private func markUnlocked()', '\n    }\n'),
+             'M2: the unlock prompt is not counted as going away, a cancelled prompt is not asked again by itself, and unlocking clears time away')
+static_check('NSApplication.willBecomeActiveNotification' in lock441 and 'NSApplication.willUnhideNotification' in lock441
+             and 'self?.lockIfAwayTooLong()' in lock441, 'M3: the 2-minute check runs before the window draws again')
+static_check('guard let self, !self.screenLocked else { return }' in lock441 and 'window is NSPanel || window.isSheet' in lock441
+             and 'deinit {' in lock441 and 'removeObserver' in between(lock441, 'deinit {', '\n    }\n')
+             and mac441.count('.disabled(lock.locked || lock.handedOver)') == 2
+             and '.onReceive(navigation.$tab.dropFirst())' in mac441
+             and 'recordingsRemoved(RecordingStore.countAll())' in between(mac441, 'struct MacMainView: View {', '\n    private func handle('),
+             'L1/L2/L5/L6/L7/L8: screen lock, windows put away, Help menu, same-tab reminders, sign-out words, observers removed')

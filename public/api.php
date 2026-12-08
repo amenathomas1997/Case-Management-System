@@ -197,9 +197,10 @@ function api_datetime(array $src, string $key, string $label): ?string {
 }
 
 /** A supplied choice must be one of the allowed values (422); an absent or blank one returns the default. */
-/** Which app sent the request, for the audit log: the Android app says so in X-App-Version (4.12.0). */
+/** Which app sent the request, for the audit log: the Android app says so in X-App-Version
+ *  (4.12.0), and the Mac app (4.41.0, "Mac 4.41.0 (72)"); app_client_name() in inc/records_privacy.php. */
 function api_app_name(): string {
-    return str_contains((string)($_SERVER['HTTP_X_APP_VERSION'] ?? ''), 'Android') ? 'Android app' : 'iPhone app';
+    return app_client_name();
 }
 
 function api_choice(array $src, string $key, array $allowed, string $label, ?string $default): ?string {
@@ -487,7 +488,7 @@ if ($action === 'login') {
     // knows only the email (and perhaps a code) cannot redeem another person's row.
     $loginChallenge = api_login_challenge((int)db()->lastInsertId(), $codeHash);
     $sent = !$totpOnly && send_app_mail($user['email'], 'Your sign-in code: ' . $code,
-        "Your one-time sign-in code for the mobile app is:\n\n    {$code}\n\nIt expires in " . ((int)cfg('otp_expiry_minutes') ?: 10) . " minutes.\n");
+        "Your one-time sign-in code for the " . (app_request_is_mac() ? 'Mac app' : 'mobile app') . " is:\n\n    {$code}\n\nIt expires in " . ((int)cfg('otp_expiry_minutes') ?: 10) . " minutes.\n");
     // Without the email and without an authenticator app there is no way to finish
     // signing in, so say so now instead of showing a code screen no code will reach.
     if (!$sent && !$totpOnly) {
@@ -616,11 +617,13 @@ if ($action === 'verify') {
 
     $token = bin2hex(random_bytes(32));
     // device_name (3.0.39): the phone's name as the app gives it, so one phone can be signed
-    // out, or reported lost and wiped, on its own (users.php, account.php).
-    $deviceName = mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', is_string($input['device_name'] ?? null) ? $input['device_name'] : '') ?? ''), 0, 120);
+    // out, or reported lost and wiped, on its own (users.php, account.php). The Mac app's is
+    // kept ending " (Mac app)" (4.41.0), so the list and its messages say Mac.
+    $deviceName = (string)app_device_name_to_store($input['device_name'] ?? null);
     db()->prepare('INSERT INTO api_tokens (user_id, token_hash, expires_at, device_name) VALUES (?,?, DATE_ADD(NOW(), INTERVAL 30 DAY), ?)')
         ->execute([$user['id'], hash('sha256', $token), $deviceName !== '' ? $deviceName : null]);
-    audit((int)$user['id'], 'login', 'user', (int)$user['id'], 'mobile app sign-in' . ($deviceName !== '' ? ' (' . $deviceName . ')' : ''));
+    $auditName = app_request_is_mac() ? app_device_bare_name($deviceName) : $deviceName;
+    audit((int)$user['id'], 'login', 'user', (int)$user['id'], (app_request_is_mac() ? 'Mac app sign-in' : 'mobile app sign-in') . ($auditName !== '' ? ' (' . $auditName . ')' : ''));
     out(['ok' => true, 'token' => $token, 'name' => $user['name'], 'role' => $user['role'], 'user_id' => (int)$user['id']]);
 }
 
@@ -668,10 +671,11 @@ if ($action === 'sso_exchange') {
     if (!is_string($ssoRow['entra_oid']) || $ssoRow['entra_oid'] === '' || !hash_equals(strtolower($ssoRow['entra_oid']), strtolower((string)($user['entra_oid'] ?? '')))) fail(SSO_APP_CODE_REFUSED_MSG, 401);
     // The token exactly as verify issues it: 30 days, the phone's name, verify's reply plus the email.
     $token = bin2hex(random_bytes(32));
-    $deviceName = mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', is_string($input['device_name'] ?? null) ? $input['device_name'] : '') ?? ''), 0, 120);
+    $deviceName = (string)app_device_name_to_store($input['device_name'] ?? null);
     db()->prepare('INSERT INTO api_tokens (user_id, token_hash, expires_at, device_name) VALUES (?,?, DATE_ADD(NOW(), INTERVAL 30 DAY), ?)')
         ->execute([$user['id'], hash('sha256', $token), $deviceName !== '' ? $deviceName : null]);
-    audit((int)$user['id'], 'login', 'user', (int)$user['id'], 'mobile app sign-in with Microsoft' . ($deviceName !== '' ? ' (' . $deviceName . ')' : ''));
+    $auditName = app_request_is_mac() ? app_device_bare_name($deviceName) : $deviceName;
+    audit((int)$user['id'], 'login', 'user', (int)$user['id'], (app_request_is_mac() ? 'Mac app sign-in with Microsoft' : 'mobile app sign-in with Microsoft') . ($auditName !== '' ? ' (' . $auditName . ')' : ''));
     // email: the app typed none, and keeps it for its sign-back-in screen.
     out(['ok' => true, 'token' => $token, 'name' => $user['name'], 'role' => $user['role'], 'user_id' => (int)$user['id'], 'email' => (string)$user['email']]);
 }
@@ -711,7 +715,7 @@ if ($tok && !empty($tok['wipe_requested_at'])) {
         db()->prepare('UPDATE api_tokens SET wiped_at = NOW(), expires_at = LEAST(expires_at, NOW()) WHERE id = ? AND wiped_at IS NULL')->execute([$tok['id']]);
         audit((int)$tok['user_id'], 'user.device_wiped', 'user', (int)$tok['user_id'], (string)($tok['device_name'] ?? 'mobile app'));
     }
-    out(['ok' => false, 'wipe' => true, 'error' => 'This phone was reported lost, so everything the app kept on it was removed and it was signed out.'], 401);
+    out(['ok' => false, 'wipe' => true, 'error' => 'This ' . app_device_noun($tok) . ' was reported lost, so everything the app kept on it was removed and it was signed out.'], 401);
 }
 if (!$tok || !$tok['is_active']) fail('Session expired — sign in again.', 401);
 // In use, the app stays signed in (4.0.0): a token within a week of expiring is renewed for
@@ -981,7 +985,7 @@ switch ($action) {
         api_require_track((int)$lg['track_id'], $userId);
         if ((int)$lg['is_billed'] === 1) fail('That entry is already on an invoice and cannot be deleted.', 409);
         if (!trash_row('work_logs', $lid, $userId, 'Work log: ' . fmt_hours((float)$lg['hours']) . ' on ' . fmt_date($lg['work_date']) . ' (' . $lg['client_name'] . ')')) fail('That entry was invoiced or removed a moment ago.', 409);
-        audit($userId, 'hours.delete', 'track', (int)$lg['track_id'], 'log #' . $lid . ' (to trash, mobile)');
+        audit($userId, 'hours.delete', 'track', (int)$lg['track_id'], 'log #' . $lid . ' (to trash, ' . api_via_word() . ')');
         out(['ok' => true, 'message' => 'Entry moved to the trash. An administrator can restore it for 30 days.']);
     }
     case 'my_week': {
@@ -1410,7 +1414,7 @@ switch ($action) {
             $writtenTs = min($writtenTs, time());
             $writtenAt = date('Y-m-d H:i:s', $writtenTs);
             if (time() - $writtenTs > 600) {
-                $lateLine = 'Written on the phone at ' . date('M j, Y g:i A', $writtenTs) . ', received ' . date('M j, Y g:i A') . '.';
+                $lateLine = 'Written on the ' . app_device_word() . ' at ' . date('M j, Y g:i A', $writtenTs) . ', received ' . date('M j, Y g:i A') . '.';
                 $body .= "\n\n" . $lateLine;
                 api_bytes_fit($body, API_TEXT_BYTES, 'The note');
             }
@@ -1421,7 +1425,7 @@ switch ($action) {
             ->execute(array_merge([$cid, $trackId, $na['type'], $na['format'], $subject, $body, $na['cols'][0], $na['cols'][1], $na['cols'][2], $na['cols'][3], $userId, $idem, $addendumTo, $writtenAt], $linkSid ? [$noteSid] : []));
         $newNoteId = (int)db()->lastInsertId();
         if ($linkSid) sessnote_written($noteSid, $userId);
-        audit($userId, $addendumTo !== null ? 'note.addendum' : 'note.add', 'client', $cid, $subject . ($addendumTo !== null ? ' (addendum to note #' . $addendumTo . ')' : '') . ' (mobile' . (isset($lateLine) ? '; ' . $lateLine : '') . ')');
+        audit($userId, $addendumTo !== null ? 'note.addendum' : 'note.add', 'client', $cid, $subject . ($addendumTo !== null ? ' (addendum to note #' . $addendumTo . ')' : '') . substr(api_via_suffix(), 0, -1) . (isset($lateLine) ? '; ' . $lateLine : '') . ')');
         // In the note's transaction, so a failure saves neither and a retry (its idem_key) saves one of each.
         if ($noteRecording !== null) recording_save($newNoteId, $cid, $noteRecording, $userId, api_app_name());
         // Homework captured by the generator: create on the chosen track so it
@@ -1447,7 +1451,7 @@ switch ($action) {
                         $ins->execute([$hwTrack, $t, $instr !== '' ? $instr : null, $due, $userId]);
                         $hwCreated++;
                     }
-                    if ($hwCreated) audit($userId, 'homework.add', 'client', $cid, $hwCreated . ' from case note (mobile)');
+                    if ($hwCreated) audit($userId, 'homework.add', 'client', $cid, $hwCreated . ' from case note' . api_via_suffix());
                 }
             }
         }
@@ -1549,7 +1553,7 @@ switch ($action) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e;
         }
-        audit($userId, 'note.edit', 'client', (int)$note['client_id'], $subject . ' (mobile)');
+        audit($userId, 'note.edit', 'client', (int)$note['client_id'], $subject . api_via_suffix());
         $saved = db()->prepare('SELECT * FROM client_notes WHERE id = ?');
         $saved->execute([$nid]);
         out(['ok' => true, 'note_version' => api_note_version($saved->fetch() ?: $note)]);
@@ -1778,7 +1782,7 @@ switch ($action) {
             if ($e instanceof DomainException) fail($e->getMessage(), 422);
             throw $e;
         }
-        audit($userId, 'session.complete', 'session', $sid, 'mobile' . ($authIssue !== null ? '; logged outside the authorization: ' . $authIssue : '')
+        audit($userId, 'session.complete', 'session', $sid, api_via_word() . ($authIssue !== null ? '; logged outside the authorization: ' . $authIssue : '')
             . ($linkLogId ? '; linked to work log #' . $linkLogId . ' (hours already logged)' : '')
             . ($loggedRows ? '; logged as a separate visit beside hours already logged that day' : '')
             . ($miles > 0 ? '; ' . $miles . ' mi' : '') . ($sNote !== '' ? '; session note saved' : ''));
@@ -1945,7 +1949,7 @@ switch ($action) {
             }
             throw $e;
         }
-        audit($userId, 'hours.log', 'track', $tid, $hours . ' hrs (' . $visitRsa . ', mobile)'
+        audit($userId, 'hours.log', 'track', $tid, $hours . ' hrs (' . $visitRsa . ', ' . api_via_word() . ')'
             . ($sNote !== '' ? '; session note saved' : ''));
         // note_saved: the session note was saved with the hours (3.0.31).
         // reminder (4.34.0): track.php's documentation reminder when the track has no homework.
@@ -2208,7 +2212,7 @@ switch ($action) {
                 $old = $locked;
                 $unarchive = $old['archived_at'] !== null && !str_starts_with($status, 'Closed');
                 $oldAssignee = $old['assigned_to'] !== null ? (int)$old['assigned_to'] : null;
-                record_status_change($cid, $old['status'], $status, $userId, $statusNote ?: ($closing ? 'Closed: ' . $closureData['reason'] . ' (mobile)' : 'Updated from mobile'));
+                record_status_change($cid, $old['status'], $status, $userId, $statusNote ?: ($closing ? 'Closed: ' . $closureData['reason'] . api_via_suffix() : api_via_updated()));
                 on_hold_save($cid, $status, (string)$old['status'], (string)$statusNote, $holdUntil);
                 if ($closing) client_closure_record($cid, $status, $closureData, $userId);
                 $vals[] = $cid;
@@ -2280,7 +2284,7 @@ switch ($action) {
                 $cid = (int)db()->lastInsertId();
                 db()->prepare('UPDATE clients SET guardian_name=?, guardian_phone=?, guardian_email=?, vr_case_number=?, ipe_goal=?, ipe_date=?, ipe_amended_on=?, preferred_language=?, vision_status=?, vision_onset_age=? WHERE id=?')
                     ->execute([$keep('guardian_name'), $keep('guardian_phone'), $keep('guardian_email'), $keep('vr_case_number'), $keep('ipe_goal'), $keep('ipe_date'), $keep('ipe_amended_on'), $langApi, $visionStatusApi, $visionOnsetApi, $cid]);
-                record_status_change($cid, null, $status, $userId, 'Client created (mobile)');
+                record_status_change($cid, null, $status, $userId, 'Client created' . api_via_suffix());
                 on_hold_save($cid, $status, '', (string)$statusNote, $holdUntil);
                 if ($closing) client_closure_record($cid, $status, $closureData, $userId);
             }
@@ -2294,33 +2298,33 @@ switch ($action) {
             if (db()->inTransaction()) db()->rollBack();
             throw $e;
         }
-        audit($userId, $isUpdate ? 'client.update' : 'client.create', 'client', $cid, $name . ' (mobile)'
+        audit($userId, $isUpdate ? 'client.update' : 'client.create', 'client', $cid, $name . api_via_suffix()
             . ($isUpdate && $oldAssignee !== $newAssignee ? ' (instructor #' . ($oldAssignee ?? 'none') . ' -> #' . ($newAssignee ?? 'none') . ')' : '')
             . ($counselorVerified === 1 && $counselorEmail !== null && (int)($old['counselor_verified'] ?? 0) === 0 ? ' (counselor email confirmed)' : ''));
         // Confirming the client's own address gets its own entry, as on the website (client_edit.php).
         if ($isUpdate && $emailVerified === 1 && $clientEmail !== null && (int)($old['email_verified'] ?? 1) === 0) {
             audit($userId, 'client.email_confirm', 'client', $cid,
-                strcasecmp((string)$clientEmail, (string)($old['email'] ?? '')) === 0 ? 'client email confirmed with the client (mobile)' : 'client email entered by staff (mobile)');
+                strcasecmp((string)$clientEmail, (string)($old['email'] ?? '')) === 0 ? 'client email confirmed with the client' . api_via_suffix() : 'client email entered by staff' . api_via_suffix());
         }
         // Confirming a counselor address is what lets reports, the counselor portal and
         // email filing use it, so it gets its own entry, as on the website (client_edit.php).
         if ($isUpdate && $counselorVerified === 1 && (int)($old['counselor_verified'] ?? 0) === 0) {
             audit($userId, 'client.counselor_confirm', 'client', $cid,
-                strcasecmp((string)$counselorEmail, (string)($old['counselor_email'] ?? '')) === 0 ? 'counselor email confirmed by staff (mobile)' : 'counselor email entered by staff (mobile)');
+                strcasecmp((string)$counselorEmail, (string)($old['counselor_email'] ?? '')) === 0 ? 'counselor email confirmed by staff' . api_via_suffix() : 'counselor email entered by staff' . api_via_suffix());
         }
-        if ($portalRevoked > 0) audit($userId, 'portal.revoke', 'client', $cid, 'client email changed (mobile)');
+        if ($portalRevoked > 0) audit($userId, 'portal.revoke', 'client', $cid, 'client email changed' . api_via_suffix());
         if ($redraftedInvoices > 0) {
-            audit($userId, 'invoice.bill_to', 'client', $cid, $redraftedInvoices . ' draft invoice(s) re-addressed to the current counselor (mobile)');
+            audit($userId, 'invoice.bill_to', 'client', $cid, $redraftedInvoices . ' draft invoice(s) re-addressed to the current counselor' . api_via_suffix());
         }
-        if ($sessionsReminded > 0) audit($userId, 'session.reminder_reset', 'client', $cid, $sessionsReminded . ' upcoming session reminder(s) to go to the new email address (mobile)');
+        if ($sessionsReminded > 0) audit($userId, 'session.reminder_reset', 'client', $cid, $sessionsReminded . ' upcoming session reminder(s) to go to the new email address' . api_via_suffix());
         // The moved tasks get their own entry, as on the website (client_edit.php).
         if ($tasksMoved > 0) {
             audit($userId, 'task.reassign', 'client', $cid, $tasksMoved . ' open task(s) moved from instructor #'
-                . $oldAssignee . ' to ' . ($newAssignee !== null ? '#' . $newAssignee : 'unassigned') . ' (mobile)');
+                . $oldAssignee . ' to ' . ($newAssignee !== null ? '#' . $newAssignee : 'unassigned') . api_via_suffix());
         }
         if ($sessionsMoved > 0) {
             audit($userId, 'session.reassign', 'client', $cid, $sessionsMoved . ' upcoming session(s) moved from instructor #'
-                . $oldAssignee . ' to #' . $newAssignee . ' (mobile)');
+                . $oldAssignee . ' to #' . $newAssignee . api_via_suffix());
             // No calendar update can be sent for the moved sessions (no invite UID is
             // stored), so each instructor gets one plain notice listing them, with the
             // client's first name only. Whoever made the change is not told again.
@@ -2345,9 +2349,9 @@ switch ($action) {
         }
         if ($refsMoved > 0) {
             audit($userId, 'referral.reassign', 'client', $cid, $refsMoved . ' converted referral(s) moved to '
-                . ($newAssignee !== null ? 'instructor #' . $newAssignee : 'unassigned') . ' (mobile)');
+                . ($newAssignee !== null ? 'instructor #' . $newAssignee : 'unassigned') . api_via_suffix());
         }
-        if ($unarchive) audit($userId, 'client.unarchive', 'client', $cid, 'reopened as ' . $status . ' (mobile)');
+        if ($unarchive) audit($userId, 'client.unarchive', 'client', $cid, 'reopened as ' . $status . api_via_suffix());
         // The outcome survey goes out only when the status really changes to
         // "Closed - Rehabilitated", and at most once per client in 30 days, so
         // toggling a status cannot email the client repeatedly. "survey_sent" says
@@ -2420,7 +2424,7 @@ switch ($action) {
         // An objective added as Achieved is 100% complete, as on the website (track.php).
         db()->prepare('INSERT INTO smart_goals (track_id, specific_goal, measurable_metric, focus_area, status, progress_pct, target_date) VALUES (?,?,?,?,?,?,?)')
             ->execute([$tid, $specific, $metric, $focusArea ?: null, $goalStatus, $goalStatus === 'Achieved' ? 100 : 0, $targetDate]);
-        audit($userId, 'goal.add', 'track', $tid, 'mobile');
+        audit($userId, 'goal.add', 'track', $tid, api_via_word());
         out(['ok' => true]);
 
     case 'update_goal':
@@ -2454,7 +2458,7 @@ switch ($action) {
                 $note = api_text($input, 'note', API_TEXT_BYTES, 'The note', true) ?: null;
                 db()->prepare('INSERT INTO goal_progress (goal_id, progress_pct, status, note, recorded_by, idem_key, created_at) VALUES (?,?,?,?,?,?,COALESCE(?, NOW()))')
                     ->execute([$gid, $pct, $gs, $note, $userId, $goalIdem, $queuedAt]);
-                audit($userId, 'goal.status', 'goal', $gid, $gs . ' ' . $pct . '% (mobile, offline; history only, the goal had changed since)');
+                audit($userId, 'goal.status', 'goal', $gid, $gs . ' ' . $pct . '%' . substr(api_via_suffix(), 0, -1) . ', offline; history only, the goal had changed since)');
                 out(['ok' => true, 'progress_pct' => (int)($grow['progress_pct'] ?? 0), 'kept_newer' => true,
                     'message' => 'Someone recorded newer progress on this goal while you were offline, so your entry was added to its history and the newer progress was kept.']);
             }
@@ -2542,7 +2546,7 @@ switch ($action) {
             }
             throw $e;
         }
-        audit($userId, 'expense.add', 'track', $tid, fmt_money($amount) . ' (mobile)');
+        audit($userId, 'expense.add', 'track', $tid, fmt_money($amount) . api_via_suffix());
         out(['ok' => true, 'id' => $expenseId]);
 
     case 'expenses': {
@@ -2577,7 +2581,7 @@ switch ($action) {
                 . ' on ' . fmt_date($exp['expense_date']) . ' (' . (string)$cn->fetchColumn() . ')')) {
             fail('That expense is already on an invoice and cannot be deleted (the invoice totals would no longer match).', 409);
         }
-        audit($userId, 'expense.delete', 'track', $expTrack, 'expense #' . $eid . ' ' . fmt_money((float)$exp['amount']) . ' (to trash, mobile)');
+        audit($userId, 'expense.delete', 'track', $expTrack, 'expense #' . $eid . ' ' . fmt_money((float)$exp['amount']) . ' (to trash, ' . api_via_word() . ')');
         out(['ok' => true]);
     }
 
@@ -2639,7 +2643,7 @@ switch ($action) {
             throw $e;
         }
         complete_task_by_key('assess-' . $cid, $userId);
-        audit($userId, 'assessment.add', 'client', $cid, 'mobile');
+        audit($userId, 'assessment.add', 'client', $cid, api_via_word());
         out(['ok' => true]);
 
     case 'upload_document':
@@ -2682,7 +2686,7 @@ switch ($action) {
             api_discard_upload($stored);   // never leave a client file on disk with no record pointing at it
             throw $e;
         }
-        audit($userId, 'document.upload', 'client', $cid, $title . ' (mobile)');
+        audit($userId, 'document.upload', 'client', $cid, $title . api_via_suffix());
         // Shared on upload (4.37.0), as client.php's two ticks: absent is off.
         if (api_bool($input['share_portal'] ?? false)) document_set_shared($newDocId, $cid, 'portal', true, $userId);
         if (api_bool($input['share_counselor'] ?? false)) document_set_shared($newDocId, $cid, 'counselor', true, $userId);
@@ -2758,14 +2762,14 @@ switch ($action) {
             db()->beginTransaction();
             db()->prepare('INSERT INTO client_notes (client_id, note_type, subject, body, author_id) VALUES (?,?,?,?,?)')
                 ->execute([(int)$t['cid'], 'Progress Report', $ro['final'] ? 'Final report emailed to VRC' : 'Training report emailed to VRC',
-                    "Report for track “{$t['title']}” (Auth {$t['auth_number']}) emailed to {$to}" . ($ccOk ? " (cc: {$myEmail})" : '') . ", electronically signed by {$userName} (mobile).", $userId]);
+                    "Report for track “{$t['title']}” (Auth {$t['auth_number']}) emailed to {$to}" . ($ccOk ? " (cc: {$myEmail})" : '') . ", electronically signed by {$userName}" . api_via_suffix() . ".", $userId]);
             db()->prepare('UPDATE training_tracks SET last_report_at = CURDATE() WHERE id = ?')->execute([$tid]);
             db()->commit();
         } catch (Throwable $e) {
             if (db()->inTransaction()) db()->rollBack();
             error_log('api.php: send_report note not recorded: ' . get_class($e) . ' code=' . $e->getCode());
         }
-        audit($userId, 'report.send', 'client', (int)$t['cid'], 'to ' . $to . ' (mobile)');
+        audit($userId, 'report.send', 'client', (int)$t['cid'], 'to ' . $to . api_via_suffix());
         // A copy for the client's portal (as report.php), when staff chose to share it:
         // portal_shared is null when not asked, else whether it was saved.
         $portalShared = null;
@@ -2891,7 +2895,7 @@ switch ($action) {
         api_require_client((int)$doc['client_id'], $userId);
         $path = cfg('upload_dir') . '/' . basename($doc['path']);
         if (!is_file($path)) fail('File missing on server.', 404);
-        audit($userId, 'document.view', 'client', (int)$doc['client_id'], $doc['title'] . ' (mobile)');
+        audit($userId, 'document.view', 'client', (int)$doc['client_id'], $doc['title'] . api_via_suffix());
         header('Content-Type: application/octet-stream');
         header('Content-Length: ' . filesize($path));
         header('Content-Disposition: attachment; filename="' . str_replace('"', '', $doc['orig_name']) . '"');
@@ -2920,7 +2924,7 @@ switch ($action) {
         api_require_track($tid, $userId);
         db()->prepare('INSERT INTO homework (track_id, title, instructions, assigned_at, due_date, created_by) VALUES (?,?,?,?,?,?)')
             ->execute([$tid, $title, $instructions ?: null, date('Y-m-d'), $dueDate, $userId]);
-        audit($userId, 'homework.assign', 'track', $tid, $title . ' (mobile)');
+        audit($userId, 'homework.assign', 'track', $tid, $title . api_via_suffix());
         out(['ok' => true]);
 
     case 'complete_homework':
@@ -2933,7 +2937,7 @@ switch ($action) {
         // Only an assigned item changes (a resend from the offline queue changes and audits nothing).
         $hwDone = db()->prepare("UPDATE homework SET status = 'Completed' WHERE id = ? AND status = 'Assigned'");
         $hwDone->execute([$hid]);
-        if ($hwDone->rowCount() > 0) audit($userId, 'homework.complete', 'homework', $hid, 'mobile');
+        if ($hwDone->rowCount() > 0) audit($userId, 'homework.complete', 'homework', $hid, api_via_word());
         out(['ok' => true]);
 
     case 'me':
@@ -3179,7 +3183,7 @@ switch ($action) {
                 . "\n\nOpen the attached invite to add it to your calendar" . ($count > 1 ? ': it holds every session in the series.' : '.') . "\n",
                 [['name' => 'invite.ics', 'mime' => 'text/calendar; method=REQUEST', 'bytes' => $ics]]);
         }
-        audit($userId, 'session.schedule', 'client', $clientId, ($count > 1 ? "series of {$seriesWords} (mobile)" : 'single session (mobile)').($warnings ? ' — authorization exception approved: ' . implode(' ', $warnings) : ''));
+        audit($userId, 'session.schedule', 'client', $clientId, ($count > 1 ? "series of {$seriesWords}" . api_via_suffix() : 'single session' . api_via_suffix()).($warnings ? ' — authorization exception approved: ' . implode(' ', $warnings) : ''));
         out(['ok' => true, 'invite_sent' => (bool)$inviteSent, 'sessions_created' => $count, 'series_words' => $seriesWords,
             'message' => session_booked_message($count, $planPattern, (string)$staff['name'], (bool)$inviteSent, $meetMake, $made, $staffId === $userId),
             'meeting_made' => $made !== null && $made['ok'], 'meeting_url' => $made !== null && $made['ok'] ? (string)$made['url'] : null,
@@ -3240,7 +3244,7 @@ switch ($action) {
             // The hand-off (4.0.0): condition_out and the client's typed accepted_name.
             loan_handoff_out($newLoan, is_string($input['condition_out'] ?? null) ? $input['condition_out'] : null, is_string($input['accepted_name'] ?? null) ? $input['accepted_name'] : null);
         } catch (DomainException $e) { fail($e->getMessage(), 409); }
-        audit($userId, 'equipment.loan', 'equipment', $eid, 'to client #' . $cid . ' (mobile)');
+        audit($userId, 'equipment.loan', 'equipment', $eid, 'to client #' . $cid . api_via_suffix());
         out(['ok' => true]);
 
     case 'return_equipment':
@@ -3252,7 +3256,7 @@ switch ($action) {
         api_require_client((int)$loan['client_id'], $userId);
         try { return_equipment($lid, $userId); loan_handoff_in($lid, is_string($input['condition_in'] ?? null) ? $input['condition_in'] : null); }
         catch (DomainException $e) { fail($e->getMessage(), 409); }
-        audit($userId, 'equipment.return', 'equipment', (int)$loan['equipment_id'], 'mobile');
+        audit($userId, 'equipment.return', 'equipment', (int)$loan['equipment_id'], api_via_word());
         out(['ok' => true]);
 
     case 'counselors':
@@ -3294,7 +3298,7 @@ switch ($action) {
         // store and audits, a failure after sending included; the website's sentences.
         $email = strtolower(api_text($input, 'email', 190, 'Email'));
         $name = api_text($input, 'name', 120, 'Counselor name');
-        $res = vrc_portal_send($email, $name, ['id' => $userId], ' (mobile)');
+        $res = vrc_portal_send($email, $name, ['id' => $userId], api_via_suffix());
         if (!$res['ok']) {
             if (isset($res['field'])) fail_field($res['field'], $res['message'], $res['status']);
             fail($res['message'], $res['status']);
@@ -3307,7 +3311,7 @@ switch ($action) {
         // looks the link up on every request, so even an open portal session ends now.
         $email = strtolower(api_text($input, 'email', 190, 'Email'));
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail_field('email', 'A valid counselor email is required.');
-        $res = vrc_portal_revoke($email, ['id' => $userId], ' (mobile)');
+        $res = vrc_portal_revoke($email, ['id' => $userId], api_via_suffix());
         if (!$res['ok']) fail($res['message'], $res['status']);
         out(['ok' => true, 'message' => $res['message']]);
     }
@@ -3437,7 +3441,7 @@ switch ($action) {
                     . "The person's and the referrer's details are on the referrals page. Review it here: " . cfg('base_url') . '/referrals.php?view=' . $id . "\n");
             }
         }
-        audit($userId, 'referral.assign', 'referral', $id, 'mobile');
+        audit($userId, 'referral.assign', 'referral', $id, api_via_word());
         out(['ok' => true]);
 
     case 'review_referral':
@@ -3550,7 +3554,7 @@ switch ($action) {
         // As on the website: the referral's language, and its state with that state's time zone (4.1.0).
         apply_referral_language($clientId, $ref);
         client_apply_state($clientId, $ref['client_state'] ?? null);
-        record_status_change($clientId, null, 'Pending Assessment', $userId, 'Created from referral #' . $id . ' (mobile)');
+        record_status_change($clientId, null, 'Pending Assessment', $userId, 'Created from referral #' . $id . api_via_suffix());
         $intake = referral_intake_note($ref);
         db()->prepare('INSERT INTO client_notes (client_id, note_type, subject, body, author_id) VALUES (?,?,?,?,?)')->execute([
             $clientId, 'Intake', $intake['subject'], $intake['body'], $userId,
@@ -3566,7 +3570,7 @@ switch ($action) {
             'The referral was converted — hold the first assessment within ' . $assessDays . ' business day' . ($assessDays === 1 ? '' : 's') . (agency_sets_deadline(referral_agency($ref), 'assess_days') ? ' (' . referral_agency($ref) . '\'s deadline)' : '') . '.',
             $clientId, null, business_days_from($assessDays),
             $clientAssignee ?? (can('clients') ? $userId : null), $userId, 'assess-' . $clientId);
-        audit($userId, 'referral.convert', 'client', $clientId, 'from referral #' . $id . ' (mobile)'
+        audit($userId, 'referral.convert', 'client', $clientId, 'from referral #' . $id . api_via_suffix()
             . ($counselorConfirmed ? '; counselor email confirmed by converter' : ($counselorEmailHeld ? '; counselor email kept unconfirmed' : ''))
             . ($clientEmailHeld ? '; client email not one valid address, left off' : '')
             . ($clientEmailKept !== null ? '; client email copied' : ''));
@@ -3603,13 +3607,13 @@ switch ($action) {
                 if (!$res['ok']) fail(api_ai_error($res['error']));
                 $draftText = strtr(api_ai_plain($res['text']), $restore);
                 $left = report_placeholder($draftText);
-                audit($userId, 'ai.draft', 'client', (int)$rt['cid'], 'VRC progress cover note (mobile)');
+                audit($userId, 'ai.draft', 'client', (int)$rt['cid'], 'VRC progress cover note' . api_via_suffix());
                 out(['ok' => true, 'text' => $draftText, 'truncated' => !empty($res['truncated']),
                     'placeholder_warning' => $left !== null ? 'The draft still contains the placeholder ' . $left . ': replace it with the actual detail before sending.' : null]);
             }
             $sec = report_ai_sections($rep['ai_text'], $clientRow, $userId, $ro['final']);
             if (!$sec['ok']) fail(api_ai_error((string)$sec['error']));
-            audit($userId, 'ai.draft', 'client', (int)$rt['cid'], ($ro['final'] ? 'final' : 'progress') . ' report barriers and recommendations (mobile)');
+            audit($userId, 'ai.draft', 'client', (int)$rt['cid'], ($ro['final'] ? 'final' : 'progress') . ' report barriers and recommendations' . api_via_suffix());
             out(['ok' => true, 'barriers' => strtr($sec['barriers'], $restore), 'recommendations' => strtr($sec['recommendations'], $restore), 'truncated' => !empty($sec['truncated'])]);
         }
         if ($type === 'note') {
@@ -3647,7 +3651,7 @@ switch ($action) {
             // client.php's "Suggest goals with AI" (inc/client_ai.php, 4.37.0): hardware and software too.
             $res = assessment_goals_ai($as, $goalClient, $userId);
             if (!$res['ok']) fail(api_ai_error($res['error']));
-            audit($userId, 'ai.draft', 'client', (int)$as['cid'], 'goal suggestions (mobile)');
+            audit($userId, 'ai.draft', 'client', (int)$as['cid'], 'goal suggestions' . api_via_suffix());
             out(['ok' => true, 'text' => api_ai_plain($res['text']), 'truncated' => !empty($res['truncated'])]);
         } elseif ($type === 'format') {
             // client.php's "Format with AI" (inc/client_ai.php, 4.37.0): rough notes into BIRP, PAIP or
@@ -3659,7 +3663,7 @@ switch ($action) {
             $fsec = is_array($input['sections'] ?? null) ? array_values($input['sections']) : [];
             $fsec = array_map(fn($v) => is_string($v) ? $v : '', array_pad(array_slice($fsec, 0, 4), 4, ''));
             $fmtRes = note_format_ai(is_string($input['format'] ?? null) ? $input['format'] : '', is_string($input['body'] ?? null) ? $input['body'] : '', $fsec, $fcl, $userId);
-            if ($fmtRes['ok'] || $fmtRes['asked']) audit($userId, 'ai.draft', 'client', $fcid, $fmtRes['format'] . ' formatting (mobile)');
+            if ($fmtRes['ok'] || $fmtRes['asked']) audit($userId, 'ai.draft', 'client', $fcid, $fmtRes['format'] . ' formatting' . api_via_suffix());
             if (!$fmtRes['ok']) {
                 if ($fmtRes['field'] !== null) fail_field($fmtRes['field'], $fmtRes['error']);
                 fail(api_ai_error($fmtRes['error']), 422);
@@ -3680,7 +3684,7 @@ switch ($action) {
             $typedJ = is_string($input['text'] ?? null) ? trim(str_replace("\r\n", "\n", $input['text'])) : '';
             $jr = device_justification_ai($jcl, $device, $jcat, $typedJ, $userId);
             // Recorded only when the client's facts reached the provider (as eval_report.php).
-            if (!empty($jr['asked'])) audit($userId, 'ai.draft', 'client', $jcid, 'justification' . ($jr['ok'] ? '' : ' (AI call failed; nothing drafted)') . ' (mobile)');
+            if (!empty($jr['asked'])) audit($userId, 'ai.draft', 'client', $jcid, 'justification' . ($jr['ok'] ? '' : ' (AI call failed; nothing drafted)') . api_via_suffix());
             if (!$jr['ok']) fail(api_ai_error((string)$jr['error']));
             $jr += device_justification_fit($jr, $typedJ);
             out(['ok' => true, 'text' => $jr['merged'], 'draft' => $jr['text'], 'truncated' => !empty($jr['truncated']), 'shortened' => $jr['shortened']]);
@@ -3688,7 +3692,7 @@ switch ($action) {
             fail('Unknown draft type.');
         }
         if (!$res['ok']) fail(api_ai_error($res['error']));
-        audit($userId, 'ai.draft', 'client', $auditId, $type . ' (mobile)');
+        audit($userId, 'ai.draft', 'client', $auditId, $type . api_via_suffix());
         // 'truncated': the provider stopped at the output limit, so the draft is missing
         // its end. The app must say so and keep the user's own text rather than replace it.
         out(['ok' => true, 'text' => api_ai_plain($res['text']), 'truncated' => !empty($res['truncated'])]);
@@ -3743,7 +3747,7 @@ switch ($action) {
             db()->rollBack();
             throw $e;
         }
-        audit($userId, 'equipment.service', 'equipment', $eid, $serviceType . ' on ' . $date . ' (mobile)');
+        audit($userId, 'equipment.service', 'equipment', $eid, $serviceType . ' on ' . $date . api_via_suffix());
         out(['ok' => true]);
     }
     case 'set_equipment_interval': {
@@ -3752,7 +3756,7 @@ switch ($action) {
         if (!$ex->fetchColumn()) fail('Item not found.', 404);
         $iv = api_interval_days($input, 'interval', 'Service every');
         db()->prepare('UPDATE equipment SET maintenance_interval_days = ? WHERE id = ?')->execute([$iv ?: null, $eid]);
-        audit($userId, 'equipment.interval', 'equipment', $eid, ($iv ? $iv . ' days' : 'none') . ' (mobile)');
+        audit($userId, 'equipment.interval', 'equipment', $eid, ($iv ? $iv . ' days' : 'none') . api_via_suffix());
         out(['ok' => true]);
     }
     case 'add_equipment': {
@@ -3769,7 +3773,7 @@ switch ($action) {
             ->execute([$ev['name'], $ev['category'], $ev['serial'], $ev['item_condition'], $ev['value'], $ev['purchase_date'], $ev['useful_life_months'], $ev['notes'], $ev['maintenance_interval_days'], $ev['at_type']]);
         $createdId = (int)db()->lastInsertId();
         $name = $ev['name'];
-        audit($userId, 'equipment.add', 'equipment', $createdId, $name . ' (mobile)');
+        audit($userId, 'equipment.add', 'equipment', $createdId, $name . api_via_suffix());
         out(['ok' => true, 'id' => $createdId]);
     }
     case 'reservations': {
@@ -3831,7 +3835,7 @@ switch ($action) {
             if (db()->inTransaction()) db()->rollBack();
             throw $e;
         }
-        audit($userId, 'equipment.reserve', 'equipment', $eid, 'client #' . $cid . ' (' . $st . ', mobile)');
+        audit($userId, 'equipment.reserve', 'equipment', $eid, 'client #' . $cid . ' (' . $st . ', ' . api_via_word() . ')');
         out(['ok' => true, 'status' => $st]);
     }
     case 'cancel_reservation': {
@@ -3858,7 +3862,7 @@ switch ($action) {
             if (db()->inTransaction()) db()->rollBack();
             throw $e;
         }
-        audit($userId, 'equipment.reservation_cancel', 'equipment', $resEquipment, 'client #' . (int)$row['client_id'] . ' (mobile)');
+        audit($userId, 'equipment.reservation_cancel', 'equipment', $resEquipment, 'client #' . (int)$row['client_id'] . api_via_suffix());
         // promoted (4.34.0): the item is now held for the client who has waited longest.
         out(['ok' => true, 'promoted' => (bool)$promotedId]);
     }
@@ -3953,7 +3957,7 @@ switch ($action) {
             foreach ($rows as $it => $sc) $ins->execute([$sid, $it, $sc]);
             db()->commit();
         } catch (Throwable $e) { db()->rollBack(); throw $e; }
-        audit($userId, 'assessment.scored', 'client', $cid, $instrument['name'] . ': ' . $total . '/' . $max . ' (mobile)');
+        audit($userId, 'assessment.scored', 'client', $cid, $instrument['name'] . ': ' . $total . '/' . $max . api_via_suffix());
         out(['ok' => true, 'total' => $total, 'max' => $max]);
     }
 
@@ -4012,7 +4016,7 @@ switch ($action) {
             db()->rollBack();
             throw $e;
         }
-        audit($userId, 'competency.save', 'client', $cid, $n . ' skills (mobile)');
+        audit($userId, 'competency.save', 'client', $cid, $n . ' skills' . api_via_suffix());
         out(['ok' => true, 'saved' => $n]);
     }
 
@@ -4045,7 +4049,7 @@ switch ($action) {
             ->execute([$cid, api_text($input, 'employer', 190, 'Employer') ?: null, api_text($input, 'job_title', 190, 'Job title') ?: null,
                 api_text($input, 'worksite_location', 255, 'Worksite location') ?: null, $userId, api_date($input, 'assessment_date', 'Assessment date'), 'Scheduled']);
         $createdId = (int)db()->lastInsertId();
-        audit($userId, 'worksite.add', 'worksite_assessment', $createdId, '(mobile)');
+        audit($userId, 'worksite.add', 'worksite_assessment', $createdId, api_via_tag());
         out(['ok' => true, 'id' => $createdId]);
     }
     case 'save_worksite': {
@@ -4102,7 +4106,7 @@ switch ($action) {
             if (db()->inTransaction()) db()->rollBack();
             throw $e;
         }
-        audit($userId, 'worksite.update', 'worksite_assessment', $id, '(mobile)');
+        audit($userId, 'worksite.update', 'worksite_assessment', $id, api_via_tag());
         $waAt = db()->prepare('SELECT updated_at FROM worksite_assessments WHERE id = ?');
         $waAt->execute([$id]);
         // updated_at: the version now saved, for the app's next save of the same form.
@@ -4141,7 +4145,7 @@ switch ($action) {
         db()->prepare('INSERT INTO device_requests (client_id, requested_by, device_name, category, justification, status) VALUES (?,?,?,?,?,?)')
             ->execute([$cid, $userId, $dv['device_name'], $dv['category'], $dv['justification'], 'Requested']);
         $createdId = (int)db()->lastInsertId();
-        audit($userId, 'device.request', 'device_request', $createdId, '(mobile)');
+        audit($userId, 'device.request', 'device_request', $createdId, api_via_tag());
         out(['ok' => true, 'id' => $createdId]);
     }
     case 'device_request_update': {
@@ -4228,7 +4232,7 @@ switch ($action) {
                 if (db()->inTransaction()) db()->rollBack();
                 throw $e;
             }
-            audit($userId, 'device.deliver', 'device_request', $id, ($inventory['audit'] !== null ? $inventory['audit'] . ' ' : '') . '(mobile)');
+            audit($userId, 'device.deliver', 'device_request', $id, ($inventory['audit'] !== null ? $inventory['audit'] . ' ' : '') . api_via_tag());
             out(['ok' => true, 'message' => $inventory['message'], 'inventory' => $inventory['state']]);
         } elseif ($op === 'train') {
             // As procurement.php: a request is closed as Trained only after its delivery
@@ -4256,7 +4260,7 @@ switch ($action) {
             if ($reopened) $to = device_request_reopen_status($r, $id);
             db()->prepare('UPDATE device_requests SET status=?, notes=? WHERE id=?')->execute([$to, $notes, $id]);
             if ($reopened) {
-                audit($userId, 'device.status', 'device_request', $id, 'reopened as ' . $to . ' (mobile)');
+                audit($userId, 'device.status', 'device_request', $id, 'reopened as ' . $to . api_via_suffix());
                 out(['ok' => true, 'status' => $to, 'notes' => $notes, 'message' => 'Request reopened. Status updated to ' . $to . '.']);
             }
         } else { fail('Unknown operation.'); }
@@ -4265,7 +4269,7 @@ switch ($action) {
         $auditDetail = ['add_quote' => $vendor ?? '', 'select_quote' => 'Quote #' . (int)($input['quote_id'] ?? 0),
             'authorize' => (string)$r['device_name'], 'status' => $to ?? ''][$op] ?? '';
         audit($userId, ['add_quote' => 'device.quote', 'train' => 'device.trained'][$op] ?? 'device.' . $op, 'device_request', $id,
-            ($auditDetail !== '' ? $auditDetail . ' ' : '') . '(mobile)');
+            ($auditDetail !== '' ? $auditDetail . ' ' : '') . api_via_tag());
         out(['ok' => true] + ($op === 'status' ? ['status' => $to, 'notes' => $notes, 'message' => 'Status updated to ' . $to . '.'] : []));
     }
 
@@ -4318,7 +4322,7 @@ switch ($action) {
         db()->prepare('INSERT INTO cohorts (name, school, coordinator_id, start_date, end_date, notes) VALUES (?,?,?,?,?,?)')
             ->execute([$cv['name'], $cv['school'], $cv['coordinator_id'], $cv['start_date'], $cv['end_date'], $cv['notes']]);
         $createdId = (int)db()->lastInsertId();
-        audit($userId, 'cohort.add', 'cohort', $createdId, '(mobile)');
+        audit($userId, 'cohort.add', 'cohort', $createdId, api_via_tag());
         out(['ok' => true, 'id' => $createdId]);
     }
     case 'cohort_member': {
@@ -4330,13 +4334,13 @@ switch ($action) {
             // attended stay in the hours report and the export.
             $left = db()->prepare('UPDATE cohort_members SET left_at = NOW() WHERE cohort_id = ? AND client_id = ? AND left_at IS NULL');
             $left->execute([$cid, $clientId]);
-            if ($left->rowCount() === 1) audit($userId, 'cohort.member_remove', 'cohort', $cid, 'client #' . $clientId . ' (mobile)');
+            if ($left->rowCount() === 1) audit($userId, 'cohort.member_remove', 'cohort', $cid, 'client #' . $clientId . api_via_suffix());
         } else {
             $ok = db()->prepare("SELECT id FROM clients WHERE id = ? AND client_type='Pre-ETS'"); $ok->execute([$clientId]);
             if (!$ok->fetchColumn()) fail('Choose a Pre-ETS student.');
             // A student who left earlier rejoins on the same membership row.
             db()->prepare('INSERT INTO cohort_members (cohort_id, client_id) VALUES (?,?) ON DUPLICATE KEY UPDATE left_at = NULL')->execute([$cid, $clientId]);
-            audit($userId, 'cohort.member_add', 'cohort', $cid, 'client #' . $clientId . ' (mobile)');
+            audit($userId, 'cohort.member_add', 'cohort', $cid, 'client #' . $clientId . api_via_suffix());
         }
         out(['ok' => true]);
     }
@@ -4375,7 +4379,7 @@ switch ($action) {
             foreach ($mem->fetchAll() as $m) { $mid = (int)$m['client_id']; $ins->execute([$sid, $mid, isset($presentSet[$mid]) ? 1 : 0]); }
             db()->commit();
         } catch (Throwable $e) { db()->rollBack(); throw $e; }
-        audit($userId, 'cohort.session', 'cohort', $cid, '(mobile)');
+        audit($userId, 'cohort.session', 'cohort', $cid, api_via_tag());
         out(['ok' => true, 'id' => $sid, 'message' => cohort_session_logged_message($activity, $sessionDate, (int)$duration)]);
     }
     /* ========================= Grants & contracts ========================= */
@@ -4435,7 +4439,7 @@ switch ($action) {
             ->execute([$name, api_text($input, 'funder', 190, 'Funder') ?: null, api_text($input, 'contract_number', 120, 'Contract number') ?: null,
                 $cv['amount'], $startDate, $endDate, $cv['notes'] !== '' ? $cv['notes'] : null]);
         $createdId = (int)db()->lastInsertId();
-        audit($userId, 'contract.add', 'contract', $createdId, $name . ' (mobile)');
+        audit($userId, 'contract.add', 'contract', $createdId, $name . api_via_suffix());
         out(['ok' => true, 'id' => $createdId, 'message' => 'Contract created.']);
     }
     case 'contract_update': {
@@ -4454,14 +4458,14 @@ switch ($action) {
             db()->prepare('INSERT INTO contract_deliverables (contract_id, title, due_date, notes) VALUES (?,?,?,?)')
                 ->execute([$id, $title, api_date($input, 'due_date', 'Due date', 2000, (int)date('Y') + 25), api_text($input, 'notes', 500, 'Notes') ?: null]);
             $newId = (int)db()->lastInsertId();
-            audit($userId, 'contract.add_deliverable', 'contract', $id, $title . ' (mobile)');
+            audit($userId, 'contract.add_deliverable', 'contract', $id, $title . api_via_suffix());
             out(['ok' => true, 'id' => $newId, 'message' => 'Deliverable added.']);
         } elseif ($op === 'set_deliverable') {
             // An unrecognised status is refused — it must never quietly reset the deliverable to Pending.
             $deliverableStatus = api_choice($input, 'status', DELIVERABLE_STATUSES, 'Status', null);
             if ($deliverableStatus === null) fail('Status is not a valid choice.', 422);
             // Unchanged: nothing is updated or audited (as contracts.php).
-            $done(contract_set_deliverable($id, (int)($input['deliverable_id'] ?? 0), $deliverableStatus, $userId, ' (mobile)'));
+            $done(contract_set_deliverable($id, (int)($input['deliverable_id'] ?? 0), $deliverableStatus, $userId, api_via_suffix()));
         } elseif ($op === 'add_spend') {
             $spendAmount = contract_money_in($input['amount'] ?? '');
             if (!is_float($spendAmount) || $spendAmount <= 0) fail_field('amount', CONTRACT_SPEND_HINT);
@@ -4469,17 +4473,17 @@ switch ($action) {
             db()->prepare('INSERT INTO contract_spend (contract_id, spent_on, amount, memo, created_by) VALUES (?,?,?,?,?)')
                 ->execute([$id, $spentOn, $spendAmount, api_text($input, 'memo', 255, 'Memo') ?: null, $userId]);
             $newId = (int)db()->lastInsertId();
-            audit($userId, 'contract.spend', 'contract', $id, fmt_money($spendAmount) . ' (mobile)');
+            audit($userId, 'contract.spend', 'contract', $id, fmt_money($spendAmount) . api_via_suffix());
             out(['ok' => true, 'id' => $newId, 'message' => 'Spend of ' . fmt_money($spendAmount) . ' recorded for ' . fmt_date($spentOn) . '.']);
         } elseif ($op === 'set_budget') {
-            $done(contract_set_budget($id, $input['amount'] ?? '', $userId, ' (mobile)'));
+            $done(contract_set_budget($id, $input['amount'] ?? '', $userId, api_via_suffix()));
         } elseif ($op === 'set_active') {
             if (!array_key_exists('active', $input)) fail_field('active', 'Say whether the contract is to be active or closed.');
-            $done(contract_set_active($id, api_bool($input['active']), $userId, ' (mobile)'));
+            $done(contract_set_active($id, api_bool($input['active']), $userId, api_via_suffix()));
         } elseif ($op === 'delete_deliverable') {
-            $done(contract_delete_deliverable($id, (int)($input['deliverable_id'] ?? 0), $userId, ' (mobile)'));
+            $done(contract_delete_deliverable($id, (int)($input['deliverable_id'] ?? 0), $userId, api_via_suffix()));
         } elseif ($op === 'delete_spend') {
-            $done(contract_delete_spend($id, (int)($input['spend_id'] ?? 0), $userId, ' (mobile)'));
+            $done(contract_delete_spend($id, (int)($input['spend_id'] ?? 0), $userId, api_via_suffix()));
         } else { fail('Unknown operation.'); }
         out(['ok' => true]);
     }
@@ -4536,7 +4540,7 @@ switch ($action) {
                 (int)$bookingMinutes, api_text($input, 'location', 255, 'Location') ?: null, 'Requested',
                 $cost, api_text($input, 'notes', 500, 'Notes') ?: null, $userId]);
         $createdId = (int)db()->lastInsertId();
-        audit($userId, 'booking.add', 'access_booking', $createdId, $serviceType . ' (mobile)');
+        audit($userId, 'booking.add', 'access_booking', $createdId, $serviceType . api_via_suffix());
         $cn = db()->prepare('SELECT name FROM clients WHERE id = ?'); $cn->execute([$cid]);
         out(['ok' => true, 'id' => $createdId, 'message' => booking_created_message(['service_type' => $serviceType, 'needed_at' => $neededAt], (string)$cn->fetchColumn())]);
     }
@@ -4545,7 +4549,7 @@ switch ($action) {
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') fail('Use POST for changes.', 405);
         // 4.38.0: access_bookings.php's own change (inc/bookings.php): scope, the audit "{old} → {new}"
         // and the sentence; a cancelled booking can be set back from the cancelled list.
-        $res = booking_set_status((int)($input['booking_id'] ?? 0), is_string($input['to'] ?? null) ? $input['to'] : '', ['id' => $userId], ' (mobile)');
+        $res = booking_set_status((int)($input['booking_id'] ?? 0), is_string($input['to'] ?? null) ? $input['to'] : '', ['id' => $userId], api_via_suffix());
         if (!$res['ok']) $res['status'] === 422 ? fail_field('to', $res['message']) : fail($res['message'], $res['status']);
         out(['ok' => true, 'message' => $res['message']]);
     }
@@ -4584,7 +4588,7 @@ switch ($action) {
         }
         else { db()->prepare('INSERT INTO kb_articles (title, category, body, is_public, created_by) VALUES (?,?,?,?,?)')->execute([$title, $category ?: null, $articleBody ?: null, $pub, $userId]); $id = (int)db()->lastInsertId(); }
         // The website's codes, with the title (kb.php).
-        audit($userId, $kbCreated ? 'kb.create' : 'kb.update', 'kb_article', $id, $title . ' (mobile)');
+        audit($userId, $kbCreated ? 'kb.create' : 'kb.update', 'kb_article', $id, $title . api_via_suffix());
         out(['ok' => true, 'id' => $id]);
     }
     case 'delete_kb': {
@@ -4593,7 +4597,7 @@ switch ($action) {
         $kbTitle = $kx->fetchColumn();
         if ($kbTitle === false) fail('Article not found.', 404);
         db()->prepare('DELETE FROM kb_articles WHERE id = ?')->execute([$id]);
-        audit($userId, 'kb.delete', 'kb_article', $id, (string)$kbTitle . ' (mobile)');
+        audit($userId, 'kb.delete', 'kb_article', $id, (string)$kbTitle . api_via_suffix());
         out(['ok' => true]);
     }
 
@@ -4616,7 +4620,7 @@ switch ($action) {
         $ctxIn = api_text($input, 'context', 20000, 'The context');
         if ($ctxIn !== '') $ctx = $ctxIn;
         $res = recommend_ai($client, $ctx, $userId);
-        audit($userId, 'ai.draft', 'client', $cid, 'AT recommendations (mobile)');
+        audit($userId, 'ai.draft', 'client', $cid, 'AT recommendations' . api_via_suffix());
         if (!$res['ok']) fail(api_ai_error((string)$res['error']));
         out(['ok' => true, 'text' => api_ai_plain($res['text']), 'context' => $ctx, 'truncated' => $res['truncated']]);
     }
@@ -4640,7 +4644,7 @@ switch ($action) {
                 . '[DISABILITY]...[/DISABILITY][TECH]one of: Screen Reader, Magnification, Braille Display, Speech-to-Text, Independent Living Skills, Braille Literacy, Low Vision Devices, Rehabilitation Technology, Other[/TECH]'
                 . '[HARDWARE]...[/HARDWARE][SOFTWARE]...[/SOFTWARE][SUMMARY]...[/SUMMARY][INSTRUMENTS]comma-separated[/INSTRUMENTS]. Use only what is provided; mark gaps with [brackets].',
             $prompt, 1500, $client, $userId);
-        audit($userId, 'ai.draft', 'client', $cid, 'AI-guided intake (mobile)');
+        audit($userId, 'ai.draft', 'client', $cid, 'AI-guided intake' . api_via_suffix());
         if (!$res['ok']) fail(api_ai_error($res['error']));
         $txt = $res['text']; $f = [];
         foreach (['primary_disability' => 'DISABILITY', 'primary_tech' => 'TECH', 'hardware_details' => 'HARDWARE', 'software_version' => 'SOFTWARE', 'summary' => 'SUMMARY'] as $k => $tag) {
@@ -4661,7 +4665,7 @@ switch ($action) {
         $goals = review_goals($cid);
         if (!$goals) fail('No active goals to review.', 422);
         $res = ai_run('progress', progress_ai_system(), progress_ai_context($cid, $goals), 1400, $client, $userId);
-        audit($userId, 'ai.draft', 'client', $cid, 'progress review (mobile)');
+        audit($userId, 'ai.draft', 'client', $cid, 'progress review' . api_via_suffix());
         if (!$res['ok']) fail(api_ai_error($res['error']));
         // goals (4.37.0): the goals reviewed, so the app records progress on each from the review,
         // as progress_review.php's rows do (update_goal).
@@ -4835,7 +4839,7 @@ switch ($action) {
                 . '(e.g. C12) exactly as given — never invent names. Answer only from the snapshot; if the data does not contain the answer, say so. '
                 . 'When listing clients, use their tokens, one client per line. Be concise.' . ai_plain_text_rule(),
             "Today's date: " . date('Y-m-d') . "\nQuestion: {$safeQuestion}\n\nCaseload snapshot:\n{$ctx}", 1200, null, $userId);
-        audit($userId, 'ai.ask', 'user', $userId, 'caseload question (client names tokenized, mobile)');
+        audit($userId, 'ai.ask', 'user', $userId, 'caseload question (client names tokenized, ' . api_via_word() . ')');
         if (!$res['ok']) fail(api_ai_error($res['error']));
         $answer = preg_replace_callback('/\bC(\d+)\b/', fn($m) => $names[(int)$m[1]] ?? $m[0], api_ai_plain($res['text']));
         // truncated: the provider stopped at its length limit, so clients after the last line are missing.
@@ -4855,7 +4859,7 @@ switch ($action) {
         $names = []; $ctx = '';
         foreach ($rows as $r) { $names[(int)$r['id']] = $r['name']; $ctx .= risk_ai_line($r); }
         $res = ai_run('risk', risk_ai_system(), risk_ai_prompt($periodFrom, $periodTo, $ctx), 1500, null, $userId);
-        audit($userId, 'ai.risk', 'user', $userId, count($rows) . ' active clients assessed (client names tokenized, mobile)');
+        audit($userId, 'ai.risk', 'user', $userId, count($rows) . ' active clients assessed (client names tokenized, ' . api_via_word() . ')');
         if (!$res['ok']) fail(api_ai_error($res['error']));
         $flags = preg_replace_callback('/\bC(\d+)\b/', fn($m) => $names[(int)$m[1]] ?? $m[0], api_ai_plain($res['text']));
         out(['ok' => true, 'text' => $flags, 'assessed' => count($rows), 'total_active' => $totalActive,
@@ -4887,8 +4891,8 @@ switch ($action) {
         if ($client === null) fail('Client not found.', 404);
         $res = ai_generate_case_note($messy, $fmt, $client, $userId);
         audit($userId, 'ai.draft', 'client', $cid, $fromRecording
-            ? 'case note generator from a session recording (mobile), ' . number_format(mb_strlen($messy)) . ' characters'
-            : 'case note generator (mobile)');
+            ? 'case note generator from a session recording' . api_via_suffix() . ', ' . number_format(mb_strlen($messy)) . ' characters'
+            : 'case note generator' . api_via_suffix());
         if (!$res['ok']) fail($res['error'] !== '' ? api_ai_error($res['error']) : 'The note could not be generated.');
         out(['ok' => true, 'format' => $fmt, 'labels' => NOTE_FORMATS[$fmt],
              'sections' => $res['sections'], 'questions' => $res['questions'], 'homework' => $res['homework']]);
@@ -4942,7 +4946,7 @@ switch ($action) {
         $client = $c->fetch() ?: null;
         if ($client === null) fail('Client not found.', 404);
         $res = recording_condense_part($text, $part, $parts, $client, $userId);
-        audit($userId, 'ai.draft', 'client', $cid, 'session recording condensed, part ' . $part . ' of ' . $parts . ' (mobile)');
+        audit($userId, 'ai.draft', 'client', $cid, 'session recording condensed, part ' . $part . ' of ' . $parts . api_via_suffix());
         if (!$res['ok']) fail($res['error'] !== '' ? api_ai_error($res['error']) : 'That part of the recording could not be condensed.');
         out(['ok' => true, 'text' => $res['text']]);
     }
@@ -5028,7 +5032,7 @@ switch ($action) {
             $skip = db()->prepare("UPDATE equipment_followups SET status = 'Skipped', completed_at = NOW(), completed_by = ? WHERE id = ? AND status = 'Pending'");
             $skip->execute([$userId, $id]);
             if ($skip->rowCount() !== 1) fail('That follow-up was already recorded.', 409);
-            audit($userId, 'followup.skip', 'client', (int)$fu['client_id'], '(mobile)');
+            audit($userId, 'followup.skip', 'client', (int)$fu['client_id'], api_via_tag());
             out(['ok' => true]);
         }
         if ($op === 'snooze') {
@@ -5059,7 +5063,7 @@ switch ($action) {
             }
             $nd = db()->prepare('SELECT due_date FROM equipment_followups WHERE id = ?'); $nd->execute([$id]);
             $newDue = (string)$nd->fetchColumn();
-            audit($userId, 'followup.snooze', 'client', (int)$fu['client_id'], '14 days, to ' . $newDue . ' (mobile)');
+            audit($userId, 'followup.snooze', 'client', (int)$fu['client_id'], '14 days, to ' . $newDue . api_via_suffix());
             out(['ok' => true, 'due_date' => $newDue]);
         }
         // complete
@@ -5104,7 +5108,7 @@ switch ($action) {
             if (db()->inTransaction()) db()->rollBack();
             throw $e;
         }
-        audit($userId, 'followup.complete', 'client', (int)$fu['client_id'], ($inUse === 0 ? 'device not in use' : ($inUse === 1 ? 'device in use' : 'use unknown')) . ' — ' . $fu['equipment_name'] . ' (mobile)');
+        audit($userId, 'followup.complete', 'client', (int)$fu['client_id'], ($inUse === 0 ? 'device not in use' : ($inUse === 1 ? 'device in use' : 'use unknown')) . ' — ' . $fu['equipment_name'] . api_via_suffix());
         // The task is created after the commit; as on the website (followups.php), the
         // reply says plainly when it could not be. task_created is null when none was due.
         $taskMade = null;
@@ -5204,7 +5208,7 @@ switch ($action) {
             document_set_shared($attachId, $cid, $channel === 'client' ? 'portal' : 'counselor', true, $userId);
         }
         // The website's code (messages.php), so a search of the audit log finds both channels.
-        audit($userId, 'message.send', 'client', $cid, $channel . ' (mobile)');
+        audit($userId, 'message.send', 'client', $cid, $channel . api_via_suffix());
         // Also as a text (4.17.0), when asked.
         $textResult = null;
         if ($channel === 'client' && !empty($input['by_text'])) {
@@ -5282,7 +5286,7 @@ switch ($action) {
             ->execute([$cid, $userId, $date, api_text($input, 'location', 190, 'Location') ?: null, $type, $sev,
                 $desc, api_text($input, 'action_taken', 5000, 'Action taken') ?: null]);
         $iid = (int)db()->lastInsertId();
-        audit($userId, 'incident.add', 'incident', $iid, $type . ' / ' . $sev . ' (mobile)');
+        audit($userId, 'incident.add', 'incident', $iid, $type . ' / ' . $sev . api_via_suffix());
         if (in_array($sev, ['High', 'Critical'], true)) notify_admin_users($sev . ' incident reported (' . $type . ')', 'incidents.php');
         out(['ok' => true, 'id' => $iid]);
     }
@@ -5297,7 +5301,7 @@ switch ($action) {
         if (!$inc) fail('Incident not found.', 404);
         if (!can('admin') && (int)$inc['reported_by'] !== $userId) fail('Only the reporter or an administrator can change that incident.', 403);
         db()->prepare('UPDATE incidents SET status = ? WHERE id = ?')->execute([$to, $iid]);
-        audit($userId, 'incident.status', 'incident', $iid, $to . ' (mobile)');
+        audit($userId, 'incident.status', 'incident', $iid, $to . api_via_suffix());
         out(['ok' => true]);
     }
 
@@ -5439,7 +5443,7 @@ switch ($action) {
                 $aiNote = 'AI draft unavailable (' . rtrim(api_ai_error($res['error']), '.') . ').' . ($letterEdited ? ' Your letter is unchanged.' : ' Showing the standard draft.');
             }
             // The track's facts went to the provider: recorded as on the website.
-            audit($userId, 'ai.amendment_draft', 'track', $trackId, '(mobile)');
+            audit($userId, 'ai.amendment_draft', 'track', $trackId, api_via_tag());
         }
         // The requests sent and their replies, as amendment_request.php lists them (4.37.0, inc/api_437.php).
         $hist = api_amendment_history_reply($trackId, $track);

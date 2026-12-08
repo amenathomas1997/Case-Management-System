@@ -1,8 +1,10 @@
 import Foundation
 import SwiftUI
-#if os(iOS)
 import LocalAuthentication
+#if os(iOS)
 import UIKit
+#else
+import SystemConfiguration
 #endif
 
 // MARK: - Models
@@ -1688,12 +1690,17 @@ final class API: ObservableObject {
     nonisolated static let serverTimeZoneKey = "serverTimeZone"
     /// Set at the first launch of an install: its absence means the app was just installed.
     private static let installedKey = "installMarker"
-    /// This build as "<version> (<build>)", such as "3.0.21 (29)".
+    /// This build as "<version> (<build>)", such as "3.0.21 (29)". The Mac app (4.41.0) says
+    /// so first, "Mac 4.41.0 (72)", so the website names it "Mac app" (api_app_name).
     nonisolated static let appVersion: String = {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "unknown"
         let build = info["CFBundleVersion"] as? String ?? "unknown"
+        #if os(macOS)
+        return "Mac \(version) (\(build))"
+        #else
         return "\(version) (\(build))"
+        #endif
     }()
     /// Every request says which build of the app sent it (X-App-Version), so the server can tell
     /// an out-of-date install apart.
@@ -1779,7 +1786,13 @@ final class API: ObservableObject {
               let aMajor = Int(app.split(separator: ".").first ?? ""), sMajor > aMajor else { return nil }
         return "The website is version \(server) and this app is \(app). Please update the app to use everything the website offers."
     }
-    func aiHas(_ key: String) -> Bool { aiEnabled && aiFeatures.contains(key) }
+    func aiHas(_ key: String) -> Bool {
+        #if os(macOS)
+        // 4.41.0: the voice assistant is iPhone only (it waits on VoiceOver's iOS announcements).
+        if key == "voice" { return false }
+        #endif
+        return aiEnabled && aiFeatures.contains(key)
+    }
     /// The website is this release or newer (4.37.0: screens an older server has no actions for
     /// are hidden there). False while the version is not known.
     func serverAtLeast(_ major: Int, _ minor: Int) -> Bool { API.versionAtLeast(serverVersion, major, minor) }
@@ -2175,7 +2188,7 @@ final class API: ObservableObject {
                 if let v = value("typed_name") { lines.append("Signed by typing the name: \(v)") }
                 if let v = value("signed_at") {
                     let when = ISO8601DateFormatter().date(from: v)
-                    lines.append("Signed on this phone: " + (when?.formatted(date: .abbreviated, time: .shortened) ?? v))
+                    lines.append(Platform.onDevice("Signed on this phone: ") + (when?.formatted(date: .abbreviated, time: .shortened) ?? v))
                 }
                 lines.append(value("signature_b64") == nil ? "No drawn signature" : "With a drawn signature")
             default:
@@ -2278,7 +2291,7 @@ final class API: ObservableObject {
     /// Report success only after the record is durably stored for a known account.
     func enqueue(_ action: String, body: [String: Any], label: String) throws {
         guard API.phoneCanKeepClientData else {
-            throw APIError.server("This iPhone has no passcode, so the app keeps nothing on it to send later. Save again when you have a signal, or set a passcode in Settings.")
+            throw APIError.server(Platform.onDevice("This iPhone has no passcode, so the app keeps nothing on it to send later. Save again when you have a signal, or set a passcode in Settings."))
         }
         guard userId > 0, !token.isEmpty else {
             throw APIError.server("Could not verify the account for offline saving. Keep this form open and reconnect before saving.")
@@ -2358,7 +2371,7 @@ final class API: ObservableObject {
                               (try? decoder.decode(APIErrorResponse.self, from: data))?.processing == true {
                         // 4.29.0: an earlier try of this entry is still being processed: kept as it is
                         // (same key) and tried again later, not marked refused.
-                        transient = "“\(item.label)” is still being processed by the server and is still saved on this phone. It will be checked again automatically."
+                        transient = Platform.onDevice("“\(item.label)” is still being processed by the server and is still saved on this phone. It will be checked again automatically.")
                         reachedServer = false
                         break
                     } else if http.statusCode == 409,
@@ -2372,12 +2385,12 @@ final class API: ObservableObject {
                         done.insert(item.id)
                     } else if API.isRedirect(response) {
                         // Refused redirect: nothing reached the server; kept, and said why.
-                        transient = "“\(item.label)” could not sync yet and is still saved on this phone. " + API.redirectRefused
+                        transient = Platform.onDevice("“\(item.label)” could not sync yet and is still saved on this phone. ") + API.redirectRefused
                         reachedServer = false
                         break
                     } else if http.statusCode >= 500 || http.statusCode == 429 {
                         // Transient server/rate-limit error: keep the entry and stop; it retries later.
-                        transient = "“\(item.label)” could not sync yet and is still saved on this phone. "
+                        transient = Platform.onDevice("“\(item.label)” could not sync yet and is still saved on this phone. ")
                             + ((try? decoder.decode(APIErrorResponse.self, from: data))?.error ?? "It will retry automatically when you reconnect.")
                         reachedServer = false
                         break
@@ -2426,9 +2439,9 @@ final class API: ObservableObject {
         if let first = refused.first {
             let others = refused.count - 1
             if others == 0 {
-                parts.append("“\(first.label)” could not upload and is still saved on this phone (\(first.lastError ?? "")). Open Offline entries to retry, copy the text or discard it.")
+                parts.append(Platform.onDevice("“\(first.label)” could not upload and is still saved on this phone (\(first.lastError ?? "")). Open Offline entries to retry, copy the text or discard it."))
             } else {
-                parts.append("“\(first.label)” and \(others) other offline entr\(others == 1 ? "y" : "ies") could not upload and are still saved on this phone. Open Offline entries to see why, retry, copy the text or discard them.")
+                parts.append(Platform.onDevice("“\(first.label)” and \(others) other offline entr\(others == 1 ? "y" : "ies") could not upload and are still saved on this phone. Open Offline entries to see why, retry, copy the text or discard them."))
             }
         }
         let legacy = q.filter { $0.owner == 0 }.count
@@ -2468,7 +2481,7 @@ final class API: ObservableObject {
         guard total > 0 else { return changed }
         let days = Int(API.queueMaxAge / 86400)
         let named = own.count == 1 && earlier == 0 ? "“\(own[0])” was" : "\(total) offline entries were"
-        expiredNotice = "\(named) not sent within \(days) days, so \(total == 1 ? "it was" : "they were") removed from this phone. Enter \(total == 1 ? "it" : "them") again if still needed."
+        expiredNotice = Platform.onDevice("\(named) not sent within \(days) days, so \(total == 1 ? "it was" : "they were") removed from this phone. Enter \(total == 1 ? "it" : "them") again if still needed.")
         syncNoticeDismissed = false
         return changed
     }
@@ -2510,6 +2523,14 @@ final class API: ObservableObject {
                                       options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
         protectedCopyChangeCount = UIPasteboard.general.changeCount
     }
+    #else
+    /// The Mac (4.41.0): the clipboard's changeCount just after the app last copied client text.
+    /// Cleared after 10 minutes, and at sign-out, unless something else was copied since.
+    private var protectedCopyChangeCount: Int?
+
+    func copyProtected(_ text: String) {
+        protectedCopyChangeCount = MacPasteboard.copy(text)
+    }
     #endif
 
     func clearIdentity() {
@@ -2522,6 +2543,9 @@ final class API: ObservableObject {
         if let count = protectedCopyChangeCount, UIPasteboard.general.changeCount == count {
             UIPasteboard.general.items = []
         }
+        protectedCopyChangeCount = nil
+        #else
+        MacPasteboard.clear(ifStill: protectedCopyChangeCount)
         protectedCopyChangeCount = nil
         #endif
         // Nor the previous account's session reminders (4.27.0).
@@ -2583,13 +2607,10 @@ final class API: ObservableObject {
     }
 
     /// Whether this phone can keep client information between launches (drafts, the offline queue,
-    /// saved lists): only with a passcode, so iOS encrypts those files (3.0.39).
+    /// saved lists): only with a passcode, so iOS encrypts those files (3.0.39). The Mac the same
+    /// (4.41.0): only with a login password, which also is what can lock the app.
     nonisolated static var phoneCanKeepClientData: Bool {
-        #if os(iOS)
-        return LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
-        #else
-        return true
-        #endif
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
     }
 
     /// The name the server lists this phone under, so it can be signed out or wiped on its own.
@@ -2597,7 +2618,11 @@ final class API: ObservableObject {
         #if os(iOS)
         return "\(UIDevice.current.name) (\(UIDevice.current.model), iOS \(UIDevice.current.systemVersion))"
         #else
-        return "Mac"
+        // The Mac app (4.41.0): "<the Mac's name> (macOS 15.4)". The computer name from System
+        // Settings, read without a network lookup (Host.current() can wait on DNS).
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
+        return "\(name) (macOS \(os.majorVersion).\(os.minorVersion))"
         #endif
     }
 
@@ -2610,7 +2635,7 @@ final class API: ObservableObject {
               let refusal = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               refusal["wipe"] as? Bool == true else { return nil }
         wipeThisPhone(confirming: sessionToken)
-        return (refusal["error"] as? String) ?? "This phone was reported lost, so the app removed what it kept here and signed out."
+        return (refusal["error"] as? String) ?? Platform.onDevice("This phone was reported lost, so the app removed what it kept here and signed out.")
     }
 
     /// The server reported this phone lost: every account's drafts, prepared signatures, kept
@@ -2622,7 +2647,7 @@ final class API: ObservableObject {
         let wiped = removeEveryAccountsData()
         LocalNotifications.shared.clearScheduled()
         clearIdentity()
-        sessionNotice = "This phone was reported lost, so the app removed everything it kept here and signed out. Sign in again only if this phone is back with you."
+        sessionNotice = Platform.onDevice("This phone was reported lost, so the app removed everything it kept here and signed out. Sign in again only if this phone is back with you.")
         if wiped, !sessionToken.isEmpty { API.confirmWipe(sessionToken) }
     }
 

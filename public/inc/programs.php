@@ -91,7 +91,7 @@ function cohort_session_delete(int $cohortId, int $sid, int $actor, string $chan
     }
     if (!$sess) return ['ok' => true, 'changed' => false, 'message' => 'That session was already deleted, so nothing changed.'];
     audit($actor, 'cohort.session_delete', 'cohort', $cohortId, 'session #' . $sid . ': ' . $sess['activity'] . ' ' . $sess['session_date'] . ', '
-        . (int)$sess['duration_min'] . ' min; present: ' . ($presentIds ? 'client #' . implode(', #', $presentIds) : 'nobody') . ($channel === 'mobile' ? ' (mobile)' : ''));
+        . (int)$sess['duration_min'] . ' min; present: ' . ($presentIds ? 'client #' . implode(', #', $presentIds) : 'nobody') . ($channel === 'mobile' ? api_via_suffix() : ''));
     return ['ok' => true, 'changed' => true, 'message' => 'Session deleted: ' . $sess['activity'] . ', ' . fmt_date($sess['session_date']) . '. Its hours are no longer in the report. Log it again below if it took place.'];
 }
 
@@ -107,6 +107,6 @@ function cohort_set_active(int $cohortId, bool $active, int $actor, string $chan
     if ($upd->rowCount() !== 1) return ['ok' => true, 'changed' => false, 'message' => $active ? 'That cohort is already active.' : 'That cohort is already archived.'];
     $nq = db()->prepare('SELECT name FROM cohorts WHERE id = ?');
     $nq->execute([$cohortId]);
-    audit($actor, $active ? 'cohort.reactivate' : 'cohort.archive', 'cohort', $cohortId, (string)$nq->fetchColumn() . ($channel === 'mobile' ? ' (mobile)' : ''));
+    audit($actor, $active ? 'cohort.reactivate' : 'cohort.archive', 'cohort', $cohortId, (string)$nq->fetchColumn() . ($channel === 'mobile' ? api_via_suffix() : ''));
     return ['ok' => true, 'changed' => true, 'message' => $active ? 'Cohort reactivated.' : 'Cohort archived.'];
 }

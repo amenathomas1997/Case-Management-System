@@ -148,9 +148,9 @@ struct ContractsView: View {
         }
         .navigationTitle("Contracts")
         .modifier(ReadablePickers(inNavigationStack: true))
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
-        .onChange(of: show) { _ in Task { await load() } }
+        .onValueChange(of: show) { _ in Task { await load() } }
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add contract") } }
         .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { ContractNewSheet { sheetResult = "Contract added."; Task { await load() } } }
     }
@@ -244,7 +244,7 @@ struct ContractDetail: View {
             }
             // The banner is the list's first row: a failed status change on a deliverable further
             // down would otherwise leave it off screen, where it is neither seen nor announced.
-            .onChange(of: error) { if $0 != nil { proxy.scrollTo("contractError", anchor: .top) } }
+            .onValueChange(of: error) { if $0 != nil { proxy.scrollTo("contractError", anchor: .top) } }
         }
         .navigationTitle(data?.contract.name ?? "Contract")
         .navigationBarTitleDisplayMode(.inline)

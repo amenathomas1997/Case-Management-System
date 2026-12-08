@@ -316,10 +316,10 @@ struct TrackDetailView: View {
             // The banner is the list's first row: a failed goal status, expense delete or reload from
             // further down would otherwise leave it off screen, where a List never draws it (or says
             // it). Scrolled into view once it exists, then VoiceOver is put on it.
-            .onChange(of: error) { message in
+            .onValueChange(of: error) { message in
                 guard let message else { return }
                 claimFormErrorFocus(message)   // VoiceOver is put on the banner, which reads it
-                DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(Self.errorRow, anchor: .top) } }
+                DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(Self.errorRow, anchor: .top) } }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     errorFocused = true
@@ -389,7 +389,7 @@ struct TrackDetailView: View {
             }
             Button("Keep \(pending.goal.status)", role: .cancel) {}
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
         // Each sheet hands back what to tell the person: shown here, and said once it has closed.
         .sheet(isPresented: $showingTrackNote, onDismiss: announceSheetResult) {
@@ -1227,7 +1227,7 @@ struct GoalProgressSheet: View {
                 Picker("Status", selection: $status) { ForEach(goalStatuses, id: \.self) { Text($0) } }
                     // The slider follows the status until a percent is entered (Achieved is always
                     // stored as 100%, so the slider says so too).
-                    .onChange(of: status) { newStatus in
+                    .onValueChange(of: status) { newStatus in
                         if newStatus == "Achieved" || !pctEntered {
                             pct = GoalProgressSheet.followingPct(status: newStatus, goal: goal)
                         }
@@ -1299,7 +1299,7 @@ struct GoalProgressSheet: View {
                 queued["expected_pct"] = goal.progressPct.map { String($0) } ?? ""
                 queued["recorded_at"] = ISO8601DateFormatter().string(from: Date())
                 try api.enqueue("update_goal", body: queued, label: "Goal progress: \(Int(pct))%")
-                onDone("No signal. This progress entry is kept on this iPhone and recorded when you are back online."); dismiss()
+                onDone(Platform.onDevice("No signal. This progress entry is kept on this iPhone and recorded when you are back online.")); dismiss()
             }
         } catch { showFormError(error.localizedDescription, in: &self.error); busy = false }
     }
@@ -1500,7 +1500,7 @@ struct GoalTemplatePicker: View {
             debounce?.cancel()
             Task { await load(announceResult: true) }
         }
-        .onChange(of: query) { typed in
+        .onValueChange(of: query) { typed in
             // Searches once typing pauses, not on every keystroke. The list updates without a
             // word: a count spoken after each pause cut off VoiceOver's echo of the letter just
             // typed. The count is said when the search is submitted or the area changes.
@@ -1511,7 +1511,7 @@ struct GoalTemplatePicker: View {
                 await load(announceResult: false)
             }
         }
-        .onChange(of: category) { _ in Task { await load(announceResult: true) } }
+        .onValueChange(of: category) { _ in Task { await load(announceResult: true) } }
         .task { if !loaded { await load(announceResult: false) } }
     }
 
@@ -1614,7 +1614,7 @@ struct ExpenseSheet: View {
             .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this expense?",
                                  asking: $askingDiscard) { dismiss() }
             // The authorization problem was for the date it was sent with.
-            .onChange(of: date) { _ in clearAuthorizationIssue() }
+            .onValueChange(of: date) { _ in clearAuthorizationIssue() }
         }
     }
 
@@ -1669,7 +1669,7 @@ struct ExpenseSheet: View {
             if authorizationIssue != nil && authorizationAck { queued["authorization_ack"] = true }
             do {
                 try api.enqueue("add_expense", body: queued, label: "Expense: \(descriptionText.prefix(40))")
-                onDone("No signal. This expense is kept on this iPhone and logged when you are back online.")
+                onDone(Platform.onDevice("No signal. This expense is kept on this iPhone and logged when you are back online."))
                 dismiss()
             } catch {
                 showFormError(error.localizedDescription, in: &self.error)
@@ -2233,7 +2233,7 @@ struct TrackEditSheet: View {
             // Only real edits are kept (4.29.0: only the fields changed, with what each was when
             // loaded): the loaded server values are never saved as a draft, or a later open could
             // restore them over newer values and re-price work.
-            .onChange(of: fields) { _ in
+            .onValueChange(of: fields) { _ in
                 guard form != nil else { return }
                 let changed = changedFields
                 if changed.isEmpty { DraftStore.clear(key: draftKey, owner: api.userId); return }
@@ -2272,7 +2272,7 @@ struct TrackEditSheet: View {
         Section("Track") {
             CaptionedField(label: "Track title (required)", text: $title, prompt: "For example, Screen Reader Training — JAWS", errorName: "Track title")
             Picker("Service type", selection: $serviceType) { ForEach(form.serviceTypes, id: \.self) { Text($0).tag($0) } }
-                .onChange(of: serviceType) { now in
+                .onValueChange(of: serviceType) { now in
                     // As the website's form: the RSA category follows the service type unless it was changed.
                     if bundleId == 0, rsaCategory.isEmpty || rsaCategory == form.rsaDefault(for: defaultedFor) {
                         rsaCategory = form.rsaDefault(for: now)
@@ -2305,7 +2305,7 @@ struct TrackEditSheet: View {
                     ForEach(modes, id: \.value) { Text($0.label).tag($0.value) }
                 }
                 .errorField("Who pays")
-                .onChange(of: billingMode) { now in
+                .onValueChange(of: billingMode) { now in
                     if now == "private", rate.trimmingCharacters(in: .whitespaces).isEmpty || rate == "0",
                        let personal = form.privateRate, (Double(personal) ?? 0) > 0 {
                         rate = personal

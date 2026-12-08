@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 extension View {
     /// A stepper as one VoiceOver element: swipe up or down to change it, instead of
@@ -26,9 +28,15 @@ extension View {
 /// children. With VoiceOver running the row's parts are ignored, as before. Without it, Voice
 /// Control and Switch Control still need the row's own buttons, so the row only contains them.
 /// RootView re-renders the app when VoiceOver starts or stops (voiceOverStatusDidChange).
+/// On the Mac (4.41.0) the row always contains its buttons: there VoiceOver and the keyboard
+/// (Tab, Full Keyboard Access) reach them in the row, never only through an actions menu.
 enum VoiceOverRows {
     static var children: AccessibilityChildBehavior {
+        #if os(macOS)
+        .contain
+        #else
         UIAccessibility.isVoiceOverRunning ? .ignore : .contain
+        #endif
     }
 }
 
@@ -44,7 +52,9 @@ func hoursSpoken(_ hours: Double) -> String {
 /// A double-tap on a row whose only actions are on the Actions rotor: say so, rather than
 /// letting VoiceOver tap whatever button sits at the row's centre.
 func announceRowActions() {
-    UIAccessibility.post(notification: .announcement, argument: "Swipe up or down to choose an action.")
+    // On the Mac the row's buttons are in the row itself (VoiceOverRows), so there is nothing to say.
+    guard !Platform.isMac else { return }
+    A11y.announce("Swipe up or down to choose an action.")
 }
 
 /// At the accessibility text sizes a menu picker's choice is cut short in the middle

@@ -118,7 +118,7 @@ function session_move(int $sid, int $start, int $end, int $actor, bool|string $c
     }
     audit($actor, 'session.move', 'session', $sid, 'client #' . (int)$sess['client_id'] . ': ' . date('Y-m-d H:i', strtotime((string)$sess['start_at']))
         . ' → ' . date('Y-m-d H:i', $start) . ($warnings ? ' (confirmed: ' . implode(' ', $warnings) . ')' : '')
-        . ($leftGroup ? ' (left its group session)' : '') . ($via !== '' ? ' (' . $via . ')' : ''));
+        . ($leftGroup ? ' (left its group session)' : '') . ($via !== '' ? ' (' . app_channel_word($via) . ')' : ''));
     // Moved far ahead, a meeting made for the old time may expire (4.32.0): a new link first, so the emails carry it.
     if (function_exists('meeting_refresh_after_move')) meeting_refresh_after_move($sid, strtotime((string)$sess['start_at']));
     client_session_notice([$sid], 'moved');
@@ -233,7 +233,7 @@ function session_set_outcome(int $sid, string $to, int $userId, string $via): ?s
         $claim->execute([$to, $sid]);
         if ($claim->rowCount() !== 1) return 'Session was already closed.';
         // The website's codes (schedule.php), so a search of the audit log finds both channels.
-        audit($userId, $to === 'Cancelled' ? 'session.cancel' : 'session.no_show', 'session', $sid, $to . ' (' . $via . ')');
+        audit($userId, $to === 'Cancelled' ? 'session.cancel' : 'session.no_show', 'session', $sid, $to . ' (' . app_channel_word($via) . ')');
         if ($to === 'No Show') counselor_noshow_notice($sid); // 3.0.41: the counselor is emailed
         if ($to === 'Cancelled' && strtotime((string)$sess['start_at']) > time()) client_session_notice([$sid], 'cancelled');
         // The session's instructor is told when someone else closed it. No calendar
@@ -367,7 +367,7 @@ function session_check_in(int $sid, int $actor, ?int $scopeUser, ?int $atTs, str
     if ($sess['checked_in_at'] !== null) return $no('Already checked in at ' . date('g:i A', strtotime((string)$sess['checked_in_at'])) . '.', 409);
     $start = strtotime((string)$sess['start_at']);
     if ($atTs !== null) {
-        if ($atTs > time() + 5 * 60) return $no('The check-in time is in the future, so it was not recorded. Check the phone\'s clock, then check the client in again.', 422);
+        if ($atTs > time() + 5 * 60) return $no('The check-in time is in the future, so it was not recorded. Check the ' . app_device_word() . '\'s clock, then check the client in again.', 422);
         if ($atTs < time() - 7 * 86400) return $no('That check-in was made more than 7 days ago, so it can no longer be recorded. Record the session\'s outcome instead.', 422);
         if ($atTs < $start - 2 * 3600 || $atTs > $start + 12 * 3600) return $no('The check-in time is not within 2 hours before to 12 hours after the session start, so it was not recorded. Record the session\'s outcome instead.', 422);
     } else {
@@ -381,7 +381,7 @@ function session_check_in(int $sid, int $actor, ?int $scopeUser, ?int $atTs, str
     $at->execute([$sid]);
     $checkedIn = (string)$at->fetchColumn();
     if ($claim->rowCount() !== 1) return $no('Already checked in at ' . date('g:i A', strtotime($checkedIn)) . '.', 409);
-    audit($actor, 'session.checkin', 'session', $sid, $channel . ($atTs !== null ? ', offline at ' . date('Y-m-d H:i', $atTs) : ''));
+    audit($actor, 'session.checkin', 'session', $sid, app_channel_word($channel) . ($atTs !== null ? ', offline at ' . date('Y-m-d H:i', $atTs) : ''));
     return ['ok' => true, 'error' => null, 'status' => 200, 'checked_in_at' => $checkedIn, 'client_name' => (string)$sess['client_name'],
         'message' => $sess['client_name'] . ' checked in at ' . date('g:i A', strtotime($checkedIn)) . '.'];
 }

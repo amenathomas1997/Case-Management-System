@@ -41,6 +41,8 @@ The apps in `android/` and `ios/` build as a neutral example (app ID `org.exampl
 - **Android:** `android/private.properties` with any of the `cms.*` keys from `android/gradle.properties` (for example `cms.appId=org.yourorg.cms` and `cms.defaultServer=cms.yourorg.org`); its values win. Your icon goes in `android/private-res/mipmap-<density>/ic_launcher.png` (mdpi 48, hdpi 72, xhdpi 96, xxhdpi 144, xxxhdpi 192 pixels).
 - **iPhone:** `ios/Private.xcconfig` with any of the `CMS_*` settings from `ios/project.yml`, written `CMS_BUNDLE_ID = org.yourorg.cms`; `ios/Overrides.xcconfig` reads it, so its values win. For your own icon, add the set `ios/Sources/Assets.xcassets/PrivateAppIcon.appiconset` (a 1024-pixel PNG and its Contents.json) and the line `CMS_APP_ICON = PrivateAppIcon`.
 
+- **Mac:** the Mac app (4.41.0) is built from `ios/` too and reads the same `ios/Private.xcconfig`; add `CMS_MAC_BUNDLE_ID = org.yourorg.cms.mac` (your iPhone app's ID with `.mac` added) and, if you like, `CMS_MAC_DOWNLOAD_URL` (where staff download a newer Mac app). Your icon set also needs its Mac sizes: run `ios/mac-icon-sizes.sh ios/Sources/Assets.xcassets/PrivateAppIcon.appiconset` once. `ios/mac-release.sh` signs it with your Developer ID, has Apple notarize it and zips it for your release: [MAC-APP.md](MAC-APP.md) has every step.
+
 Neither the source nor the app kit that Phone apps hands out ever includes these files.
 
 ## Updates

@@ -698,7 +698,7 @@ function session_make_meeting(array $sessionIds, string $provider, int $instruct
             db()->prepare('UPDATE scheduled_sessions SET meeting_url = ? WHERE id IN (' . implode(',', $ids) . ')')->execute([$link]);
             // A single meeting expires some weeks after its time (4.32.0); a series' meeting has no fixed time.
             if (!$series) meeting_note_made_for($ids, $start);
-            audit($actor, 'meeting.create', 'client', $clientId, MEETING_PROVIDERS[$provider] . ' link for ' . count($ids) . ' session(s), in ' . $instructorName . "'s account" . ($channel === 'mobile' ? ' (mobile)' : ($channel === 'voice' ? ' (voice)' : '')));
+            audit($actor, 'meeting.create', 'client', $clientId, MEETING_PROVIDERS[$provider] . ' link for ' . count($ids) . ' session(s), in ' . $instructorName . "'s account" . ($channel === 'mobile' ? api_via_suffix() : ($channel === 'voice' ? ' (voice)' : '')));
             return ['ok' => true, 'url' => $link, 'why' => null];
         }
     } catch (Throwable $me) {

@@ -188,7 +188,7 @@ function eval_ai_draft(array $a, array $sections, int $uid, string $channel = 'w
         2000, $clientRow, $uid);
     // Recorded only when the assessment was actually sent to the provider (ai_run() logged the
     // call); a refusal before sending (feature off, usage limit) is not a draft.
-    if (array_key_exists('usage_id', $res)) audit($uid, 'ai.draft', 'client', (int)$a['cid'], 'AT evaluation narrative' . ($res['ok'] ? '' : ' (AI call failed; nothing drafted)') . ($channel === 'mobile' ? ' (mobile)' : ''));
+    if (array_key_exists('usage_id', $res)) audit($uid, 'ai.draft', 'client', (int)$a['cid'], 'AT evaluation narrative' . ($res['ok'] ? '' : ' (AI call failed; nothing drafted)') . ($channel === 'mobile' ? api_via_suffix() : ''));
     if (!$res['ok']) return ['ok' => false, 'error' => (string)$res['error']];
     $names = ['[CLIENT]' => (string)$a['client_name'], '[COUNSELOR]' => trim((string)$a['counselor_name']) ?: 'the VR counselor'];
     if (trim((string)($clientRow['guardian_name'] ?? '')) !== '') $names['[GUARDIAN]'] = trim((string)$clientRow['guardian_name']);
@@ -272,7 +272,7 @@ function eval_send(array $a, array $sections, string $to, string $signature, arr
         $recorded = false;
         error_log('eval_send: report note not recorded: ' . get_class($e) . ' code=' . $e->getCode());
     }
-    audit((int)$user['id'], 'evalreport.send', 'client', (int)$a['cid'], 'to ' . $to . ($channel === 'mobile' ? ' (mobile)' : ''));
+    audit((int)$user['id'], 'evalreport.send', 'client', (int)$a['cid'], 'to ' . $to . ($channel === 'mobile' ? api_via_suffix() : ''));
     return $recorded
         ? ['ok' => true, 'warning' => false, 'to' => $to, 'message' => eval_sent_message($to)]
         : ['ok' => true, 'warning' => true, 'to' => $to, 'message' => eval_sent_unlogged_message($to)];

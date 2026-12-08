@@ -167,9 +167,9 @@ struct LetterView: View {
                     }
                 }
             }
-            .onChange(of: letterBody) { _ in refreshLetterFile() }
-            .onChange(of: title) { _ in refreshLetterFile() }
-            .onChange(of: lang) { _ in refreshLetterFile() }
+            .onValueChange(of: letterBody) { _ in refreshLetterFile() }
+            .onValueChange(of: title) { _ in refreshLetterFile() }
+            .onValueChange(of: lang) { _ in refreshLetterFile() }
             .onDisappear { if let letterFile { try? FileManager.default.removeItem(at: letterFile.deletingLastPathComponent()) } }
             .navigationTitle("Write a letter")
             .navigationBarTitleDisplayMode(.inline)

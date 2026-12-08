@@ -210,7 +210,7 @@ struct DocumentsSection: View {
                         .controlSize(.large)
                         .accessibilityLabel("Sharing: \(document.title)")
                         .accessibilityInputLabels(["Sharing", "Sharing \(document.title)"])
-                        .accessibilityHidden(UIAccessibility.isVoiceOverRunning)
+                        .accessibilityHidden(A11y.hidesRowButtons)
                     }
                     // 4.37.0 (S16): client.php's delete, to the trash, as a visible button.
                     if document.canDelete {
@@ -236,7 +236,7 @@ struct DocumentsSection: View {
         }
         .task(id: reloadToken) { await load() }
         .quickLookPreview($downloader.previewURL)
-        .onChange(of: downloader.previewURL) { url in
+        .onValueChange(of: downloader.previewURL) { url in
             if url == nil { downloader.removePreview() }
         }
         // A preview still open when this section goes away (sign-out, expired session) keeps

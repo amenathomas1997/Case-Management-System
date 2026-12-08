@@ -156,11 +156,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_string($_POST['meeting_disconnec
     redirect('account.php#meetings-h');
 }
 
-/* ---- Phones signed in to the app: sign one out, or report it lost (3.0.39) ---- */
+/* ---- Phones (and Macs, 4.41.0) signed in to the app: sign one out, or report it lost (3.0.39) ---- */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['device_signout']) || isset($_POST['device_lost']))) {
     $lost = isset($_POST['device_lost']);
+    $devNoun = app_device_noun_for((int)($_POST['device_id'] ?? 0), (int)$user['id']);
     $ok = app_device_action((int)($_POST['device_id'] ?? 0), (int)$user['id'], $lost, (int)$user['id']);
-    flash(app_device_action_message($ok, $lost), $ok ? 'success' : 'error');
+    flash(app_device_action_message($ok, $lost, $devNoun), $ok ? 'success' : 'error');
     redirect('account.php#phones-h');
 }
 
@@ -306,7 +307,7 @@ page_header('My Account', $user, 'account');
     $pwFx->execute([$user['id'], $user['id'], $user['id']]);
     $pwFx = $pwFx->fetch();
     $myPasskeys = (int)$pwFx['pk'];
-    $pwEffects = ['signs you out on every device' . ((int)$pwFx['app'] > 0 ? ', including the mobile app' : '')];
+    $pwEffects = ['signs you out on every device' . ((int)$pwFx['app'] > 0 ? ', including the phone and Mac apps' : '')];
     if ($myPasskeys) $pwEffects[] = 'removes your ' . $myPasskeys . ' passkey' . ($myPasskeys === 1 ? '' : 's') . ' (you can add them again afterwards)';
     if ((string)$pwFx['cal'] !== '') $pwEffects[] = 'turns off your calendar subscription address';
     $lastFx = array_pop($pwEffects);
@@ -577,8 +578,8 @@ page_header('My Account', $user, 'account');
     <?php endif; ?>
     <?php endif; ?>
 
-    <h2 id="phones-h">Phones signed in to the app</h2>
-    <p>If a phone is lost or stolen, choose Report lost and wipe: the next time it connects, the app removes its drafts, unsent offline entries and saved lists, and signs out.</p>
+    <h2 id="phones-h"><?= h(APP_DEVICES_HEADING) ?></h2>
+    <p><?= h(APP_DEVICES_INTRO) ?></p>
     <?= app_devices_html(app_devices((int)$user['id']), 'account.php', []) ?>
 
     <h2 id="passkeys">Passkeys</h2>

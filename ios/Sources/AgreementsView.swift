@@ -34,7 +34,7 @@ struct AgreementsView: View {
         }
         .navigationTitle("My agreements")
         .task { await load() }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
     }
 
     private func load() async {

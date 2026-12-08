@@ -27,7 +27,7 @@ foreach ($configPaths as $p) {
 }
 if (!$CONFIG) { http_response_code(500); exit('Configuration missing.'); }
 
-const APP_VERSION = '4.40.0';
+const APP_VERSION = '4.41.0';
 
 date_default_timezone_set(($CONFIG['app']['timezone'] ?? null) ?: 'America/Chicago'); // db() sets each SQL session to this offset
 
@@ -1267,6 +1267,12 @@ function audit_ip(): ?string {
 
 /** Record an action in the admin audit trail. */
 function audit(?int $userId, string $action, string $entity = '', ?int $entityId = null, ?string $detail = null): void {
+    // 4.41.0: the apps' own details carry api_via_suffix(); one a shared helper still ends with
+    // " (mobile)" says " (Mac app)" from the Mac. Only a trailing one: text typed into the detail
+    // (a title, a reason) is never changed.
+    if ($detail !== null && str_ends_with($detail, ' (mobile)') && function_exists('app_request_is_mac') && app_request_is_mac()) {
+        $detail = substr($detail, 0, -strlen(' (mobile)')) . ' (Mac app)';
+    }
     try {
         db()->prepare('INSERT INTO audit_log (user_id, action, entity, entity_id, detail, ip) VALUES (?,?,?,?,?,?)')
             ->execute([$userId, $action, $entity ?: null, $entityId,

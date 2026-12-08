@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.41.0' => [
+        'A Mac app for the whole system, built from the same code as the iPhone app: a sidebar with every section, menus and keyboard shortcuts (Command-F to search, Command-R to refresh), Touch ID or your Mac password to unlock, signing documents with the trackpad or mouse, and Choose a file for photos and documents. It works fully with VoiceOver and the keyboard.',
+        'The Mac app is a direct download, signed and checked by Apple; your administrator gives you the link. Phones and Macs signed in to the app are listed on My Account, and a lost Mac can be signed out or wiped the same way as a phone. Recording sessions on the Mac comes in the next release.',
+    ],
     '4.40.0' => [
         'Record a session in the iPhone app and turn it into a case note. Before recording you confirm that everyone on the session agreed to be recorded; the app can say "This session is being recorded for case notes." The iPhone turns the recording into text on the phone itself, so the audio never leaves it, and the text goes into the session notes box for Generate structured note and your own edits.',
         'Recordings stay only on the iPhone that made them and are deleted after 30 days; "Recordings on this iPhone" in Account lets you play one, write its note or delete it. The saved note says it was drafted from a recording and who confirmed everyone agreed. An administrator turns recording on in AI assistant settings.',

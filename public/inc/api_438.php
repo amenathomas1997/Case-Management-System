@@ -130,7 +130,7 @@ function api_438(string $action, array $input, int $userId): ?array {
             // The website's form never offers more than 200; the API says so instead of cutting the list.
             if (count($ids) > 200) return api_435_fields(['invoice_ids' => 'Choose at most 200 invoices at a time.']);
             $ids = array_filter($ids, fn($v) => is_int($v) || (is_string($v) && ctype_digit($v)));
-            $r = invoice_bulk_submit($ids, is_string($input['submitted_on'] ?? null) ? $input['submitted_on'] : '', $user, ' (mobile)');
+            $r = invoice_bulk_submit($ids, is_string($input['submitted_on'] ?? null) ? $input['submitted_on'] : '', $user, api_via_suffix());
             if (!$r['ok']) return api_435_fields($r['errors']);
             return ['ok' => true, 'changed' => $r['changed'], 'refused' => $r['refused'], 'skipped' => $r['skipped'], 'skipped_numbers' => implode(', ', $r['skipped']), 'message' => $r['message']];
         }
@@ -142,7 +142,7 @@ function api_438(string $action, array $input, int $userId): ?array {
             if (!api_client_scope_ok((int)$ctx['t']['client_id'], $userId)) return ['ok' => false, 'error' => 'That client is not on your caseload.', 'status' => 403];
             $doc = invoice_document($ctx, (string)$user['name']);
             $inv = $ctx['invoice'];
-            audit($userId, 'invoice.download', 'invoice', (int)$inv['id'], 'invoice ' . $inv['invoice_number'] . ' (accessible HTML) (mobile)');
+            audit($userId, 'invoice.download', 'invoice', (int)$inv['id'], 'invoice ' . $inv['invoice_number'] . ' (accessible HTML)' . api_via_suffix());
             return ['ok' => true, 'title' => 'Invoice ' . $inv['invoice_number'], 'text' => $doc->text(), 'html' => $doc->html(), 'file' => 'invoice_' . (int)$inv['id'] . '.html'];
         }
 
@@ -160,7 +160,7 @@ function api_438(string $action, array $input, int $userId): ?array {
         case 'read_authorization_email': {
             $text = is_string($input['email_text'] ?? null) ? $input['email_text'] : '';
             if (mb_strlen($text) > 100000) return api_435_fields(['email_text' => 'The authorization email is too long to read.']);
-            $r = incoming_authorization_paste($text, $user, ' (mobile)');
+            $r = incoming_authorization_paste($text, $user, api_via_suffix());
             if (!$r['ok']) return api_435_fields($r['errors']);
             return ['ok' => true, 'id' => $r['id'], 'message' => $r['message']];
         }
@@ -168,7 +168,7 @@ function api_438(string $action, array $input, int $userId): ?array {
             $a = incoming_authorization_for(api_437_id($input['id'] ?? 0), $user);
             if (!$a) return ['ok' => false, 'error' => API_438_AUTH_MISSING, 'status' => 404];
             if ($a['status'] !== 'New') return ['ok' => false, 'error' => 'That authorization email was already handled.', 'status' => 409];
-            $r = incoming_authorization_start($a, api_437_id($input['client_id'] ?? 0), api_bool($input['set_counselor'] ?? false), $user, ' (mobile)');
+            $r = incoming_authorization_start($a, api_437_id($input['client_id'] ?? 0), api_bool($input['set_counselor'] ?? false), $user, api_via_suffix());
             if (!$r['ok']) return api_435_fields($r['errors']);
             return ['ok' => true, 'id' => (int)$a['id'], 'client_id' => (int)$r['client']['id'], 'notices' => $r['notices'], 'counselor_kept' => $r['counselor_kept'],
                 'counselor_unconfirmed' => $r['counselor_unconfirmed'], 'prefill' => api_438_prefill($r['prefill']), 'heading' => $r['heading']];

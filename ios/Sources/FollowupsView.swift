@@ -90,7 +90,7 @@ struct FollowupsView: View {
             Button("Skip this check", role: .destructive) { Task { await act(f, "skip") } }
             Button("Cancel", role: .cancel) {}
         }
-        .refreshable { notice = nil; await load() }
+        .screenRefreshable { notice = nil; await load() }
         .task { await load() }
     }
 
@@ -344,10 +344,10 @@ struct RecordFollowupSheet: View {
                 Button("Discard follow-up", role: .destructive) { clearDraft(); dismiss() }
                 Button("Keep editing", role: .cancel) {}
             }
-            .onChange(of: barriers) { _ in saveDraft() }
-            .onChange(of: notes) { _ in saveDraft() }
-            .onChange(of: inUse) { _ in saveDraft() }
-            .onChange(of: satisfaction) { _ in saveDraft() }
+            .onValueChange(of: barriers) { _ in saveDraft() }
+            .onValueChange(of: notes) { _ in saveDraft() }
+            .onValueChange(of: inUse) { _ in saveDraft() }
+            .onValueChange(of: satisfaction) { _ in saveDraft() }
             .onAppear { restoreDraft() }
         }
     }

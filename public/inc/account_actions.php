@@ -106,7 +106,7 @@ function account_change_password(array $user, $current, $new, $confirm, bool $ac
         . ($hadCalFeed ? ', calendar feed address turned off' : ''));
     // Tell the account owner what changed: if it was not them, every device
     // was just signed out and they would otherwise get no explanation.
-    $mailFx = ['you were signed out on every device, including the mobile app'];
+    $mailFx = ['you were signed out on every device, including the phone and Mac apps'];
     if ($passkeyCount) $mailFx[] = 'your ' . $passkeyCount . ' passkey' . ($passkeyCount === 1 ? ' was' : 's were') . ' removed';
     if ($hadCalFeed) $mailFx[] = 'your calendar subscription address was turned off';
     $mailFxLast = array_pop($mailFx);
@@ -116,7 +116,7 @@ function account_change_password(array $user, $current, $new, $confirm, bool $ac
         . "If this was you, no action is needed. If it was NOT you, use \"Forgot your password?\" on the sign-in page ("
         . cfg('base_url') . "/forgot.php) to set a new password right away, and tell your administrator.\n");
     return ['ok' => true, 'passkeys_removed' => $passkeyCount, 'cal_feed_turned_off' => $hadCalFeed,
-        'message' => 'Your password has been changed. Sign in again on all devices, including the mobile app.'
+        'message' => 'Your password has been changed. Sign in again on all devices, including the phone and Mac apps.'
         . ($passkeyCount ? ' Your ' . $passkeyCount . ' passkey' . ($passkeyCount === 1 ? ' was' : 's were') . ' removed: add them again under My Account, and remove the old ones from your devices\' saved passwords.' : '')
         . ($hadCalFeed ? ' Your calendar subscription address was turned off as a precaution: create a new one under My Account and subscribe your calendar to it again.' : '')];
 }

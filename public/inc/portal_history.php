@@ -159,7 +159,7 @@ function letter_save(int $cid, string $how, string $key, string $title, string $
     $body = trim(str_replace("\r\n", "\n", $body));
     if ($body === '') return ['ok' => false, 'error' => 'The letter is empty. Write the letter, or open it again to start from the filled-in wording.', 'field' => 'body'];
     $title = mb_substr($title, 0, 150);
-    $mobile = $channel === 'mobile' ? ' (mobile)' : '';
+    $mobile = $channel === 'mobile' ? api_via_suffix() : '';
     if ($how === 'note') {
         db()->prepare("INSERT INTO client_notes (client_id, note_type, subject, body, author_id) VALUES (?, 'Case Note', ?, ?, ?)")->execute([$cid, mb_substr('Letter: ' . $title, 0, 255), $body, $actor]);
         $noteId = (int)db()->lastInsertId();

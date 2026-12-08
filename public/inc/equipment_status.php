@@ -118,7 +118,7 @@ function equipment_set_status(int $eid, string $to, int $actor, bool $confirmRet
     if ($refusal !== null) return ['ok' => false, 'error' => $refusal, 'code' => $code];
     if ($from === $to) return ['ok' => true, 'status' => $to, 'from' => $from, 'cancelled' => 0, 'promoted' => false, 'changed' => false, 'message' => 'Status is already ' . $to . '.'];
     audit($actor, 'equipment.status', 'equipment', $eid, $from . ' to ' . $to
-        . ($cancelledHolds ? '; ' . $cancelledHolds . ' reservation' . ($cancelledHolds === 1 ? '' : 's') . ' cancelled' : '') . ($channel === 'mobile' ? ' (mobile)' : ''));
+        . ($cancelledHolds ? '; ' . $cancelledHolds . ' reservation' . ($cancelledHolds === 1 ? '' : 's') . ' cancelled' : '') . ($channel === 'mobile' ? api_via_suffix() : ''));
     notify_retired_holders($eid, $holders, $actor);
     $message = 'Status updated.' . ($cancelledHolds ? ' ' . $cancelledHolds . ' reservation' . ($cancelledHolds === 1 ? ' was' : 's were') . ' cancelled because the item is retired.' : '')
         . ($promoted !== null ? ' The item is now held for the client who has waited longest on its waitlist.' : '');

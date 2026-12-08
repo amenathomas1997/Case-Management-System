@@ -45,7 +45,11 @@ final class LocalNotifications: NSObject, ObservableObject {
     /// Whether the system still allows them (the person may have turned them off in Settings).
     func systemAllows() async -> Bool {
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        #if os(iOS)
         return status == .authorized || status == .provisional || status == .ephemeral
+        #else
+        return status == .authorized || status == .provisional
+        #endif
     }
 
     /// Replaces the session reminders with one for each upcoming session, 30 minutes before it

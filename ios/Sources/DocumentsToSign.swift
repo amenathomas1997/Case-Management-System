@@ -97,22 +97,22 @@ struct SignaturesView: View {
                             .accessibilityAddTraits(.isButton)
                             .accessibilityInputLabels(["Sign \(item.title)", "Sign"])
                             .accessibilityActions {
-                                Button("Remove from this phone", role: .destructive) { removingPrepared = item }
+                                Button(Platform.onDevice("Remove from this phone"), role: .destructive) { removingPrepared = item }
                             }
                             .contextMenu {
-                                Button("Remove from this phone", role: .destructive) { removingPrepared = item }
+                                Button(Platform.onDevice("Remove from this phone"), role: .destructive) { removingPrepared = item }
                             }
                             // A visible single-tap way (4.30.0): the long-press menu was the only one
                             // outside VoiceOver, which has it on the Actions rotor (not a second stop).
                             Button(role: .destructive) { removingPrepared = item } label: {
-                                Label("Remove from this phone", systemImage: "trash")
+                                Label(Platform.onDevice("Remove from this phone"), systemImage: "trash")
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.large)
                             .tint(Color.alertRed)
-                            .accessibilityLabel("Remove \(item.title) from this phone")
-                            .accessibilityInputLabels(["Remove from this phone", "Remove \(item.title)"])
-                            .accessibilityHidden(UIAccessibility.isVoiceOverRunning)
+                            .accessibilityLabel(Platform.onDevice("Remove \(item.title) from this phone"))
+                            .accessibilityInputLabels([Platform.onDevice("Remove from this phone"), "Remove \(item.title)"])
+                            .accessibilityHidden(A11y.hidesRowButtons)
                         }
                         .padding(.vertical, 2)
                     }
@@ -181,11 +181,11 @@ struct SignaturesView: View {
             }
         }
         .navigationTitle("Documents to sign")
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
         // An upload of what was signed here with no signal finished (or was refused): the list follows.
-        .onChange(of: api.pendingSync) { _ in Task { await load(flush: false) } }
-        .onChange(of: api.syncError) { _ in refreshKept() }
+        .onValueChange(of: api.pendingSync) { _ in Task { await load(flush: false) } }
+        .onValueChange(of: api.syncError) { _ in refreshKept() }
         .sheet(item: $request, onDismiss: {
             refreshKept()
             if let doc = readyToSign {
@@ -212,20 +212,20 @@ struct SignaturesView: View {
                                 signBy: session.signBy) { rows, queued in
                 if let rows, let current = data { data = current.replacing(rows) }
                 confirmation = queued
-                    ? "Signed with no signal: \(session.document.title). It is kept on this phone and sent when the connection returns."
+                    ? Platform.onDevice("Signed with no signal: \(session.document.title). It is kept on this phone and sent when the connection returns.")
                     : "Signed: \(session.document.title)."
             } onNotice: { message in
                 confirmation = message
             }
         }
-        .confirmationDialog(removingPrepared.map { "Remove \($0.title) from this phone? It can no longer be signed here with no signal." } ?? "",
+        .confirmationDialog(removingPrepared.map { Platform.onDevice("Remove \($0.title) from this phone? It can no longer be signed here with no signal.") } ?? "",
                             isPresented: Binding(get: { removingPrepared != nil }, set: { if !$0 { removingPrepared = nil } }),
                             titleVisibility: .visible) {
-            Button("Remove from this phone", role: .destructive) {
+            Button(Platform.onDevice("Remove from this phone"), role: .destructive) {
                 if let item = removingPrepared {
                     PreparedSignatures.remove(id: item.id, owner: api.userId)
                     refreshKept()
-                    announce("\(item.title) removed from this phone.")
+                    announce(Platform.onDevice("\(item.title) removed from this phone."))
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -269,8 +269,8 @@ struct SignaturesView: View {
 
     private func waitingDetails(_ item: OfflineSignatures.Waiting) -> String {
         var parts = ["Signed as \(item.typedName)"]
-        if let at = item.signedAt { parts.append("on this phone \(at.formatted(date: .abbreviated, time: .shortened))") }
-        return parts.joined(separator: " ") + (item.lastError == nil ? ". Sent when the connection returns." : ". Still kept on this phone.")
+        if let at = item.signedAt { parts.append(Platform.onDevice("on this phone \(at.formatted(date: .abbreviated, time: .shortened))")) }
+        return parts.joined(separator: " ") + (item.lastError == nil ? ". Sent when the connection returns." : Platform.onDevice(". Still kept on this phone."))
     }
 
     /// What this phone keeps for this client: prepared documents and signatures waiting to send.
@@ -434,7 +434,7 @@ struct SignatureRequestSheet: View {
             }
             .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this document?", asking: $askingDiscard) { dismiss() }
             .onAppear(perform: start)
-            .onChange(of: signerRole) { role in
+            .onValueChange(of: signerRole) { role in
                 // The name and email follow who signs.
                 signerName = role == "Guardian" ? (client.guardianName ?? "") : client.name
                 signerEmail = role == "Guardian" ? (client.guardianEmail ?? "") : (client.email ?? "")
@@ -445,8 +445,8 @@ struct SignatureRequestSheet: View {
     private var intro: String {
         switch mode {
         case .email: return "A private signing link is emailed to the signer."
-        case .inPerson: return "When the document is ready, hand the phone to the signer. They read it and type their name to sign."
-        case .prepare: return "The document is prepared now and kept on this phone, so it can be signed here within two days, even with no signal. When you are with the signer, open it under Ready to sign here and hand them the phone."
+        case .inPerson: return Platform.onDevice("When the document is ready, hand the phone to the signer. They read it and type their name to sign.")
+        case .prepare: return Platform.onDevice("The document is prepared now and kept on this phone, so it can be signed here within two days, even with no signal. When you are with the signer, open it under Ready to sign here and hand them the phone.")
         }
     }
     private var screenTitle: String {
@@ -481,7 +481,7 @@ struct SignatureRequestSheet: View {
         if kind == "document" { body["title"] = title; body["body"] = text }
         // Nothing is kept on a phone without a passcode, so there is nothing to sign later on it.
         if mode == .prepare && !API.phoneCanKeepClientData {
-            showFormError("This iPhone has no passcode, so the app keeps nothing on it to sign later. Use Sign here now when you are with the signer and have a signal, or set a passcode in Settings.", in: &error)
+            showFormError(Platform.onDevice("This iPhone has no passcode, so the app keeps nothing on it to sign later. Use Sign here now when you are with the signer and have a signal, or set a passcode in Settings."), in: &error)
             return
         }
         body["idem_key"] = idem.key(for: body.merging(["mode": "\(mode)"]) { a, _ in a })
@@ -498,7 +498,7 @@ struct SignatureRequestSheet: View {
                 guard PreparedSignatures.add(item, owner: api.userId) else {
                     // Started on the server but not kept here: it is listed as waiting to be signed here.
                     busy = false
-                    showFormError("\(doc.title) is started, but it could not be kept on this phone to sign with no signal. Sign it with a signal from the list (Sign here now on its actions), or withdraw it.", in: &error)
+                    showFormError(Platform.onDevice("\(doc.title) is started, but it could not be kept on this phone to sign with no signal. Sign it with a signal from the list (Sign here now on its actions), or withdraw it."), in: &error)
                     return
                 }
                 onDone("Ready to sign here, even with no signal: \(doc.title). Sign it by \(item.expiresAt.formatted(date: .abbreviated, time: .shortened)).")
@@ -558,7 +558,7 @@ struct InPersonSigningView: View {
 
     private var spanish: Bool { document.lang == "es" }
     /// The words around the document, in the document's language (as the website's signing page).
-    private func t(_ en: String, _ es: String) -> String { spanish ? es : en }
+    private func t(_ en: String, _ es: String) -> String { Platform.onDevice(spanish ? es : en) }
     /// The same words marked with the document's language (4.28.0): every instruction, label,
     /// button, dialog, error and announcement here is read with the signer's language's voice.
     private func said(_ en: String, _ es: String) -> AttributedString {
@@ -892,6 +892,9 @@ struct InPersonSigningView: View {
                           width: max(padSize.width, ink.map(\.x).max() ?? 0),
                           height: max(padSize.height, ink.map(\.y).max() ?? 0))
         let scale = min(size.width / max(area.width, 1), size.height / max(area.height, 1))
+        #if os(macOS)
+        return signaturePNG(strokes, scale: scale, size: size)?.base64EncodedString()
+        #else
         let image = UIGraphicsImageRenderer(size: size).image { ctx in
             UIColor.white.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
@@ -906,6 +909,7 @@ struct InPersonSigningView: View {
             }
         }
         return image.pngData()?.base64EncodedString()
+        #endif
     }
 }
 
@@ -1017,7 +1021,7 @@ struct ReleaseRequestSheet: View {
                 Button("Email release") { Task { await send() } }
                 Button("Cancel", role: .cancel) {}
             }
-            .onChange(of: signerRole) { role in
+            .onValueChange(of: signerRole) { role in
                 signerName = role == "Guardian" ? (client.guardianName ?? "") : client.name
                 signerEmail = role == "Guardian" ? (client.guardianEmail ?? "") : (client.email ?? "")
             }

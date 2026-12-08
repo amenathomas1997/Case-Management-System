@@ -371,7 +371,7 @@ struct ClientEditSheet: View {
                         // 4.29.0: compared with the record as last loaded (Reload's after a conflict), and
                         // not when Reload itself filled in the saved number, so a colleague's recorded
                         // agreement is never withdrawn by the reload.
-                        .onChange(of: phone) { new in
+                        .onValueChange(of: phone) { new in
                             if let filled = phoneFilledByReload {
                                 phoneFilledByReload = nil
                                 if new == filled { return }
@@ -574,7 +574,7 @@ struct ClientEditSheet: View {
             .navigationTitle(existing == nil ? "New client" : "Edit client")
             // The duplicate check was for the name, date of birth, phone and email as sent: a
             // change to any of them is checked again, so "This is a different person" goes.
-            .onChange(of: [name, dob, phone, email]) { _ in
+            .onValueChange(of: [name, dob, phone, email]) { _ in
                 if duplicateRefused { duplicateRefused = false; notDuplicate = false }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -1193,7 +1193,7 @@ struct AddAssessmentSheet: View {
                         Text("None").tag(0)
                         ForEach(templates) { Text($0.name).tag($0.id) }
                     }
-                    .onChange(of: templateId) { id in
+                    .onValueChange(of: templateId) { id in
                         guard let chosen = templates.first(where: { $0.id == id }) else { return }
                         if typedTemplateFields { pendingTemplate = chosen } else { applyTemplate(chosen, replacing: true) }
                     }
@@ -1462,8 +1462,8 @@ struct ErrorFieldMarker: ViewModifier {
                         .accessibilityHidden(true)      // said with the field
                 }
                 .onAppear { claim?.token = target.token }
-                .onChange(of: target.token) { token in claim?.token = token }
-                .onChange(of: target.focus) { now in if now { focused = true } }
+                .onValueChange(of: target.token) { token in claim?.token = token }
+                .onValueChange(of: target.focus) { now in if now { focused = true } }
             } else {
                 content
             }
@@ -1472,7 +1472,7 @@ struct ErrorFieldMarker: ViewModifier {
     }
 
     @ViewBuilder private func labelled(_ content: Content, error: String) -> some View {
-        if #available(iOS 18.0, *) {
+        if #available(iOS 18.0, macOS 15.0, *) {
             content.accessibilityLabel { label in
                 label
                 Text(error)
@@ -1546,14 +1546,14 @@ struct ErrorFocusing<ID: Hashable>: ViewModifier {
         content
             .environment(\.formErrorTarget, target)
             .environment(\.formErrorClaim, claim)
-            .onChange(of: error) { message in
+            .onValueChange(of: error) { message in
                 guard let message else { target = FormErrorTarget(token: target.token); return }
                 // VoiceOver is put on the banner or the field below, which reads the message.
                 claimFormErrorFocus(message)
                 let field = formErrorField(for: message) ?? errorFieldName(message)
                 target = FormErrorTarget(message: message, field: field, token: target.token + 1)
                 let token = target.token
-                let animation: Animation? = UIAccessibility.isReduceMotionEnabled ? nil : .default
+                let animation: Animation? = A11y.isReduceMotionEnabled ? nil : .default
                 // After this update's layout, so the banner row exists to scroll to. Scrolling to
                 // the field draws it, and a drawn field that the error is about claims it.
                 DispatchQueue.main.async {

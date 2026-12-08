@@ -46,8 +46,7 @@ function api_more(string $action, array $input, int $userId): ?array {
         case 'sign_agreement': {
             if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') return ['ok' => false, 'error' => 'Use POST for changes.', 'status' => 405];
             if (empty($input['agree'])) return ['ok' => false, 'error' => 'Confirm that you have read the agreement and agree to it.', 'status' => 422];
-            $appHeader = (string)($_SERVER['HTTP_X_APP_VERSION'] ?? '');
-            $via = str_contains($appHeader, 'Android') ? 'Android app' : ($appHeader !== '' ? 'iPhone app' : 'app');
+            $via = app_client_name('app');   // "Android app", "Mac app" (4.41.0), "iPhone app", or "app"
             [$sid, $err, $changed] = staff_agreement_sign($userId, (int)($input['id'] ?? 0), is_string($input['signed_name'] ?? null) ? $input['signed_name'] : '',
                 (int)($input['version'] ?? 0), $via, is_string($input['text_hash'] ?? null) ? $input['text_hash'] : '');
             // A change while it was open is 409, so the app reloads the agreement before asking again.
@@ -77,8 +76,7 @@ function api_more(string $action, array $input, int $userId): ?array {
         }
         case 'submit_training': {
             if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') return ['ok' => false, 'error' => 'Use POST for changes.', 'status' => 405];
-            $appHeader = (string)($_SERVER['HTTP_X_APP_VERSION'] ?? '');
-            $via = str_contains($appHeader, 'Android') ? 'Android app' : ($appHeader !== '' ? 'iPhone app' : 'app');
+            $via = app_client_name('app');   // "Android app", "Mac app" (4.41.0), "iPhone app", or "app"
             $r = training_submit($userId, (int)($input['id'] ?? 0), (int)($input['version'] ?? 0), is_string($input['text_hash'] ?? null) ? $input['text_hash'] : '',
                 is_array($input['answers'] ?? null) ? $input['answers'] : [], $via);
             if ($r['error'] !== null) return ['ok' => false, 'error' => $r['error'], 'status' => $r['changed'] ? 409 : 422];

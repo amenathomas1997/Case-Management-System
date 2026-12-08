@@ -112,10 +112,10 @@ struct PortalRequestsView: View {
                     ProgressView("Loading requests…")
                 }
             }
-            .onChange(of: error) { message in
+            .onValueChange(of: error) { message in
                 guard let message else { return }
                 claimFormErrorFocus(message)   // VoiceOver is put on the banner, which reads it
-                DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
+                DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     focused = -2
@@ -153,7 +153,7 @@ struct PortalRequestsView: View {
                 Task { await load() }
             }
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 

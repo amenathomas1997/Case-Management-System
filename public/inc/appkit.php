@@ -4,7 +4,8 @@ declare(strict_types=1);
 // downloads the Android and iPhone apps' source already set to its own name, server, app ID and
 // icon (inc/appkit/app-source.zip, made by dist/make_appkit.sh), with the steps to build them and
 // hand them to its staff. Apple and Google require each organisation to publish under its own
-// developer account, so the kit is the source, not a finished app.
+// developer account, so the kit is the source, not a finished app. 4.41.0: the Mac app, built from
+// the iPhone app's source (ios/project.yml's CaseManagementMac target), with the app ID plus ".mac".
 
 const APPKIT_SOURCE = __DIR__ . '/appkit/app-source.zip';
 /** Android launcher icon sizes, by folder. */
@@ -39,14 +40,21 @@ function appkit_values(): array {
     ];
 }
 
+/** The Mac app's ID (4.41.0): the app ID with ".mac" added. Its sign-in with Microsoft returns to
+ *  this id as a URL scheme, and the website reads the ".mac" ending as the Mac (sso_app_device). */
+function appkit_mac_id(string $appId): string {
+    return $appId . '.mac';
+}
+
 /** Checks posted values. Returns [values, errors by field]. */
 function appkit_check(array $in): array {
     $v = [];
     foreach (['app_id', 'display_name', 'spoken_name', 'signin_title', 'apple_team'] as $k) $v[$k] = trim(is_string($in[$k] ?? null) ? $in[$k] : '');
     $e = [];
     // Valid for both stores: Android refuses hyphens, Apple refuses underscores, and every part starts with a letter.
-    if (!preg_match('/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/', $v['app_id']) || strlen($v['app_id']) > 100) {
-        $e['app_id'] = 'Use lower-case letters and numbers in parts joined by dots, each starting with a letter, such as org.example.cms.';
+    // At most 96 characters (4.41.0), so the Mac app's (with ".mac") stays within the 100 a sign-in with Microsoft allows.
+    if (!preg_match('/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/', $v['app_id']) || strlen($v['app_id']) > 96) {
+        $e['app_id'] = 'Use lower-case letters and numbers in parts joined by dots, each starting with a letter, such as org.example.cms, up to 96 characters.';
     }
     // Names go into build files: letters, numbers, spaces and plain punctuation only.
     $plain = '/^[\p{L}\p{N} .,&\'()\-]+$/u';
@@ -83,6 +91,18 @@ function appkit_set_lines(string $text, array $pairs, string $sep): string {
     return $text;
 }
 
+/** Replace "key: ..." lines that are there, each at most once (4.41.0: the Mac app's settings,
+ *  which a kit made from an older source does not have). */
+function appkit_set_lines_if_present(string $text, array $pairs): string {
+    foreach ($pairs as $key => $value) {
+        $re = '/^(\s*' . preg_quote($key, '/') . '):\s.*$/m';
+        $n = preg_match_all($re, $text);
+        if ($n > 1) throw new RuntimeException("The app source has more than one $key setting.");
+        if ($n === 1) $text = appkit_set_lines($text, [$key => $value], ':');
+    }
+    return $text;
+}
+
 /** The brand icon at $size, as PNG bytes, on white (the App Store refuses a see-through icon). */
 function appkit_icon(int $size, bool $opaque): ?string {
     if (!brand_icon_uploaded() || !function_exists('imagecreatefrompng')) return null;
@@ -103,13 +123,14 @@ function appkit_readme(array $v): string {
     $server = appkit_server();
     $org = trim((string)(brand('name') ?: cfg('name')));
     $team = $v['apple_team'] !== '' ? $v['apple_team'] : 'your 10-character team ID (Apple Developer, Membership)';
+    $macId = appkit_mac_id($v['app_id']);
     return <<<MD
-# {$v['display_name']}: your own phone apps
+# {$v['display_name']}: your own phone and Mac apps
 
-This kit is the source of the Android and iPhone apps for {$org}. It is already set to:
+This kit is the source of the Android, iPhone and Mac apps for {$org}. It is already set to:
 - your name ("{$v['display_name']}" under the icon; "{$v['signin_title']}" on the sign-in screen)
 - your server (https://{$server})
-- your app ID ({$v['app_id']})
+- your app ID ({$v['app_id']}; the Mac app's is {$macId})
 - your icon, if one was uploaded on Settings, Branding
 
 Your staff sign in with their usual accounts. The apps are free software under the GPL (see LICENSE).
@@ -150,7 +171,20 @@ You need a Mac with Xcode, and xcodegen (`brew install xcodegen`).
    - **TestFlight:** in App Store Connect, open TestFlight, Internal Testing, and add your staff as App Store Connect users (up to 100). They install the TestFlight app and accept the invitation. No Apple review is needed. Builds expire after 90 days, so upload a fresh one at least that often.
    - **Custom app (Apple Business Manager):** publish it privately to your organisation for good.
 
-Raise the build number before each new upload: cms.versionCode in android/gradle.properties, CURRENT_PROJECT_VERSION in ios/project.yml. The stores refuse a number they have seen.
+## Mac
+
+The Mac app is built from the iPhone app's source (the CaseManagementMac scheme). It is given to staff as a download, signed with your organisation's Developer ID and checked by Apple (notarized), so a Mac opens it without warnings. You need the same Mac, Xcode, xcodegen and Apple Developer Program membership as for the iPhone.
+
+1. In Xcode, open Settings, Accounts, choose your team, then Manage Certificates, and add a **Developer ID Application** certificate (only the team's Account Holder can make it).
+2. Make an app-specific password at account.apple.com (Sign-In and Security, App-Specific Passwords), then store it once for the notary service, in Terminal:
+   `xcrun notarytool store-credentials cms-notary --apple-id your-apple-id@example.org --team-id {$team}`
+   It asks for the app-specific password and keeps it in your keychain; it is never written into the source.
+3. The Mac app's ID is {$macId} (CMS_MAC_BUNDLE_ID in ios/project.yml). If Xcode asks, let it register this ID in your developer account (Certificates, Identifiers & Profiles); the Mac app is not added to App Store Connect.
+4. From the ios folder, run `xcodegen generate`, then `./mac-release.sh`. It builds the Mac app, signs it, sends it to Apple to be checked, attaches Apple's approval (stapling) and makes a zip named after your app and its version in ios/build/mac.
+5. Put the zip where your staff can download it (your intranet, a shared drive, or a release page). Staff download it, open it, and drag the app to Applications. They sign in as on the iPhone.
+6. To have the app tell staff when a newer version is out, set CMS_MAC_DOWNLOAD_URL in ios/project.yml to the page where you put the zip (it is empty in this kit, so no Download button is shown).
+
+Raise the build number before each new upload: cms.versionCode in android/gradle.properties, CURRENT_PROJECT_VERSION in ios/project.yml (the iPhone and Mac apps share it). The stores refuse a number they have seen.
 
 ## Privacy answers both stores ask for
 
@@ -184,17 +218,25 @@ function appkit_build(array $v): string {
             'cms.appId' => $v['app_id'], 'cms.displayName' => appkit_prop($v['display_name']), 'cms.spokenName' => appkit_prop($v['spoken_name']),
             'cms.signinTitle' => appkit_prop($v['signin_title']), 'cms.defaultServer' => appkit_prop(appkit_server()),
         ], '='));
-        $zip->addFromString('ios/project.yml', appkit_set_lines($py, [
+        $py = appkit_set_lines($py, [
             'CMS_BUNDLE_ID' => $v['app_id'], 'CMS_TEAM' => appkit_yaml($v['apple_team']), 'CMS_DISPLAY_NAME' => appkit_yaml($v['display_name']),
             'CMS_SPOKEN_NAME' => appkit_yaml($v['spoken_name']), 'CMS_SIGNIN_TITLE' => appkit_yaml($v['signin_title']), 'CMS_DEFAULT_SERVER' => appkit_yaml(appkit_server()),
-        ], ':'));
+        ], ':');
+        // 4.41.0: the Mac app's ID, and no download page (the built-in one is this project's own
+        // releases, not the organisation's), when the source has them.
+        $zip->addFromString('ios/project.yml', appkit_set_lines_if_present($py, ['CMS_MAC_BUNDLE_ID' => appkit_mac_id($v['app_id']), 'CMS_MAC_DOWNLOAD_URL' => appkit_yaml('')]));
         // The organisation's own icon, when it uploaded one (Settings, Branding).
         foreach (APPKIT_ANDROID_ICONS as $dir => $px) {
             if (($png = appkit_icon($px, false)) !== null) $zip->addFromString("android/app/src/main/res/mipmap-$dir/ic_launcher.png", $png);
         }
+        // Every app icon set's pictures (4.41.0: the Mac app's too, at each of its sizes), each at
+        // the size of the picture it replaces; the private icon set is never in the kit.
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $n = (string)$zip->getNameIndex($i);
-            if (preg_match('~^ios/Sources/[^/]+\.xcassets/AppIcon\.appiconset/[^/]+\.png$~', $n) && ($png = appkit_icon(1024, true)) !== null) $zip->addFromString($n, $png);
+            if (!preg_match('~^ios/(Sources|Mac)/(.+/)?[^/]+\.xcassets/[^/]*AppIcon\.appiconset/[^/]+\.png$~', $n) || str_contains($n, 'Private')) continue;
+            $size = @getimagesizefromstring((string)$zip->getFromIndex($i));
+            $px = $size && $size[0] === $size[1] && $size[0] >= 16 && $size[0] <= 1024 ? (int)$size[0] : 1024;
+            if (($png = appkit_icon($px, true)) !== null) $zip->addFromString($n, $png);
         }
         $zip->addFromString('BUILD-YOUR-APPS.md', appkit_readme($v));
     } catch (Throwable $e) {

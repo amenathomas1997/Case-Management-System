@@ -457,7 +457,7 @@ function privacy_incident_report(array $in, array $user, string $channel): array
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
     }
-    audit((int)$user['id'], 'privacy_incident.add', 'privacy_incident', $newId, $kind . ($channel === 'mobile' ? ' (mobile)' : ''));
+    audit((int)$user['id'], 'privacy_incident.add', 'privacy_incident', $newId, $kind . ($channel === 'mobile' ? api_via_suffix() : ''));
     notify_admin_users('Privacy incident reported: ' . $kind, 'privacy_incidents.php?id=' . $newId);
     return ['id' => $newId, 'deadline' => $deadline, 'message' => privacy_incident_reported_message($deadline)];
 }
@@ -572,7 +572,94 @@ function client_records_copy_publish(int $clientId, int $actor): int {
     return $docId;
 }
 
-/* ---------- Phones signed in to the app (3.0.39) ---------- */
+/* ---------- Phones signed in to the app (3.0.39); the Mac app too (4.41.0) ---------- */
+
+/** Which app sent this request, from its X-App-Version (4.12.0; 4.41.0 the Mac app): "Android app"
+ *  (the Android app's header ends "Android"), "Mac app" (the Mac app's starts "Mac", as in
+ *  "Mac 4.41.0 (72)"), "iPhone app" for any other header, or $none when there is none. */
+function app_client_name(string $none = 'iPhone app'): string {
+    $h = (string)($_SERVER['HTTP_X_APP_VERSION'] ?? '');
+    if (str_contains($h, 'Android')) return 'Android app';
+    if (preg_match('/\bMac\b/', $h)) return 'Mac app';
+    return $h !== '' ? 'iPhone app' : $none;
+}
+
+/** What the apps' actions add to the audit log and other stored lines (4.41.0): " (mobile)" from the
+ *  phone apps (as before), " (Mac app)" from the Mac app. */
+function api_via_suffix(): string {
+    return app_request_is_mac() ? ' (Mac app)' : ' (mobile)';
+}
+
+/** The same without its leading space, for a detail that is only that: "(mobile)" or "(Mac app)". */
+function api_via_tag(): string {
+    return ltrim(api_via_suffix());
+}
+
+/** The word inside a longer bracket, as in "(to trash, mobile)": "mobile" or "Mac app". */
+function api_via_word(): string {
+    return app_request_is_mac() ? 'Mac app' : 'mobile';
+}
+
+/** A shared helper's channel as its audit line says it (4.41.0): "mobile" from the apps is
+ *  api_via_word() ("Mac app" from the Mac); any other channel ("web", "voice") as it is. */
+function app_channel_word(string $channel): string {
+    return $channel === 'mobile' ? api_via_word() : $channel;
+}
+
+/** A client's status history line for a change made in the apps: "Updated from mobile" (the phone
+ *  apps, as before) or "Updated from the Mac app". */
+function api_via_updated(): string {
+    return app_request_is_mac() ? 'Updated from the Mac app' : 'Updated from mobile';
+}
+
+/** Whether this request came from the Mac app (4.41.0). */
+function app_request_is_mac(): bool {
+    return app_client_name('') === 'Mac app';
+}
+
+/** The device a request came from, for sentences such as "Check the phone's clock" (4.41.0):
+ *  "Mac" from the Mac app, "phone" otherwise (the phone apps' wording, unchanged). */
+function app_device_word(): string {
+    return app_request_is_mac() ? 'Mac' : 'phone';
+}
+
+/** What the Mac app's sessions carry after their name (4.41.0), so the list says which are Macs. */
+const APP_MAC_DEVICE_SUFFIX = ' (Mac app)';
+
+/** The device name kept with a new app session (verify and sso_exchange): the name the app gives,
+ *  control characters made spaces, at most 120 characters, or null. From the Mac app it ends
+ *  " (Mac app)" ("Mac app" alone when it gives none), so the list and its messages say "Mac". */
+function app_device_name_to_store(mixed $given): ?string {
+    $name = mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', is_string($given) ? $given : '') ?? ''), 0, 120);
+    if (!app_request_is_mac()) return $name !== '' ? $name : null;
+    if ($name === '' || strcasecmp($name, 'Mac') === 0) return 'Mac app';
+    return mb_substr($name, 0, 120 - mb_strlen(APP_MAC_DEVICE_SUFFIX)) . APP_MAC_DEVICE_SUFFIX;
+}
+
+/** The name as the app gave it, without the Mac app's " (Mac app)" ('' for the Mac app's "Mac app"): for the sign-in audit. */
+function app_device_bare_name(string $stored): string {
+    if ($stored === 'Mac app') return '';
+    return str_ends_with($stored, APP_MAC_DEVICE_SUFFIX) ? substr($stored, 0, -strlen(APP_MAC_DEVICE_SUFFIX)) : $stored;
+}
+
+/** Whether an app session (an api_tokens row) is the Mac app's (4.41.0). */
+function app_device_is_mac(array $d): bool {
+    $n = (string)($d['device_name'] ?? '');
+    return $n === 'Mac app' || str_ends_with($n, APP_MAC_DEVICE_SUFFIX);
+}
+
+/** "Mac" for the Mac app's session, "phone" for the phone apps' (4.41.0). */
+function app_device_noun(array $d): string {
+    return app_device_is_mac($d) ? 'Mac' : 'phone';
+}
+
+/** The noun for one of a person's app sessions by its id ("phone" when it is not found). */
+function app_device_noun_for(int $tokenId, int $userId): string {
+    $q = db()->prepare('SELECT device_name FROM api_tokens WHERE id = ? AND user_id = ?');
+    $q->execute([$tokenId, $userId]);
+    $row = $q->fetch();
+    return $row ? app_device_noun($row) : 'phone';
+}
 
 /** One account's app sessions: in use, ended in the last 90 days (a phone switched off can
  *  still be reported lost, 4.27.0), waiting to be wiped, or sent the wipe in the last 30 days. */
@@ -615,7 +702,7 @@ function app_device_action(int $tokenId, int $userId, bool $lost, int $actor, st
     return true;
 }
 
-/** A phone's name as the list shows it. */
+/** A device's name as the list shows it ("A phone" when the phone app gave none). */
 function app_device_name(array $d): string {
     return (string)($d['device_name'] ?: 'A phone');
 }
@@ -633,16 +720,21 @@ function app_device_buttons(array $d): array {
     return ['sign_out' => !$flagged && $live, 'report_lost' => !$flagged];
 }
 
-/** What the person is told after Sign out or Report lost and wipe (account.php and the apps). */
-function app_device_action_message(bool $ok, bool $lost): string {
-    if (!$ok) return 'That phone was already signed out or reported lost.';
-    return $lost ? 'Reported lost. The next time that phone connects, the app removes everything it keeps and signs out. Change your password too if someone may know it.'
-        : 'That phone is signed out of the app.';
+/** What the person is told after Sign out or Report lost and wipe (account.php and the apps).
+ *  $noun (4.41.0): "Mac" for the Mac app's session (app_device_noun), else "phone". */
+function app_device_action_message(bool $ok, bool $lost, string $noun = 'phone'): string {
+    if (!$ok) return 'That ' . $noun . ' was already signed out or reported lost.';
+    return $lost ? 'Reported lost. The next time that ' . $noun . ' connects, the app removes everything it keeps and signs out. Change your password too if someone may know it.'
+        : 'That ' . $noun . ' is signed out of the app.';
 }
+
+/** The devices list's heading and introduction (account.php, users.php; 4.41.0: Macs too). */
+const APP_DEVICES_HEADING = 'Phones and Macs signed in to the app';
+const APP_DEVICES_INTRO = 'If a phone or Mac is lost or stolen, choose Report lost and wipe: the next time it connects, the app removes its drafts, unsent offline entries and saved lists, and signs out.';
 
 /** The devices list and its buttons, for users.php (an administrator) and account.php (oneself). */
 function app_devices_html(array $devices, string $action, array $hidden): string {
-    if (!$devices) return '<p class="muted">Not signed in to the mobile app on any phone.</p>';
+    if (!$devices) return '<p class="muted">Not signed in to the app on any phone or Mac.</p>';
     $fields = '';
     foreach ($hidden as $k => $v) $fields .= '<input type="hidden" name="' . h($k) . '" value="' . h((string)$v) . '">';
     $out = '<ul>';
@@ -716,7 +808,7 @@ function consent_withdraw(int $clientId, int $consentId, int $actor): array {
 function privacy_notice_record(int $clientId, string $how, int $actor, string $channel = 'web'): array {
     if (!in_array($how, PRIVACY_NOTICE_METHODS, true)) return ['ok' => false, 'error' => 'Choose how the privacy notice was given.'];
     db()->prepare('UPDATE clients SET privacy_notice_at = NOW(), privacy_notice_by = ?, privacy_notice_how = ? WHERE id = ?')->execute([$actor, $how, $clientId]);
-    audit($actor, 'client.privacy_notice', 'client', $clientId, $how . ($channel === 'mobile' ? ' (mobile)' : ''));
+    audit($actor, 'client.privacy_notice', 'client', $clientId, $how . ($channel === 'mobile' ? api_via_suffix() : ''));
     return ['ok' => true, 'message' => 'Recorded: privacy notice given (' . mb_strtolower($how) . ').'];
 }
 

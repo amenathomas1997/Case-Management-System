@@ -1,6 +1,7 @@
 <?php
 /**
- * Session recordings made in the iPhone app and turned into case notes (4.40.0).
+ * Session recordings made in the iPhone app and turned into case notes (4.40.0). The Mac app
+ * (4.41.0) does not record yet; its wording is here for when it does (4.42.0).
  *
  * The phone records the session, turns the speech into text on the phone itself and keeps the
  * audio for RECORDING_KEEP_DAYS days. Neither the audio nor the transcript is ever stored here:
@@ -80,7 +81,7 @@ function recording_summary(array $r): string {
     $name = trim((string)($r['recorded_by_name'] ?? ''));
     return 'Drafted from a session recording made in the ' . (string)$r['app'] . ' on ' . fmt_date((string)$r['recorded_at'])
         . ' (' . recording_duration_words((int)$r['duration_seconds']) . '). Everyone on the session agreed to be recorded (confirmed by '
-        . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . '). The recording stayed on that phone.';
+        . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . '). The recording stayed on that ' . ((string)$r['app'] === 'Mac app' ? 'Mac' : 'phone') . '.';
 }
 
 /** The recording rows of these notes, by note id, each with recorded_by_name. Empty before the upgrade. */
@@ -126,9 +127,9 @@ function recording_input(mixed $raw): array {
     $fmt = ' written YYYY-MM-DD HH:MM:SS in the website\'s time zone';
     $rec = recording_time($raw['recorded_at'] ?? null);
     if ($rec === null) return [null, 'The recording time (recorded_at) must be a date and time' . $fmt . '.'];
-    if ($rec > time() + 300) return [null, 'The recording time (recorded_at) is in the future. Check the phone\'s date and time.'];
+    if ($rec > time() + 300) return [null, 'The recording time (recorded_at) is in the future. Check the ' . app_device_word() . '\'s date and time.'];
     // Kept on the phone for RECORDING_KEEP_DAYS days, and a note may then wait in the offline queue for up to 30 more.
-    if ($rec < time() - (RECORDING_KEEP_DAYS + 31) * 86400) return [null, 'The recording time (recorded_at) is more than ' . (RECORDING_KEEP_DAYS + 31) . ' days ago: recordings are kept on the phone for ' . RECORDING_KEEP_DAYS . ' days.'];
+    if ($rec < time() - (RECORDING_KEEP_DAYS + 31) * 86400) return [null, 'The recording time (recorded_at) is more than ' . (RECORDING_KEEP_DAYS + 31) . ' days ago: recordings are kept on the ' . app_device_word() . ' for ' . RECORDING_KEEP_DAYS . ' days.'];
     $dur = $raw['duration_seconds'] ?? null;
     if (is_float($dur) && floor($dur) === $dur) $dur = (int)$dur;
     if (!is_int($dur) || $dur < 1 || $dur > RECORDING_MAX_SECONDS) return [null, 'The recording length (duration_seconds) must be a whole number of seconds from 1 to ' . RECORDING_MAX_SECONDS . ' (6 hours).'];

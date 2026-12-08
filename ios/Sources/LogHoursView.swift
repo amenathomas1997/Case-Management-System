@@ -78,7 +78,7 @@ struct LogHoursView: View {
                         Text("\(track.client) — \(track.title)").tag(track.id as Int?)
                     }
                 }
-                .onChange(of: selectedTrack) { newValue in
+                .onValueChange(of: selectedTrack) { newValue in
                     let track = tracks.first(where: { $0.id == newValue })
                     if let trackType = track?.serviceType { serviceType = trackType }
                     rsaCategory = track?.visitCategories?.first ?? ""
@@ -173,20 +173,20 @@ struct LogHoursView: View {
                 if let tid = draftTrackId ?? selectedTrack { clearDraft(tid) }
                 dismiss()
             }
-            .onChange(of: descriptionText) { _ in saveDraft() }
-            .onChange(of: sessionNote) { _ in saveDraft() }
-            .onChange(of: mileage) { _ in saveDraft() }
-            .onChange(of: hoursText) { _ in saveDraft() }
-            .onChange(of: date) { _ in
+            .onValueChange(of: descriptionText) { _ in saveDraft() }
+            .onValueChange(of: sessionNote) { _ in saveDraft() }
+            .onValueChange(of: mileage) { _ in saveDraft() }
+            .onValueChange(of: hoursText) { _ in saveDraft() }
+            .onValueChange(of: date) { _ in
                 // The authorization problem was for the date it was sent with.
                 clearAuthorizationIssue()
                 saveDraft()
             }
-            .onChange(of: serviceType) { _ in saveDraft() }
-            .onChange(of: rsaCategory) { _ in saveDraft() }
-            .onChange(of: selectedGoal) { _ in saveDraft() }
+            .onValueChange(of: serviceType) { _ in saveDraft() }
+            .onValueChange(of: rsaCategory) { _ in saveDraft() }
+            .onValueChange(of: selectedGoal) { _ in saveDraft() }
             .task { await loadTracks() }
-            .refreshable { await loadTracks() }
+            .screenRefreshable { await loadTracks() }
         }
     }
 
@@ -335,13 +335,13 @@ struct LogHoursView: View {
             let cached = TrackCache.load(owner: api.userId)
             guard !cached.isEmpty else {
                 showFormError(APIError.network.localizedDescription
-                    + " No training tracks are saved on this phone yet: open a client's screen while connected to keep their tracks here.", in: &self.error)
+                    + Platform.onDevice(" No training tracks are saved on this phone yet: open a client's screen while connected to keep their tracks here."), in: &self.error)
                 return
             }
             tracks = cached
             if !tracks.contains(where: { $0.id == selectedTrack }) { selectedTrack = nil; rsaCategory = "" }
             applyInitialTrack()
-            let notice = "No connection — showing the training tracks saved on this phone, which may be out of date. Hours logged now are saved here and sync automatically."
+            let notice = Platform.onDevice("No connection — showing the training tracks saved on this phone, which may be out of date. Hours logged now are saved here and sync automatically.")
             if tracksNotice != notice { announce(notice) }
             tracksNotice = notice
         } catch {
@@ -421,7 +421,7 @@ struct LogHoursView: View {
             // No signal: keep the entry on the phone and sync automatically.
             do {
                 try api.enqueue("log_hours", body: body, label: noteOnly ? "Session note" : "Hours: \(trimmedDescription.prefix(40))")
-                confirmation = "No connection — saved on this phone, will sync automatically."
+                confirmation = Platform.onDevice("No connection — saved on this phone, will sync automatically.")
                 announce(confirmation!)
                 clearDraft(trackId)
                 descriptionText = ""

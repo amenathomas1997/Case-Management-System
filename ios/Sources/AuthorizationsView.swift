@@ -171,7 +171,7 @@ struct AuthorizationsView: View {
         .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let e = opened { AuthorizationReviewView(emailId: e.id, onDismissed: dismissedHere) }
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 

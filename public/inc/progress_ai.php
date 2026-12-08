@@ -92,7 +92,7 @@ function goal_progress_record(int $goalId, array $in, array $user, string $chann
             ->execute([$goalId, $pct, $gs, $note, $user['id'], $idemKey, $createdAt]);
         db()->commit();
     } catch (Throwable $e) { if (db()->inTransaction()) db()->rollBack(); throw $e; }
-    audit((int)$user['id'], 'goal.status', 'goal', $goalId, $gs . ' ' . $pct . '%' . ($channel === 'mobile' ? ' (mobile)' : ''));
+    audit((int)$user['id'], 'goal.status', 'goal', $goalId, $gs . ' ' . $pct . '%' . ($channel === 'mobile' ? api_via_suffix() : ''));
     return ['ok' => true, 'status' => $gs, 'pct' => $pct,
         'message' => 'Progress recorded for goal "' . mb_strimwidth((string)$cur['specific_goal'], 0, 80, '…') . '": ' . $pct . '% (' . $gs . ').'];
 }

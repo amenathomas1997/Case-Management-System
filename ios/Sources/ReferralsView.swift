@@ -293,10 +293,10 @@ struct ReferralsView: View {
                 // not reload it, and a referral handed to a colleague must leave it.
                 ReferralDetailView(referralId: id) { Task { await load() } }
             }
-            .refreshable { await load() }
+            .screenRefreshable { await load() }
             .task { await load() }
-            .onChange(of: statusFilter) { _ in Task { await load(announcing: true) } }
-            .onChange(of: whoFilter) { _ in Task { await load(announcing: true) } }
+            .onValueChange(of: statusFilter) { _ in Task { await load(announcing: true) } }
+            .onValueChange(of: whoFilter) { _ in Task { await load(announcing: true) } }
             .modifier(ReadablePickers(inNavigationStack: true))
         }
     }
@@ -549,7 +549,7 @@ struct ReferralDetailView: View {
         } message: {
             Text("A closed record is reopened to Pending Assessment, with the referral's intake note.")
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
         .disabled(busy)
     }

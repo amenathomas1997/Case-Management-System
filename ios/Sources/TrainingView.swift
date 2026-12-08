@@ -31,7 +31,7 @@ struct TrainingView: View {
         }
         .navigationTitle("My training")
         .task { await load() }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
     }
 
     private func load() async {

@@ -155,7 +155,7 @@ struct TasksView: View {
                 Picker("Filter: due date", selection: $due) {
                     ForEach(taskDueChoices, id: \.value) { choice in Text(choice.label).tag(choice.value) }
                 }
-                .onChange(of: due) { _ in Task { await load(announceFilter: true) } }
+                .onValueChange(of: due) { _ in Task { await load(announceFilter: true) } }
                 if let data {
                     if data.tasks.isEmpty {
                         Text(filtered ? "No tasks match these filters." : (showAll ? "No tasks." : "No open tasks."))
@@ -182,10 +182,10 @@ struct TasksView: View {
                     ProgressView("Loading tasks…")
                 }
             }
-            .onChange(of: error) { message in
+            .onValueChange(of: error) { message in
                 guard let message else { return }
                 claimFormErrorFocus(message)   // VoiceOver is put on the banner, which reads it
-                DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
+                DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     focusedTask = -2
@@ -194,7 +194,7 @@ struct TasksView: View {
         }
         .searchable(text: $search, prompt: "Search task titles and details")
         .onSubmit(of: .search) { Task { await load() } }
-        .onChange(of: search) { text in if text.isEmpty { Task { await load() } } }
+        .onValueChange(of: search) { text in if text.isEmpty { Task { await load() } } }
         .navigationTitle("Tasks")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -241,7 +241,7 @@ struct TasksView: View {
             TaskEditSheet(existing: task, canAssign: data?.canAssign ?? false, canLinkClient: data?.canLinkClient ?? false,
                           staff: data?.staff ?? []) { message in sheetResult = message; Task { await load() } }
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 
@@ -386,7 +386,7 @@ struct TasksView: View {
             do {
                 try api.enqueue("complete_task", body: body, label: (reopen ? "Reopen task: " : "Task done: ") + String(task.title.prefix(40)))
                 queuedTasks.insert(task.id)
-                announce("No signal. This is kept on this iPhone and saved when you are back online.")
+                announce(Platform.onDevice("No signal. This is kept on this iPhone and saved when you are back online."))
             } catch { showFormError(error.localizedDescription, in: &self.error) }
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }
@@ -577,9 +577,9 @@ struct TaskEditSheet: View {
                 DraftStore.clear(key: draftKey, owner: api.userId); dismiss()
             }
             .onAppear(perform: start)
-            .onChange(of: title) { _ in saveDraft() }
-            .onChange(of: details) { _ in saveDraft() }
-            .onChange(of: due) { _ in saveDraft() }
+            .onValueChange(of: title) { _ in saveDraft() }
+            .onValueChange(of: details) { _ in saveDraft() }
+            .onValueChange(of: due) { _ in saveDraft() }
         }
     }
 

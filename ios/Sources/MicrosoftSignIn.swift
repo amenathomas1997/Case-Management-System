@@ -1,7 +1,11 @@
 import AuthenticationServices
 import CryptoKit
 import Foundation
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// 4.39.0: Sign in with Microsoft from the app (RFC 8252). The website's own sso.php does the
 /// Microsoft part and hands back a one-time code that only this sign-in can redeem: the code is
@@ -92,8 +96,13 @@ final class MicrosoftBrowser: NSObject, ASWebAuthenticationPresentationContextPr
         // 4.39.0 review (I1): one sheet at a time.
         guard session == nil else { return .failed }
         // The key window, read here on the main actor and handed to the sheet when it asks.
+        #if os(macOS)
+        // The Mac app's key window (the sign-in window or the sheet that asked).
+        if let key = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { anchor = key }
+        #else
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         if let key = windows.first(where: \.isKeyWindow) ?? windows.first { anchor = key }
+        #endif
         return await withCheckedContinuation { (waiter: CheckedContinuation<Outcome, Never>) in
             // Answered once: a sheet that cannot start may also call its handler.
             let once = Once(waiter)

@@ -113,7 +113,7 @@ page_header('Reset password');
       <input type="password" id="confirm_password" name="confirm_password" required autocomplete="new-password" <?= field_aria('confirm_password') ?>>
       <?= field_error('confirm_password') ?>
     </div>
-    <?php $fxList = ['signs this account out on every device, including the mobile app'];
+    <?php $fxList = ['signs this account out on every device, including the phone and Mac apps'];
     if ($pkCount) $fxList[] = 'removes its ' . $pkCount . ' passkey' . ($pkCount === 1 ? '' : 's') . ' (they can be added again from My Account)';
     if ((string)$fx['cal'] !== '') $fxList[] = 'turns off its calendar subscription address';
     $fxLast = array_pop($fxList); ?>

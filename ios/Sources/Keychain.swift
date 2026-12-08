@@ -8,12 +8,32 @@ enum Keychain {
     /// The app's own ID (4.6.0: CMS_BUNDLE_ID), so each organisation's build keeps its own items.
     private static let service = Bundle.main.bundleIdentifier ?? "cms"
 
-    static func save(_ value: String, for key: String) {
-        let base: [String: Any] = [
+    #if os(macOS)
+    /// The Mac app (4.41.0) signed with its own keychain group keeps the token as the iPhone
+    /// does, in the data-protection keychain under that group (this Mac only, readable while it
+    /// is unlocked). A local build signed without the group uses the login keychain, where the
+    /// app's sandbox keeps the item to the app.
+    private static let dataProtection: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        return SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) != nil
+    }()
+    #endif
+
+    /// The item for `key`, in the keychain this build keeps it in.
+    private static func itemQuery(_ key: String) -> [String: Any] {
+        var base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
         ]
+        #if os(macOS)
+        if dataProtection { base[kSecUseDataProtectionKeychain as String] = true }
+        #endif
+        return base
+    }
+
+    static func save(_ value: String, for key: String) {
+        let base = itemQuery(key)
         SecItemDelete(base as CFDictionary)
         guard !value.isEmpty, let data = value.data(using: .utf8) else { return }
         var attributes = base
@@ -23,11 +43,7 @@ enum Keychain {
     }
 
     static func load(_ key: String) -> String {
-        let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key,
-        ]
+        let base = itemQuery(key)
         var query = base
         query[kSecReturnData as String] = true
         query[kSecReturnAttributes as String] = true
@@ -48,11 +64,7 @@ enum Keychain {
     }
 
     static func delete(_ key: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key,
-        ]
+        let query = itemQuery(key)
         SecItemDelete(query as CFDictionary)
     }
 }

@@ -199,9 +199,9 @@ function audit_action_label(string $code): string {
         'toggle' => 'turned on or off', 'issue' => 'issued', 'return' => 'returned', 'ask' => 'question asked',
         'draft' => 'draft written', 'ai.draft' => 'AI draft written', 'risk' => 'risk check', 'config' => 'settings changed',
         'enable' => 'turned on', 'disable' => 'turned off', 'regen' => 'address created or replaced',
-        'lockout' => 'locked after repeated failures', 'sso_fail' => 'Microsoft sign-in failed', 'sso_app_code' => 'phone app sign-in with Microsoft confirmed',
+        'lockout' => 'locked after repeated failures', 'sso_fail' => 'Microsoft sign-in failed', 'sso_app_code' => 'app sign-in with Microsoft confirmed (phone or Mac app)',
         'passkey_replay' => 'passkey response refused as a possible replay', 'revoke' => 'access revoked',
-        'revoke_app' => 'mobile app signed out', 'reset' => 'reset', 'reset_link' => 'reset link sent',
+        'revoke_app' => 'signed out of the phone and Mac apps', 'reset' => 'reset', 'reset_link' => 'reset link sent',
         'clear_lockout' => 'lockout cleared', 'calfeed_clear' => 'calendar subscription address turned off', 'sso_bind' => 'linked to a Microsoft account', 'provision' => 'created by Microsoft sign-in',
         'transfer' => 'caseload transferred', 'group' => 'permission group changed', 'hours' => 'weekly hours changed',
         'change' => 'changed', 'test' => 'connection tested', 'log' => 'logged', 'complete' => 'completed', 'done' => 'completed',
@@ -212,7 +212,7 @@ function audit_action_label(string $code): string {
         'schedule' => 'scheduled', 'snooze' => 'snoozed', 'skip' => 'skipped', 'request' => 'requested',
         'open' => 'opened',
         'replace' => 'counselor replaced on all their clients', 'move' => 'moved to a new time', 'amend_request' => 'amendment requested', 'amend_reply' => 'amendment reply recorded',
-        'device_wiped' => 'lost phone wiped', 'device_lost' => 'phone reported lost', 'device_signout' => 'phone signed out',
+        'device_wiped' => 'lost phone or Mac wiped', 'device_lost' => 'phone or Mac reported lost', 'device_signout' => 'phone or Mac signed out',
         'assess' => 'risk assessed', 'person' => 'affected person added', 'notice' => 'notice recorded', 'followup' => 'follow-up recorded',
         'close' => 'closed', 'reopen' => 'reopened',
         'addendum' => 'addendum added', 'hold' => 'hold placed or lifted', 'privacy_notice' => 'privacy notice given',
@@ -235,8 +235,8 @@ function audit_login_label(string $key): string {
     if (str_starts_with($key, 'verify:')) return 'Sign-in code: ' . substr($key, 7);
     if ($key === 'verify-anon') return 'Sign-in code sent with no sign-in pending (counted against the sender only)';
     if (str_starts_with($key, 'reauth:')) return 'Password re-check: ' . substr($key, 7);
-    if (str_starts_with($key, 'sso-code:')) return 'Phone app Microsoft sign-in: code refused';   // 4.39.0 (the address is its own column)
-    if (str_starts_with($key, 'sso-issue:')) return 'Phone app Microsoft sign-in: code made';   // 4.39.0 (a limiter row)
+    if (str_starts_with($key, 'sso-code:')) return 'App Microsoft sign-in (phone or Mac): code refused';   // 4.39.0; 4.41.0 the Mac app too (the address is its own column)
+    if (str_starts_with($key, 'sso-issue:')) return 'App Microsoft sign-in (phone or Mac): code made';   // 4.39.0; 4.41.0 the Mac app too (a limiter row)
     return $key;
 }
 

@@ -34,7 +34,8 @@ $gp=(string)$k->getFromName('android/gradle.properties'); $py=(string)$k->getFro
 check(str_contains($gp,"cms.appId=org.synthetic.cms\n") && str_contains($gp,'cms.displayName=Synth\\u00E9tic AT') && str_contains($gp,"cms.defaultServer=example.invalid\n") && str_contains($gp,'cms.signinTitle=Synthetic AT (staff)'),'Android gets the app ID, names (non-ASCII escaped) and server');
 check(str_contains($py,'CMS_BUNDLE_ID: org.synthetic.cms') && str_contains($py,'CMS_TEAM: "ABCDE12345"') && str_contains($py,'CMS_DISPLAY_NAME: "Synthétic AT"') && str_contains($py,'CMS_DEFAULT_SERVER: "example.invalid"') && !str_contains($py,'org.example.cms'),'The iPhone app gets the same, with none of the built-in example values left');
 $ai=imagecreatefromstring((string)$k->getFromName('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png'));
-$iosIcon=null; for ($i=0;$i<$k->numFiles;$i++) if (preg_match('~AppIcon\.appiconset/.+\.png$~',(string)$k->getNameIndex($i))) $iosIcon=imagecreatefromstring((string)$k->getFromIndex($i));
+// 4.41.0: the set also holds the Mac sizes (mac-16.png to mac-512.png), so the 1024 picture is picked by name.
+$iosIcon=null; for ($i=0;$i<$k->numFiles;$i++) if (preg_match('~AppIcon\.appiconset/icon-1024\.png$~',(string)$k->getNameIndex($i))) $iosIcon=imagecreatefromstring((string)$k->getFromIndex($i));
 check($ai && imagesx($ai)===192 && (imagecolorat($ai,96,96)>>16 & 0xFF)>150 && $iosIcon && imagesx($iosIcon)===1024 && (imagecolorat($iosIcon,512,512)>>16 & 0xFF)>150,'The kit carries the organisation\'s own icon, at each size');
 check(str_contains((string)$k->getFromName('BUILD-YOUR-APPS.md'),'org.synthetic.cms') && str_contains((string)$k->getFromName('BUILD-YOUR-APPS.md'),'TestFlight'),'The kit explains how to build the apps and hand them to staff');
 $k->close();

@@ -33,7 +33,7 @@ struct SignaturePad: View {
         .overlay(GeometryReader { g in
             Color.clear
                 .onAppear { padSize = g.size }
-                .onChange(of: g.size) { padSize = $0 }
+                .onValueChange(of: g.size) { padSize = $0 }
         })
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -50,7 +50,7 @@ struct SignaturePad: View {
                     onDrawing(false)    // also here: a quick tap may end before `stroking` is seen to change
                 }
         )
-        .onChange(of: stroking) { active in
+        .onValueChange(of: stroking) { active in
             // A cancelled stroke keeps what was drawn (as onEnded would), so the next stroke
             // is never joined onto it.
             if !active && !current.isEmpty {
@@ -136,7 +136,7 @@ struct SignatureSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let error { ErrorBanner(message: error) }
-                    Text("Hand the phone to \(clientName) to sign — the signature appears on the invoice as proof of service. When this closes, the app locks until you unlock it.")
+                    Text(Platform.onDevice("Hand the phone to \(clientName) to sign — the signature appears on the invoice as proof of service. When this closes, the app locks until you unlock it."))
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     // Above the pad, so the keyboard never covers it (it slides over the pad instead).
@@ -214,7 +214,7 @@ struct SignatureSheet: View {
             }
             // No swipe-down: every way out goes through the lock.
             .interactiveDismissDisabled(true)
-            .onChange(of: strokes.count) { count in
+            .onValueChange(of: strokes.count) { count in
                 if count == 0 {
                     announce("Signature cleared.")
                 } else if count == 1 {
@@ -222,7 +222,7 @@ struct SignatureSheet: View {
                                           : "Mark recorded. Keep signing — it is too short to save yet.")
                 }
             }
-            .onChange(of: hasSignature) { ready in
+            .onValueChange(of: hasSignature) { ready in
                 if ready && strokes.count > 1 { announce("Signature drawn. Save signature is available.") }
             }
         }
@@ -263,6 +263,9 @@ struct SignatureSheet: View {
                           height: max(padSize.height, ink.map(\.y).max() ?? 0))
         // ONE scale factor for both axes, so the signature keeps its shape on any phone.
         let scale = min(size.width / max(area.width, 1), size.height / max(area.height, 1))
+        #if os(macOS)
+        return signaturePNG(strokes, scale: scale, size: size)?.base64EncodedString()
+        #else
         let renderer = UIGraphicsImageRenderer(size: size)
         let image = renderer.image { ctx in
             UIColor.white.setFill()
@@ -278,5 +281,6 @@ struct SignatureSheet: View {
             }
         }
         return image.pngData()?.base64EncodedString()
+        #endif
     }
 }

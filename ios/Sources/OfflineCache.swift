@@ -82,6 +82,6 @@ struct OfflineNotice: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             .accessibilityElement(children: .combine)
             .onAppear { announce(text) }
-            .onChange(of: savedAt) { _ in announce(text) }
+            .onValueChange(of: savedAt) { _ in announce(text) }
     }
 }

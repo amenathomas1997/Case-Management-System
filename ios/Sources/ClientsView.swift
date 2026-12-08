@@ -155,8 +155,8 @@ struct ClientsView: View {
                 }
             }
             .searchable(text: $search, prompt: "Search clients")
-            .onChange(of: search) { _ in Task { await searchChanged() } }
-            .refreshable { confirmation = nil; await load() }
+            .onValueChange(of: search) { _ in Task { await searchChanged() } }
+            .screenRefreshable { confirmation = nil; await load() }
             .task { await load() }
         }
     }
@@ -963,7 +963,7 @@ struct ClientDetailView: View {
         .sheet(isPresented: $showingVoice) {
             VoiceView(context: detail.map { VoiceContext(clientId: clientId, clientName: $0.client.name) })
         }
-        .refreshable { confirmation = nil; await reload(); await loadConsent() }
+        .screenRefreshable { confirmation = nil; await reload(); await loadConsent() }
         .task { await load(); await loadConsent(); focusFlaggedNote() }
     }
 
@@ -1305,7 +1305,7 @@ struct AddNoteSheet: View {
     /// iOS ended the background time while turning the recording into text (F4).
     @State private var transcribeExpired = false
     /// With VoiceOver on, the Record session label asks for headphones (F6).
-    @State private var voiceOverOn = UIAccessibility.isVoiceOverRunning
+    @State private var voiceOverOn = A11y.isVoiceOverRunning
     /// Condensing a long transcript in parts (C1) and drafting the note; Stop condensing cancels.
     @State private var genTask: Task<Void, Never>?
     @State private var condensingStatus: String?
@@ -1575,8 +1575,7 @@ struct AddNoteSheet: View {
                         Text(typedBeforeReload).font(.callout).textSelection(.enabled)
                         // Kept on this phone only (no Universal Clipboard) and for ten minutes.
                         Button("Copy what I typed") {
-                            UIPasteboard.general.setItems([["public.utf8-plain-text": typedBeforeReload]],
-                                                          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
+                            Platform.copyLocalOnly(typedBeforeReload)
                             announce("Copied.")
                         }
                     }
@@ -1767,7 +1766,7 @@ struct AddNoteSheet: View {
                     }
                     .disabled(busy)
                     // 4.40.0: leaving while recording stops it; what was recorded stays on the phone.
-                    .confirmationDialog("Stop recording? The recording so far is kept on this iPhone.",
+                    .confirmationDialog(Platform.onDevice("Stop recording? The recording so far is kept on this iPhone."),
                                         isPresented: $askingStopToLeave, titleVisibility: .visible) {
                         Button("Stop and leave", role: .destructive) {
                             leaving = true
@@ -1788,22 +1787,22 @@ struct AddNoteSheet: View {
                 if recorder.isActive { leaving = true; recorder.stop() }
                 clearDraft(); dismiss()
             }
-            .onChange(of: subject) { _ in saveDraft() }
-            .onChange(of: body_) { _ in saveDraft() }
-            .onChange(of: sections) { _ in saveDraft() }
-            .onChange(of: noteFormat) { _ in saveDraft() }
-            .onChange(of: noteType) { _ in saveDraft() }
-            .onChange(of: messy) { text in
+            .onValueChange(of: subject) { _ in saveDraft() }
+            .onValueChange(of: body_) { _ in saveDraft() }
+            .onValueChange(of: sections) { _ in saveDraft() }
+            .onValueChange(of: noteFormat) { _ in saveDraft() }
+            .onValueChange(of: noteType) { _ in saveDraft() }
+            .onValueChange(of: messy) { text in
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { transcriptInBox = false }
             }
-            .onChange(of: transcriptInBox) { _ in saveDraft() }
-            .onChange(of: attached?.id) { _ in saveDraft() }
+            .onValueChange(of: transcriptInBox) { _ in saveDraft() }
+            .onValueChange(of: attached?.id) { _ in saveDraft() }
             // The escape gesture while recording asks about the recording, not about discarding.
-            .onChange(of: askingDiscard) { asking in
+            .onValueChange(of: askingDiscard) { asking in
                 if asking && recorder.isActive { askingDiscard = false; askingStopToLeave = true }
             }
             // I-g: VoiceOver goes to Stop once the recording really starts.
-            .onChange(of: recorder.startedCount) { _ in
+            .onValueChange(of: recorder.startedCount) { _ in
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     recordingFocus = .stop
@@ -1864,8 +1863,7 @@ struct AddNoteSheet: View {
             focusedField = structured ? 100 : 0
             guard let message = arrivalAnnouncement ?? sessionContext, !message.isEmpty else { return }
             try? await Task.sleep(nanoseconds: 300_000_000)
-            UIAccessibility.post(notification: .announcement,
-                                 argument: NSAttributedString(string: message, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
+            A11y.announce(message, queued: true)
         }
     }
 
@@ -2025,11 +2023,11 @@ struct AddNoteSheet: View {
             .accessibilityLabel("Stop recording")
             .accessibilityFocused($recordingFocus, equals: .stop)
         } else if let attached {
-            Text("Recorded \(formatDateTime(attached.recordedAt)), \(RecordingRules.durationWords(attached.durationSeconds))\(attached.closedEarly == true ? ", stopped when the app closed" : ""). The recording stays on this iPhone.")
+            Text(Platform.onDevice("Recorded \(formatDateTime(attached.recordedAt)), \(RecordingRules.durationWords(attached.durationSeconds))\(attached.closedEarly == true ? ", stopped when the app closed" : ""). The recording stays on this iPhone."))
                 .accessibilityFocused($recordingFocus, equals: .recorded)
             if transcribing {
                 ProgressView(value: transcribeProgress) {
-                    Text("Turning the recording into text on this iPhone…")
+                    Text(Platform.onDevice("Turning the recording into text on this iPhone…"))
                 }
                 .accessibilityValue("\(Int((transcribeProgress * 100).rounded())) percent")
                 Button { transcribeTask?.cancel() } label: {
@@ -2065,20 +2063,20 @@ struct AddNoteSheet: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
             .disabled(consentBusy || busy)
-            .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
-                voiceOverOn = UIAccessibility.isVoiceOverRunning
+            .onReceive(A11y.voiceOverStatusChanges) { _ in
+                voiceOverOn = A11y.isVoiceOverRunning
             }
             .alert("Record this session with \(clientName.isEmpty ? "this client" : clientName)?", isPresented: $askingConsent) {
                 Button("Everyone agreed, record") { Task { await consentGiven() } }
                     .keyboardShortcut(.defaultAction)
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Only continue if everyone on this session agreed to be recorded. The recording stays on this iPhone and is deleted after \(api.recording?.keepDays ?? RecordingRules.defaultKeepDays) days.")
+                Text(Platform.onDevice("Only continue if everyone on this session agreed to be recorded. The recording stays on this iPhone and is deleted after \(api.recording?.keepDays ?? RecordingRules.defaultKeepDays) days."))
             }
         } else if case .needsModel(let language) = canRecord {
-            Text("Recording needs the speech model for \(language). Connect to the internet once so the iPhone can download it.")
+            Text(Platform.onDevice("Recording needs the speech model for \(language). Connect to the internet once so the iPhone can download it."))
         } else if canRecord == .no {
-            Text("Recording needs an iPhone that can turn speech into text on the phone itself. This iPhone can't, so recording is off.")
+            Text(Platform.onDevice("Recording needs an iPhone that can turn speech into text on the phone itself. This iPhone can't, so recording is off."))
         }
         if let recordingNotice { Text(recordingNotice) }
     }
@@ -2088,7 +2086,7 @@ struct AddNoteSheet: View {
     private func prepareToRecord() async {
         error = nil
         guard API.phoneCanKeepClientData else {
-            showFormError("Recording: this iPhone has no passcode, so a recording could not be kept encrypted on it. Set a passcode in Settings, then try again.", in: &error)
+            showFormError(Platform.onDevice("Recording: this iPhone has no passcode, so a recording could not be kept encrypted on it. Set a passcode in Settings, then try again."), in: &error)
             return
         }
         guard RecordingRules.enoughToStart(RecordingStore.availableBytes()) else {
@@ -2237,7 +2235,7 @@ struct AddNoteSheet: View {
                 transcribeExpired = true
                 transcribeTask?.cancel()
             }
-            announceQueued("Turning the recording into text on this iPhone…")
+            announceQueued(Platform.onDevice("Turning the recording into text on this iPhone…"))
             let text = try await OnDeviceTranscriber.transcribe(RecordingStore.audioURL(meta.id)) { done, soFar in
                 transcribeProgress = done
                 transcriptSoFar = soFar
@@ -2645,7 +2643,7 @@ struct ClientHistoryView: View {
             }
         }
         .navigationTitle("Status history")
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 
@@ -2781,8 +2779,8 @@ struct ConsentRequestSheet: View {
                 Button("Cancel", role: .cancel) {}
             }
             .onAppear(perform: start)
-            .onChange(of: name) { _ in saveDraft() }
-            .onChange(of: email) { _ in saveDraft() }
+            .onValueChange(of: name) { _ in saveDraft() }
+            .onValueChange(of: email) { _ in saveDraft() }
         }
     }
 
@@ -3198,7 +3196,7 @@ struct ClientTimelineView: View {
         }
         .navigationTitle("Timeline: \(clientName)")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { if reply == nil { await load() } }
     }
 

@@ -85,6 +85,10 @@ struct LoginView: View {
     }
     // Keyboard and VoiceOver focus for the code field, so the step change isn't silent.
     @FocusState private var codeFieldFocused: Bool
+    /// The Mac's Start over: focus goes to the first field of the sign-in step (4.41.0).
+    enum FirstField: Hashable { case server, email }
+    @FocusState private var firstFieldFocused: FirstField?
+    @AccessibilityFocusState private var firstFieldVoiceOverFocused: FirstField?
     @AccessibilityFocusState private var codeFieldVoiceOverFocused: Bool
 
     /// The code's digits only: a code pasted as "123 456" or with a trailing newline still
@@ -162,6 +166,8 @@ struct LoginView: View {
                         if asksForServer {
                             SignInField(label: "Your organisation's web address") {
                                 TextField("Your organisation's web address", text: $serverAddress)
+                                    .focused($firstFieldFocused, equals: .server)
+                                    .accessibilityFocused($firstFieldVoiceOverFocused, equals: .server)
                                     .textContentType(.URL)
                                     .keyboardType(.URL)
                                     .textInputAutocapitalization(.never)
@@ -170,6 +176,8 @@ struct LoginView: View {
                         }
                         SignInField(label: "Email address") {
                             TextField("Email address", text: $email)
+                                .focused($firstFieldFocused, equals: .email)
+                                .accessibilityFocused($firstFieldVoiceOverFocused, equals: .email)
                                 .textContentType(.username)
                                 .keyboardType(.emailAddress)
                                 .textInputAutocapitalization(.never)
@@ -205,7 +213,7 @@ struct LoginView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .accessibilityHint("Opens the website in Safari.")
+                        .accessibilityHint(Platform.isMac ? "Opens the website in your browser." : "Opens the website in Safari.")
                         if microsoftOnWebsite && optionsCurrent && !showsMicrosoftButton {
                             Text("Signed in with Microsoft on the website? Set a password with Forgot your password first.")
                                 .font(.callout)
@@ -219,7 +227,7 @@ struct LoginView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .accessibilityHint("Opens the website in Safari.")
+                        .accessibilityHint(Platform.isMac ? "Opens the website in your browser." : "Opens the website in Safari.")
                     } else {
                         Text(codeInstruction)
                             .foregroundStyle(Color.secondaryText)
@@ -271,8 +279,13 @@ struct LoginView: View {
                             Task {
                                 try? await Task.sleep(nanoseconds: 500_000_000)
                                 guard !awaitingCode else { return }
-                                UIAccessibility.post(notification: .screenChanged,
-                                                     argument: "Sign in. Enter your email address and password.")
+                                #if os(macOS)
+                                // The Mac has no screen-changed move: VoiceOver and the keyboard
+                                // go to the email field, then the step is said.
+                                firstFieldFocused = asksForServer ? .server : .email
+                                firstFieldVoiceOverFocused = asksForServer ? .server : .email
+                                #endif
+                                A11y.screenChanged(saying: "Sign in. Enter your email address and password.")
                             }
                         } label: {
                             Text("Start over").frame(maxWidth: .infinity)
@@ -299,7 +312,7 @@ struct LoginView: View {
                 Button("Sign out", role: .destructive) { api.signOut() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Anything you have not saved is discarded. Entries already saved offline stay on this phone."
+                Text(Platform.onDevice("Anything you have not saved is discarded. Entries already saved offline stay on this phone.")
                      + signOutRemoves(prepared: PreparedSignatures.all(owner: api.userId).count))
             }
             .alert("Offline entries are waiting", isPresented: Binding(get: { serverChange != nil },
@@ -319,9 +332,9 @@ struct LoginView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { change in
-                Text("This phone keeps \(change.what) for \(change.from), not sent yet. Signing in to \(change.to.host ?? "the new server") "
+                Text(Platform.onDevice("This phone keeps \(change.what) for \(change.from), not sent yet. Signing in to \(change.to.host ?? "the new server") "
                      + "removes \(change.total == 1 ? "it" : "all of them") from this phone, for every account. "
-                     + "To keep \(change.total == 1 ? "it" : "them"), cancel and sign in to \(change.from) instead.")
+                     + "To keep \(change.total == 1 ? "it" : "them"), cancel and sign in to \(change.from) instead."))
             }
         }
         .task(id: awaitingCode) {
@@ -401,8 +414,7 @@ struct LoginView: View {
             codeFieldVoiceOverFocused = true
             try? await Task.sleep(nanoseconds: 600_000_000)
             guard awaitingCode else { return }
-            UIAccessibility.post(notification: .announcement,
-                                 argument: NSAttributedString(string: message, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
+            A11y.announce(message, queued: true)
         }
     }
 

@@ -141,7 +141,7 @@ $form = function (array $m, string $sfx) {
 page_header((form_errors() ? 'Error — ' : '') . 'Staff training', $user, 'admin', [['admin.php', 'Administration']]);
 ?>
 <h1>Staff training</h1>
-<p>Training staff take themselves, on the website or the phone apps: a reading and a short quiz. Each attempt is kept. Staff take it again a year after passing, or when you change it. The one marked as the privacy training also records the date Compliance follows.</p>
+<p>Training staff take themselves, on the website, the phone apps or the Mac app: a reading and a short quiz. Each attempt is kept. Staff take it again a year after passing, or when you change it. The one marked as the privacy training also records the date Compliance follows.</p>
 <?php if (!$ready): ?>
 <p class="alert alert-info">This page needs migration 4.16.0. Run Database upgrade, then reload.</p>
 <?php else: ?>

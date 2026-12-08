@@ -228,7 +228,7 @@ function api_437(string $action, array $input, int $userId): ?array {
             if (!$r) return ['ok' => false, 'error' => 'This device request no longer exists. It may have been deleted on the website. Go back to the list and refresh it.', 'status' => 404];
             api_require_client((int)$r['client_id'], $userId);
             $l = device_letter_doc($r, $user);
-            audit($userId, 'device.letter', 'device_request', $id, '(mobile)');
+            audit($userId, 'device.letter', 'device_request', $id, api_via_tag());
             return ['ok' => true, 'title' => $l['title'], 'text' => $l['text'], 'html' => $l['doc']->html(), 'file' => $l['file']];
         }
 
@@ -238,7 +238,7 @@ function api_437(string $action, array $input, int $userId): ?array {
             $fields = eval_fields($a, api_437_eval_posted($input));
             if ($post && api_bool($input['html'] ?? false)) {
                 // The unsigned accessible copy to share, with the sections as edited (website's Download accessible HTML).
-                audit($userId, 'evalreport.download', 'client', (int)$a['cid'], 'html (mobile)');
+                audit($userId, 'evalreport.download', 'client', (int)$a['cid'], 'html' . api_via_suffix());
                 return ['ok' => true, 'html' => eval_html($a, $fields, (string)$user['name'])->html(), 'file' => eval_file_base($a) . '.html'];
             }
             $verified = (int)($a['counselor_verified'] ?? 0) === 1;
@@ -272,7 +272,7 @@ function api_437(string $action, array $input, int $userId): ?array {
             $cr->execute([(int)$wa['client_id']]);
             $res = worksite_ai_recommendations(['job_title' => $in('job_title'), 'job_tasks' => $in('job_tasks'), 'barriers' => $in('barriers')], $cr->fetch() ?: [], $userId);
             if (!$res['ok']) return ['ok' => false, 'error' => api_ai_error((string)$res['error']), 'status' => 502];
-            audit($userId, 'ai.draft', 'client', (int)$wa['client_id'], 'worksite recommendations (mobile)');
+            audit($userId, 'ai.draft', 'client', (int)$wa['client_id'], 'worksite recommendations' . api_via_suffix());
             // Nothing is saved: the draft goes below what was typed, for the app to save with the assessment.
             return ['ok' => true, 'text' => ai_merge_draft($in('recommendations'), $res['text']), 'draft' => $res['text'], 'truncated' => $res['truncated'],
                 'message' => 'Recommendations drafted. Read and edit them, then save the assessment.'];
@@ -280,7 +280,7 @@ function api_437(string $action, array $input, int $userId): ?array {
         case 'worksite_report': {
             $wa = api_437_worksite(api_437_id($q('id')), $userId);
             $rep = worksite_report_doc($wa, $user);
-            audit($userId, 'worksite.report', 'worksite_assessment', (int)$wa['id'], '(mobile)');
+            audit($userId, 'worksite.report', 'worksite_assessment', (int)$wa['id'], api_via_tag());
             return ['ok' => true, 'title' => $rep['title'], 'text' => $rep['text'], 'html' => $rep['doc']->html(), 'file' => $rep['file'],
                 'release_warning' => release_warning((int)$wa['client_id'], 'Employer')];
         }
@@ -297,7 +297,7 @@ function api_437(string $action, array $input, int $userId): ?array {
             api_require_client((int)$a['client_id'], $userId);
             $path = cfg('upload_dir') . '/' . basename((string)$a['attachment_path']);
             if (!is_file($path)) return ['ok' => false, 'error' => 'The file is missing on the server. Ask an administrator to check the uploads folder.', 'status' => 404];
-            audit($userId, 'document.view', 'client', (int)$a['client_id'], 'assessment attachment: ' . $a['attachment_name'] . ' (mobile)');
+            audit($userId, 'document.view', 'client', (int)$a['client_id'], 'assessment attachment: ' . $a['attachment_name'] . api_via_suffix());
             $mime = ['pdf' => 'application/pdf', 'doc' => 'application/msword', 'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                 'txt' => 'text/plain', 'rtf' => 'application/rtf', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg'][strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? 'application/octet-stream';
             return ['ok' => true, 'name' => (string)$a['attachment_name'], 'mime' => $mime, 'data' => base64_encode((string)file_get_contents($path))];
@@ -353,7 +353,7 @@ function api_437(string $action, array $input, int $userId): ?array {
             // A changed letter is kept, and the draft comes back on its own (letters.php's rule).
             $edited = array_key_exists('edited', $input) ? api_bool($input['edited']) && $typed !== '' : ($typed !== '' && $typed !== trim(letter_render($key, $cid)));
             $res = letter_ai_draft($cid, $key, $userId);
-            if (!empty($res['asked'])) audit($userId, 'ai.draft', 'client', $cid, 'letter: ' . LETTER_TEMPLATES[$key][0] . ($res['ok'] ? '' : ' (AI call failed; nothing drafted)') . ' (mobile)');
+            if (!empty($res['asked'])) audit($userId, 'ai.draft', 'client', $cid, 'letter: ' . LETTER_TEMPLATES[$key][0] . ($res['ok'] ? '' : ' (AI call failed; nothing drafted)') . api_via_suffix());
             if (!$res['ok']) return ['ok' => false, 'error' => api_ai_error((string)$res['error']), 'status' => 502];
             return ['ok' => true, 'text' => $res['text'], 'separate' => $edited, 'truncated' => $res['truncated'],
                 'message' => $edited ? 'Your letter is unchanged. The AI draft is in a separate box below it — review it, and use it only if you want it.'

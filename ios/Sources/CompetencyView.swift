@@ -50,7 +50,7 @@ struct CompetencyView: View {
                     Text("Choose…").tag(nil as Int?)
                     ForEach(curricula) { c in Text(c.tech != nil ? "\(c.name) (\(c.tech!))" : c.name).tag(c.id as Int?) }
                 }
-                .onChange(of: selected) { _ in Task { await loadSkills() } }
+                .onValueChange(of: selected) { _ in Task { await loadSkills() } }
 
                 if let cur = selected, loadedCurriculum == cur {
                     if skills.isEmpty {
@@ -87,10 +87,10 @@ struct CompetencyView: View {
             }
             // The banner is the list's first row: a failed save from the button at the bottom
             // would otherwise leave it off screen, where it is neither seen nor announced.
-            .onChange(of: error) { if $0 != nil { proxy.scrollTo("competencyError", anchor: .top) } }
+            .onValueChange(of: error) { if $0 != nil { proxy.scrollTo("competencyError", anchor: .top) } }
         }
         // Reloads the skills without throwing away levels changed here and not saved yet.
-        .refreshable {
+        .screenRefreshable {
             guard !busy else { return }
             await loadCurricula()
             if let removed = await reloadKeepingChanges(), !removed.isEmpty {

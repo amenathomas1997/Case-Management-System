@@ -121,19 +121,19 @@ struct EquipmentView: View {
                 // The banner is the list's first row: a failed return from an item further down
                 // would otherwise leave it off screen, where a List never draws it, so it was
                 // neither seen nor heard. Scroll it into view once it exists, then put VoiceOver on it.
-                .onChange(of: error) { message in
+                .onValueChange(of: error) { message in
                     guard let message else { return }
                     claimFormErrorFocus(message)   // VoiceOver is put on the banner, which reads it
-                    DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
+                    DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 400_000_000)
                         focusedItem = errorFocus
                     }
                 }
-                .onChange(of: scrollTarget) { key in
+                .onValueChange(of: scrollTarget) { key in
                     guard let key else { return }
                     scrollTarget = nil
-                    DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(key, anchor: .center) } }
+                    DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(key, anchor: .center) } }
                 }
             }
             .navigationDestination(isPresented: Binding(get: { detailItem != nil }, set: { if !$0 { detailItem = nil } })) {
@@ -141,8 +141,8 @@ struct EquipmentView: View {
             }
             .navigationTitle("Equipment")
             .searchable(text: $search, prompt: "Search name, serial, borrower")
-            .onChange(of: search) { _ in Task { await searchChanged() } }
-            .refreshable { confirmation = nil; await load() }
+            .onValueChange(of: search) { _ in Task { await searchChanged() } }
+            .screenRefreshable { confirmation = nil; await load() }
             .task { await load() }
             .toolbar { ToolbarItem(placement: .primaryAction) { Button { showingAdd = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add equipment") } }
             .sheet(item: $loaningItem, onDismiss: afterLoan) { item in
@@ -726,7 +726,7 @@ struct EquipmentDetailView: View {
         }
         .navigationTitle(itemName)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
         .sheet(isPresented: $logging, onDismiss: announceSheetResult) { LogServiceSheet(itemId: itemId) { message in sheetResult = message; Task { await load() } } }
         .sheet(isPresented: $reserving, onDismiss: announceSheetResult) { ReservationSheet(fixedItemId: itemId) { message in sheetResult = message; Task { await load() } } }
@@ -948,10 +948,10 @@ struct ReservationsView: View {
             // The banner is the list's first row: a failed cancel from a reservation further down
             // would otherwise leave it off screen, where a List never draws it, so it was neither
             // seen nor heard. Scroll it into view once it exists, then put VoiceOver on it.
-            .onChange(of: error) { message in
+            .onValueChange(of: error) { message in
                 guard let message else { return }
                 claimFormErrorFocus(message)   // VoiceOver is put on the banner, which reads it
-                DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
+                DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(errorRow, anchor: .top) } }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     focusedReservation = errorFocus
@@ -971,7 +971,7 @@ struct ReservationsView: View {
         }
         .navigationTitle("Reservations")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add reservation") } }
         .sheet(isPresented: $adding, onDismiss: announceSheetResult) { ReservationSheet(fixedItemId: nil) { message in sheetResult = message; Task { await load() } } }

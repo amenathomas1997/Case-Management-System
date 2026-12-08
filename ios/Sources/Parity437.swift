@@ -187,6 +187,7 @@ struct SharedFile: Identifiable {
 }
 
 /// The system share sheet for a file (the evaluation report's accessible HTML).
+#if os(iOS)
 struct FileActivitySheet: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -194,3 +195,9 @@ struct FileActivitySheet: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
+#else
+struct FileActivitySheet: View {
+    let url: URL
+    var body: some View { MacShareSheet(item: .file(url), title: "Share \(url.lastPathComponent)") }
+}
+#endif

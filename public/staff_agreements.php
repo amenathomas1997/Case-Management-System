@@ -110,7 +110,7 @@ $editing = (int)($_GET['edit'] ?? 0);
 page_header('Staff agreements', $user, 'admin', [['admin.php', 'Administration']]);
 ?>
 <h1>Staff agreements</h1>
-<p>Agreements each staff member reads and signs themselves, on the website or the phone apps, by typing their name. A signed copy keeps the exact text signed. Staff are asked again a year after signing, or when you change the text. The agreement marked as the confidentiality agreement also records the date Compliance follows.</p>
+<p>Agreements each staff member reads and signs themselves, on the website, the phone apps or the Mac app, by typing their name. A signed copy keeps the exact text signed. Staff are asked again a year after signing, or when you change the text. The agreement marked as the confidentiality agreement also records the date Compliance follows.</p>
 <?php if (!$ready): ?>
 <p class="alert alert-info">This page needs migration 4.15.0. Run Database upgrade, then reload.</p>
 <?php else: ?>

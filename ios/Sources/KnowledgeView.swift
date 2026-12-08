@@ -83,8 +83,8 @@ struct KnowledgeView: View {
         // Clearing the field or tapping Cancel goes back to every article. Compared with the
         // newest search sent (not the last one answered), so clearing while a search is still
         // loading starts a full reload that supersedes it.
-        .onChange(of: query) { if $0.isEmpty && requestedQuery != "" { Task { await load() } } }
-        .refreshable { await load() }
+        .onValueChange(of: query) { if $0.isEmpty && requestedQuery != "" { Task { await load() } } }
+        .screenRefreshable { await load() }
         .task { await load() }
         .toolbar {
             if api.can("templates") {

@@ -71,7 +71,7 @@ if (!$target) $fail("No account here has the email address $email. Nothing was c
 $uid = (int)$target['id'];
 
 if (!isset($opt['yes'])) {
-    $say("This turns off two-step verification for {$target['name']} ($email): the authenticator app, passkeys, and every phone app and browser session.");
+    $say("This turns off two-step verification for {$target['name']} ($email): the authenticator app, passkeys, and every phone app, Mac app and browser session.");
     fwrite(STDOUT, 'Type the email address again to go ahead: ');
     $typed = strtolower(trim((string)fgets(STDIN)));
     if ($typed !== $email) $fail('The email typed did not match. Nothing was changed.');
@@ -102,7 +102,7 @@ audit(null, 'user.reset_2fa', 'user', $uid, $detail);
 $audited = db()->prepare("SELECT COUNT(*) FROM audit_log WHERE action = 'user.reset_2fa' AND entity_id = ? AND detail = ?");
 $audited->execute([$uid, mb_substr($detail, 0, 255)]);
 $mailed = (int)$target['is_active'] === 1 && send_app_mail($target['email'], 'Your sign-in methods were reset',
-    "Hello {$target['name']},\n\nYour authenticator app and passkeys for " . cfg('name') . " were reset from the server's command line, and you were signed out of the mobile app"
+    "Hello {$target['name']},\n\nYour authenticator app and passkeys for " . cfg('name') . " were reset from the server's command line, and you were signed out of the phone and Mac apps"
     . ($browsers ? ' and of every web browser' : '') . ".\n"
     . "You can sign in with your password and an emailed code, then set them up again under My Account.\n"
     . "If you did not expect this, contact your administrator.\n");
@@ -110,7 +110,7 @@ $mailed = (int)$target['is_active'] === 1 && send_app_mail($target['email'], 'Yo
 $say("Done for {$target['name']} ($email):");
 $say($hadTotp ? '- The authenticator app was turned off.' : '- The authenticator app was already off.');
 $say('- ' . $pk->rowCount() . ' passkey(s) removed.');
-$say('- Signed out of the phone app (' . $app->rowCount() . ' session(s)).');
+$say('- Signed out of the phone and Mac apps (' . $app->rowCount() . ' session(s)).');
 $say($browsers ? '- Signed out of every web browser.' : '- Browser sessions could not be ended (the database upgrade for 4.27.0 has not run); they end when they time out.');
 $say('- ' . ($lock->rowCount() > 0 ? 'Sign-in lockout cleared.' : 'There was no sign-in lockout.'));
 $say((int)$audited->fetchColumn() > 0 ? '- Recorded in the audit log.' : '- WARNING: it could not be recorded in the audit log.');

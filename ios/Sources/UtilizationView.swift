@@ -207,7 +207,7 @@ struct UtilizationView: View {
         }
         .navigationTitle("Utilization")
         .modifier(ReadablePickers(inNavigationStack: true))
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 

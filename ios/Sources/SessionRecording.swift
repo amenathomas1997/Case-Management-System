@@ -71,7 +71,7 @@ enum RecordingRules {
     /// start (6 hours, with room to spare), and a clean stop below 150 MB (room to convert it).
     static let minStartBytes: Int64 = 800_000_000
     static let minGoOnBytes: Int64 = 150_000_000
-    static let noSpaceMessage = "There isn't enough free space on this iPhone to record. Free up space and try again."
+    static let noSpaceMessage = Platform.onDevice("There isn't enough free space on this iPhone to record. Free up space and try again.")
     /// A transcript longer than this goes to the AI in condensed parts first (C1).
     static let plainLimit = 20_000
     static let condensePartChars = 18_000
@@ -292,7 +292,8 @@ enum RecordingSettingsCache {
 extension API {
     /// Record session may be started: the server allows it and the AI draft feature is there (I-h),
     /// as last known for this server and user when the app opened offline (I-j).
-    var recordingAllowed: Bool { recording?.enabled == true && recordingDraft }
+    /// Never on the Mac in 4.41.0 (no Record session there; 4.42.0 brings recording to the Mac).
+    var recordingAllowed: Bool { !Platform.isMac && recording?.enabled == true && recordingDraft }
 }
 
 // MARK: - Storage
@@ -448,7 +449,9 @@ enum RecordingStore {
     /// recording whose conversion did not finish is converted too. At launch and on coming back to
     /// the front (the files can only be read with the phone unlocked); never the one being made now.
     @MainActor static func recoverUnfinished() {
+        #if os(iOS)
         guard UIApplication.shared.isProtectedDataAvailable else { return }
+        #endif
         let active = SessionRecorder.current?.activeId
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
@@ -573,15 +576,22 @@ enum RecordingStore {
 
     /// Waits until protected files can be read again (the phone unlocked); cancellable (I-c).
     @MainActor static func waitForProtectedData() async throws {
+        #if os(iOS)
         while !UIApplication.shared.isProtectedDataAvailable {
             try await Task.sleep(nanoseconds: 1_000_000_000)
         }
+        #endif
     }
 }
 
 /// Background time that always ends: when the work finishes, or when iOS says time is up (F4),
 /// after telling the work to stop.
 @MainActor final class BackgroundTime {
+    #if os(macOS)
+    // The Mac does not suspend an app in the background (4.41.0; recording comes to the Mac in 4.42.0).
+    func begin(_ name: String, onExpiry: @escaping @MainActor () -> Void) {}
+    func end() {}
+    #else
     private var id: UIBackgroundTaskIdentifier = .invalid
 
     func begin(_ name: String, onExpiry: @escaping @MainActor () -> Void) {
@@ -599,6 +609,7 @@ enum RecordingStore {
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
     }
+    #endif
 }
 
 // MARK: - Recording
@@ -658,6 +669,7 @@ enum RecordingStore {
 
     /// Starts: the spoken notice first when asked for, then the recording.
     func begin(_ newMeta: RecordingMeta, spokenNotice: Bool) throws {
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         // The ordinary mode (F6): voice processing could quieten the client's own voice. The app's
         // own phrases are kept out by waiting for them and taking them out of the text; with
@@ -665,6 +677,7 @@ enum RecordingStore {
         // microphone works (Bluetooth hands-free).
         try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
         try session.setActive(true)
+        #endif
         meta = newMeta
         lastSavedMinute = 0
         wallBefore = 0
@@ -702,6 +715,7 @@ enum RecordingStore {
         }
         r.delegate = self
         pending = r
+        #if os(iOS)
         guard UIAccessibility.isVoiceOverRunning else { beginRecording(); return }
         observers.append(NotificationCenter.default.addObserver(forName: UIAccessibility.announcementDidFinishNotification,
                                                                 object: nil, queue: .main) { [weak self] note in
@@ -709,6 +723,9 @@ enum RecordingStore {
             guard said == "Recording started" else { return }
             MainActor.assumeIsolated { self?.beginRecording() }
         })
+        #else
+        guard A11y.isVoiceOverRunning else { beginRecording(); return }
+        #endif
         announce("Recording started")
         pendingWait = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -736,7 +753,7 @@ enum RecordingStore {
         clock.seconds = 0
         startedCount += 1
         startTimer()
-        if !UIAccessibility.isVoiceOverRunning { announce("Recording started") }
+        if !A11y.isVoiceOverRunning { announce("Recording started") }
     }
 
     func pause() {
@@ -749,7 +766,9 @@ enum RecordingStore {
 
     func resume() {
         guard phase == .paused, let recorder else { return }
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
         interrupted = false
         pausedByInterruption = false
         if recorder.record() {
@@ -847,12 +866,17 @@ enum RecordingStore {
         timer?.invalidate(); timer = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
         if SessionRecorder.current === self { SessionRecorder.current = nil }
     }
 
     private func watchSession() {
         observers.forEach(NotificationCenter.default.removeObserver)
+        #if os(macOS)
+        observers = []
+        #else
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -867,8 +891,10 @@ enum RecordingStore {
                 MainActor.assumeIsolated { self?.sayPaused() }
             },
         ]
+        #endif
     }
 
+    #if os(iOS)
     /// A call or Siri: the recording pauses and stays paused until Resume is chosen.
     private func interruption(_ type: AVAudioSession.InterruptionType?) {
         switch type {
@@ -890,6 +916,7 @@ enum RecordingStore {
         default: break
         }
     }
+    #endif
 
     /// Said once for each interruption (F9), when the app is in front to hear it.
     private func sayPaused() {
@@ -937,7 +964,7 @@ enum TranscriptionError: LocalizedError {
     case notOnDevice, notAllowed, noSpeech, unreadable, timedOut
     var errorDescription: String? {
         switch self {
-        case .notOnDevice: return "This iPhone can't turn speech into text on the phone itself, so the recording was not turned into text. It is kept on this iPhone."
+        case .notOnDevice: return Platform.onDevice("This iPhone can't turn speech into text on the phone itself, so the recording was not turned into text. It is kept on this iPhone.")
         case .notAllowed: return "Speech Recognition is off for \(appDisplayName). Turn it on in Settings › \(appDisplayName) › Speech Recognition, then choose Turn the recording into text."
         case .noSpeech: return "No speech was found in the recording."
         case .unreadable: return "The recording could not be read. It may have been cut short."
@@ -963,7 +990,7 @@ enum OnDeviceTranscriber {
     /// (iOS 26: SpeechTranscriber supports the language and its model is installed or can be,
     /// starting the download when online; iOS 16-25: the recognizer supports on-device recognition).
     @MainActor static func capability(online: Bool) async -> RecordingCapability {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, macOS 26, *) {
             guard SpeechTranscriber.isAvailable,
                   let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else { return .no }
             let module = SpeechTranscriber(locale: supported, preset: .transcription)
@@ -989,9 +1016,13 @@ enum OnDeviceTranscriber {
 
     /// Microphone permission, asked for the first time it is needed.
     static func microphoneAllowed() async -> Bool {
+        #if os(iOS)
         await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             AVAudioSession.sharedInstance().requestRecordPermission { c.resume(returning: $0) }
         }
+        #else
+        await AVCaptureDevice.requestAccess(for: .audio)
+        #endif
     }
 
     /// Speech Recognition permission: needed for SFSpeechRecognizer (iOS 16-25 only; not asked on iOS 26).
@@ -1009,7 +1040,7 @@ enum OnDeviceTranscriber {
     /// stop keeps what was made. Cancelling the task stops it.
     static func transcribe(_ url: URL, progress: @escaping @MainActor (Double, String) -> Void) async throws -> String {
         let text: String
-        if #available(iOS 26, *) {
+        if #available(iOS 26, macOS 26, *) {
             text = try await withAnalyzer(url, progress: progress)
         } else {
             text = try await withRecognizer(url, progress: progress)
@@ -1017,7 +1048,7 @@ enum OnDeviceTranscriber {
         return RecordingRules.removingOwnPhrases(text)
     }
 
-    @available(iOS 26, *)
+    @available(iOS 26, macOS 26, *)
     private static func withAnalyzer(_ url: URL, progress: @escaping @MainActor (Double, String) -> Void) async throws -> String {
         guard SpeechTranscriber.isAvailable,
               let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else { throw TranscriptionError.notOnDevice }
@@ -1190,8 +1221,7 @@ struct RecordingPanel: View {
 
 /// Says `message` after whatever VoiceOver is saying now, instead of cutting it off.
 @MainActor func announceQueued(_ message: String) {
-    UIAccessibility.post(notification: .announcement,
-                         argument: NSAttributedString(string: message, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
+    A11y.announce(message, queued: true)
 }
 
 /// The first of two answers (recording_consent's reply, or 5 seconds passing).
@@ -1236,6 +1266,13 @@ extension API {
 
 /// Tells the sheet's owner when a swipe down was refused (interactive dismiss is off while there
 /// is something to lose), so it can ask instead. SwiftUI's own delegate keeps every other call.
+#if os(macOS)
+/// The Mac's sheets are not swiped down: nothing to watch (4.41.0).
+struct DismissAttemptWatcher: View {
+    let onAttempt: () -> Void
+    var body: some View { EmptyView() }
+}
+#else
 struct DismissAttemptWatcher: UIViewControllerRepresentable {
     let onAttempt: () -> Void
 
@@ -1281,6 +1318,7 @@ struct DismissAttemptWatcher: UIViewControllerRepresentable {
         }
     }
 }
+#endif
 
 // MARK: - Recordings on this iPhone (Account)
 
@@ -1313,7 +1351,7 @@ struct RecordingsView: View {
     var body: some View {
         List {
             if recordings.isEmpty {
-                Text("No recordings on this iPhone.")
+                Text(Platform.onDevice("No recordings on this iPhone."))
             }
             ForEach(recordings) { meta in
                 Section {
@@ -1332,7 +1370,7 @@ struct RecordingsView: View {
                     .accessibilityLabel("Write the note, \(meta.clientName), \(formatDateTime(meta.recordedAt))")
                     if redoing?.id == meta.id {
                         ProgressView(value: redoProgress) {
-                            Text("Turning the recording into text on this iPhone…")
+                            Text(Platform.onDevice("Turning the recording into text on this iPhone…"))
                         }
                         .accessibilityValue("\(Int((redoProgress * 100).rounded())) percent")
                         Button { redoTask?.cancel() } label: {
@@ -1356,7 +1394,7 @@ struct RecordingsView: View {
                 Section { Text(message) }
             }
         }
-        .navigationTitle("Recordings on this iPhone")
+        .navigationTitle(Platform.onDevice("Recordings on this iPhone"))
         .onAppear(perform: reload)
         .onDisappear { redoTask?.cancel() }
         .sheet(item: $playing) { meta in RecordingPlayerView(meta: meta) }
@@ -1388,7 +1426,7 @@ struct RecordingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("It is removed from this iPhone and cannot be recovered. A note already saved from it is not changed.")
+            Text(Platform.onDevice("It is removed from this iPhone and cannot be recovered. A note already saved from it is not changed."))
         }
     }
 
@@ -1412,7 +1450,7 @@ struct RecordingsView: View {
                 await RecordingStore.finishConversion(meta.id)
                 try Task.checkCancellation()
                 time.begin("Turning a recording into text") { expired = true; redoTask?.cancel() }
-                announce("Turning the recording into text on this iPhone…")
+                announce(Platform.onDevice("Turning the recording into text on this iPhone…"))
                 let text = try await OnDeviceTranscriber.transcribe(RecordingStore.audioURL(meta.id)) { done, partial in
                     redoProgress = done
                     soFar = partial
@@ -1491,7 +1529,9 @@ struct RecordingPlayerView: View {
             .onAppear(perform: load)
             .onDisappear {
                 player?.stop()
+                #if os(iOS)
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                #endif
             }
             .onReceive(tick) { _ in
                 guard let player else { return }
@@ -1513,7 +1553,9 @@ struct RecordingPlayerView: View {
 
     private func load() {
         do {
+            #if os(iOS)
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+            #endif
             player = try AVAudioPlayer(contentsOf: RecordingStore.audioURL(meta.id))
             player?.prepareToPlay()
         } catch {
@@ -1525,7 +1567,9 @@ struct RecordingPlayerView: View {
         guard let player else { return }
         if player.isPlaying { player.pause(); playingNow = false }
         else {
+            #if os(iOS)
             try? AVAudioSession.sharedInstance().setActive(true)
+            #endif
             playingNow = player.play()
         }
     }

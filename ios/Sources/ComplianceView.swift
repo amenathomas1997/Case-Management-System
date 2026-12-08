@@ -133,7 +133,7 @@ struct ComplianceView: View {
             if let d = data { sections(d) }
         }
         .navigationTitle("Compliance")
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 

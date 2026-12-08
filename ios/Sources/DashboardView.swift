@@ -193,7 +193,7 @@ struct DashboardView: View {
                     // copy or discard them.
                     if api.pendingSync > 0 || offlineEntriesOpen {
                         MoreToolLink(title: api.pendingSync > 0 ? "Offline entries (\(api.pendingSync))" : "Offline entries (none waiting)",
-                                     subtitle: "Kept on this phone until they upload",
+                                     subtitle: Platform.onDevice("Kept on this phone until they upload"),
                                      systemImage: "icloud.and.arrow.up") {
                             OfflineEntriesView()
                                 .onAppear { offlineEntriesOpen = true }
@@ -302,12 +302,12 @@ struct DashboardView: View {
             .sheet(item: $webPage) { page in
                 InAppWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
             }
-            .refreshable { await load() }
+            .screenRefreshable { await load() }
             .task { await load() }
             .onAppear { Task { await loadAlertCount() }; openQuickAction() }
             // A Siri shortcut ("Log hours in…", "Open the voice assistant in…"): AppNavigation
             // has already checked the permission, so the sheet opens as the button would.
-            .onChange(of: navigation.quickAction) { _ in openQuickAction() }
+            .onValueChange(of: navigation.quickAction) { _ in openQuickAction() }
         }
     }
 
@@ -546,16 +546,16 @@ struct OfflineEntriesView: View {
                     Text(status).foregroundStyle(Color.secondaryText)
                 }
             } footer: {
-                Text("Entries stay on this phone until the server accepts them. Only your own entries are listed.")
+                Text(Platform.onDevice("Entries stay on this phone until the server accepts them. Only your own entries are listed."))
                     .foregroundStyle(Color.secondaryText)
             }
             if entries.isEmpty && error == nil {
-                Text("No offline entries are waiting on this phone.")
+                Text(Platform.onDevice("No offline entries are waiting on this phone."))
             }
             ForEach(entries) { entry in
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(entry.kind + (entry.savedAt.map { ", kept on this phone " + $0.formatted(date: .abbreviated, time: .shortened) } ?? ""))
+                        Text(entry.kind + (entry.savedAt.map { Platform.onDevice(", kept on this phone ") + $0.formatted(date: .abbreviated, time: .shortened) } ?? ""))
                             .foregroundStyle(Color.secondaryText)
                         if let why = entry.lastError {
                             Label("Not accepted: \(why)", systemImage: "exclamationmark.triangle.fill")
@@ -605,11 +605,11 @@ struct OfflineEntriesView: View {
             Button("Discard “\(entry.label)”", role: .destructive) { discard(entry) }
             Button("Keep it", role: .cancel) {}
         } message: { entry in
-            Text("“\(entry.label)” has not reached the server. Discarding deletes it from this phone and it cannot be recovered. Copy the text first if you still need it.")
+            Text(Platform.onDevice("“\(entry.label)” has not reached the server. Discarding deletes it from this phone and it cannot be recovered. Copy the text first if you still need it."))
         }
         .task { load() }
-        .onChange(of: api.pendingSync) { _ in refreshAfterSync() }
-        .onChange(of: api.syncError) { _ in refreshAfterSync() }
+        .onValueChange(of: api.pendingSync) { _ in refreshAfterSync() }
+        .onValueChange(of: api.syncError) { _ in refreshAfterSync() }
     }
 
     /// The queue changed outside Retry now (an upload started by returning to the app): the list
@@ -625,9 +625,9 @@ struct OfflineEntriesView: View {
         if entries.isEmpty {
             return "All offline entries uploaded."
         } else if refused > 0 {
-            return "\(entries.count) still on this phone; the server did not accept \(refused). The reason is under each one."
+            return Platform.onDevice("\(entries.count) still on this phone; the server did not accept \(refused). The reason is under each one.")
         } else {
-            return "\(entries.count) still on this phone; they could not upload yet. Check your connection and try again."
+            return Platform.onDevice("\(entries.count) still on this phone; they could not upload yet. Check your connection and try again.")
         }
     }
 
@@ -637,7 +637,7 @@ struct OfflineEntriesView: View {
             if error != nil { error = nil }
         } catch {
             entries = []
-            showFormError("Could not read the offline entries on this phone. They have not been discarded.", in: &self.error)
+            showFormError(Platform.onDevice("Could not read the offline entries on this phone. They have not been discarded."), in: &self.error)
         }
     }
 
@@ -669,7 +669,7 @@ struct OfflineEntriesView: View {
             load()
             announce("Discarded “\(entry.label)”.")
         } catch {
-            showFormError("Could not discard “\(entry.label)”. It is still saved on this phone.", in: &self.error)
+            showFormError(Platform.onDevice("Could not discard “\(entry.label)”. It is still saved on this phone."), in: &self.error)
         }
     }
 }
@@ -719,7 +719,7 @@ struct GlossaryView: View {
                     Label("Help and glossary on the website", systemImage: "safari")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                .accessibilityHint("Opens the website in Safari: filling in forms, reading and navigation, and keeping your work.")
+                .accessibilityHint(Platform.isMac ? "Opens the website in your browser: filling in forms, reading and navigation, and keeping your work." : "Opens the website in Safari: filling in forms, reading and navigation, and keeping your work.")
             }
         }
         .navigationTitle("Help and glossary")
@@ -743,6 +743,7 @@ struct WebPage: Identifiable {
     var id: String { url.absoluteString }
 }
 
+#if os(iOS)
 struct InAppWebView: UIViewControllerRepresentable {
     let url: URL
     let onDone: @MainActor () -> Void
@@ -766,6 +767,17 @@ struct InAppWebView: UIViewControllerRepresentable {
         }
     }
 }
+#else
+/// The Mac opens website pages in the default browser (Platform.openInBrowserOnMac), so this
+/// sheet is never asked for there; if it were, it opens the page there and closes.
+struct InAppWebView: View {
+    let url: URL
+    let onDone: @MainActor () -> Void
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1).onAppear { NSWorkspace.shared.open(url); onDone() }
+    }
+}
+#endif
 
 /// A record link: opens the page in InAppWebView and is announced as a link.
 struct WebPageLink<Content: View>: View {
@@ -773,7 +785,7 @@ struct WebPageLink<Content: View>: View {
     @Binding var page: WebPage?
     @ViewBuilder let content: () -> Content
     var body: some View {
-        Button { page = WebPage(url: url) } label: { content() }
+        Button { if !Platform.openInBrowserOnMac(url) { page = WebPage(url: url) } } label: { content() }
             .accessibilityRemoveTraits(.isButton)
             .accessibilityAddTraits(.isLink)
     }
@@ -825,7 +837,7 @@ struct WorkflowActionsView: View {
         }
         .navigationTitle("Action center")
         .task { await load() }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .sheet(item: $webPage) { page in
             InAppWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
         }
@@ -878,7 +890,7 @@ struct WorkflowBriefingView: View {
             }
         }
         .navigationTitle("AI case briefing")
-        .onChange(of: selected) { _ in items = [] }
+        .onValueChange(of: selected) { _ in items = [] }
         .sheet(item: $webPage) { page in
             InAppWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
         }

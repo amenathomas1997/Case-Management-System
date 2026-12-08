@@ -13,7 +13,7 @@ if (!$entra) {
 $tenant = $entra['tenant_id'];
 $redirectUri = cfg('base_url') . '/sso.php';
 
-/* ---- 4.39.0: the person confirms (or cancels) handing a Microsoft sign-in to the phone app ---- */
+/* ---- 4.39.0: the person confirms (or cancels) handing a Microsoft sign-in to the phone app (4.41.0: or the Mac app) ---- */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['app_confirm'])) {
     csrf_check();
     $pend = $_SESSION['sso_app_confirm'] ?? null;
@@ -44,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['app_confirm'])) {
         $revokedAt = $cur && !empty($cur['api_revoked_at']) ? strtotime((string)$cur['api_revoked_at']) : null;
         if (!$cur || (int)$cur['is_active'] !== 1 || strtolower((string)($cur['entra_oid'] ?? '')) !== strtolower((string)$pend['oid'])
             || ($revokedAt !== null && $revokedAt >= (int)$pend['at'])) {
-            audit(null, 'login.sso_fail', 'user', (int)$pend['user_id'], 'phone app sign-in: access changed before Continue');
+            audit(null, 'login.sso_fail', 'user', (int)$pend['user_id'], sso_app_label($pendApp) . ' sign-in: access changed before Continue');
             flash(SSO_APP_ACCESS_CHANGED_MSG, 'error');
             redirect('login.php');
         }
@@ -224,7 +224,7 @@ if ($ssoApp !== null) {
     if (!isset($claims['auth_time'])) {
         set_setting('sso_auth_time_missing', date('Y-m-d'));
     } elseif (!sso_fresh_auth_ok($claims, (int)$ssoApp['at'])) {
-        audit(null, 'login.sso_fail', 'user', null, 'phone app sign-in: Microsoft did not confirm a new password entry');
+        audit(null, 'login.sso_fail', 'user', null, sso_app_label($ssoApp) . ' sign-in: Microsoft did not confirm a new password entry');
         sso_fail(SSO_APP_NO_PASSWORD_MSG);
     } elseif ((string)(setting('sso_auth_time_missing') ?? '') !== '') {
         set_setting('sso_auth_time_missing', '');
@@ -345,7 +345,7 @@ if ($ssoApp !== null) {
     ?>
 <div class="card auth-card">
   <h1>Finish signing in to the app</h1>
-  <p>Signed in as <?= h((string)$user['name']) ?> (<?= h((string)$user['email']) ?>) for the app <?= h($ssoApp['scheme']) ?>. Only continue if you just chose Sign in with Microsoft in the app on this phone.</p>
+  <p>Signed in as <?= h((string)$user['name']) ?> (<?= h((string)$user['email']) ?>) for the app <?= h($ssoApp['scheme']) ?>. Only continue if you just chose Sign in with Microsoft in the app on this <?= h(sso_app_device($ssoApp)) ?>.</p>
   <form method="post" action="sso.php">
     <?= csrf_field() ?><input type="hidden" name="app_nonce" value="<?= h($confirmNonce) ?>">
     <button type="submit" name="app_confirm" value="continue" class="btn btn-primary">Continue to the app</button>

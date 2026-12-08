@@ -68,7 +68,7 @@ struct ProcurementView: View {
             }
         }
         .navigationTitle("Procurement")
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add device request") } }
         .sheet(isPresented: $showNew, onDismiss: announceSheetResult) {

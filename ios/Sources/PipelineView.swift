@@ -81,7 +81,7 @@ struct PipelineView: View {
             }
         }
         .navigationTitle("Intake progress")
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 

@@ -93,7 +93,7 @@ struct WaitlistView: View {
                 Task { await load() }
             }
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 
@@ -221,9 +221,9 @@ struct WaitlistUpdateSheet: View {
                         .accessibilityValue(busy ? "Saving" : "")
                 }
             }
-            .onChange(of: status) { _ in saveDraft() }
-            .onChange(of: followupDate) { _ in saveDraft() }
-            .onChange(of: notes) { _ in saveDraft() }
+            .onValueChange(of: status) { _ in saveDraft() }
+            .onValueChange(of: followupDate) { _ in saveDraft() }
+            .onValueChange(of: notes) { _ in saveDraft() }
             .onAppear { restoreDraft() }
         }
         .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard the changes to this waitlist entry? Nothing has been saved.",

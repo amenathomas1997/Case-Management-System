@@ -21,8 +21,9 @@ function api_bool(mixed $v): bool {
     return is_string($v) && in_array(strtolower(trim($v)), ['1', 'true'], true);
 }
 
-/** The caller's phones as the apps read them (4.36.0): the website's list (inc/records_privacy.php),
- *  with the phone making the request marked. Sign out of that one with Sign out, not here. */
+/** The caller's phones (and Macs, 4.41.0) as the apps read them (4.36.0): the website's list
+ *  (inc/records_privacy.php), with the device making the request marked (this_phone, kept by that
+ *  name for the apps). Sign out of that one with Sign out, not here. is_mac (4.41.0): the Mac app's session. */
 function api_account_devices(int $userId, int $thisTokenId): array {
     return array_map(function (array $d) use ($thisTokenId): array {
         $this_phone = (int)$d['id'] === $thisTokenId;
@@ -30,7 +31,7 @@ function api_account_devices(int $userId, int $thisTokenId): array {
         return ['id' => (int)$d['id'], 'name' => app_device_name($d), 'signed_in_at' => (string)$d['created_at'],
             'last_used_at' => $d['last_used_at'] !== null ? (string)$d['last_used_at'] : null,
             'live' => !isset($d['live']) || (int)$d['live'] === 1, 'wipe_requested' => !empty($d['wipe_requested_at']), 'wiped' => !empty($d['wiped_at']),
-            'this_phone' => $this_phone, 'can_sign_out' => !$this_phone && $buttons['sign_out'], 'can_report_lost' => !$this_phone && $buttons['report_lost'],
+            'this_phone' => $this_phone, 'is_mac' => app_device_is_mac($d), 'can_sign_out' => !$this_phone && $buttons['sign_out'], 'can_report_lost' => !$this_phone && $buttons['report_lost'],
             'state' => app_device_state($d), 'text' => app_device_line($d)];
     }, app_devices($userId));
 }
@@ -51,7 +52,8 @@ function api_436_repeat(string $action, array $input, int $userId, array $prev):
     if ($action === 'device_action') {
         $lost = !empty($prev['lost']);
         $tokId = (int)($GLOBALS['tok']['id'] ?? 0);
-        return ['ok' => true, 'lost' => $lost, 'message' => app_device_action_message(true, $lost), 'devices' => api_account_devices($userId, $tokId), 'repeat' => true];
+        $noun = ($prev['device'] ?? '') === 'Mac' ? 'Mac' : 'phone';
+        return ['ok' => true, 'lost' => $lost, 'message' => app_device_action_message(true, $lost, $noun), 'devices' => api_account_devices($userId, $tokId), 'repeat' => true];
     }
     if ($action === 'report_privacy_incident') {
         $id = (int)($prev['id'] ?? 0);

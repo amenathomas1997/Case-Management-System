@@ -107,7 +107,7 @@ jobs:
     # Builds the companion app for the simulator without signing. Optional: a
     # failure here does not fail the workflow (macOS minutes are also billed at
     # a higher rate on private repositories).
-    name: iOS simulator build (optional)
+    name: iOS simulator and Mac builds (optional)
     runs-on: macos-26
     continue-on-error: true
     timeout-minutes: 40
@@ -133,6 +133,14 @@ jobs:
           xcodebuild -project ios/CaseManagement.xcodeproj -scheme CaseManagement \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            build
+
+      - name: Build scheme CaseManagementMac for macOS (unsigned)
+        run: |
+          xcodebuild -project ios/CaseManagement.xcodeproj -scheme CaseManagementMac \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd-mac" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
             build
 

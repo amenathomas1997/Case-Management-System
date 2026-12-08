@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import WidgetKit
+#endif
 
 /// GET schedule, with the counts 3.0.12 servers add: the server sends only the next
 /// upcomingLimit upcoming sessions, and upcomingTotal says how many there are in all.
@@ -172,10 +174,10 @@ struct ScheduleView: View {
                 // The banner is the list's first row: a failed outcome (cancel, no-show, completed)
                 // from a row further down would otherwise leave it off screen, where a List never
                 // draws it (or says it). Scrolled into view once it exists, then VoiceOver is put on it.
-                .onChange(of: error) { message in
+                .onValueChange(of: error) { message in
                     guard let message else { return }
                     claimFormErrorFocus(message)   // VoiceOver is put on the banner, which reads it
-                    DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(Self.errorRow, anchor: .top) } }
+                    DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(Self.errorRow, anchor: .top) } }
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 400_000_000)
                         errorFocused = true
@@ -279,10 +281,10 @@ struct ScheduleView: View {
             .sheet(item: $noteRequest, onDismiss: afterNoteSheet) { request in
                 SessionNoteSheet(request: request) { message in noteSavedMessage = message }
             }
-            .refreshable { await load() }
+            .screenRefreshable { await load() }
             .task { await load() }
             .task { await probeGroups() }
-            .onChange(of: lock.locked) { locked in
+            .onValueChange(of: lock.locked) { locked in
                 if !locked, let request = noteAfterUnlock {
                     // The client signed and handed the phone back: once the device owner has
                     // unlocked and VoiceOver has settled, the session's case note opens.
@@ -870,7 +872,7 @@ struct ScheduleView: View {
                                 label: "Session check-in, \(formatDateTime(session.startAt))")
                 checkedInLocal[session.id] = Self.offlineCheckIn
                 writeTodaySnapshot()
-                let message = "No connection — check-in saved on this phone, will sync automatically."
+                let message = Platform.onDevice("No connection — check-in saved on this phone, will sync automatically.")
                 confirmation = message
                 announce(message)
             } catch {
@@ -899,6 +901,7 @@ struct ScheduleView: View {
     /// The day summary for the home-screen widget and the "Today's sessions" Siri shortcut:
     /// today's session times and check-ins, never a name (see TodaySnapshot).
     private func writeTodaySnapshot() {
+        #if os(iOS)
         let now = Date()
         let entries: [TodaySnapshot.Entry] = ownSessions.compactMap { session in
             guard let start = APIDate.parseDateTimeCentral(session.startAt),
@@ -908,6 +911,7 @@ struct ScheduleView: View {
         }
         TodaySnapshot(day: TodaySnapshot.dayString(now), sessions: entries, savedAt: now).save()
         WidgetCenter.shared.reloadTimelines(ofKind: TodaySnapshot.widgetKind)
+        #endif
     }
 
     /// Cancelled or No Show (set_session_status): closes the session without logging hours.
@@ -1286,13 +1290,13 @@ struct NewSessionSheet: View {
             .task { await loadPickers() }
             // Switching client must clear a track chosen for the previous client,
             // or a completed session would auto-log hours against the wrong client.
-            .onChange(of: selectedClient) { _ in selectedTrack = nil }
+            .onValueChange(of: selectedClient) { _ in selectedTrack = nil }
             // The warnings and a plan's sessions were for the booking as it was: any change that
             // can alter them withdraws the approval and the preview (the server is asked again on
             // the next Schedule).
-            .onChange(of: reviewKey) { _ in clearAuthorizationReview() }
-            .onChange(of: planPattern) { now in repeatWeeks = min(repeatWeeks, sessionPlanWeeksLimit(now)) }
-            .onChange(of: isRemote) { now in if !now { meetingMake = "" } }
+            .onValueChange(of: reviewKey) { _ in clearAuthorizationReview() }
+            .onValueChange(of: planPattern) { now in repeatWeeks = min(repeatWeeks, sessionPlanWeeksLimit(now)) }
+            .onValueChange(of: isRemote) { now in if !now { meetingMake = "" } }
         }
     }
 
@@ -1936,8 +1940,8 @@ struct MoveSessionSheet: View {
                 }
             }
             .navigationTitle("Move session")
-            .onChange(of: start) { _ in warnings = []; warningsHash = nil }
-            .onChange(of: hours) { _ in warnings = []; warningsHash = nil }
+            .onValueChange(of: start) { _ in warnings = []; warningsHash = nil }
+            .onValueChange(of: hours) { _ in warnings = []; warningsHash = nil }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(busy ? "Moving…" : "Move") { Task { await move(confirm: false) } }.disabled(busy) }
@@ -2252,12 +2256,12 @@ struct GroupSessionSheet: View {
             .task { await loadChoices() }
             // The warnings were for the booking as it was: a change that can alter them withdraws
             // the approval (the server is asked again on the next Schedule group).
-            .onChange(of: picked) { _ in clearWarnings() }
-            .onChange(of: trackPicks) { _ in clearWarnings() }
-            .onChange(of: staffId) { _ in clearWarnings() }
-            .onChange(of: day) { _ in clearWarnings() }
-            .onChange(of: time) { _ in clearWarnings() }
-            .onChange(of: durationText) { _ in clearWarnings() }
+            .onValueChange(of: picked) { _ in clearWarnings() }
+            .onValueChange(of: trackPicks) { _ in clearWarnings() }
+            .onValueChange(of: staffId) { _ in clearWarnings() }
+            .onValueChange(of: day) { _ in clearWarnings() }
+            .onValueChange(of: time) { _ in clearWarnings() }
+            .onValueChange(of: durationText) { _ in clearWarnings() }
         }
     }
 

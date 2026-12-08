@@ -126,13 +126,13 @@ struct BookingsView: View {
             }
             // The banner is the list's first row: a failure from a row further down would
             // otherwise leave it off screen, where it is neither seen nor announced.
-            .onChange(of: error) { if $0 != nil { proxy.scrollTo("bookingsError", anchor: .top) } }
+            .onValueChange(of: error) { if $0 != nil { proxy.scrollTo("bookingsError", anchor: .top) } }
         }
         .navigationTitle("Bookings")
         .modifier(ReadablePickers(inNavigationStack: true))
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
-        .onChange(of: view) { _ in error = nil; notice = nil; loaded = false; Task { await load() } }
+        .onValueChange(of: view) { _ in error = nil; notice = nil; loaded = false; Task { await load() } }
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add booking") } }
         .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { BookingEditSheet { sheetResult = $0; Task { await load() } } }
         .confirmationDialog(
@@ -517,7 +517,7 @@ private struct NewRecordClientList: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search clients by name")
-        .onChange(of: query) { typed in
+        .onValueChange(of: query) { typed in
             // Said once typing pauses, not on every keystroke.
             Task {
                 try? await Task.sleep(nanoseconds: 500_000_000)

@@ -129,7 +129,7 @@ struct ATServicesView: View {
                     }
                 }
             }
-        }.navigationTitle("AT services").task { await load() }.refreshable { await load() }
+        }.navigationTitle("AT services").task { await load() }.screenRefreshable { await load() }
     }
     private func load() async {
         do { let response: ATCatalogResponse = try await api.call("at_catalog"); modules = response.modules; error = nil; loaded = true }
@@ -181,13 +181,13 @@ struct ATModuleView: View {
             } else if error == nil { ProgressView() }
         }
         .navigationTitle(module.label).searchable(text: $search)
-        .onChange(of: search) { _ in Task { await searchChanged() } }
+        .onValueChange(of: search) { _ in Task { await searchChanged() } }
         .toolbar {
             if data != nil && module.id != "trial_option" && (module.id != "resource" || (api.can("templates") || api.can("billing"))) {
                 Button { adding = true } label: { Label("Add \(atRecordNoun(module.id))", systemImage: "plus") }
             }
         }
-        .task { await load() }.refreshable { await load() }
+        .task { await load() }.screenRefreshable { await load() }
         .sheet(isPresented: $adding, onDismiss: announceSheetResult) {
             if let data { ATEditSheet(kind: module.id, fields: data.fields, statuses: data.statuses, record: nil, defaults: [:]) { message in sheetResult = message; Task { await load() } } }
         }
@@ -326,7 +326,7 @@ struct ATRecordView: View {
         }
         .navigationTitle(data?.record.title ?? "AT record")
         .toolbar { if canEdit { Button("Edit") { editing = true } } }
-        .task { await load() }.refreshable { await load() }
+        .task { await load() }.screenRefreshable { await load() }
         .sheet(isPresented: $editing, onDismiss: announceSheetResult) {
             if let data { ATEditSheet(kind: data.record.kind, fields: data.fields, statuses: data.statuses, record: data.record, defaults: [:]) { message in sheetResult = message; Task { await load() } } }
         }
@@ -882,7 +882,7 @@ struct ATProfitabilityView: View {
             }
         }.navigationTitle("Service profitability")
         .modifier(ReadablePickers(inNavigationStack: true))   // choices not cut short at large text sizes
-        .task { await load() }.refreshable { await load() }
+        .task { await load() }.screenRefreshable { await load() }
     }
     /// The server's group totals (4.38.0); only for an older server, which sends none, are they
     /// added up here.
@@ -1013,6 +1013,7 @@ struct ATSharedText: Identifiable {
 }
 
 /// The system share sheet for a text.
+#if os(iOS)
 struct ATActivitySheet: UIViewControllerRepresentable {
     let text: String
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -1020,6 +1021,12 @@ struct ATActivitySheet: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
+#else
+struct ATActivitySheet: View {
+    let text: String
+    var body: some View { MacShareSheet(item: .text(text), title: "Share the comparison report") }
+}
+#endif
 
 /// The Device reuse module of AT services (4.37.0, S1: a retired item returns to service only
 /// through a reuse intake). Opens the module when the catalog offers it to this user.

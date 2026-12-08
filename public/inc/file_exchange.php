@@ -192,6 +192,6 @@ function document_delete(int $docId, int $clientId, array $user, string $channel
         return ['ok' => false, 'error' => 'Only an administrator can delete ' . ['Authorization' => 'an authorization', 'IPE' => 'an IPE', 'Release' => 'a release'][$doc['category']] . ' document.', 'code' => 403];
     }
     trash_row('client_documents', (int)$doc['id'], (int)$user['id'], 'Document: ' . $doc['title'] . ' (' . $doc['client_name'] . ')');
-    audit((int)$user['id'], 'document.delete', 'client', $clientId, 'doc #' . (int)$doc['id'] . ' (to trash)' . ($channel === 'mobile' ? ' (mobile)' : ''));
+    audit((int)$user['id'], 'document.delete', 'client', $clientId, 'doc #' . (int)$doc['id'] . ' (to trash)' . ($channel === 'mobile' ? api_via_suffix() : ''));
     return ['ok' => true, 'message' => 'Document moved to the trash — an administrator can restore it for 30 days.'];
 }

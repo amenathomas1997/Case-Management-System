@@ -80,9 +80,9 @@ struct AccommodationsView: View {
             }
         }
         .navigationTitle("Accommodations")
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
-        .onChange(of: clientFilter) { _ in Task { await load(announceCount: true) } }
+        .onValueChange(of: clientFilter) { _ in Task { await load(announceCount: true) } }
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add worksite assessment") } }
         .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { WorksiteNewSheet { sheetResult = "Assessment created."; Task { await load() } } }
     }

@@ -161,13 +161,13 @@ struct CounselorsView: View {
                     }
                 }
             }
-            .onChange(of: revealConfirmation) { _ in proxy.scrollTo("counselorConfirmation", anchor: .top) }
+            .onValueChange(of: revealConfirmation) { _ in proxy.scrollTo("counselorConfirmation", anchor: .top) }
             // As EquipmentView: scroll the banner into view once it exists (a List never draws
             // an off-screen row, so it would be neither seen nor heard), then put VoiceOver on it.
-            .onChange(of: error) { message in
+            .onValueChange(of: error) { message in
                 guard let message else { return }
                 claimFormErrorFocus(message)   // VoiceOver is put on the banner, which reads it
-                DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo("counselorsError", anchor: .top) } }
+                DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo("counselorsError", anchor: .top) } }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     errorFocused = true
@@ -175,7 +175,7 @@ struct CounselorsView: View {
             }
         }
         .navigationTitle("Counselor portal")
-        .refreshable { confirmation = nil; await load() }
+        .screenRefreshable { confirmation = nil; await load() }
         .task { await load() }
         .confirmationDialog(
             "Email a portal link to \(pendingSend?.displayName ?? "")?",

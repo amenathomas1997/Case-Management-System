@@ -63,10 +63,10 @@ fun PhonesSection(api: Api, nav: NavHostController, count: Int) {
     androidx.compose.runtime.LaunchedEffect(PrivacyReports.filed) { if (PrivacyReports.filed > filedAtOffer) lostName = "" }
     val list = latest ?: parseDevices(state.data)
     if (list == null) {
-        ListRow(listOf("Phones signed in to the app: $count"))
+        ListRow(listOf("Phones and Macs signed in to the app: $count"))
         return
     }
-    Heading("Phones signed in to the app")
+    Heading("Phones and Macs signed in to the app")
     Text(state.data?.str("intro") ?: PHONES_INTRO)
     if (list.isEmpty()) Text(PHONES_NONE)
     list.forEach { d ->

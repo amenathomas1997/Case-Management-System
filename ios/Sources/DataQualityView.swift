@@ -122,7 +122,7 @@ struct DataQualityView: View {
             }
         }
         .navigationTitle("Data quality")
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 
@@ -176,7 +176,7 @@ struct DocAuditView: View {
             }
         }
         .navigationTitle("Documentation audit")
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 

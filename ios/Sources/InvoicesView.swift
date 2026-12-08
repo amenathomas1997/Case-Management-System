@@ -336,7 +336,7 @@ struct InvoicesView: View {
                 Task { await load(); reloadingAfterBulk = false }
             }
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { if data == nil { await load() } }
     }
 

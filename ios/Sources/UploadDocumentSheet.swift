@@ -103,7 +103,7 @@ struct UploadDocumentSheet: View {
                 }
             }
             .interactiveDismissDisabled(busy)
-            .onChange(of: photoItem) { item in
+            .onValueChange(of: photoItem) { item in
                 guard let item else { return }
                 let load = UUID()
                 photoLoad = load
@@ -181,7 +181,7 @@ struct UploadDocumentSheet: View {
             let jpeg = await Task.detached(priority: .userInitiated) { UIImage(data: data)?.jpegData(compressionQuality: 0.9) }.value
             guard photoLoad == load else { return }
             guard let jpeg else {
-                pickerError("This photo is too large for the phone to convert. Save it as a JPEG first, or upload it from the website.")
+                pickerError(Platform.onDevice("This photo is too large for the phone to convert. Save it as a JPEG first, or upload it from the website."))
                 return
             }
             guard jpeg.count <= Self.maxBytes else {
@@ -299,6 +299,7 @@ struct UploadDocumentSheet: View {
     }
 }
 
+#if os(iOS)
 /// Minimal camera wrapper — returns the captured photo.
 struct CameraCapture: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
@@ -332,6 +333,14 @@ struct CameraCapture: UIViewControllerRepresentable {
         }
     }
 }
+#else
+/// Never shown on the Mac, which offers no camera (UIImagePickerController.isSourceTypeAvailable
+/// is false there; PhotosPicker and Choose a file are offered).
+struct CameraCapture: View {
+    let onCapture: (UIImage) -> Void
+    var body: some View { EmptyView() }
+}
+#endif
 
 /// upload_document's 4.37.0 share flags (S16): a Resource is always on the portal.
 func documentShareFlags(category: String, portal: Bool, counselor: Bool) -> [String: Any] {

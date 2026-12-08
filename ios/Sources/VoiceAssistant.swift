@@ -24,14 +24,16 @@ final class SpeechController: NSObject, ObservableObject {
             // a VoiceOver announcement there is played into the open microphone, and
             // "…yes or no" would answer the confirmation by itself.
             if phase == .thinking {
-                UIAccessibility.post(notification: .announcement, argument: "Working")
-                if UIAccessibility.isVoiceOverRunning { workingCueAt = Date() }
+                A11y.announce("Working")
+                if A11y.isVoiceOverRunning { workingCueAt = Date() }
             }
             // Hands-free means nobody touches the screen, and the microphone and the voice do
             // not reset Auto-Lock: keep the phone awake while listening, thinking or speaking
             // (locking sends the app to the background, which stops everything), and hand
             // Auto-Lock back as soon as the assistant is idle.
+            #if os(iOS)
             UIApplication.shared.isIdleTimerDisabled = phase != .idle
+            #endif
             // While it is not idle, a watch stops it once nobody has tapped for a while.
             if phase == .idle {
                 unattendedWatch?.invalidate()
@@ -75,7 +77,7 @@ final class SpeechController: NSObject, ObservableObject {
         (UserDefaults.standard.object(forKey: Self.pauseKey) as? Double) ?? 1.8
     }
     private var repliesViaVoiceOver: Bool {
-        UIAccessibility.isVoiceOverRunning && ((UserDefaults.standard.object(forKey: Self.viaVoiceOverKey) as? Bool) ?? true)
+        A11y.isVoiceOverRunning && ((UserDefaults.standard.object(forKey: Self.viaVoiceOverKey) as? Bool) ?? true)
     }
 
     /// A write the server asked us to confirm, and how many unclear answers it has had.
@@ -138,8 +140,10 @@ final class SpeechController: NSObject, ObservableObject {
     private var workingCueAt: Date?
     private var interruptionWatch: AnyCancellable?
     private var routeWatch: AnyCancellable?
+    #if os(iOS)
     private let listenCue = UIImpactFeedbackGenerator(style: .medium)
     private let confirmCue = UINotificationFeedbackGenerator()
+    #endif
     private weak var api: API?
 
     /// Bumped whenever a listen ends or everything is cancelled. Recognition callbacks, the
@@ -153,6 +157,7 @@ final class SpeechController: NSObject, ObservableObject {
     override init() {
         super.init()
         synth.delegate = self
+        #if os(iOS)
         // A phone call, Siri or an alarm takes the audio session: stop cleanly instead of
         // leaving the phase stuck on "speaking" or a dead microphone "listening".
         interruptionWatch = NotificationCenter.default
@@ -193,6 +198,7 @@ final class SpeechController: NSObject, ObservableObject {
                     self.announcementEnded(id, timedOut: (note.userInfo?[UIAccessibility.announcementWasSuccessfulUserInfoKey] as? Bool) != true)
                 }
             }
+        #endif
     }
 
     func attach(_ api: API, context: VoiceContext? = nil) {
@@ -215,9 +221,13 @@ final class SpeechController: NSObject, ObservableObject {
             setError("Speech Recognition is off. Turn it on in Settings › \(appDisplayName) › Speech Recognition, then try again.")
             return false
         }
+        #if os(iOS)
         let micOK = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             AVAudioSession.sharedInstance().requestRecordPermission { ok in c.resume(returning: ok) }
         }
+        #else
+        let micOK = await AVCaptureDevice.requestAccess(for: .audio)
+        #endif
         if !micOK {
             authDenied = true
             setError("Microphone access is off. Turn it on in Settings › \(appDisplayName) › Microphone, then try again.")
@@ -236,7 +246,7 @@ final class SpeechController: NSObject, ObservableObject {
     /// One banner for every problem. ErrorBanner speaks when it appears or its text changes;
     /// tapping again into the same problem would be silent, so that repeat is announced here.
     private func setError(_ message: String) {
-        if errorText == message { UIAccessibility.post(notification: .announcement, argument: message) }
+        if errorText == message { A11y.announce(message) }
         errorText = message
     }
 
@@ -277,11 +287,13 @@ final class SpeechController: NSObject, ObservableObject {
             return
         }
         do {
+            #if os(iOS)
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
                                     options: [.duckOthers, .defaultToSpeaker, .allowBluetoothHFP])
             try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
+            #endif
 
             let req = SFSpeechAudioBufferRecognitionRequest()
             req.shouldReportPartialResults = true
@@ -313,7 +325,9 @@ final class SpeechController: NSObject, ObservableObject {
             // by the recognizer). A failure above leaves the banner, so a repeat is announced,
             // and never follows a "listening" cue.
             errorText = nil
+            #if os(iOS)
             if pendingConfirm != nil { confirmCue.notificationOccurred(.warning) } else { listenCue.impactOccurred() }
+            #endif
             // "Listening for your answer" after a confirmation question; otherwise a normal listen.
             phase = pendingConfirm != nil ? .confirming : .listening
 
@@ -496,7 +510,7 @@ final class SpeechController: NSObject, ObservableObject {
         let dropped = pendingConfirm
         pendingConfirm = nil
         cancelAll()
-        noteAside("Stopped after 3 minutes without a tap, so the phone can lock."
+        noteAside(Platform.onDevice("Stopped after 3 minutes without a tap, so the phone can lock.")
                   + (dropped != nil ? " " + droppedText(dropped) : "")
                   + " Tap the microphone to carry on.")
     }
@@ -537,7 +551,9 @@ final class SpeechController: NSObject, ObservableObject {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard self.phase == .idle else { return }
+            #if os(iOS)
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            #endif
         }
     }
 
@@ -545,7 +561,7 @@ final class SpeechController: NSObject, ObservableObject {
     /// transcript and announced by VoiceOver (only ever called with the microphone closed).
     private func noteAside(_ text: String) {
         log.append(VoiceTurn(role: .assistant, text: text))
-        UIAccessibility.post(notification: .announcement, argument: text)
+        A11y.announce(text)
     }
 
     // MARK: - Confirmation answers
@@ -808,8 +824,7 @@ final class SpeechController: NSObject, ObservableObject {
             announcing = id
             announcedText = text
             workingCueAt = nil
-            UIAccessibility.post(notification: .announcement,
-                                 argument: NSAttributedString(string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
+            A11y.announce(text, queued: true)
             // Generous (about 4 characters a second, plus time queued behind "Working"), so
             // it covers slow VoiceOver rates; it never opens the microphone for a confirmation.
             let fallback = min(180, 6 + Double(text.count) / 4)
@@ -819,18 +834,20 @@ final class SpeechController: NSObject, ObservableObject {
             }
             return
         }
+        #if os(iOS)
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try session.setActive(true)
         } catch { /* best-effort; still attempt to speak */ }
+        #endif
         let u = AVSpeechUtterance(string: text)
         u.voice = AVSpeechSynthesisVoice(language: "en-US")
         u.rate = AVSpeechUtteranceDefaultSpeechRate
         // With VoiceOver on, speak in the person's own VoiceOver voice and rate…
         u.prefersAssistiveTechnologySettings = true
         // …and let VoiceOver finish saying "Working" instead of talking over it.
-        if UIAccessibility.isVoiceOverRunning, let cue = workingCueAt {
+        if A11y.isVoiceOverRunning, let cue = workingCueAt {
             let remaining = 1.0 - Date().timeIntervalSince(cue)
             if remaining > 0 { u.preUtteranceDelay = remaining }
         }
@@ -972,7 +989,11 @@ struct VoiceView: View {
                 if let err = ctrl.errorText { ErrorBanner(message: err).padding(.horizontal) }
                 if ctrl.authDenied {
                     Button {
+                        #if os(iOS)
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        #else
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(url) }
+                        #endif
                     } label: {
                         Label("Open Settings", systemImage: "gear")
                     }
@@ -1028,7 +1049,7 @@ struct VoiceView: View {
                         }
                         .padding(.horizontal)
                     }
-                    .onChange(of: ctrl.log.count) { _ in
+                    .onValueChange(of: ctrl.log.count) { _ in
                         if reduceMotion {
                             proxy.scrollTo("bottom", anchor: .bottom)
                         } else {
@@ -1065,7 +1086,7 @@ struct VoiceView: View {
                     // itself, once VoiceOver has read the title, so a tap is not needed first.
                     if allowed && autoListen && ctrl.phase == .idle {
                         // Longer with VoiceOver, so its reading of the title is not heard as the request.
-                        try? await Task.sleep(nanoseconds: UIAccessibility.isVoiceOverRunning ? 2_000_000_000 : 800_000_000)
+                        try? await Task.sleep(nanoseconds: A11y.isVoiceOverRunning ? 2_000_000_000 : 800_000_000)
                         if ctrl.phase == .idle { ctrl.startListening() }
                     }
                 }
@@ -1073,7 +1094,7 @@ struct VoiceView: View {
             .onDisappear { ctrl.cancelAll() }
             // The tabs (and this sheet) now stay alive behind the app lock, so the microphone
             // and the voice must stop when the app leaves the foreground.
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: PlatformNotifications.didEnterBackground)) { _ in
                 ctrl.cancelAll()
             }
         }

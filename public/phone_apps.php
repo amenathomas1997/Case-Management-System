@@ -1,5 +1,6 @@
 <?php
-// Phone apps (administrators, 4.18.0): this organisation's own Android and iPhone apps. The kit is
+// Phone apps (administrators, 4.18.0): this organisation's own Android and iPhone apps (4.41.0: and
+// the Mac app, built from the iPhone app's source). The kit is
 // the apps' source set to this installation's name, server, app ID and icon (inc/appkit.php), with
 // the steps to build them and hand them to staff.
 require __DIR__ . '/inc/bootstrap.php';
@@ -35,7 +36,7 @@ $val = fn(string $k) => h(old_in($k) !== '' ? old_in($k) : $v[$k]);
 page_header('Phone apps', $user, 'admin', [['admin.php', 'Administration']]);
 ?>
 <h1>Phone apps</h1>
-<p>Your own Android and iPhone apps, with your name and icon, signing in to this installation (<?= h(appkit_server()) ?>). Apple and Google require each organisation to publish under its own developer account, so you download the apps' source already set up for you, build it once, and hand it to your staff through Google Play, TestFlight or a direct download. The steps come in the kit.</p>
+<p>Your own Android, iPhone and Mac apps, with your name and icon, signing in to this installation (<?= h(appkit_server()) ?>). Apple and Google require each organisation to publish under its own developer account, so you download the apps' source already set up for you, build it once, and hand it to your staff through Google Play, TestFlight or a direct download. The Mac app is always a direct download, signed with your Apple Developer ID and checked by Apple. The steps come in the kit.</p>
 <p>Icon: <?= brand_icon_uploaded() ? 'your own, from Settings, Branding.' : 'the built-in one. To use your own, upload it on <a href="settings.php">Settings</a>, Branding, first.' ?></p>
 
 <section class="card" aria-labelledby="kit-h">
@@ -49,8 +50,8 @@ page_header('Phone apps', $user, 'admin', [['admin.php', 'Administration']]);
       <input type="text" id="spoken_name" name="spoken_name" maxlength="80" value="<?= $val('spoken_name') ?>" <?= field_aria('spoken_name') ?>><?= field_error('spoken_name') ?></div>
     <div class="field"><label for="signin_title">Title on the sign-in screen</label>
       <input type="text" id="signin_title" name="signin_title" maxlength="80" value="<?= $val('signin_title') ?>" <?= field_aria('signin_title') ?>><?= field_error('signin_title') ?></div>
-    <div class="field"><label for="app_id">App ID <span class="hint">your web address backwards, such as org.example.cms; once your app is in a store, keep it the same</span></label>
-      <input type="text" id="app_id" name="app_id" maxlength="100" autocapitalize="none" spellcheck="false" value="<?= $val('app_id') ?>" <?= field_aria('app_id') ?>><?= field_error('app_id') ?></div>
+    <div class="field"><label for="app_id">App ID <span class="hint">your web address backwards, such as org.example.cms; once your app is in a store, keep it the same; the Mac app's adds .mac</span></label>
+      <input type="text" id="app_id" name="app_id" maxlength="96" autocapitalize="none" spellcheck="false" value="<?= $val('app_id') ?>" <?= field_aria('app_id') ?>><?= field_error('app_id') ?></div>
     <div class="field"><label for="apple_team">Apple team ID <span class="hint">optional; 10 letters and numbers from Apple Developer, Membership</span></label>
       <input type="text" id="apple_team" name="apple_team" maxlength="10" autocapitalize="characters" spellcheck="false" value="<?= $val('apple_team') ?>" <?= field_aria('apple_team') ?>><?= field_error('apple_team') ?></div>
     <button type="submit" name="download_kit" value="1" class="btn btn-primary">Download the app kit (zip)</button>

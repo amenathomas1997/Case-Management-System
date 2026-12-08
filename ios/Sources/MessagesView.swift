@@ -126,7 +126,7 @@ struct MessagesView: View {
         .sheet(isPresented: $picking, onDismiss: { Task { await load() } }) {
             MessageClientPicker(drafts: $drafts)
         }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .task { await load() }
     }
 
@@ -172,7 +172,7 @@ struct MessageClientPicker: View {
             .navigationTitle("Message a client")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $search, prompt: "Search clients")
-            .onChange(of: search) { typed in
+            .onValueChange(of: search) { typed in
                 Task {
                     // Wait for a pause in typing, so each keystroke is not a request and an announcement.
                     try? await Task.sleep(nanoseconds: 350_000_000)
@@ -298,7 +298,7 @@ struct MessageThreadView: View {
                 Text("Counselor").tag("counselor")
             }
             .modifier(SegmentedUnlessLargeText()).padding()   // a menu at the accessibility text sizes
-            .onChange(of: channel) { _ in
+            .onValueChange(of: channel) { _ in
                 // Never leave the other channel's messages under the new selection.
                 messages = []; loaded = false; notice = nil
                 // A file goes to whoever the conversation is with, so it does not follow the switch.
@@ -329,7 +329,7 @@ struct MessageThreadView: View {
                     .padding(.horizontal)
                 }
                 // Open on (and follow) the newest message instead of the oldest.
-                .onChange(of: messages.last?.id) { newest in
+                .onValueChange(of: messages.last?.id) { newest in
                     guard let newest else { return }
                     // After this update's layout, so the new rows exist to scroll to.
                     DispatchQueue.main.async { proxy.scrollTo(newest, anchor: .bottom) }
@@ -392,7 +392,7 @@ struct MessageThreadView: View {
         .navigationTitle(clientName)
         .navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($downloader.previewURL)
-        .onChange(of: downloader.previewURL) { url in
+        .onValueChange(of: downloader.previewURL) { url in
             if url == nil { downloader.removePreview() }
         }
         .sheet(isPresented: $choosingDocument) {
@@ -412,7 +412,7 @@ struct MessageThreadView: View {
             .ignoresSafeArea()
         }
         .photosPicker(isPresented: $showingPhotos, selection: $photoItem, matching: .images)
-        .onChange(of: photoItem) { item in
+        .onValueChange(of: photoItem) { item in
             guard let item else { return }
             photoItem = nil
             Task {

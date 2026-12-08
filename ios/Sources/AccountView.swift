@@ -166,6 +166,7 @@ private struct AccountWebPage: Identifiable {
     var id: String { url.absoluteString }
 }
 
+#if os(iOS)
 private struct AccountWebView: UIViewControllerRepresentable {
     let url: URL
     let onDone: @MainActor () -> Void
@@ -189,6 +190,17 @@ private struct AccountWebView: UIViewControllerRepresentable {
         }
     }
 }
+#else
+/// The Mac opens website pages in the default browser (Platform.openInBrowserOnMac), so this
+/// sheet is never asked for there; if it were, it opens the page there and closes.
+private struct AccountWebView: View {
+    let url: URL
+    let onDone: @MainActor () -> Void
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1).onAppear { NSWorkspace.shared.open(url); onDone() }
+    }
+}
+#endif
 
 /// CaptionedField for a password: a visible caption above the field, which carries the same
 /// name for VoiceOver and Voice Control (so the caption is hidden from them).
@@ -215,8 +227,7 @@ private func sectionHeader(_ title: String) -> some View {
 
 /// Says `message` after whatever VoiceOver is reading now (a focus move), instead of cutting it off.
 @MainActor private func sayQueued(_ message: String) {
-    UIAccessibility.post(notification: .announcement,
-                         argument: NSAttributedString(string: message, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
+    A11y.announce(message, queued: true)
 }
 
 // MARK: - Account settings
@@ -311,7 +322,7 @@ struct AccountView: View {
         }
         .navigationTitle("Account settings")
         .task { await load() }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .sheet(item: $webPage) { page in
             AccountWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
         }
@@ -324,7 +335,7 @@ struct AccountView: View {
                 lostDeviceName = nil
             }
         }
-        .confirmationDialog(signingOutDevice.map { "Sign \($0.name) out of the app?" } ?? "Sign this phone out of the app?",
+        .confirmationDialog(signingOutDevice.map { "Sign \($0.name) out of the app?" } ?? Platform.onDevice("Sign this phone out of the app?"),
                             isPresented: Binding(get: { signingOutDevice != nil }, set: { if !$0 { signingOutDevice = nil } }),
                             titleVisibility: .visible, presenting: signingOutDevice) { device in
             Button("Sign it out", role: .destructive) { Task { await deviceAction(device, lost: false) } }
@@ -364,13 +375,13 @@ struct AccountView: View {
         } message: {
             Text("The old address stops working everywhere it was added. Subscribe your calendar to the new one.")
         }
-        .confirmationDialog(api.pendingSync > 0
+        .confirmationDialog(Platform.onDevice(api.pendingSync > 0
                                 ? "Sign out? \(api.pendingSync) offline entr\(api.pendingSync == 1 ? "y is" : "ies are") still waiting to sync and will stay on this phone."
-                                : "Sign out of the app on this iPhone?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+                                : "Sign out of the app on this iPhone?"), isPresented: $confirmingSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { api.signOut() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Anything you have not saved is discarded. Entries already saved offline stay on this phone."
+            Text(Platform.onDevice("Anything you have not saved is discarded. Entries already saved offline stay on this phone.")
                  + signOutRemoves(prepared: PreparedSignatures.all(owner: api.userId).count)
                  + recordingsRemoved(RecordingStore.countAll()))
         }
@@ -378,7 +389,7 @@ struct AccountView: View {
             Button("Sign out everywhere", role: .destructive) { Task { await logoutAll() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Every device signed in to the app, this iPhone too, has to sign in again. Anything you have not saved here is discarded. Website sessions are not affected."
+            Text(Platform.onDevice("Every device signed in to the app, this iPhone too, has to sign in again. Anything you have not saved here is discarded. Website sessions are not affected.")
                  + signOutRemoves(prepared: PreparedSignatures.all(owner: api.userId).count)
                  + recordingsRemoved(RecordingStore.countAll()))
         }
@@ -465,26 +476,26 @@ struct AccountView: View {
         }
     }
 
-    /// "Phones signed in to the app" (4.36.0), as My Account on the website: sign one out, or
+    /// "Phones and Macs signed in to the app" (4.36.0; Macs 4.41.0), as My Account on the website: sign one out, or
     /// report it lost so it wipes itself the next time it connects. Hidden on an older server.
     @ViewBuilder private func phonesSection(_ s: AccountSummary) -> some View {
         if deviceIntro == nil {
             // An older server without app_devices: the count, as Android shows it.
             Section {
-                Text("Phones signed in to the app: \(s.appSessions)")
-            } header: { sectionHeader("Phones signed in to the app") }
+                Text("Phones and Macs signed in to the app: \(s.appSessions)")
+            } header: { sectionHeader("Phones and Macs signed in to the app") }
         }
         if let deviceIntro {
             Section {
                 Text(deviceIntro)
                 if deviceList.isEmpty {
-                    Text("Not signed in to the mobile app on any phone.")
+                    Text(Platform.onDevice("Not signed in to the mobile app on any phone."))
                 }
                 ForEach(deviceList) { device in
                     // The phone's line is one stop; its buttons are rows (stops) of their own.
                     VStack(alignment: .leading, spacing: 2) {
                         Text(device.text)
-                        if device.thisPhone { Text("This phone").font(.caption.weight(.semibold)) }
+                        if device.thisPhone { Text(Platform.onDevice("This phone")).font(.caption.weight(.semibold)) }
                     }
                     .accessibilityElement(children: .combine)
                     if device.canSignOut {
@@ -505,7 +516,7 @@ struct AccountView: View {
                         privacyPrefill = PrivacyIncidentPrefill(kind: "Lost or stolen device", what: "\(lostDeviceName) was lost or stolen.")
                     }
                 }
-            } header: { sectionHeader("Phones signed in to the app") }
+            } header: { sectionHeader("Phones and Macs signed in to the app") }
         }
     }
 
@@ -549,7 +560,7 @@ struct AccountView: View {
                     }
                     .accessibilityRemoveTraits(.isButton)
                     .accessibilityAddTraits(.isLink)
-                    .accessibilityHint("Adds this account to an authenticator app on this iPhone. Then come back here to enter its code.")
+                    .accessibilityHint(Platform.onDevice("Adds this account to an authenticator app on this iPhone. Then come back here to enter its code."))
                 }
                 // The password first and the timed code last, so the code is entered just before
                 // confirming, inside its 30-second window (as on the website).
@@ -697,10 +708,19 @@ struct AccountView: View {
     private var deviceSection: some View {
         Section {
             LabeledContent("App lock", value: deviceCanLock ? "On" : "Not available")
+            #if os(macOS)
+            Text(deviceCanLock
+                 ? "\(lock.unlockHint) The app locks when it opens, after 2 minutes away from it, and when you hand the Mac to a client to sign. It uses this Mac's own Touch ID or login password, which you set in System Settings."
+                 : "This Mac has no login password, so the app cannot lock. Set a login password in System Settings, Users & Groups, to protect client records.")
+                .font(.callout)
+            #else
             Text(deviceCanLock
                  ? "\(lock.unlockHint) The app locks when it opens, after 2 minutes away from it, and when you hand the phone to a client to sign. It uses this iPhone's own Face ID, Touch ID or passcode, which you set in the iPhone's Settings."
                  : "This iPhone has no passcode, so the app cannot lock. Set a passcode in the iPhone's Settings to protect client records.")
                 .font(.callout)
+            #endif
+            // The voice assistant and session recording are not in the Mac app (4.41.0).
+            #if os(iOS)
             Picker("Voice assistant: pause before sending", selection: $pauseSeconds) {
                 Text("1.8 seconds").tag(1.8)
                 Text("3 seconds").tag(3.0)
@@ -712,27 +732,30 @@ struct AccountView: View {
                 .accessibilityHint("When VoiceOver is on, replies are read by VoiceOver and shown on a braille display instead of in the assistant's own voice.")
             Toggle("Voice assistant: start listening when opened", isOn: $voiceAutoListen)
                 .accessibilityHint("The microphone opens by itself when the assistant opens, so no tap is needed first.")
+            #endif
             NavigationLink { OfflineEntriesView() } label: {
                 LabeledContent("Offline entries", value: api.pendingSync == 0 ? "None waiting" : "\(api.pendingSync) waiting")
             }
             // 4.40.0: session recordings kept on this iPhone (play, write the note, delete).
+            #if os(iOS)
             NavigationLink { RecordingsView() } label: {
                 LabeledContent("Recordings on this iPhone", value: recordingCount == 0 ? "None" : "\(recordingCount)")
             }
             .onAppear { recordingCount = RecordingStore.count(owner: api.userId) }
-        } header: { sectionHeader("This iPhone") }
+            #endif
+        } header: { sectionHeader(Platform.onDevice("This iPhone")) }
     }
 
     /// Local reminders, scheduled on this iPhone from what the app has already loaded. Off until
     /// the person turns them on; iOS asks for permission then.
     private var notificationsSection: some View {
         Section {
-            Toggle("Reminders on this iPhone", isOn: Binding(get: { notificationsOn }, set: { on in
+            Toggle(Platform.onDevice("Reminders on this iPhone"), isOn: Binding(get: { notificationsOn }, set: { on in
                 Task { await setNotifications(on) }
             }))
             .accessibilityHint("A session starting in 30 minutes, and at 8:00 how many device follow-ups are due today.")
             if notificationsRefused {
-                Text("iOS is not allowing reminders from this app. Turn on Notifications for \(appDisplayName) in the iPhone's Settings, then turn this on again.")
+                Text(Platform.onDevice("iOS is not allowing reminders from this app. Turn on Notifications for \(appDisplayName) in the iPhone's Settings, then turn this on again."))
                     .font(.callout)
             }
         } header: { sectionHeader("Notifications") } footer: {
@@ -755,7 +778,7 @@ struct AccountView: View {
         if allowed {
             announce("Reminders on. They are scheduled the next time the schedule and follow-ups load.")
         } else {
-            showFormError("iOS is not allowing reminders from this app. Turn on Notifications for \(appDisplayName) in the iPhone's Settings, then turn this on again.", in: &error)
+            showFormError(Platform.onDevice("iOS is not allowing reminders from this app. Turn on Notifications for \(appDisplayName) in the iPhone's Settings, then turn this on again."), in: &error)
         }
     }
 
@@ -767,7 +790,7 @@ struct AccountView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 .disabled(busy)
-                .accessibilityHint("Asks first. Signs out of the app on this iPhone only.")
+                .accessibilityHint(Platform.onDevice("Asks first. Signs out of the app on this iPhone only."))
             } header: { sectionHeader("Sign out") }
             Section {
                 Text(everywhereText)
@@ -784,7 +807,7 @@ struct AccountView: View {
     private var everywhereText: String {
         let count = summary?.appSessions ?? 0
         let now = count > 0 ? " The app is signed in on \(count) device\(count == 1 ? "" : "s") now." : ""
-        return "Ends the app's sign-in on every device, this iPhone too, if a phone was lost or you think someone else signed in.\(now) Website sessions are not affected."
+        return Platform.onDevice("Ends the app's sign-in on every device, this iPhone too, if a phone was lost or you think someone else signed in.\(now) Website sessions are not affected.")
     }
 
     private var helpSection: some View {
@@ -799,7 +822,7 @@ struct AccountView: View {
     /// A website page opened inside the app, announced as a link.
     /// A nil hint adds none (4.36.0's sections: the label says it all).
     private func webLink(_ title: String, path: String, icon: String, hint: String?) -> some View {
-        Button { webPage = AccountWebPage(url: siteURL(path)) } label: {
+        Button { if !Platform.openInBrowserOnMac(siteURL(path)) { webPage = AccountWebPage(url: siteURL(path)) } } label: {
             Label(title, systemImage: icon).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .accessibilityRemoveTraits(.isButton)
@@ -891,7 +914,7 @@ struct AccountView: View {
     private func openAuthenticator(_ url: URL) {
         openURL(url) { accepted in
             if !accepted {
-                showFormError("No authenticator app on this iPhone opened the link. Copy the setup key and enter it in your authenticator app instead.", in: &error)
+                showFormError(Platform.onDevice("No authenticator app on this iPhone opened the link. Copy the setup key and enter it in your authenticator app instead."), in: &error)
             }
         }
     }
@@ -1056,7 +1079,7 @@ private func preparedDocuments(_ count: Int) -> String {
 /// What signing out does to session recordings (4.40.0), said in its confirmation.
 func recordingsRemoved(_ count: Int) -> String {
     count > 0
-        ? " The \(count) session recording\(count == 1 ? "" : "s") on this iPhone \(count == 1 ? "is" : "are") deleted too."
+        ? Platform.onDevice(" The \(count) session recording\(count == 1 ? "" : "s") on this iPhone \(count == 1 ? "is" : "are") deleted too.")
         : ""
 }
 
@@ -1068,7 +1091,7 @@ func signOutRemoves(prepared: Int) -> String {
 
 /// What a password change also does, said before it is made (it cannot be undone).
 private func passwordEffects(passkeys: Int, calFeed: Bool, prepared: Int) -> String {
-    var effects = ["signs you out on every device, including this app, and discards unsaved drafts and session recordings on this iPhone"]
+    var effects = [Platform.onDevice("signs you out on every device, including this app, and discards unsaved drafts and session recordings on this iPhone")]
     if prepared > 0 { effects.append("removes the \(preparedDocuments(prepared)) prepared to sign with no signal") }
     if passkeys > 0 { effects.append("removes your \(passkeys) passkey\(passkeys == 1 ? "" : "s") (you can add them again afterwards)") }
     if calFeed { effects.append("turns off your calendar subscription address") }
@@ -1236,7 +1259,7 @@ struct AvailabilityView: View {
         }
         .navigationTitle("My availability")
         .task { await load() }
-        .refreshable { await load() }
+        .screenRefreshable { await load() }
         .confirmationDialog(removing.map { "Remove \($0.text)?" } ?? "Remove these hours?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { block in

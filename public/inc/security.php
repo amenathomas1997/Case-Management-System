@@ -209,6 +209,20 @@ const SSO_APP_CODE_REFUSED_MSG = 'That Microsoft sign-in has expired or was alre
 const SSO_APP_TOO_MANY_MSG = 'Too many tries. Wait 15 minutes and try again.';
 const SSO_APP_ACCESS_CHANGED_MSG = 'Your access to the app changed while you were signing in. Close this page and try again from the app.';
 
+/** Which device an app sign-in is on, as the confirmation page and the audit log say it (4.41.0):
+ *  "Mac" when the app id ends ".mac" (the Mac app's, CMS_MAC_BUNDLE_ID, such as org.example.cms.mac);
+ *  "device" when the id does not say but the browser is a Mac's (its user agent says Macintosh, as an
+ *  iPad's can too); otherwise "phone", the phone apps' wording, unchanged. */
+function sso_app_device(array $app): string {
+    if (str_ends_with((string)($app['scheme'] ?? ''), '.mac')) return 'Mac';
+    return str_contains((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 'Macintosh') ? 'device' : 'phone';
+}
+
+/** The app an app sign-in is for, in the audit log: "Mac app", "phone app", or "app" (4.41.0). */
+function sso_app_label(array $app): string {
+    return ['Mac' => 'Mac app', 'phone' => 'phone app'][sso_app_device($app)] ?? 'app';
+}
+
 /** The app's start parameters, checked: [scheme, challenge, state], or null when any is not valid.
  *  The scheme is the app id and goes into a Location header, so it is held to a strict shape: two
  *  or more dot-joined parts of lower-case letters, digits and hyphens (no underscore, which a URL
@@ -272,7 +286,7 @@ function sso_finish_app(array $app, ?array $user, ?string $message, ?string $oid
     $code = bin2hex(random_bytes(32));
     db()->prepare('INSERT INTO api_sso_codes (code_hash, challenge, user_id, entra_oid, message, expires_at) VALUES (?,?,?,?,?, DATE_ADD(NOW(), INTERVAL ' . SSO_APP_CODE_MINUTES . ' MINUTE))')
         ->execute([hash('sha256', $code), $app['challenge'], $user ? (int)$user['id'] : null, $user ? $oid : null, $user ? null : mb_substr((string)$message, 0, 500)]);
-    if ($user) audit((int)$user['id'], 'login.sso_app_code', 'user', (int)$user['id'], 'phone app sign-in with Microsoft confirmed; code issued');
+    if ($user) audit((int)$user['id'], 'login.sso_app_code', 'user', (int)$user['id'], sso_app_label($app) . ' sign-in with Microsoft confirmed; code issued');
     $to = $app['scheme'] . '://sso?' . http_build_query(['code' => $code, 'state' => $app['state']]);
     header('Location: ' . $to, true, $status);
     header('Content-Type: text/html; charset=utf-8');
