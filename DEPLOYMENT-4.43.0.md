@@ -53,3 +53,5 @@ Web 4.43.0 (version number and release notes only), iPhone app 4.43.0 (build 74)
 **Not tested on devices.** The boxes have not been tried with VoiceOver on a real iPhone or Mac, or with TalkBack on a real Android phone. The owner should try a session date and time, an optional return date, and the booking dates on each.
 
 **Rollback.** The website change is only the version number and release notes, so it can stay. To go back, reinstall the 4.42.0 apps from the v4.42.0 tag. No database change.
+
+**Published (not deployed), 2026-12-08:** GitHub release v4.43.0 (https://github.com/amenathomas1997/Case-Management-System/releases/tag/v4.43.0) with cms-update-4.43.0.zip, its signature (verified) and cms_dist-4.43.0.tar.gz. CI passed (the iOS job was rerun after it was cancelled for lack of a runner). The packages hold no private files and no brand text. Rehearsed over 4.42.0: 3 files replaced, the database stays at 4.42.0, and the sign-in page loads. The owner installs it with Software update.
