@@ -36,3 +36,25 @@ Web 4.40.0, iPhone app 4.40.0 (build 71), Android app 4.40.0 (version code 24, n
 - tests/ios_api_regression.py: 407 checks, including compiled checks of the split rule, part caching, crash recovery, refusal handling and the settings cache.
 
 **Not tested:** recording, the spoken notice and on-device transcription on a real iPhone, and a real AI provider's condensing. Try one short recording after installing, with and without headphones.
+
+## Published (not deployed)
+
+2026-12-08, from tag v4.40.0 (ddcf63f), after CI passed all three jobs. The iPhone job's first attempt was cancelled because GitHub had no Mac build machine free for 15 minutes; the rerun passed.
+
+**Before publishing**
+- The full suite passed on the final code: 3,644 checks, the browser check on 410 pages, the iPhone build with 0 warnings and 407 iPhone checks, the Android build, tests and lint, and the brand check.
+
+**The GitHub release v4.40.0 (latest, not a pre-release) carries:**
+- the install bundle, built from a clean checkout of the tag
+- the signed update package: 369 files, including the migration, signature verified
+- Neither package has private files or former brand text.
+
+**Rehearsed:** installed with the 4.39.0 updater onto a copy of a 4.39.0 site.
+- The signature verified, the plan showed no problems, and the backup was made first.
+- The database change applied (note_recordings; schema 4.40.0), and 17 files were replaced.
+- The sign-in page then served 4.40.0.
+- On that test layout the updater asked for the cron files to be copied by hand; no cron file changed in this release.
+
+**Still to try:** one short recording on a real iPhone, with and without headphones, after an administrator turns recording on in AI assistant settings.
+
+The live site stays as it is until an administrator installs it with Software update. The 4.40.0 iPhone app is built from this tag.
