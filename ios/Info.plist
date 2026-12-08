@@ -33,11 +33,15 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID keeps your client records locked to you.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>The microphone lets you run the app hands-free with the voice assistant.</string>
+	<string>The microphone is used to record sessions you choose to record and for the hands-free voice assistant. Recordings stay on this iPhone.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lets you save a client document image to your photo library when you choose Save Image while viewing it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Speech recognition turns what you say into case-management actions, hands-free. Your speech is recognized on this iPhone when it supports that; otherwise the audio is sent to Apple to be transcribed.</string>
+	<string>Speech recognition turns session recordings into text on this iPhone; recordings never leave it. Spoken commands for the voice assistant are recognized on this iPhone when it supports that; otherwise they are sent to Apple to be recognized.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

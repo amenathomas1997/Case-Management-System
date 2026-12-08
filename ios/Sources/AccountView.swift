@@ -265,6 +265,8 @@ struct AccountView: View {
     @State private var deviceMessage: String?
     @State private var lostDeviceName: String?
     @State private var deviceIdem = IdemKey()
+    /// Session recordings kept on this iPhone (4.40.0).
+    @State private var recordingCount = 0
     @State private var privacyPrefill: PrivacyIncidentPrefill?
     @State private var privacyResult: String?
     /// The lost report's message, said once its sheet has closed.
@@ -369,14 +371,16 @@ struct AccountView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Anything you have not saved is discarded. Entries already saved offline stay on this phone."
-                 + signOutRemoves(prepared: PreparedSignatures.all(owner: api.userId).count))
+                 + signOutRemoves(prepared: PreparedSignatures.all(owner: api.userId).count)
+                 + recordingsRemoved(RecordingStore.countAll()))
         }
         .confirmationDialog("Sign out of the app on every device?", isPresented: $confirmingEverywhere, titleVisibility: .visible) {
             Button("Sign out everywhere", role: .destructive) { Task { await logoutAll() } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Every device signed in to the app, this iPhone too, has to sign in again. Anything you have not saved here is discarded. Website sessions are not affected."
-                 + signOutRemoves(prepared: PreparedSignatures.all(owner: api.userId).count))
+                 + signOutRemoves(prepared: PreparedSignatures.all(owner: api.userId).count)
+                 + recordingsRemoved(RecordingStore.countAll()))
         }
     }
 
@@ -711,6 +715,11 @@ struct AccountView: View {
             NavigationLink { OfflineEntriesView() } label: {
                 LabeledContent("Offline entries", value: api.pendingSync == 0 ? "None waiting" : "\(api.pendingSync) waiting")
             }
+            // 4.40.0: session recordings kept on this iPhone (play, write the note, delete).
+            NavigationLink { RecordingsView() } label: {
+                LabeledContent("Recordings on this iPhone", value: recordingCount == 0 ? "None" : "\(recordingCount)")
+            }
+            .onAppear { recordingCount = RecordingStore.count(owner: api.userId) }
         } header: { sectionHeader("This iPhone") }
     }
 
@@ -1044,6 +1053,13 @@ private func preparedDocuments(_ count: Int) -> String {
 }
 
 /// What sign-out also removes from this phone, said in its dialogs (here and on Sign in).
+/// What signing out does to session recordings (4.40.0), said in its confirmation.
+func recordingsRemoved(_ count: Int) -> String {
+    count > 0
+        ? " The \(count) session recording\(count == 1 ? "" : "s") on this iPhone \(count == 1 ? "is" : "are") deleted too."
+        : ""
+}
+
 func signOutRemoves(prepared: Int) -> String {
     prepared > 0
         ? " The \(preparedDocuments(prepared)) prepared to sign here with no signal \(prepared == 1 ? "is" : "are") removed too; prepare \(prepared == 1 ? "it" : "them") again after signing in."
@@ -1052,7 +1068,7 @@ func signOutRemoves(prepared: Int) -> String {
 
 /// What a password change also does, said before it is made (it cannot be undone).
 private func passwordEffects(passkeys: Int, calFeed: Bool, prepared: Int) -> String {
-    var effects = ["signs you out on every device, including this app, and discards unsaved drafts on this iPhone"]
+    var effects = ["signs you out on every device, including this app, and discards unsaved drafts and session recordings on this iPhone"]
     if prepared > 0 { effects.append("removes the \(preparedDocuments(prepared)) prepared to sign with no signal") }
     if passkeys > 0 { effects.append("removes your \(passkeys) passkey\(passkeys == 1 ? "" : "s") (you can add them again afterwards)") }
     if calFeed { effects.append("turns off your calendar subscription address") }
@@ -1323,7 +1339,7 @@ private struct ReportLostSheet: View {
         NavigationStack {
             ErrorFocusForm(inNavigationStack: true, error: error) {
                 Section {
-                    Text("The next time it connects, the app removes its drafts, its unsent offline entries and its saved lists, and signs out. Entries not yet sent are lost.")
+                    Text("The next time it connects, the app removes its drafts, its unsent offline entries, its saved lists and session recordings, and signs out. Entries not yet sent are lost.")
                     SecureCaptionedField(label: "Your password (required)", text: $password, content: .password)
                         .errorField("Your password")
                 } header: {

@@ -158,8 +158,12 @@ else $p('None recorded.');
 $h1('Client notes');
 $notes = db()->prepare('SELECT n.*, u.name AS who FROM client_notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.client_id = ? ORDER BY n.created_at');
 $notes->execute([$id]);
-foreach ($notes->fetchAll() as $n) {
+$notes = $notes->fetchAll();
+// A note drafted from a session recording made in the app says so under its heading (4.40.0).
+$noteRecs = recordings_for_notes(array_column($notes, 'id'));
+foreach ($notes as $n) {
     $h3(fmt_datetime($n['created_at']) . ' — ' . $n['note_type'] . ' — ' . $n['subject'] . ' (' . ($n['who'] ?? 'System') . ')');
+    if (isset($noteRecs[(int)$n['id']])) $p(recording_summary($noteRecs[(int)$n['id']]));
     $p($n['body']);
 }
 

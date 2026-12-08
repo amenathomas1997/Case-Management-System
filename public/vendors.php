@@ -72,6 +72,8 @@ page_header('Vendor agreements', $user, 'admin', [['admin.php', 'Administration'
 ?>
 <h1>Vendor agreements</h1>
 <p>The outside services that handle client information, and whether a business associate agreement (BAA) is signed with each. This page is a record: nothing in the system is turned on or off by it.</p>
+<?php // 4.40.0: what session recording in the iPhone app sends where, so no vendor is listed for the audio. ?>
+<p>Session recordings in the iPhone app<?= recording_enabled() ? '' : ' (turned off in AI assistant settings)' ?> are made and kept only on the staff member's phone for <?= RECORDING_KEEP_DAYS ?> days and turned into text on the phone; the audio never goes to Apple, the AI provider or this website. Only the text goes to the AI provider, and only when staff choose Generate.</p>
 <?php if (!$ready): ?>
 <p class="alert alert-info">This page needs migration 3.0.36. Run it, then reload.</p>
 <?php else: ?>

@@ -144,7 +144,10 @@ $mailEs = $contact !== '' ? $mail : 'nosotros';
 <ul>
   <li>La sesión se guarda en el Llavero del iPhone. Las notas, horas y borradores sin enviar se guardan en un almacenamiento protegido de la aplicación, no se incluyen en las copias de respaldo del iPhone y se borran después de 14 días o al cerrar la sesión. En un iPhone sin código de acceso, la aplicación no guarda ninguno de ellos.</li>
   <li>Si se pierde un teléfono, el personal puede reportarlo como perdido desde el sitio web: la próxima vez que se conecte, la aplicación borra todo lo que guarda y cierra la sesión.</li>
-  <li>La aplicación pide usar Face ID (para bloquear la aplicación), la cámara (para escanear documentos), el micrófono y el reconocimiento de voz (para el asistente de voz), y Fotos (solo para guardar la imagen de un documento que usted elija).</li>
+  <li>La aplicación pide usar Face ID (para bloquear la aplicación), la cámara (para escanear documentos), el micrófono y el reconocimiento de voz (para el asistente de voz<?= $recordingOn ? ' y la grabación de sesiones' : '' ?>), y Fotos (solo para guardar la imagen de un documento que usted elija).</li>
+  <?php if ($recordingOn): ?>
+  <li>El personal puede grabar una sesión en la aplicación solo después de confirmar, cada vez, que todas las personas de la sesión aceptaron ser grabadas. La grabación se hace y se guarda solo en el teléfono del miembro del personal, durante <?= RECORDING_KEEP_DAYS ?> días, y luego se borra; nunca se sube y no se incluye en las copias de respaldo del iPhone. El teléfono mismo convierte la voz en texto. Solo ese texto va a <?= $aiOn ? h($aiProvider) : 'el servicio de IA' ?>, y solo cuando el miembro del personal elige Generar para redactar la nota del caso, que revisa y corrige antes de guardarla. La nota indica que se redactó a partir de una grabación.</li>
+  <?php endif; ?>
   <li>La aplicación no contiene análisis, publicidad ni seguimiento, y no recopila su ubicación.</li>
 </ul>
 </section>

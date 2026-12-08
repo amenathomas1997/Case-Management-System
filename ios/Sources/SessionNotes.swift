@@ -34,7 +34,7 @@ struct SessionNoteSheet: View {
     var body: some View {
         if let tracks {
             let target = request.target
-            AddNoteSheet(clientId: target.clientId, tracks: tracks, initialTrackId: target.trackId ?? 0,
+            AddNoteSheet(clientId: target.clientId, clientName: target.clientName, tracks: tracks, initialTrackId: target.trackId ?? 0,
                          existing: nil, initialSubject: target.noteSubject, sessionId: target.sessionId,
                          sessionContext: target.contextLine, arrivalAnnouncement: request.arrival,
                          cancelLabel: request.cancelLabel, onSaved: onSaved)

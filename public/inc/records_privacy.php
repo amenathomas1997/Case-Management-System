@@ -529,9 +529,11 @@ function client_records_copy_html(int $clientId): string {
     $out .= '<h2>Sessions</h2>' . ($sessions ? '<ul>' : '<p>None.</p>');
     foreach ($sessions as $s) $out .= '<li>' . $e(fmt_datetime($s['start_at'])) . ': ' . $e($s['status']) . ($s['is_remote'] ? ', online' : ($s['location'] ? ', ' . $e($s['location']) : '')) . '</li>';
     $out .= $sessions ? '</ul>' : '';
-    $notes = $one('SELECT created_at, note_type, subject, body FROM client_notes WHERE client_id = ? ORDER BY created_at, id');
+    $notes = $one('SELECT id, created_at, note_type, subject, body FROM client_notes WHERE client_id = ? ORDER BY created_at, id');
     $out .= '<h2>Case notes</h2>' . ($notes ? '' : '<p>None.</p>');
-    foreach ($notes as $n) $out .= '<h3>' . $e($n['subject']) . '</h3><p>' . $e($n['note_type']) . ', ' . $e(fmt_datetime($n['created_at'])) . '</p><p style="white-space:pre-wrap">' . $e($n['body']) . '</p>';
+    // A note drafted from a session recording made in the app says so under its heading (4.40.0).
+    $noteRecs = recordings_for_notes(array_column($notes, 'id'));
+    foreach ($notes as $n) $out .= '<h3>' . $e($n['subject']) . '</h3>' . (isset($noteRecs[(int)$n['id']]) ? '<p>' . $e(recording_summary($noteRecs[(int)$n['id']])) . '</p>' : '') . '<p>' . $e($n['note_type']) . ', ' . $e(fmt_datetime($n['created_at'])) . '</p><p style="white-space:pre-wrap">' . $e($n['body']) . '</p>';
     $ass = $one('SELECT assessment_date, primary_tech, summary FROM tech_assessments WHERE client_id = ? ORDER BY assessment_date');
     $out .= '<h2>Assessments</h2>' . ($ass ? '' : '<p>None.</p>');
     foreach ($ass as $a) $out .= '<h3>' . $date($a['assessment_date']) . ($a['primary_tech'] ? ': ' . $e($a['primary_tech']) : '') . '</h3><p style="white-space:pre-wrap">' . $e($a['summary']) . '</p>';

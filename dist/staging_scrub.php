@@ -53,6 +53,7 @@ const STAGING_SCRUB_KEEP = [
     'incidents' => ['type'],
     'invoices' => ['invoice_number', 'funding_agency', 'portal_status'],
     'kb_articles' => ['title', 'category', 'body'],
+    'note_recordings' => ['app'],   // 4.40.0: which app made the recording ("iPhone app")
     'notifications' => ['link'],
     'portal_requests' => ['type', 'status'],
     'privacy_incidents' => ['kind', 'risk_level', 'status'],

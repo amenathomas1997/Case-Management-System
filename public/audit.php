@@ -186,6 +186,7 @@ function audit_action_subjects(): array {
         'totp' => 'Authenticator app', 'track' => 'Training track', 'trash' => 'Trash', 'user' => 'Team member',
         'vrcportal' => 'Counselor portal', 'worksite' => 'Worksite',
         'release' => 'Release of information', 'privacy_incident' => 'Privacy incident', 'vendor' => 'Vendor agreement', 'note_lock' => 'Case note lock',
+        'recording' => 'Session recording',   // 4.40.0
     ];
 }
 /** Plain wording for a stored action code such as "equipment.loan" (display only;
@@ -217,6 +218,10 @@ function audit_action_label(string $code): string {
         'addendum' => 'addendum added', 'hold' => 'hold placed or lifted', 'privacy_notice' => 'privacy notice given',
         'purge_auto' => 'emptied automatically after 30 days', 'paper' => 'paper copy recorded', 'withdraw' => 'withdrawn', 'set' => 'set',
     ];
+    // 4.40.0: a session recording started in the app, and a note drafted from one (whole codes,
+    // so another subject's "consent", such as sms.consent, keeps its own wording).
+    $whole = ['recording.consent' => 'Session recording: everyone agreed to be recorded', 'note.recording' => 'Case note: drafted from a session recording'];
+    if (isset($whole[$code])) return $whole[$code];
     $dot = strpos($code, '.');
     if ($dot === false || !isset($subjects[substr($code, 0, $dot)])) return $code;
     $rest = substr($code, $dot + 1);

@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.40.0' => [
+        'Record a session in the iPhone app and turn it into a case note. Before recording you confirm that everyone on the session agreed to be recorded; the app can say "This session is being recorded for case notes." The iPhone turns the recording into text on the phone itself, so the audio never leaves it, and the text goes into the session notes box for Generate structured note and your own edits.',
+        'Recordings stay only on the iPhone that made them and are deleted after 30 days; "Recordings on this iPhone" in Account lets you play one, write its note or delete it. The saved note says it was drafted from a recording and who confirmed everyone agreed. An administrator turns recording on in AI assistant settings.',
+    ],
     '4.39.0' => [
         'Sign in with Microsoft in the phone apps, as on the website. The app opens Microsoft\'s own sign-in page, Microsoft asks for your password and your organisation\'s own checks, and the website hands the sign-in back to the app that started it. Nothing changes in the Microsoft setup.',
         'The website\'s rules apply in the app too: a deactivated account, someone outside your organisation and a browser handed to a client are refused with the website\'s own words.',

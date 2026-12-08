@@ -17,6 +17,8 @@ $mail = $contact !== '' ? '<a href="mailto:' . h($contact) . '">' . h($contact) 
 $aiOn = ai_enabled();
 $aiProvider = $aiOn ? (ai_providers()[ai_cfg()['provider']]['label'] ?? 'an AI service') : '';
 $redact = ai_redaction_on();
+// Session recording in the iPhone app (4.40.0): described when an administrator has turned it on.
+$recordingOn = recording_enabled();
 $retYears = (int)(setting('retention_years') ?? '0');
 // Who runs the service, the law it follows and its host: Administration, Settings, Privacy
 // notice (4.3.0; also $CONFIG['brand'] in config.php). The HIPAA rights section shows only when
@@ -177,7 +179,10 @@ if (page_lang() === 'es') {
 <ul>
   <li>Your sign-in is kept in the iPhone's Keychain. Unsent notes, hours and drafts are kept in protected app storage, are not included in iPhone backups, and are removed after 14 days or when you sign out. On an iPhone without a passcode the app keeps none of them.</li>
   <li>If a phone is lost, staff can report it lost from the website: the next time it connects, the app removes everything it keeps and signs out.</li>
-  <li>The app asks to use Face ID (to lock the app), the camera (to scan documents), the microphone and speech recognition (for the voice assistant), and Photos (only to save a document image you choose).</li>
+  <li>The app asks to use Face ID (to lock the app), the camera (to scan documents), the microphone and speech recognition (for the voice assistant<?= $recordingOn ? ' and session recording' : '' ?>), and Photos (only to save a document image you choose).</li>
+  <?php if ($recordingOn): ?>
+  <li>Staff can record a session in the app, only after confirming each time that everyone on the session agreed to be recorded. The recording is made and kept only on the staff member's phone, for <?= RECORDING_KEEP_DAYS ?> days, and then deleted; it is never uploaded and is not included in iPhone backups. The phone turns the speech into text itself. Only that text goes to <?= $aiOn ? h($aiProvider) : 'the AI service' ?>, and only when the staff member chooses Generate to draft the case note, which they review and edit before saving. The note says it was drafted from a recording.</li>
+  <?php endif; ?>
   <li>The app contains no analytics, advertising or tracking, and does not collect your location.</li>
 </ul>
 </section>

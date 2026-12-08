@@ -661,6 +661,8 @@ $logs->execute([$id]); $logs = $logs->fetchAll();
 
 $notes = db()->prepare('SELECT n.*, u.name AS author FROM client_notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.track_id = ? ORDER BY n.created_at DESC, n.id DESC');
 $notes->execute([$id]); $notes = $notes->fetchAll();
+// Notes drafted from a session recording made in the app (4.40.0): one line under the heading.
+$noteRecordings = recordings_for_notes(array_column($notes, 'id'));
 
 $r = track_rollup($id);
 // Nothing authorized yet: said in words, never as 0 hours of 0 or a 0% bar.
@@ -1002,6 +1004,7 @@ page_header((form_errors() ? 'Error — ' : '') . $track['title'] . ' — ' . $t
     <article class="card">
       <?php $tnWhen = fmt_date($tn['created_at']); // the date names the note (4.30.0) ?>
       <h3><?= h($tn['subject']) ?><span class="muted">, <?= $tnWhen ?></span></h3>
+      <?= recording_line_html($noteRecordings[(int)$tn['id']] ?? null) ?>
       <p class="muted"><?= h($tn['note_type']) ?> <span aria-hidden="true">·</span> <?= fmt_datetime($tn['created_at']) ?> <span aria-hidden="true">·</span> by <?= h($tn['author'] ?? 'System') ?>
         <?= $isStruct ? ' <span aria-hidden="true">·</span> <span class="badge badge-active">' . h($nfmt) . '</span>' : '' ?>
         <?= $tn['updated_at'] ? ' <span aria-hidden="true">·</span> edited ' . fmt_datetime($tn['updated_at']) : '' ?></p>

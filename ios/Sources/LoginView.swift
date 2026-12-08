@@ -44,6 +44,8 @@ struct LoginView: View {
         let entries: Int
         let drafts: Int
         let prepared: Int
+        /// Session recordings on this iPhone (4.40.0): they go too.
+        var recordings = 0
         let from: String
         let to: URL
         /// 4.39.0: asked before Sign in with Microsoft, which goes on with that once agreed.
@@ -53,10 +55,11 @@ struct LoginView: View {
         var what: String {
             func n(_ count: Int, _ one: String, _ many: String) -> String? { count == 0 ? nil : "\(count) \(count == 1 ? one : many)" }
             let parts = [n(entries, "offline entry", "offline entries"), n(drafts, "unsent draft", "unsent drafts"),
-                         n(prepared, "document prepared to sign", "documents prepared to sign")].compactMap { $0 }
+                         n(prepared, "document prepared to sign", "documents prepared to sign"),
+                         n(recordings, "session recording", "session recordings")].compactMap { $0 }
             return parts.count > 1 ? parts.dropLast().joined(separator: ", ") + " and " + parts.last! : parts.joined()
         }
-        var total: Int { entries + drafts + prepared }
+        var total: Int { entries + drafts + prepared + recordings }
     }
     /// Whether the website offers Sign in with Microsoft (sign_in_options, 4.36.0): such a person
     /// may have no password here, so the sign-in step says how to get one. False when unknown.
@@ -420,6 +423,7 @@ struct LoginView: View {
             let differs = next.absoluteString != API.dataServer
             let change = ServerChange(entries: waiting, drafts: differs ? DraftStore.countAllAccounts() : 0,
                                       prepared: differs ? PreparedSignatures.countAllAccounts() : 0,
+                                      recordings: differs ? RecordingStore.countAll() : 0,
                                       from: URL(string: UserDefaults.standard.string(forKey: API.dataServerKey) ?? "")?.host ?? API.base.host ?? "the previous server",
                                       to: next, microsoft: microsoft)
             if change.total > 0, confirmedServer != next.absoluteString {

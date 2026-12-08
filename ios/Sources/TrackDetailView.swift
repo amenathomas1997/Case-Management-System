@@ -228,6 +228,10 @@ struct TrackDetailView: View {
                                         }
                                         Text(formatDateTime(note.createdAt)).font(.caption).foregroundStyle(Color.secondaryText)
                                     }
+                                    // 4.40.0: the website's one line about a session recording.
+                                    if let recorded = note.recordingSummary {
+                                        Text(recorded).font(.caption).foregroundStyle(Color.secondaryText)
+                                    }
                                     // A preview that opens in full (VoiceOver reads the whole note either way).
                                     Text(note.body).font(.callout).lineLimit(open ? nil : 6)
                                 }
@@ -390,7 +394,7 @@ struct TrackDetailView: View {
         // Each sheet hands back what to tell the person: shown here, and said once it has closed.
         .sheet(isPresented: $showingTrackNote, onDismiss: announceSheetResult) {
             if let cid = trackClientId {
-                AddNoteSheet(clientId: cid, tracks: [track], initialTrackId: track.id, existing: nil) { message in
+                AddNoteSheet(clientId: cid, clientName: clientName, tracks: [track], initialTrackId: track.id, existing: nil) { message in
                     sheetDone(message); Task { await load() }
                 }
             }
@@ -465,6 +469,7 @@ struct TrackDetailView: View {
         var parts = [note.subject, note.noteType]
         if let fmt = note.noteFormat, fmt != "free" { parts.append("Format: \(noteFormatDescription(fmt))") }
         parts.append(formatDateTime(note.createdAt))
+        if let recorded = note.recordingSummary { parts.append(recorded) }
         parts.append(note.body)
         return parts.joined(separator: ". ")
     }

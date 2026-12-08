@@ -27,7 +27,7 @@ foreach ($configPaths as $p) {
 }
 if (!$CONFIG) { http_response_code(500); exit('Configuration missing.'); }
 
-const APP_VERSION = '4.39.0';
+const APP_VERSION = '4.40.0';
 
 date_default_timezone_set(($CONFIG['app']['timezone'] ?? null) ?: 'America/Chicago'); // db() sets each SQL session to this offset
 
@@ -573,6 +573,13 @@ function trash_row(string $table, int $id, ?int $userId, string $label): bool {
             $pdo->rollBack();
             return false;
         }
+        // A note drafted from a session recording (4.40.0) keeps its recording row with it, so a
+        // restore brings the note's recording line back (the row itself goes with the note).
+        if ($table === 'client_notes' && function_exists('recording_ready') && recording_ready()) {
+            $rq = $pdo->prepare('SELECT recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice, created_at FROM note_recordings WHERE note_id = ?');
+            $rq->execute([$id]);
+            if ($rec = $rq->fetch(PDO::FETCH_ASSOC)) $row['__note_recording'] = $rec;
+        }
         $pdo->prepare('INSERT INTO trash (entity, entity_id, label, payload, deleted_by) VALUES (?,?,?,?,?)')
             ->execute([$table, $id, mb_substr($label, 0, 190), json_encode($row, JSON_THROW_ON_ERROR), $userId]);
         $pdo->prepare("DELETE FROM {$table} WHERE id = ?")->execute([$id]);
@@ -624,10 +631,20 @@ function restore_trash(int $id): ?array {
                 if ($block !== null) throw new DomainException('Not restored: ' . $block);
             }
         }
+        $noteRecording = $row['entity'] === 'client_notes' && is_array($payload['__note_recording'] ?? null) ? $payload['__note_recording'] : null;   // 4.40.0
+        unset($payload['__note_recording']);
         $cols = array_keys($payload);
         foreach ($cols as $col) if (!is_string($col) || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $col)) throw new DomainException('Invalid trash column.');
         $sql = 'INSERT INTO '.$row['entity'].' ('.implode(',',array_map(fn($c)=>"`$c`",$cols)).') VALUES ('.implode(',',array_fill(0,count($cols),'?')).')';
         $pdo->prepare($sql)->execute(array_values($payload));
+        if ($noteRecording !== null && isset($payload['id'])) {
+            // The person who recorded it may have been removed meanwhile: the line then names no one.
+            $by = $noteRecording['recorded_by'] ?? null;
+            if ($by !== null) { $uq = $pdo->prepare('SELECT id FROM users WHERE id = ?'); $uq->execute([(int)$by]); if (!$uq->fetchColumn()) $by = null; }
+            $pdo->prepare('INSERT INTO note_recordings (note_id, recorded_by, app, recorded_at, duration_seconds, consent_confirmed_at, spoken_notice, created_at) VALUES (?,?,?,?,?,?,?,?)')
+                ->execute([(int)$payload['id'], $by, (string)$noteRecording['app'], (string)$noteRecording['recorded_at'], (int)$noteRecording['duration_seconds'],
+                    (string)$noteRecording['consent_confirmed_at'], (int)$noteRecording['spoken_notice'], (string)($noteRecording['created_at'] ?? date('Y-m-d H:i:s'))]);
+        }
         $pdo->prepare('DELETE FROM trash WHERE id=?')->execute([$id]);
         $pdo->commit(); return $row + ['repriced' => $repriced];
     } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
@@ -1830,6 +1847,8 @@ require_once __DIR__ . '/contracts.php';
 require_once __DIR__ . '/bookings.php';
 require_once __DIR__ . '/utilization.php';
 require_once __DIR__ . '/api_438.php'; // the apps' 4.38.0 actions (billing and administration)
+// Session recordings made in the iPhone app and turned into case notes (4.40.0).
+require_once __DIR__ . '/recordings.php';
 // Funding agencies in other states, client time zones (4.1.0).
 require_once __DIR__ . '/agencies.php';
 // Pricing rules set on screen (4.2.0).

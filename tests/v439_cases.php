@@ -514,7 +514,8 @@ $entraOff439();
 check($st === 200 && $d === ['ok' => true, 'microsoft' => false], '4.39.0: without it, sign_in_options says neither');
 
 /* ---- Item 5: the table, its migration and its daily clean-up ---- */
-check(file_get_contents($root . '/dist/migrations/mig_4.39.0.sql') === file_get_contents($root . '/public/inc/migrations/mig_4.39.0.sql') && DB_SCHEMA_VERSION === '4.39.0',
+// 4.40.0 raised DB_SCHEMA_VERSION (tests/v440_cases.php): the files need 4.39.0's changes or later.
+check(file_get_contents($root . '/dist/migrations/mig_4.39.0.sql') === file_get_contents($root . '/public/inc/migrations/mig_4.39.0.sql') && version_compare(DB_SCHEMA_VERSION, '4.39.0', '>='),
     '4.39.0: the migration ships in both places and the files need database 4.39.0');
 $cronSrc439 = (string)file_get_contents($root . '/cron/daily_alerts.php');
 check(str_contains($cronSrc439, "db()->exec('DELETE FROM api_sso_codes WHERE created_at < DATE_SUB(NOW(), INTERVAL 1 DAY)');"), '4.39.0: the daily job removes codes older than a day');

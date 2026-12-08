@@ -228,6 +228,9 @@ final class ConnectionWatcher: ObservableObject {
         monitor.start(queue: DispatchQueue(label: "cms.connection-watcher"))
     }
 
+    /// Whether the phone has a connection now (true until the first check says otherwise).
+    var isOnline: Bool { wasOnline != false }
+
     private func update(_ online: Bool) {
         if online, wasOnline == false { reconnects += 1 }
         wasOnline = online

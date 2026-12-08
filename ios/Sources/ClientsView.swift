@@ -736,6 +736,10 @@ struct ClientDetailView: View {
                                     Text(note.subject).font(.body.weight(.semibold))
                                     Text("\(note.noteType) · \(formatDateTime(note.createdAt)) · \(note.author ?? "System")")
                                         .font(.caption).foregroundStyle(Color.secondaryText)
+                                    // 4.40.0: the website's one line about a session recording.
+                                    if let recorded = note.recordingSummary {
+                                        Text(recorded).font(.caption).foregroundStyle(Color.secondaryText)
+                                    }
                                     HStack(spacing: 6) {
                                         if let fmt = note.noteFormat, fmt != "free" {
                                             NoteFormatBadge(format: fmt)
@@ -939,7 +943,7 @@ struct ClientDetailView: View {
             LogHoursView(initialTrackId: active.count == 1 ? active[0].id : 0, clientId: clientId)
         }
         .sheet(isPresented: $showingNoteSheet, onDismiss: announceSheetResult) {
-            AddNoteSheet(clientId: clientId, tracks: detail?.tracks ?? [], existing: nil) { message in
+            AddNoteSheet(clientId: clientId, clientName: detail?.client.name ?? "", tracks: detail?.tracks ?? [], existing: nil) { message in
                 confirmation = message; sheetResult = message
                 Task { await reload() }
             }
@@ -1070,6 +1074,7 @@ struct ClientDetailView: View {
     /// when it was edited; then the whole text.
     private func noteSummary(_ note: Note) -> String {
         var parts = [note.subject, "\(note.noteType), \(formatDateTime(note.createdAt)), \(note.author ?? "System")"]
+        if let recorded = note.recordingSummary { parts.append(recorded) }
         if let fmt = note.noteFormat, fmt != "free" { parts.append("Format: \(noteFormatDescription(fmt))") }
         if let tt = note.trackTitle, !tt.isEmpty { parts.append("Track: \(tt)") }
         if let updated = note.updatedAt {
@@ -1203,6 +1208,8 @@ struct AddNoteSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     let clientId: Int
+    /// The client's name, for the recording consent question (4.40.0); "" when not known.
+    var clientName = ""
     var tracks: [Track] = []
     var initialTrackId = 0
     let existing: Note?
@@ -1225,6 +1232,9 @@ struct AddNoteSheet: View {
     var arrivalAnnouncement: String? = nil
     /// The way out without saving (4.35.0: "Skip for now" while a group's notes are walked through).
     var cancelLabel = "Cancel"
+    /// 4.40.0: a recording on this iPhone the note is written from ("Write the note" under
+    /// Recordings on this iPhone); its transcript goes into the session notes box.
+    var recording: RecordingMeta? = nil
     /// The result to tell the person. The presenter shows it and says it once the sheet has
     /// gone: closing the sheet moves VoiceOver focus, which cut off a message said from here.
     let onSaved: (String) -> Void
@@ -1269,6 +1279,50 @@ struct AddNoteSheet: View {
     /// The "Generate from messy notes" group, folded away until opened.
     @State private var showingGenerator = false
 
+    // Session recording (4.40.0)
+    @StateObject private var recorder = SessionRecorder()
+    /// The recording this note is drafted from (made here, or opened with the editor).
+    @State private var attached: RecordingMeta?
+    /// Whether this iPhone can turn speech into text on the phone itself; nil until checked.
+    @State private var canRecord: RecordingCapability?
+    @State private var askingConsent = false
+    @State private var consentBusy = false
+    @State private var askingStopToLeave = false
+    /// The editor is closing: a recording stopped now is kept, not turned into text here.
+    @State private var leaving = false
+    @State private var transcribing = false
+    @State private var transcribeProgress = 0.0
+    /// The session notes box holds a recording's transcript (Generate sends source "recording").
+    @State private var transcriptInBox = false
+    @State private var recordingNotice: String?
+    /// Turning the recording into text (I-d): stopped by "Stop turning into text" or by closing.
+    @State private var transcribeTask: Task<Void, Never>?
+    @State private var transcriptSoFar = ""
+    /// The recording's text as it was put in the box, to replace it when the whole recording is
+    /// made into text again; and new text waiting for Replace when it cannot be found there.
+    @State private var boxTranscript: String?
+    @State private var pendingReplacement: String?
+    /// iOS ended the background time while turning the recording into text (F4).
+    @State private var transcribeExpired = false
+    /// With VoiceOver on, the Record session label asks for headphones (F6).
+    @State private var voiceOverOn = UIAccessibility.isVoiceOverRunning
+    /// Condensing a long transcript in parts (C1) and drafting the note; Stop condensing cancels.
+    @State private var genTask: Task<Void, Never>?
+    @State private var condensingStatus: String?
+    /// VoiceOver focus around a recording (I-g): Stop as it starts, the "Recorded …" line after
+    /// it stops, the session notes box once it is text.
+    private enum RecordingFocus: Hashable { case stop, recorded, box }
+    @AccessibilityFocusState private var recordingFocus: RecordingFocus?
+
+    /// Recording is offered for a new note (never an edit or an addendum) when the server allows it
+    /// and the AI draft feature is there (I-h), or for the recording the editor opened with.
+    private var recordingOffered: Bool {
+        editNote == nil && addendumParent == nil && (api.recordingAllowed || attached != nil)
+    }
+    /// The session notes box and Generate structured note are on this form (also for a
+    /// recording's transcript, which is never put in the note itself).
+    private var generatorShown: Bool { editNote == nil && (api.aiHas("draft") || transcriptInBox || attached != nil) }
+
     /// A new note's unsaved text is kept on this phone as it is typed (DraftStore), so a forced
     /// sign-in or the app being closed does not lose it. Cleared once it is saved, queued
     /// offline or discarded.
@@ -1288,6 +1342,12 @@ struct AddNoteSheet: View {
             fields["note_type"] = noteType
             fields["note_format"] = noteFormat
         }
+        // 4.40.0 (I-h): the recording's id and whether the box holds its transcript, never the
+        // transcript itself (it is reloaded from the recording while that is kept).
+        if let attached {
+            fields["recording_id"] = attached.id
+            fields["transcript_in_box"] = transcriptInBox ? "1" : ""
+        }
         DraftStore.save(fields, key: draftKey, owner: api.userId)
     }
 
@@ -1299,6 +1359,10 @@ struct AddNoteSheet: View {
         subject = draft["subject"] ?? ""
         body_ = draft["body"] ?? ""
         sections = [draft["sec1"] ?? "", draft["sec2"] ?? "", draft["sec3"] ?? "", draft["sec4"] ?? ""]
+        if attached == nil, let id = draft["recording_id"], let meta = RecordingStore.load(id), meta.owner == api.userId {
+            attached = meta
+            if draft["transcript_in_box"] == "1", let text = meta.transcript, !text.isEmpty { insertTranscript(text) }
+        }
         restoredDraft = true
         // Said after the sheet has opened: its arrival moves VoiceOver focus.
         announceAfterDismiss("Your unsaved note for this client was restored.")
@@ -1329,6 +1393,7 @@ struct AddNoteSheet: View {
                 || attachTrackId != (existing.trackId ?? 0)
         }
         return (!subject.isEmpty && subject != addendumSubject && subject != initialSubject) || !body_.isEmpty || sections.contains { !$0.isEmpty } || !messy.isEmpty || !homework.isEmpty
+            || attached != nil || recorder.isActive
     }
 
     /// The subject an addendum starts with.
@@ -1403,9 +1468,24 @@ struct AddNoteSheet: View {
         let wasFree = !structured
         do {
             let fmt = structured ? noteFormat : "BIRP"
-            let r: GenerateNoteResponse = try await api.call("ai_generate_note", body: [
-                "client_id": clientId, "note_format": fmt, "text": source,
-            ])
+            var genBody: [String: Any] = ["client_id": clientId, "note_format": fmt, "text": source]
+            // 4.40.0: a recording's transcript in the box: a long one is condensed part by part first (C1).
+            var condensedNow = false
+            if transcriptInBox && !messy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                genBody["source"] = "recording"
+                guard let condensed = try await condensedTranscript(source) else { genBusy = false; return }
+                genBody["text"] = condensed
+                condensedNow = RecordingRules.needsCondensing(source)
+            }
+            let r: GenerateNoteResponse
+            do {
+                r = try await api.call("ai_generate_note", body: genBody)
+            } catch APIError.server(let message) where condensedNow && message == RecordingRules.tooLongMessage {
+                // Still too long after condensing (F2): the kept parts are dropped, so trying
+                // again condenses afresh.
+                clearCondensedParts()
+                throw APIError.server(message)
+            }
             // Section text typed or dictated while the request ran is never replaced.
             guard sections == sentSections else {
                 showFormError("The \(noteFormat) sections changed while the draft was being generated, so it was not applied. Tap Generate structured note again to replace them.", in: &error)
@@ -1429,8 +1509,48 @@ struct AddNoteSheet: View {
             if !r.questions.isEmpty { summary += " \(r.questions.count) thing\(r.questions.count == 1 ? "" : "s") to double-check." }
             if !r.homework.isEmpty { summary += " \(r.homework.count) homework item\(r.homework.count == 1 ? "" : "s") found." }
             announce(summary + " Review before saving.")
-        } catch { showFormError(error.localizedDescription, in: &self.error) }
+        } catch {
+            condensingStatus = nil
+            if Task.isCancelled {
+                announce("Condensing stopped. The parts already condensed are kept for when you generate again.")
+            } else {
+                showFormError(error.localizedDescription, in: &self.error)
+            }
+        }
         genBusy = false
+    }
+
+    /// C1: a transcript over 20,000 characters is split on the phone (parts of at most 18,000,
+    /// at most 12) and each part condensed by ai_condense_transcript, one after another. Finished
+    /// parts are kept with the recording under the transcript's SHA-256, so trying again reuses
+    /// them. nil when stopped between parts.
+    private func condensedTranscript(_ text: String) async throws -> String? {
+        guard RecordingRules.needsCondensing(text) else { return text }
+        let parts = RecordingRules.splitTranscript(text)
+        guard parts.count <= RecordingRules.maxCondenseParts else { throw APIError.server(RecordingRules.tooLongMessage) }
+        let key = RecordingRules.transcriptKey(text)
+        var done = attached?.condensedKey == key ? (attached?.condensedParts ?? []) : []
+        if done.count != parts.count { done = Array(repeating: "", count: parts.count) }
+        let first = (done.firstIndex { $0.isEmpty } ?? 0) + 1
+        condensingStatus = RecordingRules.condensingStatus(part: first, of: parts.count)
+        announce(RecordingRules.condensingStatus(part: first, of: parts.count))
+        for (i, part) in parts.enumerated() where done[i].isEmpty {
+            if Task.isCancelled { condensingStatus = nil; announce("Condensing stopped. The parts already condensed are kept for when you generate again."); return nil }
+            condensingStatus = RecordingRules.condensingStatus(part: i + 1, of: parts.count)
+            let r: CondensedPartReply = try await api.call("ai_condense_transcript", body: [
+                "client_id": clientId, "text": part, "part": i + 1, "parts": parts.count,
+            ])
+            done[i] = r.text
+            if var kept = attached {
+                kept.condensedKey = key
+                kept.condensedParts = done
+                attached = kept
+                RecordingStore.save(kept)
+            }
+        }
+        condensingStatus = nil
+        announce("The recording is condensed. The note is being drafted now.")
+        return done.joined(separator: "\n\n")
     }
 
     var body: some View {
@@ -1548,19 +1668,32 @@ struct AddNoteSheet: View {
                     }
                 }
 
+                // 4.40.0: Record session, before the session notes box and Generate structured note.
+                if recordingOffered {
+                    Section {
+                        recordingSection
+                    } header: { Text("Session recording") }
+                }
+
                 // Generator: paste messy notes → structured draft. After the note itself, folded
                 // away until wanted, so Subject leads straight to the note's text.
-                if editNote == nil && api.aiHas("draft") {
+                if generatorShown {
                     Section {
                         DisclosureGroup(isExpanded: $showingGenerator) {
                             Text("Paste or dictate your raw session notes here, or leave this box empty to use what you typed in the note. The assistant drafts the \(structured ? noteFormat : "BIRP") sections above, asks about anything missing, and pulls out homework. This can take up to a minute.")
                                 .font(.caption).foregroundStyle(Color.secondaryText)
                             TextField("Raw notes", text: $messy, axis: .vertical).lineLimit(3...10)
                                 .errorField("Raw notes")
+                                .accessibilityFocused($recordingFocus, equals: .box)
                             // Never dimmed for an empty box: generate() says what it needs instead.
-                            Button { Task { await generate() } } label: {
+                            Button { genTask = Task { await generate() } } label: {
                                 Label(genBusy ? "Generating… this can take up to a minute" : "Generate structured note", systemImage: "wand.and.stars")
                             }.disabled(genBusy)
+                            // 4.40.0 (C1): a long recording is condensed part by part; it can be stopped.
+                            if let condensingStatus {
+                                Text(condensingStatus)
+                                Button("Stop condensing") { genTask?.cancel() }
+                            }
                         } label: {
                             Label("Generate from messy notes", systemImage: "wand.and.stars")
                         }
@@ -1628,8 +1761,21 @@ struct AddNoteSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(cancelLabel) { if hasChanges { askingDiscard = true } else { dismiss() } }
-                        .disabled(busy)
+                    Button(cancelLabel) {
+                        if recorder.isActive { askingStopToLeave = true }
+                        else if hasChanges { askingDiscard = true } else { dismiss() }
+                    }
+                    .disabled(busy)
+                    // 4.40.0: leaving while recording stops it; what was recorded stays on the phone.
+                    .confirmationDialog("Stop recording? The recording so far is kept on this iPhone.",
+                                        isPresented: $askingStopToLeave, titleVisibility: .visible) {
+                        Button("Stop and leave", role: .destructive) {
+                            leaving = true
+                            recorder.stop()
+                            dismiss()
+                        }
+                        Button("Keep recording", role: .cancel) {}
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     // Not dimmed for a missing subject or text: save() says which field is needed.
@@ -1638,13 +1784,41 @@ struct AddNoteSheet: View {
             }
             .discardChangesGuard(hasChanges: hasChanges, busy: busy,
                                  question: editNote == nil ? "Discard this note?" : "Discard your changes to this note?",
-                                 asking: $askingDiscard) { clearDraft(); dismiss() }
+                                 asking: $askingDiscard) {
+                if recorder.isActive { leaving = true; recorder.stop() }
+                clearDraft(); dismiss()
+            }
             .onChange(of: subject) { _ in saveDraft() }
             .onChange(of: body_) { _ in saveDraft() }
             .onChange(of: sections) { _ in saveDraft() }
             .onChange(of: noteFormat) { _ in saveDraft() }
             .onChange(of: noteType) { _ in saveDraft() }
+            .onChange(of: messy) { text in
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { transcriptInBox = false }
+            }
+            .onChange(of: transcriptInBox) { _ in saveDraft() }
+            .onChange(of: attached?.id) { _ in saveDraft() }
+            // The escape gesture while recording asks about the recording, not about discarding.
+            .onChange(of: askingDiscard) { asking in
+                if asking && recorder.isActive { askingDiscard = false; askingStopToLeave = true }
+            }
+            // I-g: VoiceOver goes to Stop once the recording really starts.
+            .onChange(of: recorder.startedCount) { _ in
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    recordingFocus = .stop
+                }
+            }
+            .task(id: api.recordingAllowed && editNote == nil && addendumParent == nil) { await checkCanRecord() }
+            // Checked again when the connection comes back (iOS 26: the speech model can download then).
+            .onReceive(ConnectionWatcher.shared.$reconnects.dropFirst()) { _ in Task { await checkCanRecord() } }
             .onAppear {
+                recorder.onStop = { meta, reason in recordingStopped(meta, reason) }
+                if let recording, attached == nil, existing == nil, addendumTo == nil {
+                    attached = recording
+                    if let text = recording.transcript, !text.isEmpty { insertTranscript(text) }
+                    else { startTranscription(recording) }
+                }
                 restoreDraft()
                 if let existing, subject.isEmpty, body_.isEmpty, sections.allSatisfy({ $0.isEmpty }) {
                     noteType = existing.noteType
@@ -1669,6 +1843,17 @@ struct AddNoteSheet: View {
                 if existing == nil, sessionId != nil { landOnFirstField() }
             }
         }
+        // On the sheet itself, not the form: a picker's own screen (accessibility text sizes)
+        // must not stop a recording. Closed some other way (signed out, for example): it is kept.
+        .onDisappear {
+            if recorder.isActive { leaving = true; recorder.stop() }
+            recorder.onStop = nil
+            // I-d: closing the editor stops turning the recording into text, and condensing.
+            transcribeTask?.cancel()
+            genTask?.cancel()
+        }
+        // I-m: a swipe down while recording asks the same question as Cancel.
+        .background(DismissAttemptWatcher { if recorder.isActive { askingStopToLeave = true } })
     }
 
     /// A session's note (4.31.0): once the sheet has settled, VoiceOver is put on the first
@@ -1685,6 +1870,14 @@ struct AddNoteSheet: View {
     }
 
     private func save() async {
+        if recorder.isActive {
+            showFormError("Recording: stop the recording before saving the note.", in: &error)
+            return
+        }
+        if transcribing {
+            showFormError("Recording: wait until the recording is text, or choose Stop turning into text, then save the note.", in: &error)
+            return
+        }
         if subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("Subject: enter a subject for the note.", in: &error)
             return
@@ -1753,6 +1946,9 @@ struct AddNoteSheet: View {
                 // 4.31.0: the completed session this note is for (kept with an offline save too).
                 if let sessionId { payload["session_id"] = sessionId }
                 if let parent = addendumParent { payload["addendum_to"] = parent.id }
+                // 4.40.0: the recording it was drafted from (kept with an offline save too).
+                // Never to a server that has never sent `recording` (an older one, I-j).
+                if addendumParent == nil, let attached, api.recording != nil { payload["recording"] = attached.notePayload }
                 let kept = homework.filter { $0.include && !$0.title.isEmpty }
                 // The server numbers the items it was sent (ticked and titled); each sent item's
                 // row number on this form, so its refusal is tied to the right row.
@@ -1791,14 +1987,17 @@ struct AddNoteSheet: View {
                         let message = firstTryContent == content
                             ? "This note was already saved, so it was not added twice."
                             : "This note was already saved from an earlier try, so it was not added twice. Changes made after that try are not in it; edit the saved note to add them."
+                        markRecordingSaved(id: result.id)
                         clearDraft(); onSaved(message); dismiss(); return
                     }
                     // 4.34.0: the homework added and the session warning, as the website says them.
+                    markRecordingSaved(id: result.id)
                     clearDraft(); onSaved(noteSavedMessage(result)); dismiss(); return
                 } catch APIError.network {
                     // No signal: keep the note on the phone and sync later. Homework
                     // is included in the payload, so it syncs with the note.
                     try api.enqueue("add_note", body: payload, label: "Note: \(subject)")
+                    markRecordingSaved(id: nil)
                     clearDraft()
                     onSaved("Note saved offline — will sync when connected."); dismiss(); return
                 }
@@ -1809,6 +2008,295 @@ struct AddNoteSheet: View {
             showFormError(error.localizedDescription, in: &self.error)
             busy = false
         }
+    }
+
+    // MARK: Session recording (4.40.0)
+
+    /// Record session, the recording panel, or what became of the recording.
+    @ViewBuilder private var recordingSection: some View {
+        if recorder.isActive {
+            RecordingPanel(recorder: recorder, clock: recorder.clock)
+            Button {
+                recorder.stop()
+            } label: {
+                Label("Stop", systemImage: "stop.circle")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .accessibilityLabel("Stop recording")
+            .accessibilityFocused($recordingFocus, equals: .stop)
+        } else if let attached {
+            Text("Recorded \(formatDateTime(attached.recordedAt)), \(RecordingRules.durationWords(attached.durationSeconds))\(attached.closedEarly == true ? ", stopped when the app closed" : ""). The recording stays on this iPhone.")
+                .accessibilityFocused($recordingFocus, equals: .recorded)
+            if transcribing {
+                ProgressView(value: transcribeProgress) {
+                    Text("Turning the recording into text on this iPhone…")
+                }
+                .accessibilityValue("\(Int((transcribeProgress * 100).rounded())) percent")
+                Button { transcribeTask?.cancel() } label: {
+                    Label("Stop turning into text", systemImage: "stop.circle")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            } else if attached.transcript == nil {
+                Button { startTranscription(attached) } label: {
+                    Label("Turn the recording into text", systemImage: "text.bubble")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            } else if attached.transcriptPartial {
+                Button { startTranscription(attached, again: true) } label: {
+                    Label("Turn the whole recording into text again", systemImage: "text.bubble")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .alert("Replace the text from this recording in the session notes box?",
+                       isPresented: Binding(get: { pendingReplacement != nil }, set: { if !$0 { pendingReplacement = nil } })) {
+                    Button("Replace") {
+                        if let text = pendingReplacement { messy = text; boxTranscript = text; transcriptInBox = true }
+                        pendingReplacement = nil
+                        recordingFocus = .box
+                        announceQueued("The session notes box now holds the whole recording's text.")
+                    }
+                    Button("Cancel", role: .cancel) { pendingReplacement = nil }
+                } message: {
+                    Text("The text from this recording could not be told apart from what was typed, so the whole box is replaced.")
+                }
+            }
+        } else if canRecord == .yes {
+            Button { Task { await prepareToRecord() } } label: {
+                Label(consentBusy ? "Starting…" : RecordingRules.recordLabel(voiceOver: voiceOverOn), systemImage: "record.circle")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .disabled(consentBusy || busy)
+            .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
+                voiceOverOn = UIAccessibility.isVoiceOverRunning
+            }
+            .alert("Record this session with \(clientName.isEmpty ? "this client" : clientName)?", isPresented: $askingConsent) {
+                Button("Everyone agreed, record") { Task { await consentGiven() } }
+                    .keyboardShortcut(.defaultAction)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Only continue if everyone on this session agreed to be recorded. The recording stays on this iPhone and is deleted after \(api.recording?.keepDays ?? RecordingRules.defaultKeepDays) days.")
+            }
+        } else if case .needsModel(let language) = canRecord {
+            Text("Recording needs the speech model for \(language). Connect to the internet once so the iPhone can download it.")
+        } else if canRecord == .no {
+            Text("Recording needs an iPhone that can turn speech into text on the phone itself. This iPhone can't, so recording is off.")
+        }
+        if let recordingNotice { Text(recordingNotice) }
+    }
+
+    /// Before the consent question: a passcode (so the audio is encrypted), free space, the
+    /// microphone and, on iOS 16 to 25 only, Speech Recognition (I-i: not asked on iOS 26).
+    private func prepareToRecord() async {
+        error = nil
+        guard API.phoneCanKeepClientData else {
+            showFormError("Recording: this iPhone has no passcode, so a recording could not be kept encrypted on it. Set a passcode in Settings, then try again.", in: &error)
+            return
+        }
+        guard RecordingRules.enoughToStart(RecordingStore.availableBytes()) else {
+            showFormError("Recording: " + RecordingRules.noSpaceMessage, in: &error)
+            return
+        }
+        guard await OnDeviceTranscriber.microphoneAllowed() else {
+            showFormError("Recording: microphone access is off. Turn it on in Settings › \(appDisplayName) › Microphone, then try again.", in: &error)
+            return
+        }
+        if #unavailable(iOS 26) {
+            guard await OnDeviceTranscriber.speechAllowed() else {
+                showFormError("Recording: Speech Recognition is off. Turn it on in Settings › \(appDisplayName) › Speech Recognition, then try again.", in: &error)
+                return
+            }
+        }
+        askingConsent = true
+    }
+
+    /// Everyone agreed: recording_consent is told (never waited for more than 5 seconds), then the
+    /// spoken notice when the server asks for it, then the recording starts.
+    private func consentGiven() async {
+        guard !consentBusy, !recorder.isActive else { return }
+        consentBusy = true
+        defer { consentBusy = false }
+        let local = RecordingRules.siteTimestamp(Date(), zone: APIDate.central)
+        var body: [String: Any] = ["client_id": clientId, "idem_key": UUID().uuidString]
+        if attachTrackId > 0 { body["track_id"] = attachTrackId }
+        if let sessionId { body["session_id"] = sessionId }
+        var confirmed = local
+        switch await api.confirmRecordingConsent(body) {
+        case .refused(let message):
+            showFormError("Recording: " + message, in: &error)
+            return
+        case .confirmed(let at):
+            if let at, at.count == 19 { confirmed = at }
+        case .unanswered:
+            break
+        }
+        let spoken = api.recording?.spokenNotice ?? true
+        let meta = RecordingMeta(id: UUID().uuidString, owner: api.userId, server: API.base.absoluteString,
+                                 clientId: clientId, clientName: clientName,
+                                 trackId: attachTrackId > 0 ? attachTrackId : nil, sessionId: sessionId,
+                                 recordedAt: local, startedAt: Date(), durationSeconds: 0,
+                                 consentConfirmedAt: confirmed, spokenNotice: spoken)
+        recordingNotice = nil
+        do {
+            try recorder.begin(meta, spokenNotice: spoken)
+        } catch {
+            showFormError("Recording: " + SessionRecorder.RecordingError.couldNotStart.localizedDescription, in: &self.error)
+        }
+    }
+
+    /// The recording stopped (Stop, the 6-hour limit, no space, or a fault): VoiceOver goes to the
+    /// "Recorded …" line, the stop is said once after that, then it is turned into text. Uses the
+    /// metadata the recorder hands over (I-c: the phone may be locked).
+    private func recordingStopped(_ meta: RecordingMeta, _ reason: SessionRecorder.StopReason) {
+        switch reason {
+        case .cancelled:
+            return
+        case .couldNotStart:
+            showFormError("Recording: " + SessionRecorder.RecordingError.couldNotStart.localizedDescription, in: &error)
+            return
+        default:
+            break
+        }
+        attached = meta
+        var said = RecordingRules.stoppedMessage(meta.durationSeconds)
+        switch reason {
+        case .limit:
+            recordingNotice = "The recording reached the 6-hour limit, so it stopped."
+            said = "The recording reached the 6-hour limit. " + said
+        case .noSpace:
+            recordingNotice = RecordingRules.noSpaceMessage
+            said = RecordingRules.noSpaceMessage + " " + said
+        case .failed:
+            recordingNotice = "The recording stopped because of a problem with the microphone. What was recorded is kept."
+            said = "The recording stopped because of a problem with the microphone. " + said
+        default:
+            break
+        }
+        guard !leaving else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            recordingFocus = .recorded
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            announceQueued(said)
+            startTranscription(meta)
+        }
+    }
+
+    /// Whether this iPhone can record (I1, I-i), until it can.
+    private func checkCanRecord() async {
+        guard api.recordingAllowed, editNote == nil, addendumParent == nil, canRecord != .yes else { return }
+        canRecord = await OnDeviceTranscriber.capability(online: ConnectionWatcher.shared.isOnline)
+    }
+
+    /// The recording's condensed parts forgotten (F2).
+    private func clearCondensedParts() {
+        guard var kept = attached else { return }
+        kept.condensedKey = nil
+        kept.condensedParts = nil
+        attached = kept
+        RecordingStore.save(kept)
+    }
+    private func startTranscription(_ meta: RecordingMeta, again: Bool = false) {
+        guard !transcribing else { return }
+        transcribeTask = Task { await transcribe(meta, again: again) }
+    }
+    /// The whole recording's text in place of the part in the box: where that part is found it is
+    /// replaced; otherwise Replace / Cancel is asked.
+    private func replaceTranscript(_ text: String) {
+        if let old = boxTranscript, !old.isEmpty, let range = messy.range(of: old) {
+            messy.replaceSubrange(range, with: text)
+            boxTranscript = text
+            transcriptInBox = true
+        } else if messy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            insertTranscript(text)
+        } else {
+            pendingReplacement = text
+        }
+    }
+
+    /// Turns the recording into text on this iPhone and puts it in the session notes box. Waits
+    /// for the phone to be unlocked (I-c), carries on briefly in the background, and can be stopped
+    /// (I-d): the text so far then goes into the box.
+    private func transcribe(_ meta: RecordingMeta, again: Bool = false) async {
+        guard !transcribing else { return }
+        transcribing = true
+        transcribeProgress = 0
+        transcriptSoFar = ""
+        transcribeExpired = false
+        error = nil
+        // Background time only while the text is really being made (F4), never while waiting for
+        // the phone to be unlocked; if iOS ends it, the text so far is kept.
+        let time = BackgroundTime()
+        defer {
+            transcribing = false
+            time.end()
+        }
+        do {
+            try await RecordingStore.waitForProtectedData()
+            await RecordingStore.finishConversion(meta.id)
+            try Task.checkCancellation()
+            time.begin("Turning a recording into text") {
+                transcribeExpired = true
+                transcribeTask?.cancel()
+            }
+            announceQueued("Turning the recording into text on this iPhone…")
+            let text = try await OnDeviceTranscriber.transcribe(RecordingStore.audioURL(meta.id)) { done, soFar in
+                transcribeProgress = done
+                transcriptSoFar = soFar
+            }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TranscriptionError.noSpeech }
+            keepTranscript(text, of: meta, complete: true)
+            if again { replaceTranscript(text) } else { insertTranscript(text) }
+            recordingFocus = .box
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            announceQueued("The recording is now text in the session notes box.")
+        } catch {
+            let partial = transcriptSoFar
+            if !partial.isEmpty && (!again || partial.count > (attached?.transcript ?? "").count) {
+                // Stopped early (Stop, a time limit, background time ending): the text so far is
+                // kept with the recording too, so a restored draft finds it (F7); made again, a
+                // longer part replaces the shorter one.
+                keepTranscript(partial, of: meta, complete: false)
+                if again { replaceTranscript(partial) } else { insertTranscript(partial) }
+            }
+            if transcribeExpired {
+                if !partial.isEmpty { recordingFocus = .box }
+                announceQueued(partial.isEmpty
+                    ? "Turning the recording into text stopped because the app was in the background too long. Choose Turn the recording into text to try again."
+                    : "Turning the recording into text stopped because the app was in the background too long. The text so far is in the session notes box.")
+            } else if Task.isCancelled || error is CancellationError {
+                // Stopped by the person (or the editor closing): what was made is kept in the box.
+                if !partial.isEmpty { recordingFocus = .box }
+                announceQueued(partial.isEmpty ? "Stopped. No text was made yet." : "Stopped. The text so far is in the session notes box.")
+            } else {
+                showFormError("Recording: " + error.localizedDescription, in: &self.error)
+            }
+        }
+    }
+    /// The text made from a recording, kept in its metadata.
+    private func keepTranscript(_ text: String, of meta: RecordingMeta, complete: Bool) {
+        var updated = attached?.id == meta.id ? (attached ?? meta) : meta
+        updated.transcript = text
+        updated.transcriptComplete = complete
+        RecordingStore.save(updated)
+        if attached?.id == meta.id || attached == nil { attached = updated }
+    }
+
+    /// The transcript after any typed text, in the session notes box (never the note itself, I-h).
+    private func insertTranscript(_ text: String) {
+        boxTranscript = text
+        guard !messy.contains(text) else { transcriptInBox = true; return }
+        messy = RecordingRules.appending(text, to: messy)
+        transcriptInBox = true
+        showingGenerator = true
+    }
+
+    /// The note from the recording was saved (or kept offline to send), with its id when the
+    /// server said it (C4). Uses the recording as held here, not the file.
+    private func markRecordingSaved(id: Int?) {
+        guard var kept = attached else { return }
+        kept.noteSaved = true
+        if let id { kept.noteId = id }
+        attached = kept
+        RecordingStore.save(kept)
     }
 
     /// Whether any structured section holds text.
@@ -1970,6 +2458,8 @@ struct SaveAck: Decodable {
     /// add_note (4.34.0 apps read them): the session's warning, and homework items added.
     var warning: String?
     var homeworkCreated: Int?
+    /// The new note's id (4.40.0 C4; the same id on a retry); nil from an older server.
+    var id: Int?
 }
 
 /// "Note saved." with the homework added and the session warning, as the website says it.

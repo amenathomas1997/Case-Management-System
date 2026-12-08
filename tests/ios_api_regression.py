@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.39.0"') == 2 and project_yml.count('CURRENT_PROJECT_VERSION: "70"') == 2,
-             'the app and widget are version 4.39.0 (70)')
+static_check(project_yml.count('MARKETING_VERSION: "4.40.0"') == 2 and project_yml.count('CURRENT_PROJECT_VERSION: "71"') == 2,
+             'the app and widget are version 4.40.0 (71)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -548,7 +548,8 @@ static_check('static func notesWithMembers(_ notes: [SessionNoteTarget], group: 
              and '"Next: \\(name), \\(index + 1) of \\(total)."' in schedule_swift
              and 'cancelLabel: "Skip for now")' in schedule_swift
              and 'if groupNoteIndex + 1 < groupNotes.count {' in schedule_swift
-             and 'Button(cancelLabel) { if hasChanges { askingDiscard = true } else { dismiss() } }' in clients_swift
+             # 4.40.0: a recording in progress is asked about first (Stop recording?).
+             and re.search(r'Button\(cancelLabel\) \{\s*if recorder\.isActive \{ askingStopToLeave = true \}\s*else if hasChanges \{ askingDiscard = true \} else \{ dismiss\(\) \}', clients_swift)
              and 'cancelLabel: request.cancelLabel, onSaved: onSaved)' in swift_sources['SessionNotes.swift'],
              'Review 2: each note after a group is linked to the member\'s track and session, and every note is walked through ("Next: …, N of M", Skip for now)')
 # Review item 3: Reload refreshes the 4.35.0 fields and orig carries them.
@@ -2219,6 +2220,7 @@ source = source.replace('FileManager.default.urls(for: .applicationSupportDirect
 source = source.replace('UserDefaults.standard', 'testDefaults')
 prefix = r'''
 import Foundation
+import CryptoKit
 let testDefaults = UserDefaults(suiteName: "cms-queue-tests-" + UUID().uuidString)!
 let testQueueURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CMS_QUEUE_TEST_PATH"]!)
 enum Keychain {
@@ -2288,6 +2290,18 @@ enum OfflineCache {
 }
 final class LocalNotifications { static let shared = LocalNotifications(); func clearScheduled() {} }
 '''
+# 4.40.0: session recordings (the real store needs file protection and AVFoundation); the reply
+# types are the app's own.
+_rec = (root / 'ios/Sources/SessionRecording.swift').read_text()
+prefix += '''
+enum RecordingStore {
+    static let keepDaysKey = "recordingKeepDays"
+    static var directory: URL { testQueueURL.deletingLastPathComponent().appendingPathComponent("support").appendingPathComponent("Recordings") }
+    static func sweep() {}
+    static func removeAll() { try? FileManager.default.removeItem(at: directory) }
+}
+''' + '\n'.join(swift_decl(_rec, head) for head in ('struct RecordingSettings:', 'struct NoteRecording:', 'enum RecordingRules {',
+                                                     'enum RecordingSettingsCache {')) + '\n'
 prefix += ('enum SpeechController {\n    enum ConfirmAnswer: Equatable { case yes, no, unclear }\n'
            + voice[c:d].replace('nonisolated static func', 'static func', 1) + '}\n')
 suffix = r'''
@@ -2699,3 +2713,419 @@ with tempfile.TemporaryDirectory(prefix='cms-439-') as tmp439:
     print(run.stdout, end='')
     static_check(run.returncode == 0, '4.39.0: the PKCE pair, start address and return check run as the app runs them')
 
+
+# 4.40.0: record a session on the iPhone, turned into text on the phone only, drafted into a case
+# note (plan-4400 I1-I10 and the review fixes C1-C4, I-a to I-o). Static checks of what the app
+# sends and reads, matched against the server files when the server part is there, and the pure
+# helpers compiled and run.
+swift_sources = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+rec_swift = swift_sources['SessionRecording.swift']
+api_swift = swift_sources['API.swift']
+clients_swift = swift_sources['ClientsView.swift']
+account_swift = swift_sources['AccountView.swift']
+login_swift = swift_sources['LoginView.swift']
+app_swift = swift_sources['CaseManagementApp.swift']
+note_sheet = between(clients_swift, 'struct AddNoteSheet: View {', '\n// MARK: - Parity helpers')
+project_yml = (root / 'ios/project.yml').read_text()
+info_plist = (root / 'ios/Info.plist').read_text()
+api_php = (root / 'public/api.php').read_text()
+recordings_php = php('inc/recordings.php')
+
+# I10: the reply keys the app reads, as the server sends them.
+static_check('var recording: RecordingSettings?' in between(api_swift, 'struct MeResponse: Decodable {', '\n}\n')
+             and coding_keys(rec_swift, 'RecordingSettings') == {'enabled', 'spokenNotice', 'keepDays'}
+             and 'recording = me.recording' in swift_func(api_swift, 'func refreshMe() async {')
+             and 'recording = nil' in swift_func(api_swift, 'func clearIdentity() {'),
+             '4.40.0 I1: me.recording (enabled, spoken_notice, keep_days) is read, and forgotten with the account')
+static_check('reply["confirmed_at"] as? String' in rec_swift
+             and 'let summary: String?' in between(rec_swift, 'struct NoteRecording: Decodable {', '\n}\n')
+             and 'recording = try? c.decodeIfPresent(NoteRecording.self, forKey: .recording)' in api_swift
+             and ', recording }' in between(api_swift, 'struct Note: Decodable, Identifiable {', '\n}\n')
+             and 'let text: String' in between(rec_swift, 'struct CondensedPartReply: Decodable {', '\n}\n')
+             and 'var id: Int?' in between(clients_swift, 'struct SaveAck: Decodable {', '\n}\n'),
+             '4.40.0 I8/C1/C4: confirmed_at, a note\'s recording.summary, ai_condense_transcript\'s text and add_note\'s id are read')
+if recordings_php and "case 'recording_consent':" in api_php:
+    settings_fn = php_function(recordings_php, 'recording_app_settings')
+    static_check("'recording' => recording_app_settings()" in api_case('me')
+                 and all("'%s' =>" % k in settings_fn for k in ('enabled', 'spoken_notice', 'keep_days')),
+                 '4.40.0 S2: the server\'s me sends recording with enabled, spoken_notice and keep_days')
+    consent = api_case('recording_consent')
+    static_check("'confirmed_at' =>" in consent and all("$input['%s']" % k in consent for k in ('client_id', 'track_id', 'session_id')),
+                 '4.40.0 S3: recording_consent reads client_id, track_id and session_id and answers confirmed_at')
+    static_check("'summary' => recording_summary(" in php_function(recordings_php, 'recording_api')
+                 and "$noteRow['recording'] = recording_api(" in api_case('client')
+                 and "$noteRow['recording'] = recording_api(" in api_case('track_notes'),
+                 '4.40.0 S7: the client and track_notes notes carry recording with its summary')
+    static_check("($input['source'] ?? null) === 'recording'" in api_case('ai_generate_note'),
+                 '4.40.0 S4: ai_generate_note reads source "recording"')
+    rec_input = php_function(recordings_php, 'recording_input')
+    static_check(all("$raw['%s']" % k in rec_input for k in ('recorded_at', 'duration_seconds', 'consent_confirmed_at', 'spoken_notice'))
+                 and "recording_input($input['recording'])" in api_case('add_note'),
+                 '4.40.0 S6: add_note reads recording with the four fields the app sends')
+    if "case 'ai_condense_transcript':" in api_php:
+        condense = api_case('ai_condense_transcript')
+        static_check(all("$input['%s']" % k in condense for k in ('client_id', 'text', 'part', 'parts')) and "'text' =>" in condense,
+                     '4.40.0 C1: ai_condense_transcript reads client_id, text, part and parts and answers text')
+    else:
+        print('SKIP: 4.40.0 C1 ai_condense_transcript is not in public/api.php yet (server part)')
+    static_check(re.search(r"'id' => ", api_case('add_note')) is not None, '4.40.0 C4: add_note answers the new note\'s id')
+else:
+    print('SKIP: 4.40.0 server part (inc/recordings.php, recording_consent) is not in public/ yet')
+
+# What the app sends.
+payload_fn = between(rec_swift, 'var notePayload: [String: Any] {', '\n    }\n')
+static_check(all('"%s":' % k in payload_fn for k in ('recorded_at', 'duration_seconds', 'consent_confirmed_at', 'spoken_notice'))
+             and 'if addendumParent == nil, let attached, api.recording != nil { payload["recording"] = attached.notePayload }' in note_sheet
+             and note_sheet.index('payload["recording"] = attached.notePayload') < note_sheet.index('try api.enqueue("add_note", body: payload'),
+             '4.40.0 I6/I-j: a note from a recording sends add_note\'s recording object (kept offline too), never to a server that never sent recording')
+generate = swift_func(note_sheet, 'private func generate() async {')
+condense_fn = swift_func(note_sheet, 'private func condensedTranscript(_ text: String) async throws -> String? {')
+static_check('genBody["source"] = "recording"' in generate and 'if transcriptInBox &&' in generate
+             and 'guard let condensed = try await condensedTranscript(source)' in generate
+             and generate.index('condensedTranscript(source)') < generate.index('api.call("ai_generate_note", body: genBody)'),
+             '4.40.0 C1: Generate sends source "recording" with the transcript, condensed first when it is long')
+static_check('guard RecordingRules.needsCondensing(text) else { return text }' in condense_fn
+             and 'guard parts.count <= RecordingRules.maxCondenseParts else { throw APIError.server(RecordingRules.tooLongMessage) }' in condense_fn
+             and condense_fn.index('RecordingRules.maxCondenseParts') < condense_fn.index('api.call("ai_condense_transcript"')
+             and '"client_id": clientId, "text": part, "part": i + 1, "parts": parts.count' in condense_fn
+             and 'where done[i].isEmpty' in condense_fn and 'kept.condensedKey = key' in condense_fn and 'kept.condensedParts = done' in condense_fn
+             and 'if Task.isCancelled' in condense_fn and len(re.findall(r'\bannounce\(', condense_fn)) == 3
+             and 'Button("Stop condensing") { genTask?.cancel() }' in note_sheet,
+             '4.40.0 C1: parts are condensed one after another (21 or more refused without calling the server), kept by the transcript\'s SHA-256, stoppable between parts, announced at start and end')
+consent_fn = swift_func(note_sheet, 'private func consentGiven() async {')
+confirm_fn = swift_func(rec_swift, 'func confirmRecordingConsent(_ body: [String: Any]) async -> ConsentAnswer {')
+static_check('"client_id": clientId, "idem_key": UUID().uuidString' in consent_fn and 'body["track_id"] = attachTrackId' in consent_fn
+             and 'body["session_id"] = sessionId' in consent_fn
+             and 'self.postWithStatus("recording_consent", body: body)' in confirm_fn
+             and 'RecordingRules.consentRefuses(status: status)' in confirm_fn
+             and 'Task.sleep(nanoseconds: 5_000_000_000)' in confirm_fn and confirm_fn.count('first.give(.unanswered)') >= 3,
+             '4.40.0 I3/I-k: recording_consent is sent with a retry key, never waited for over 5 seconds; only 403/404/422 refuses')
+
+# I1/I6/I-i: on the device only.
+capability = swift_func(rec_swift, '@MainActor static func capability(online: Bool) async -> RecordingCapability {')
+static_check(not re.search(r'requiresOnDeviceRecognition\s*=\s*false', ''.join(swift_sources.values()))
+             and 'request.requiresOnDeviceRecognition = true' in rec_swift
+             and 'recognizer.supportsOnDeviceRecognition else { throw TranscriptionError.notOnDevice }' in rec_swift
+             and 'SFSpeechURLRecognitionRequest' not in rec_swift,
+             '4.40.0 I1: requiresOnDeviceRecognition is never false; a recognizer without on-device recognition is refused')
+static_check('SpeechTranscriber(locale: supported, preset: .transcription)' in rec_swift and 'SpeechAnalyzer(modules: [transcriber])' in rec_swift
+             and 'case .supported:' in capability and 'guard online else {' in capability
+             and 'downloadAndInstall()' in capability and 'return .needsModel(' in capability
+             and 'Recording needs the speech model for \\(language). Connect to the internet once so the iPhone can download it.' in note_sheet
+             and 'if #unavailable(iOS 26) {' in swift_func(note_sheet, 'private func prepareToRecord() async {'),
+             '4.40.0 I-i: iOS 26 downloads a missing speech model when online, says so when offline, and asks no Speech Recognition permission')
+recognizer_fn = swift_func(rec_swift, 'private static func withRecognizer(')
+static_check('RecordingRules.partEnd(start: start, total: total, sampleRate: rate, quietBlocks: quiet, blockFrames: blockFrames)' in recognizer_fn
+             and 'static let partSeconds = 50.0' in rec_swift and 'static let quietSearchSeconds = 3.0' in rec_swift
+             and 'static let partTimeout: UInt64 = 120_000_000_000' in rec_swift and 'TranscriptionError.timedOut' in rec_swift
+             and 'onCancel:' in swift_func(rec_swift, 'private static func recognize('),
+             '4.40.0 I-e/I-d: iOS 16-25 parts of at most 50 seconds cut at the quietest moment, each with a 120-second limit, cancellable')
+static_check('Recording needs an iPhone that can turn speech into text on the phone itself. This iPhone can\'t, so recording is off.' in note_sheet
+             and 'editNote == nil && addendumParent == nil && (api.recordingAllowed || attached != nil)' in note_sheet
+             and 'var recordingAllowed: Bool { recording?.enabled == true && recordingDraft }' in rec_swift
+             and 'recordingDraft = aiHas("draft")' in api_swift
+             and note_sheet.index('if recordingOffered {') < note_sheet.index('if generatorShown {')
+             and 'body_ = RecordingRules.appending' not in note_sheet,
+             '4.40.0 I1/I2/I-h: Record session only for a new note with the AI draft feature; the transcript never goes into the note itself')
+
+# I-h/I-j: drafts and kept settings.
+save_draft = swift_func(note_sheet, 'private func saveDraft() {')
+restore_draft = swift_func(note_sheet, 'private func restoreDraft() {')
+static_check('fields["recording_id"] = attached.id' in save_draft and 'fields["transcript_in_box"]' in save_draft
+             and 'messy' not in save_draft and '.transcript' not in save_draft
+             and 'RecordingStore.load(id)' in restore_draft and 'insertTranscript(text)' in restore_draft,
+             '4.40.0 I-h: a draft keeps the recording\'s id and the box flag, not the transcript, which is reloaded from the recording')
+static_check('RecordingSettingsCache.load(server: API.base.absoluteString, user: userId)' in api_swift
+             and 'RecordingSettingsCache.save(me.recording, draft: recordingDraft, server: API.base.absoluteString, user: me.id)' in api_swift,
+             '4.40.0 I-j: me.recording is kept per server and user for opening offline (removed when a server stops sending it)')
+
+# I5/I-a/I-b/I-c: storage and recording.
+static_check('.completeFileProtectionUnlessOpen' in rec_swift and 'FileProtectionType.completeUnlessOpen' in rec_swift
+             and 'values.isExcludedFromBackup = true' in rec_swift
+             and 'static let audioExtension = "caf"' in rec_swift
+             and 'RecordingStore.protect(r.url)' in swift_func(rec_swift, 'private func beginRecording() {'),
+             '4.40.0 I5/I-a: recordings are AAC in CAF files, protected completeUnlessOpen and excluded from backups')
+recover = swift_func(rec_swift, '@MainActor static func recoverUnfinished() {')
+static_check('meta.finished == false' in recover and 'RecordingRules.recoveredDuration(frames: file.length' in recover
+             and 'meta.closedEarly = true' in recover and 'guard id != active' in recover
+             and app_swift.index('RecordingStore.recoverUnfinished()') < app_swift.index('await api.refreshMe()')
+             and 'stopped when the app closed' in rec_swift,
+             '4.40.0 I-a: a recording the app closed during is recovered at launch with its length from the audio file')
+finish_fn = swift_func(rec_swift, 'private func finish(_ reason: StopReason) {')
+tick_fn = swift_func(rec_swift, 'private func tick() {')
+static_check('RecordingRules.enoughToStart(RecordingStore.availableBytes())' in swift_func(note_sheet, 'private func prepareToRecord() async {')
+             and 'RecordingRules.enoughToGoOn(RecordingStore.availableBytes())' in tick_fn and 'finish(.noSpace)' in tick_fn
+             and 'volumeAvailableCapacityForImportantUsageKey' in rec_swift
+             and 'audioRecorderDidFinishRecording' in rec_swift and 'recorderFailed(which)' in rec_swift
+             and 'RecordingRules.recordedDuration(recorderSeconds:' in rec_swift
+             and 'RecordingStore.load' not in finish_fn
+             and 'RecordingStore.load' not in swift_func(note_sheet, 'private func recordingStopped(')
+             and 'RecordingStore.load' not in swift_func(note_sheet, 'private func markRecordingSaved(id: Int?) {'),
+             '4.40.0 I-b/I-c: free space checked before and each minute; a failed recorder keeps what was recorded; a stop never re-reads a protected file')
+transcribe_fn = swift_func(note_sheet, 'private func transcribe(_ meta: RecordingMeta, again: Bool = false) async {')
+static_check('try await RecordingStore.waitForProtectedData()' in transcribe_fn
+             and transcribe_fn.index('waitForProtectedData') < transcribe_fn.index('OnDeviceTranscriber.transcribe(')
+             and 'isProtectedDataAvailable' in rec_swift
+             and 'Button { transcribeTask?.cancel() }' in note_sheet and 'Stop turning into text' in note_sheet
+             and 'transcribeTask?.cancel()' in between(note_sheet, '.onDisappear {', '.background(DismissAttemptWatcher')
+             and 'insertTranscript(partial)' in transcribe_fn,
+             '4.40.0 I-c/I-d: transcription waits for the phone to be unlocked, runs in a background task, can be stopped (keeping the text so far) and stops when the editor closes')
+
+# I-f/I-g/I-l/I-m/I-n.
+begin_fn = swift_func(rec_swift, 'func begin(_ newMeta: RecordingMeta, spokenNotice: Bool) throws {')
+prepare_fn = swift_func(rec_swift, 'private func prepareRecorder() {')
+static_check('.voiceChat' not in rec_swift and 'EchoCancelled' not in rec_swift and 'mode: .default' in begin_fn
+             and '.allowBluetoothHFP' in begin_fn and '.defaultToSpeaker' in begin_fn
+             and 'UIAccessibility.announcementDidFinishNotification' in prepare_fn and 'announce("Recording started")' in prepare_fn
+             and 'Task.sleep(nanoseconds: 3_000_000_000)' in prepare_fn and 'r.record()' not in prepare_fn
+             and 'r.record()' in swift_func(rec_swift, 'private func beginRecording() {')
+             and 'RecordingRules.removingOwnPhrases(text)' in rec_swift,
+             '4.40.0 I-f/F6: the ordinary audio mode (no voice processing or echo cancellation); recording starts only after "Recording started" was said; the app\'s own phrases are taken out')
+static_check('RecordingRules.recordLabel(voiceOver: voiceOverOn)' in note_sheet and 'UIAccessibility.voiceOverStatusDidChangeNotification' in note_sheet,
+             '4.40.0 F6: the Record session label asks for headphones while VoiceOver is on')
+static_check('.accessibilityFocused($recordingFocus, equals: .stop)' in note_sheet and '.accessibilityFocused($recordingFocus, equals: .recorded)' in note_sheet
+             and '.accessibilityFocused($recordingFocus, equals: .box)' in note_sheet
+             and 'recordingFocus = .box' in transcribe_fn
+             and swift_func(note_sheet, 'private func recordingStopped(').index('recordingFocus = .recorded') < swift_func(note_sheet, 'private func recordingStopped(').index('announceQueued(said)'),
+             '4.40.0 I-g: VoiceOver goes to Stop, then the Recorded line (before the stop is said), then the session notes box')
+say_paused = swift_func(rec_swift, 'private func sayPaused() {')
+static_check('UIApplication.didBecomeActiveNotification' in rec_swift and 'self?.sayPaused()' in rec_swift
+             and 'guard phase == .paused, pausedByInterruption, !pausedSaid else { return }' in say_paused and 'pausedSaid = true' in say_paused
+             and rec_swift.count('announce("Recording paused. Choose Resume to go on.")') == 1
+             and 'pausedSaid = false' in between(rec_swift, 'case .began:', 'case .ended:')
+             and 'announce("Recording cancelled.")' in finish_fn,
+             '4.40.0 I-l/F9: still paused by a call is said once per interruption, on return if not before; a stop during the notice says Recording cancelled')
+static_check('.background(DismissAttemptWatcher { if recorder.isActive { askingStopToLeave = true } })' in note_sheet
+             and 'presentationControllerDidAttemptToDismiss' in rec_swift
+             and 'if asking && recorder.isActive { askingDiscard = false; askingStopToLeave = true }' in note_sheet,
+             '4.40.0 I-m: a swipe down or the escape gesture while recording asks Stop recording?')
+static_check(account_swift.count('recordingsRemoved(RecordingStore.countAll())') == 2 and 'RecordingStore.count(owner' not in between(account_swift, 'confirmingSignOut, titleVisibility', 'func accountSection'),
+             '4.40.0 I-n: the sign-out confirmations count every recording on the phone')
+
+# F5: crash-safe recording, kept as AAC.
+store_src = between(rec_swift, 'enum RecordingStore {', '\n// MARK: - Recording')
+record_settings = between(store_src, 'static let recordSettings: [String: Any] = [', ']\n')
+convert_fn = swift_func(store_src, '@MainActor static func convertWhenReady(_ id: String) {')
+static_check(all(x in record_settings for x in ('AVFormatIDKey: Int(kAudioFormatLinearPCM)', 'AVSampleRateKey: 16_000', 'AVNumberOfChannelsKey: 1',
+                                                 'AVLinearPCMBitDepthKey: 16', 'AVLinearPCMIsFloatKey: false'))
+             and 'AVAudioRecorder(url: url, settings: RecordingStore.recordSettings)' in rec_swift
+             and 'kAudioFormatMPEG4AAC' in between(store_src, 'static let keptSettings', ']\n') and 'static let keptExtension = "m4a"' in store_src,
+             '4.40.0 F5: recorded as 16 kHz mono 16-bit linear PCM in CAF (readable after a crash), kept as AAC in M4A')
+static_check('RecordingStore.convertWhenReady(current.id)' in finish_fn
+             and 'try await waitForProtectedData()' in convert_fn and 'await convertToAAC(from: caf, to: m4a)' in convert_fn
+             and 'if converted {' in convert_fn and 'try? FileManager.default.removeItem(at: caf)' in between(convert_fn, 'if converted {', '} else {')
+             and 'let check = try AVAudioFile(forReading: target)' in store_src
+             and 'convertWhenReady(id)' in recover and 'await RecordingStore.finishConversion(meta.id)' in transcribe_fn
+             and 'try? FileManager.default.removeItem(at: m4aURL(id))' in swift_func(store_src, 'static func delete(_ id: String) {'),
+             '4.40.0 F5: a stopped recording is converted to AAC, checked to open, then the CAF deleted; leftovers converted at launch; text made from the kept copy')
+static_check('time.begin("Turning a recording into text")' in transcribe_fn
+             and transcribe_fn.index('waitForProtectedData') < transcribe_fn.index('time.begin(')
+             and 'transcribeTask?.cancel()' in between(transcribe_fn, 'time.begin(', 'announceQueued(')
+             and 'onExpiry()' in rec_swift and 'UIApplication.shared.endBackgroundTask(id)' in rec_swift
+             and 'beginBackgroundTask' not in note_sheet and rec_swift.count('beginBackgroundTask') == 1
+             and 'time.begin("Saving a recording") { conversions[id]?.cancel() }' in convert_fn,
+             '4.40.0 F4: every background time ends when iOS says so, stopping the work; none is held while waiting for the phone to unlock')
+static_check('keepTranscript(partial, of: meta, complete: false)' in between(transcribe_fn, '} catch {', 'if transcribeExpired')
+             and 'updated.transcript = text' in swift_func(note_sheet, 'private func keepTranscript(_ text: String, of meta: RecordingMeta, complete: Bool) {'),
+             '4.40.0 F7: text made before a stop, time limit or background expiry is kept with the recording')
+static_check('if now / 60 > lastSavedMinute {' in tick_fn and 'lastSavedMinute = now / 60' in tick_fn and '% 60 == 0' not in tick_fn
+             and 'lastSavedMinute = 0' in begin_fn,
+             '4.40.0 F8: the length is saved and space checked whenever a new whole minute has passed')
+static_check('catch APIError.server(let message) where condensedNow && message == RecordingRules.tooLongMessage {' in generate
+             and 'clearCondensedParts()' in generate
+             and 'kept.condensedParts = nil' in swift_func(note_sheet, 'private func clearCondensedParts() {'),
+             '4.40.0 F2: still too long after condensing clears the kept parts so trying again condenses afresh')
+
+recordings_view = between(rec_swift, 'struct RecordingsView: View {', '\n}\n')
+replace_fn = swift_func(note_sheet, 'private func replaceTranscript(_ text: String) {')
+static_check('var transcriptComplete: Bool?' in rec_swift
+             and 'var transcriptPartial: Bool { transcript != nil && transcriptComplete == false }' in rec_swift
+             and 'keepTranscript(text, of: meta, complete: true)' in transcribe_fn and 'keepTranscript(partial, of: meta, complete: false)' in transcribe_fn
+             and 'updated.transcriptComplete = complete' in swift_func(note_sheet, 'private func keepTranscript(_ text: String, of meta: RecordingMeta, complete: Bool) {')
+             and 'startTranscription(attached, again: true)' in note_sheet and note_sheet.count('Turn the whole recording into text again') == 1
+             and 'messy.replaceSubrange(range, with: text)' in replace_fn and 'pendingReplacement = text' in replace_fn
+             and 'Replace the text from this recording in the session notes box?' in note_sheet
+             and 'Button("Replace")' in note_sheet and 'boxTranscript = text' in swift_func(note_sheet, 'private func insertTranscript(_ text: String) {')
+             and 'meta.transcriptPartial' in recordings_view and 'Turn the whole recording into text again' in recordings_view
+             and 'updated.transcriptComplete = true' in swift_func(recordings_view, 'private func redo(_ meta: RecordingMeta) {'),
+             '4.40.0: a recording with only part of its text offers Turn the whole recording into text again (editor and Recordings), replacing the saved part and the part in the box, or asking first')
+
+# I5: deletion.
+static_check('RecordingStore.removeAll()' in swift_func(api_swift, 'func signOut() {')
+             and 'RecordingStore.removeAll()' in swift_func(api_swift, 'private func removeEveryAccountsData() -> Bool {')
+             and 'removeEveryAccountsData()' in swift_func(api_swift, 'func wipeThisPhone(confirming sessionToken: String) {')
+             and 'removeEveryAccountsData()' in swift_func(api_swift, 'func finishSignIn(token newToken: String, userId newId: Int?, name: String) {')
+             and app_swift.count('RecordingStore.sweep()') >= 2,
+             '4.40.0 I5: signing out, a lost-phone wipe and a different server delete every recording; old ones go at launch and on foreground')
+static_check('its saved lists and session recordings' in account_swift and 'n(recordings, "session recording", "session recordings")' in login_swift,
+             '4.40.0 I5: the lost-phone and server-change confirmations say recordings go too')
+
+# C4: a note already saved.
+static_check('A note from this recording was already saved. Write another note from it?' in rec_swift and 'Button("Write another")' in rec_swift
+             and 'if meta.noteSaved { askingAnother = meta } else { writing = meta }' in rec_swift
+             and 'if meta.noteSaved { text += ", note saved" }' in rec_swift
+             and 'markRecordingSaved(id: result.id)' in note_sheet and 'if let id { kept.noteId = id }' in note_sheet,
+             '4.40.0 C4: the note id is kept; writing another note from a recording asks first; the row says note saved')
+
+# I3/I4: wording.
+static_check('"Record this session with \\(clientName.isEmpty ? "this client" : clientName)?"' in note_sheet
+             and 'Only continue if everyone on this session agreed to be recorded. The recording stays on this iPhone and is deleted after' in note_sheet
+             and 'Button("Everyone agreed, record")' in note_sheet and '.keyboardShortcut(.defaultAction)' in note_sheet
+             and '"This session is being recorded for case notes."' in rec_swift,
+             '4.40.0 I3: the consent question, its buttons and the spoken notice use the shared wording')
+static_check('announce("Recording paused. Choose Resume to go on.")' in rec_swift
+             and '"Recording stopped, " + durationWords(seconds)' in rec_swift
+             and 'announceQueued("Turning the recording into text on this iPhone…")' in note_sheet
+             and 'announceQueued("The recording is now text in the session notes box.")' in note_sheet
+             and 'Stop recording? The recording so far is kept on this iPhone.' in note_sheet
+             and 'Button("Stop and leave"' in note_sheet and 'Button("Keep recording"' in note_sheet
+             and 'kAudioFormatMPEG4AAC' in rec_swift and 'AVNumberOfChannelsKey: 1' in rec_swift
+             and 'if now >= RecordingRules.maxSeconds { finish(.limit); return }' in tick_fn
+             and 'record()' not in between(rec_swift, 'case .ended:', 'default: break'),
+             '4.40.0 I4: the shared wording; AAC mono; 6-hour limit; an interruption never resumes by itself')
+static_check(no_hint(rec_swift) and '.accessibilityActions' not in rec_swift
+             and 'RecordingRules.elapsedLabel(clock.seconds, paused: paused)' in rec_swift
+             and 'No recordings on this iPhone.' in rec_swift
+             and '.accessibilityAdjustableAction' in between(rec_swift, 'struct RecordingPlayerView: View {', '\nstruct RecordingNoteSheet'),
+             '4.40.0 I7: no hints or rotor-only actions; the time is a silent label; the player position is adjustable')
+
+# I9: Info.plist and project.yml.
+mic = 'The microphone is used to record sessions you choose to record and for the hands-free voice assistant. Recordings stay on this iPhone.'
+speech = 'Speech recognition turns session recordings into text on this iPhone; recordings never leave it. Spoken commands for the voice assistant are recognized on this iPhone when it supports that; otherwise they are sent to Apple to be recognized.'
+static_check(mic in project_yml and speech in project_yml and mic in info_plist and speech in info_plist
+             and re.search(r'UIBackgroundModes:\n\s+- audio', project_yml)
+             and re.search(r'<key>UIBackgroundModes</key>\s*<array>\s*<string>audio</string>', info_plist),
+             '4.40.0 I9: the microphone and speech descriptions, and background audio, in project.yml and Info.plist')
+
+run440 = 'import Foundation\nimport CryptoKit\n' + '\n'.join([
+    swift_decl(rec_swift, 'struct RecordingSettings:'),
+    swift_decl(rec_swift, 'struct NoteRecording:'),
+    swift_decl(rec_swift, 'struct RecordingConsentReply:'),
+    swift_decl(rec_swift, 'struct CondensedPartReply:'),
+    swift_decl(rec_swift, 'enum RecordingRules {'),
+    swift_decl(rec_swift, 'enum RecordingSettingsCache {'),
+]) + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+struct Me: Decodable { var recording: RecordingSettings? }
+let me = try! d.decode(Me.self, from: Data(#"{"ok":true,"recording":{"enabled":true,"spoken_notice":false,"keep_days":30}}"#.utf8))
+check(me.recording == RecordingSettings(enabled: true, spokenNotice: false, keepDays: 30), "me.recording decodes as the server sends it")
+check(try! d.decode(Me.self, from: Data(#"{"ok":true}"#.utf8)).recording == nil, "a 4.39.0 me has no recording (no Record session)")
+check(try! d.decode(RecordingConsentReply.self, from: Data(#"{"ok":true,"confirmed_at":"2026-12-08 14:05:09"}"#.utf8)).confirmedAt == "2026-12-08 14:05:09",
+      "recording_consent's confirmed_at is read")
+check(try! d.decode(CondensedPartReply.self, from: Data(#"{"ok":true,"text":"Condensed."}"#.utf8)).text == "Condensed.", "ai_condense_transcript's text is read")
+let nr = try! d.decode(NoteRecording.self, from: Data(#"{"recorded_at":"2026-12-08 14:05:00","duration_seconds":3900,"consent_confirmed_at":"2026-12-08 14:04:30","spoken_notice":true,"app":"iPhone app","recorded_by_name":"Synthetic Staff","summary":"Drafted from a session recording made in the iPhone app on Dec 8, 2026 (1 hour 5 minutes)."}"#.utf8))
+check(nr.summary?.hasPrefix("Drafted from a session recording") == true && nr.durationSeconds == 3900, "a note's recording and its summary are read")
+let chicago = TimeZone(identifier: "America/Chicago")!
+check(RecordingRules.siteTimestamp(Date(timeIntervalSince1970: 1_796_000_000), zone: chicago) == "2026-11-29 18:53:20",
+      "timestamps are YYYY-MM-DD HH:MM:SS in the site's time zone")
+let start = Date(timeIntervalSince1970: 1_800_000_000)
+check(!RecordingRules.isExpired(startedAt: start, now: start.addingTimeInterval(29 * 86_400 + 86_399), keepDays: 30)
+      && RecordingRules.isExpired(startedAt: start, now: start.addingTimeInterval(30 * 86_400), keepDays: 30),
+      "a recording is deleted once it is 30 days old, not before")
+check(RecordingRules.daysLeft(startedAt: start, now: start, keepDays: 30) == 30
+      && RecordingRules.daysLeft(startedAt: start, now: start.addingTimeInterval(29.5 * 86_400), keepDays: 30) == 1
+      && RecordingRules.daysLeft(startedAt: start, now: start.addingTimeInterval(31 * 86_400), keepDays: 30) == 0,
+      "deleted in n days counts a part day as a day")
+
+// I-e: parts of at most 50 seconds, cut at the quietest block of the last 3 seconds.
+let rate = 22_050.0
+let block = Int64(rate * 0.1)
+let window = Int64(rate * 50)
+var quiet = [Float](repeating: 0.5, count: 30); quiet[12] = 0.01
+let cut = RecordingRules.partEnd(start: 0, total: Int64(rate * 125), sampleRate: rate, quietBlocks: quiet, blockFrames: block)
+check(cut == window - 30 * block + 12 * block + block / 2 && cut <= window && cut > window - Int64(rate * 3),
+      "a part is cut in the middle of the quietest block in the last 3 seconds of its 50")
+check(RecordingRules.partEnd(start: 0, total: Int64(rate * 125), sampleRate: rate, quietBlocks: [], blockFrames: block) == window
+      && RecordingRules.partEnd(start: 0, total: window, sampleRate: rate, quietBlocks: quiet, blockFrames: block) == window
+      && RecordingRules.partEnd(start: 100, total: 100 + window - 1, sampleRate: rate, quietBlocks: quiet, blockFrames: block) == 100 + window - 1,
+      "no loudness known: the 50-second limit; 50 seconds or less left: the end of the file")
+var at: Int64 = 0, partsSeen = 0
+let total = Int64(rate * 600)
+while at < total {
+    let next = RecordingRules.partEnd(start: at, total: total, sampleRate: rate, quietBlocks: quiet, blockFrames: block)
+    if next <= at || next - at > window { check(false, "every part moves on and is at most 50 seconds") }
+    at = next; partsSeen += 1
+}
+check(at == total && partsSeen >= 12, "the parts together are exactly the whole file")
+check(RecordingRules.rmsBlocks([0, 0, 1, -1, 0.5], blockSize: 2) == [0, 1, 0.5], "loudness per block")
+
+// C1: the split rule.
+let sentence = "This is a sentence about the session. "   // 38 characters
+let long = String(repeating: sentence, count: 1200)        // 45,600 characters
+check(RecordingRules.needsCondensing(long) && !RecordingRules.needsCondensing(String(repeating: "a", count: 20_000)),
+      "only a transcript over 20,000 characters is condensed")
+let pieces = RecordingRules.splitTranscript(long)
+check(pieces.count == 3 && pieces.allSatisfy { $0.unicodeScalars.count <= 18_000 } && pieces.dropLast().allSatisfy { $0.hasSuffix(".") },
+      "parts are at most 18,000 characters, cut after a sentence end")
+check(pieces.joined(separator: " ") == long.trimmingCharacters(in: .whitespaces), "the parts together are the whole transcript")
+// A sentence end only in the first half is not used: the last space is.
+let early = "Short start. " + String(repeating: "word ", count: 5000)
+let earlyParts = RecordingRules.splitTranscript(early)
+check(earlyParts[0].unicodeScalars.count > 9_000 && earlyParts[0].hasSuffix("word") && earlyParts.allSatisfy { $0.unicodeScalars.count <= 18_000 },
+      "a sentence end in the first half of the window is not used; the last space is")
+let lineEnds = String(repeating: "x", count: 12_000) + "\n" + String(repeating: "y", count: 12_000)
+check(RecordingRules.splitTranscript(lineEnds).first == String(repeating: "x", count: 12_000), "a line end in the second half is a cut")
+let noBreaks = String(repeating: "z", count: 40_000)
+check(RecordingRules.splitTranscript(noBreaks).map { $0.count } == [18_000, 18_000, 4_000], "no sentence end or space: a hard cut at 18,000")
+check(RecordingRules.splitTranscript(String(repeating: "z", count: 18_000 * 20)).count == 20
+      && RecordingRules.splitTranscript(String(repeating: "z", count: 18_000 * 20 + 1)).count == 21
+      && RecordingRules.maxCondenseParts == 20,
+      "20 parts are condensed (6 hours fits); a 21st means the transcript is refused before anything is sent")
+check(RecordingRules.tooLongMessage == "That recording is too long to turn into one note. Split the session into shorter recordings.",
+      "the too-long message is the server's")
+check(RecordingRules.transcriptKey("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      && RecordingRules.transcriptKey("abc") != RecordingRules.transcriptKey("abd"),
+      "finished parts are kept under the transcript's SHA-256")
+check(RecordingRules.condensingStatus(part: 2, of: 5) == "Condensing the recording, part 2 of 5…", "the condensing status")
+
+// I-a/I-b: durations and space.
+check(RecordingRules.recoveredDuration(frames: Int64(rate * 754), sampleRate: rate, saved: 720) == 754
+      && RecordingRules.recoveredDuration(frames: 0, sampleRate: rate, saved: 720) == 720
+      && RecordingRules.recoveredDuration(frames: 0, sampleRate: 0, saved: 0) == 1
+      && RecordingRules.recoveredDuration(frames: Int64(rate * 30_000), sampleRate: rate, saved: 0) == 21_600,
+      "a recording the app closed during takes its length from the file (at least the last minute saved, at most 6 hours)")
+check(RecordingRules.recordedDuration(recorderSeconds: 100, wallSeconds: 130) == 130
+      && RecordingRules.recordedDuration(recorderSeconds: 140.4, wallSeconds: 130) == 140
+      && RecordingRules.recordedDuration(recorderSeconds: 0, wallSeconds: 0) == 1,
+      "the length is the longer of the recorder's time and the wall clock")
+check(!RecordingRules.enoughToStart(799_999_999) && RecordingRules.enoughToStart(800_000_000) && RecordingRules.enoughToStart(nil)
+      && !RecordingRules.enoughToGoOn(149_999_999) && RecordingRules.enoughToGoOn(150_000_000),
+      "800 MB free to start, 150 MB to go on")
+check(RecordingRules.recordLabel(voiceOver: true) == "Record session (with VoiceOver, wear headphones so its speech isn't recorded)"
+      && RecordingRules.recordLabel(voiceOver: false) == "Record session", "the Record session label")
+
+// I-k, I-j, I-f.
+check([403, 404, 422].allSatisfy { RecordingRules.consentRefuses(status: $0) }
+      && ![200, 401, 409, 500, 502, 0].contains { RecordingRules.consentRefuses(status: $0) },
+      "only 403, 404 and 422 from recording_consent stop a recording starting")
+check(RecordingRules.settingsKey(server: "https://a.example/api.php", user: 7) != RecordingRules.settingsKey(server: "https://b.example/api.php", user: 7)
+      && RecordingRules.settingsKey(server: "https://a.example/api.php", user: 7) != RecordingRules.settingsKey(server: "https://a.example/api.php", user: 8),
+      "settings are kept per server and per user")
+let suite = "cms-440-" + UUID().uuidString
+RecordingSettingsCache.save(RecordingSettings(enabled: true, spokenNotice: false, keepDays: 30), draft: true, server: suite, user: 7)
+let kept = RecordingSettingsCache.load(server: suite, user: 7)
+check(kept?.settings == RecordingSettings(enabled: true, spokenNotice: false, keepDays: 30) && kept?.draft == true
+      && RecordingSettingsCache.load(server: suite, user: 8) == nil,
+      "kept settings come back for the same server and user only")
+RecordingSettingsCache.save(nil, draft: false, server: suite, user: 7)
+check(RecordingSettingsCache.load(server: suite, user: 7) == nil, "a server that stops sending recording leaves nothing kept")
+check(RecordingRules.removingOwnPhrases("Recording started. We practised VoiceOver. recording paused. choose resume to go on. This session is being recorded for case notes.")
+      == "We practised VoiceOver. This session is being recorded for case notes.",
+      "the app's own phrases are taken out of a transcript; the notice stays")
+check(RecordingRules.durationWords(3900) == "1 hour 5 minutes" && RecordingRules.durationWords(30) == "under a minute"
+      && RecordingRules.stoppedMessage(720) == "Recording stopped, 12 minutes"
+      && RecordingRules.elapsedLabel(720, paused: false) == "Recording, 12 minutes" && RecordingRules.clock(3754) == "1:02:34",
+      "durations and the panel's time")
+check(RecordingRules.appending("Transcript.", to: "Typed.\n") == "Typed.\n\nTranscript." && RecordingRules.joinParts(["One.", " ", "Two. "]) == "One. Two.",
+      "the transcript goes after typed text with a blank line; parts are joined")
+check(RecordingRules.speechLocale(preferred: ["es-MX"]) == "es-US" && RecordingRules.speechLocale(preferred: []) == "en-US", "Spanish or English (United States)")
+check(RecordingRules.consentTime(server: "2026-12-08 14:07:00", local: "2026-12-08 14:05:00", recordedAt: "2026-12-08 14:05:20") == "2026-12-08 14:05:20",
+      "the confirmation time is never after the recording started")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-440-') as tmp440:
+    (Path(tmp440) / 'main.swift').write_text(run440)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(tmp440) / 'm'), str(Path(tmp440) / 'main.swift'), '-o', str(Path(tmp440) / 't')], check=True)
+    run = subprocess.run([str(Path(tmp440) / 't')], capture_output=True, text=True)
+    print(run.stdout, end='')
+    static_check(run.returncode == 0, '4.40.0: the split rule, part cache key, quiet cuts, crash-recovery length, refusals and kept settings run as the app runs them')

@@ -1088,6 +1088,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['ai_do'] ?? '', ['g
 $noteIn = fn(string $k): string => is_string($noteSrc[$k] ?? null) ? $noteSrc[$k] : '';
 // Earlier versions of edited notes, and the addenda attached to each note (3.0.36).
 $noteVersions = note_versions(array_column($notes, 'id'));
+// Notes drafted from a session recording made in the app (4.40.0): one line under the heading.
+$noteRecordings = recordings_for_notes(array_column($notes, 'id'));
 $noteAddenda = note_addenda($id);
 $noteSubjects = [];
 foreach ($notes as $n) $noteSubjects[(int)$n['id']] = (string)$n['subject'];
@@ -1865,6 +1867,7 @@ $notesShown = $showAllNotes ? $notes : array_slice($notes, 0, 20);
     <?php // The date is in the heading and in each link's name (4.30.0): notes often share a subject. ?>
     <?php $nWhen = fmt_date($n['created_at']); ?>
     <h3><?= h($n['subject']) ?><span class="muted">, <?= $nWhen ?></span></h3>
+    <?= recording_line_html($noteRecordings[(int)$n['id']] ?? null) ?>
     <?php
     $nfmt = $n['note_format'] ?? 'free'; if (!isset(NOTE_FORMATS[$nfmt])) $nfmt = 'free';
     $nCols = [$n['birp_behavior'] ?? '', $n['birp_intervention'] ?? '', $n['birp_response'] ?? '', $n['birp_plan'] ?? ''];

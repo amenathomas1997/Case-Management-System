@@ -238,6 +238,14 @@ function api_idem_saved(string $table, string $idem, int $userId): bool {
     return (bool)$q->fetchColumn();
 }
 
+/** The id of the client note saved under this replay key (4.40.0: add_note's reply carries it). */
+function api_idem_note_id(string $idem): ?int {
+    $q = db()->prepare('SELECT id FROM client_notes WHERE idem_key = ?');
+    $q->execute([$idem]);
+    $id = $q->fetchColumn();
+    return $id === false ? null : (int)$id;
+}
+
 /** AI text is shown in plain text fields, read by VoiceOver and saved as plain note
  *  bodies, where Markdown marks are read aloud as punctuation and never become real
  *  headings. The prose prompts below end with this (not translation or remediation,
@@ -360,6 +368,7 @@ if ($postMax > 0 && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $postMax) {
 const API_ARRAY_INPUT_KEYS = ['scores', 'levels', 'present', 'homework', 'values', 'history', 'params', 'sections', 'answers', 'custom', 'info', 'orig',
     'client_ids', 'tracks', 'listed', 'attended', 'times', 'task_ids',
     'attachment',   // 4.37.0: a tech assessment's report attachment ({name, data})
+    'recording',   // 4.40.0: add_note's session recording ({recorded_at, duration_seconds, consent_confirmed_at, spoken_notice})
     'invoice_ids', 'plan_days'];   // 4.38.0: several drafts submitted at once; the days of the week of a booking plan   // custom and info: 4.25.0 (custom fields, release requests); orig: 4.28.0 (a stale save's opened values); 4.35.0: a group's clients and tracks, its attendance, the times offered (inc/api_435.php)
 // A decoded JSON body takes many times its own size in memory, so a body larger than
 // this is decoded only once the caller's token has been checked (below): only the
@@ -765,6 +774,7 @@ $API_ACTION_PERMS = [
     'compliance' => 'clients',
     // Parity additions (v2.44–v2.64):
     'track_notes' => 'clients', 'ai_generate_note' => 'clients',
+    'recording_consent' => 'clients', 'ai_condense_transcript' => 'clients',   // 4.40.0: session recording in the app (inc/recordings.php)
     'followups' => 'clients', 'save_followup' => 'clients',
     'message_threads' => 'clients', 'message_thread' => 'clients', 'post_message' => 'clients',
     'incidents' => 'clients', 'add_incident' => 'clients', 'incident_update' => 'clients',
@@ -903,7 +913,9 @@ const API_IDEM_ACTIONS = ['send_report', 'schedule_session', 'add_incident', 'up
     'send_eval_report', 'record_amendment', 'save_letter',
     // 4.38.0 (inc/api_438.php): several invoices submitted, an authorization email read, its track
     // started or the email dismissed (a repeat rebuilds its message, api_438_repeat).
-    'submit_invoices', 'read_authorization_email', 'start_authorization_track', 'dismiss_authorization'];
+    'submit_invoices', 'read_authorization_email', 'start_authorization_track', 'dismiss_authorization',
+    // 4.40.0: everyone's agreement to a session recording, confirmed once (one audit row, the first confirmed_at).
+    'recording_consent'];
 // The retry guard (api_idem_begin / api_idem_end) is opened inside inc/api_parity.php
 // before any action runs, the parity actions included (4.29.0: save_task, save_track and
 // request_consent are parity actions, and before this they ran before the guard).
@@ -1262,6 +1274,10 @@ switch ($action) {
             unset($noteRow['birp_behavior'], $noteRow['birp_intervention'], $noteRow['birp_response'], $noteRow['birp_plan']);
         }
         unset($noteRow);
+        // recording (4.40.0): null, or the session recording the note was drafted from, with its summary line.
+        $noteRecs = recordings_for_notes(array_column($notes, 'id'));
+        foreach ($notes as &$noteRow) $noteRow['recording'] = recording_api($noteRecs[(int)$noteRow['id']] ?? null);
+        unset($noteRow);
         $tr = db()->prepare('SELECT id, title, service_type, rsa_category, bundle_id, status, auth_number, authorized_hours, hourly_rate, expiration_date FROM training_tracks WHERE client_id = ? ORDER BY status = "Active" DESC');
         $tr->execute([$id]);
         $tracks = $tr->fetchAll();
@@ -1321,7 +1337,8 @@ switch ($action) {
             // The session the saved note is linked to (null when it was saved unlinked).
             $savedSid = null;
             if (sessnote_ready()) { $ss = db()->prepare('SELECT session_id FROM client_notes WHERE idem_key = ?'); $ss->execute([$idem]); $savedSid = ($v = $ss->fetchColumn()) ? (int)$v : null; }
-            out(['ok' => true, 'deduplicated' => true, 'session_id' => $savedSid]);
+            // id (4.40.0): the note saved by the first send.
+            out(['ok' => true, 'deduplicated' => true, 'session_id' => $savedSid, 'id' => api_idem_note_id($idem)]);
         }
         api_require_client($cid, $userId);
         // One of this client's completed sessions: the note is linked to it, the session no
@@ -1345,6 +1362,17 @@ switch ($action) {
         $addendumTo = note_addendum_parent($input['addendum_to'] ?? null, $cid);
         if (is_string($addendumTo)) fail($addendumTo, 422);
         if ($addendumTo !== null) $na['type'] = 'Addendum';
+        // recording (4.40.0): the note was drafted from a session recording made in the app. Checked
+        // after the replay check above, so a queued note sent again is still acknowledged as one.
+        // Accepted even when recording has since been turned off: the recording already happened,
+        // with everyone's agreement, and a staff member's note must never be stuck.
+        $noteRecording = null;
+        if (array_key_exists('recording', $input) && $input['recording'] !== null) {
+            if (!recording_ready()) fail('This website needs its database upgrade (4.40.0) before a note from a session recording can be saved.', 422);
+            if ($addendumTo !== null) fail('A session recording cannot be attached to an addendum. Save it as a new note instead.', 422);
+            [$noteRecording, $recErr] = recording_input($input['recording']);
+            if ($recErr !== null) fail($recErr, 422);
+        }
         // A note may be attached to one of the client's own training tracks.
         $trackId = (int)($input['track_id'] ?? 0) ?: null;
         if ($trackId !== null && api_require_track($trackId, $userId) !== $cid) {
@@ -1391,8 +1419,11 @@ switch ($action) {
         try {
         db()->prepare('INSERT INTO client_notes (client_id, track_id, note_type, note_format, subject, body, birp_behavior, birp_intervention, birp_response, birp_plan, author_id, idem_key, addendum_to, created_at' . ($linkSid ? ', session_id' : '') . ') VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?, NOW())' . ($linkSid ? ',?' : '') . ')')
             ->execute(array_merge([$cid, $trackId, $na['type'], $na['format'], $subject, $body, $na['cols'][0], $na['cols'][1], $na['cols'][2], $na['cols'][3], $userId, $idem, $addendumTo, $writtenAt], $linkSid ? [$noteSid] : []));
+        $newNoteId = (int)db()->lastInsertId();
         if ($linkSid) sessnote_written($noteSid, $userId);
         audit($userId, $addendumTo !== null ? 'note.addendum' : 'note.add', 'client', $cid, $subject . ($addendumTo !== null ? ' (addendum to note #' . $addendumTo . ')' : '') . ' (mobile' . (isset($lateLine) ? '; ' . $lateLine : '') . ')');
+        // In the note's transaction, so a failure saves neither and a retry (its idem_key) saves one of each.
+        if ($noteRecording !== null) recording_save($newNoteId, $cid, $noteRecording, $userId, api_app_name());
         // Homework captured by the generator: create on the chosen track so it
         // appears in the client's portal (mirrors save_note_homework).
         $hwCreated = 0;
@@ -1427,13 +1458,14 @@ switch ($action) {
             // then met the saved note: it is the same note, acknowledged as one.
             if ($idem !== null && $e instanceof PDOException && (string)($e->errorInfo[0] ?? '') === '23000'
                 && api_idem_saved('client_notes', $idem, $userId)) {
-                out(['ok' => true, 'deduplicated' => true]);
+                out(['ok' => true, 'deduplicated' => true, 'id' => api_idem_note_id($idem)]);
             }
             // Logged (without the message text) and classified by the global handler:
             // data the database refuses answers 4xx, only a real fault answers 500.
             api_exception_out($e, 'Could not save the note and homework. Please try again.');
         }
-        out(['ok' => true, 'homework_created' => $hwCreated, 'session_id' => $noteSid, 'warning' => $noteWarning]);
+        // id (4.40.0): the new note, so the app can tie a session recording to the note made from it.
+        out(['ok' => true, 'id' => $newNoteId, 'homework_created' => $hwCreated, 'session_id' => $noteSid, 'warning' => $noteWarning]);
     }
 
     case 'update_note': {
@@ -2919,6 +2951,9 @@ switch ($action) {
              'access_hold' => $GLOBALS['ACCESS_HOLD'] ?? [],
              // The organisation's name as its letters and reports are headed (Branding, 4.38.0).
              'org' => brand('org'),
+             // Session recording in the apps (4.40.0, inc/recordings.php): whether staff may record,
+             // whether the app speaks the recording notice, and how many days the phone keeps a recording.
+             'recording' => recording_app_settings(),
              'server_version' => APP_VERSION]);
 
     case 'schedule_session':
@@ -4831,7 +4866,12 @@ switch ($action) {
     case 'ai_generate_note': {
         if (!ai_feature_enabled('draft')) fail('That AI feature is turned off.');
         $cid = (int)($input['client_id'] ?? 0);
-        $messy = api_text($input, 'text', 20000, 'The session notes');
+        // source "recording" (4.40.0): the text is the transcript of a session recorded in the app, or the
+        // parts the app condensed one by one with ai_condense_transcript, joined: up to 24,000 characters,
+        // in one AI call as any note. Accepted while recording is turned off (it only stops new recordings).
+        $fromRecording = ($input['source'] ?? null) === 'recording';
+        if ($fromRecording && is_string($input['text'] ?? null) && mb_strlen(trim($input['text'])) > RECORDING_TEXT_LIMIT) fail(RECORDING_TOO_LONG_MSG, 422);
+        $messy = api_text($input, 'text', $fromRecording ? RECORDING_TEXT_LIMIT : 20000, 'The session notes');
         $fmt = (string)($input['note_format'] ?? '');
         // The generator always writes a structured note: 'free' or anything unknown means BIRP,
         // so the format reported back matches the labels and sections returned.
@@ -4846,10 +4886,65 @@ switch ($action) {
         $client = $c->fetch() ?: null;
         if ($client === null) fail('Client not found.', 404);
         $res = ai_generate_case_note($messy, $fmt, $client, $userId);
-        audit($userId, 'ai.draft', 'client', $cid, 'case note generator (mobile)');
+        audit($userId, 'ai.draft', 'client', $cid, $fromRecording
+            ? 'case note generator from a session recording (mobile), ' . number_format(mb_strlen($messy)) . ' characters'
+            : 'case note generator (mobile)');
         if (!$res['ok']) fail($res['error'] !== '' ? api_ai_error($res['error']) : 'The note could not be generated.');
         out(['ok' => true, 'format' => $fmt, 'labels' => NOTE_FORMATS[$fmt],
              'sections' => $res['sections'], 'questions' => $res['questions'], 'homework' => $res['homework']]);
+    }
+
+    /* ---------- Session recording in the app (4.40.0, inc/recordings.php) ---------- */
+    case 'recording_consent': {
+        // Sent when a recording starts (if the phone is online): the staff member confirmed that
+        // everyone on the session agreed to be recorded. A retry with the same idem_key gets the
+        // first reply (API_IDEM_ACTIONS), so there is one audit row and one confirmed_at.
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST.', 405);
+        if (!recording_enabled()) fail(RECORDING_OFF_MSG, 422);
+        $cid = (int)($input['client_id'] ?? 0);
+        if ($cid <= 0) fail('Choose the client this session is with.', 422);
+        api_require_client($cid, $userId);
+        $recTrack = (int)($input['track_id'] ?? 0);
+        if ($recTrack > 0) {
+            $t = db()->prepare('SELECT client_id FROM training_tracks WHERE id = ?'); $t->execute([$recTrack]);
+            $tOwner = $t->fetchColumn();
+            if ($tOwner === false) fail('That training track was not found.', 422);
+            if ((int)$tOwner !== $cid) fail('That training track belongs to a different client.', 422);
+        }
+        $recSession = (int)($input['session_id'] ?? 0);
+        if ($recSession > 0) {
+            $s = db()->prepare('SELECT client_id FROM scheduled_sessions WHERE id = ?'); $s->execute([$recSession]);
+            $sOwner = $s->fetchColumn();
+            if ($sOwner === false) fail('That session was not found.', 422);
+            if ((int)$sOwner !== $cid) fail('That session belongs to a different client.', 422);
+        }
+        audit($userId, 'recording.consent', 'client', $cid, 'Recording started in the ' . api_app_name() . '; the staff member confirmed everyone on the session agreed to be recorded.');
+        out(['ok' => true, 'confirmed_at' => date('Y-m-d H:i:s')]);
+    }
+
+    case 'ai_condense_transcript': {
+        // One part of a long session transcript (over 20,000 characters), cut by the app and sent part
+        // by part, so no single request runs long; the app joins the replies and sends them to
+        // ai_generate_note with source "recording". Accepted while recording is turned off.
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST.', 405);
+        if (!ai_feature_enabled('draft')) fail('That AI feature is turned off.');
+        $cid = (int)($input['client_id'] ?? 0);
+        if ($cid <= 0) fail('client_id required for the note generator. Update the app and try again.', 422);
+        $parts = $input['parts'] ?? null; $part = $input['part'] ?? null;
+        if (!is_int($parts) || $parts < 1) fail('The number of parts (parts) must be a whole number from 1 to ' . RECORDING_MAX_PARTS . '.', 422);
+        if ($parts > RECORDING_MAX_PARTS) fail(RECORDING_TOO_LONG_MSG, 422);
+        if (!is_int($part) || $part < 1 || $part > $parts) fail('The part number (part) must be a whole number from 1 to ' . $parts . '.', 422);
+        $text = is_string($input['text'] ?? null) ? trim($input['text']) : '';
+        if ($text === '') fail('Send the part of the transcript to condense (text).', 422);
+        if (mb_strlen($text) > RECORDING_PART_CHARS) fail('The part of the transcript (text) is too long (maximum ' . number_format(RECORDING_PART_CHARS) . ' characters).', 422);
+        api_require_client($cid, $userId);
+        $c = db()->prepare('SELECT * FROM clients WHERE id = ?'); $c->execute([$cid]);
+        $client = $c->fetch() ?: null;
+        if ($client === null) fail('Client not found.', 404);
+        $res = recording_condense_part($text, $part, $parts, $client, $userId);
+        audit($userId, 'ai.draft', 'client', $cid, 'session recording condensed, part ' . $part . ' of ' . $parts . ' (mobile)');
+        if (!$res['ok']) fail($res['error'] !== '' ? api_ai_error($res['error']) : 'That part of the recording could not be condensed.');
+        out(['ok' => true, 'text' => $res['text']]);
     }
 
     /* ---------- Per-track case notes (v2.62 parity) ---------- */
@@ -4885,6 +4980,10 @@ switch ($action) {
                     (string)($noteRow['birp_response'] ?? ''), (string)($noteRow['birp_plan'] ?? '') ] : [];
             unset($noteRow['birp_behavior'], $noteRow['birp_intervention'], $noteRow['birp_response'], $noteRow['birp_plan']);
         }
+        unset($noteRow);
+        // recording (4.40.0), as the client action.
+        $noteRecs = recordings_for_notes(array_column($notes, 'id'));
+        foreach ($notes as &$noteRow) $noteRow['recording'] = recording_api($noteRecs[(int)$noteRow['id']] ?? null);
         unset($noteRow);
         out(['ok' => true, 'client_id' => $cid, 'notes' => $notes, 'notes_total' => $notesTotal, 'notes_offset' => $notesOffset]);
     }

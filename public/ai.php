@@ -50,6 +50,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_ai'])) {
         }
         $redactNow = !empty($_POST['ai_redact']);
         $redactWas = ai_redaction_on();
+        // Session recording in the apps (4.40.0): off unless turned on; the spoken notice on unless turned off.
+        $recNow = !empty($_POST['recording_enabled']); $recWas = (setting('recording_enabled') ?? '0') === '1';
+        $noticeNow = !empty($_POST['recording_spoken_notice']); $noticeWas = recording_spoken_notice();
         // All settings are saved together or not at all, the key first: a failure
         // part-way must never leave the old key paired with a new provider or address.
         db()->beginTransaction();
@@ -64,6 +67,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_ai'])) {
             foreach (array_keys(ai_features()) as $fk) set_setting('ai_feat_' . $fk, !empty($_POST['feat'][$fk]) ? '1' : '0');
             set_setting('ai_redact', $redactNow ? '1' : '0');
             set_setting('ai_baa_confirmed', !empty($_POST['ai_baa_confirmed']) ? '1' : '0');
+            set_setting('recording_enabled', $recNow ? '1' : '0');
+            set_setting('recording_spoken_notice', $noticeNow ? '1' : '0');
             db()->commit();
         } catch (Throwable $e) {
             if (db()->inTransaction()) db()->rollBack();
@@ -76,6 +81,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_ai'])) {
             . ($key !== '' ? ' (key updated)' : '') . (isset($_POST['clear_key']) ? ' (key cleared)' : '')
             . ' model=' . ($model ?: '(default)')
             . ($featChanges ? ' features: ' . implode(', ', $featChanges) : ''));
+        // Its own entry when either recording setting changes, so it is easy to find in the audit log.
+        if ($recNow !== $recWas || $noticeNow !== $noticeWas) {
+            audit($user['id'], 'recording.config', 'setting', null, 'Session recording in the apps ' . ($recNow ? 'on' : 'off') . ($recNow !== $recWas ? ' (changed)' : '')
+                . '; spoken notice ' . ($noticeNow ? 'on' : 'off') . ($noticeNow !== $noticeWas ? ' (changed)' : ''));
+        }
         flash('AI assistant settings saved.');
         redirect('ai.php');
     }
@@ -88,6 +98,8 @@ if ($refused) {
     $featOn = fn(string $fk): bool => !empty($_POST['feat'][$fk]);
     $redactOn = !empty($_POST['ai_redact']);
     $baaOn = !empty($_POST['ai_baa_confirmed']);
+    $recOn = !empty($_POST['recording_enabled']);
+    $noticeOn = !empty($_POST['recording_spoken_notice']);
 } else {
     $enabled = (setting('ai_enabled') ?? '') === '1';
     $provider = (string)(setting('ai_provider') ?? 'anthropic');
@@ -97,6 +109,8 @@ if ($refused) {
     $featOn = fn(string $fk): bool => (setting('ai_feat_' . $fk) ?? ($fk === 'portal_homework' ? '0' : '1')) !== '0';
     $redactOn = ai_redaction_on();
     $baaOn = (setting('ai_baa_confirmed') ?? '') === '1';
+    $recOn = (setting('recording_enabled') ?? '0') === '1';
+    $noticeOn = recording_spoken_notice();
 }
 $active = ai_enabled();
 // The status line describes what is saved, even while a refused form is re-shown.
@@ -174,6 +188,16 @@ page_header('AI assistant', $user, 'admin', [['admin.php', 'Administration']]);
       </div>
       <div class="field">
         <label><input type="checkbox" name="ai_baa_confirmed" value="1" <?= $baaOn ? 'checked' : '' ?>> I have a data-handling agreement with this provider (for example a business associate agreement, BAA), or I send it no protected health information (PHI) <span class="hint">A reminder for your own records — this box does not change what is sent.</span></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Session recording in the apps</legend>
+      <div class="field">
+        <label><input type="checkbox" name="recording_enabled" value="1" <?= $recOn ? 'checked' : '' ?>> Let staff record sessions in the iPhone app (speech is turned into text on the phone; the audio never leaves it)</label>
+      </div>
+      <div class="field">
+        <label><input type="checkbox" name="recording_spoken_notice" value="1" <?= $noticeOn ? 'checked' : '' ?>> Say 'This session is being recorded for case notes.' when a recording starts</label>
       </div>
     </fieldset>
 

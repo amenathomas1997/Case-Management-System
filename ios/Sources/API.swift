@@ -436,7 +436,9 @@ struct Note: Decodable, Identifiable {
     var addendumTo: Int?
     /// The saved version (4.29.0), sent back with update_note; nil from an older server.
     var noteVersion: String?
-    private enum CodingKeys: String, CodingKey { case id, noteType, subject, body, createdAt, updatedAt, author, editor, canEdit, noteFormat, trackId, trackTitle, sections, locked, addendumTo, noteVersion }
+    /// The session recording it was drafted from (4.40.0); nil for any other note or server.
+    var recording: NoteRecording?
+    private enum CodingKeys: String, CodingKey { case id, noteType, subject, body, createdAt, updatedAt, author, editor, canEdit, noteFormat, trackId, trackTitle, sections, locked, addendumTo, noteVersion, recording }
     // Tolerant decode: a single note with a null field must not fail the whole client
     // record and blank the detail screen for a VoiceOver user. Only id is required.
     init(from d: Decoder) throws {
@@ -457,6 +459,12 @@ struct Note: Decodable, Identifiable {
         locked = (try? c.decode(Bool.self, forKey: .locked)) ?? false
         addendumTo = try? c.decodeIfPresent(Int.self, forKey: .addendumTo)
         noteVersion = try? c.decodeIfPresent(String.self, forKey: .noteVersion)
+        recording = try? c.decodeIfPresent(NoteRecording.self, forKey: .recording)
+    }
+    /// The website's one line about the recording, when there is one.
+    var recordingSummary: String? {
+        guard let text = recording?.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
     }
 }
 
@@ -1202,6 +1210,9 @@ struct MeResponse: Decodable {
     let serverVersion: String?
     /// The organisation's name (4.38.0: brand('org'), the letterhead name); nil from an older server.
     let org: String?
+    /// Session recording (4.40.0): whether staff may record, whether the spoken notice is said and
+    /// how many days recordings are kept on the phone; nil from an older server.
+    var recording: RecordingSettings?
 }
 
 var serviceTypes: [String] { FormOptions.list("service_types", ["Assistive Technology", "Rehab Teaching", "Counseling", "Pre-ETS", "Other"]) }
@@ -1755,6 +1766,11 @@ final class API: ObservableObject {
     @Published var serverVersion: String?
     /// The organisation's name from `me` (4.38.0), shown on Account; nil from an older server.
     @Published var org: String?
+    /// Session recording (4.40.0, me.recording); nil from an older server (no Record session).
+    @Published var recording: RecordingSettings?
+    /// The AI draft feature was on when `recording` was last read (4.40.0 I-h, I-j): recording is
+    /// offered only with it, and both are kept per server and user for opening offline.
+    @Published var recordingDraft = false
     /// "Please update" when the website is a newer major release than this app.
     var updateNotice: String? {
         guard let server = serverVersion,
@@ -1800,6 +1816,12 @@ final class API: ObservableObject {
         permsLoaded = UserDefaults.standard.bool(forKey: "userPermsLoaded")
         scoped = UserDefaults.standard.bool(forKey: "userScoped")
         pendingSync = ownPending((try? loadQueue()) ?? [])
+        // 4.40.0 (I-j): recording as last known for this server and user, so Record session is
+        // offered when the app opens with no signal.
+        if let kept = RecordingSettingsCache.load(server: API.base.absoluteString, user: userId) {
+            recording = kept.settings
+            recordingDraft = kept.draft
+        }
     }
 
     func can(_ perm: String) -> Bool { !permsLoaded || perms.contains(perm) }
@@ -1818,6 +1840,15 @@ final class API: ObservableObject {
             accessHold = me.accessHold ?? []
             serverVersion = me.serverVersion
             org = me.org
+            recording = me.recording
+            recordingDraft = aiHas("draft")
+            // Kept for opening offline; an older server (no recording) leaves nothing kept (I-j).
+            RecordingSettingsCache.save(me.recording, draft: recordingDraft, server: API.base.absoluteString, user: me.id)
+            // The days recordings are kept, remembered for the clean-up at launch (4.40.0).
+            if let days = me.recording?.keepDays, days > 0 {
+                UserDefaults.standard.set(days, forKey: RecordingStore.keepDaysKey)
+                RecordingStore.sweep()
+            }
             permsLoaded = true
             // Appointment times are sent and shown in the server's zone (APIDate); a server that
             // does not report it keeps the zone known before (America/Chicago by default).
@@ -1915,6 +1946,15 @@ final class API: ObservableObject {
             }
             return (data, response)
         }
+    }
+
+    /// The HTTP status and the reply as JSON, for a POST whose refusals are told apart by status
+    /// (4.40.0 recording_consent: only a 403, 404 or 422 refuses).
+    func postWithStatus(_ action: String, body: [String: Any]) async throws -> (Int, [String: Any]) {
+        let (data, response) = try await send(action, method: "POST", query: [:], body: body,
+                                              accountChanged: "Your account changed. Sign in again before saving this entry.")
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return (status, ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:])
     }
 
     /// The session was refused (401). With a known account this waits for sign-in above the open
@@ -2497,6 +2537,8 @@ final class API: ObservableObject {
         aiFeatures = []; aiRedaction = nil
         accessHold = []
         org = nil
+        recording = nil
+        recordingDraft = false
         syncError = nil
         syncNoticeDismissed = false
         sessionNotice = nil
@@ -2591,9 +2633,11 @@ final class API: ObservableObject {
         let fm = FileManager.default
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let legacyQueue = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("pending_sync.json")
+        // Session recordings too (4.40.0): a lost phone and a different server keep none.
+        RecordingStore.removeAll()
         let paths = [support.appendingPathComponent("Drafts", isDirectory: true),
                      support.appendingPathComponent("OfflineCache", isDirectory: true),
-                     queueURL, legacyQueue]
+                     RecordingStore.directory, queueURL, legacyQueue]
         for url in paths { try? fm.removeItem(at: url) }
         pendingSync = 0
         PreviewStore.sweep()
@@ -2638,6 +2682,8 @@ final class API: ObservableObject {
         // lists kept for reading offline and any reminders scheduled from them.
         DraftStore.removeAll(owner: userId)
         OfflineCache.removeAll(owner: userId)
+        // And every session recording on this iPhone (4.40.0).
+        RecordingStore.removeAll()
         LocalNotifications.shared.clearScheduled()
         clearIdentity()
         guard !old.isEmpty else { return }

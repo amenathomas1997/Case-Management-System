@@ -68,8 +68,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID)
-        MARKETING_VERSION: "4.39.0"
-        CURRENT_PROJECT_VERSION: "70"
+        MARKETING_VERSION: "4.40.0"
+        CURRENT_PROJECT_VERSION: "71"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
@@ -91,8 +91,11 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSFaceIDUsageDescription: Face ID keeps your client records locked to you.
         NSCameraUsageDescription: The camera scans documents (releases, authorizations) straight to a client's file.
-        NSMicrophoneUsageDescription: The microphone lets you run the app hands-free with the voice assistant.
-        NSSpeechRecognitionUsageDescription: Speech recognition turns what you say into case-management actions, hands-free. Your speech is recognized on this iPhone when it supports that; otherwise the audio is sent to Apple to be transcribed.
+        NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record and for the hands-free voice assistant. Recordings stay on this iPhone.
+        NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this iPhone; recordings never leave it. Spoken commands for the voice assistant are recognized on this iPhone when it supports that; otherwise they are sent to Apple to be recognized.
+        # 4.40.0: a session recording carries on with the phone locked or the app lock showing.
+        UIBackgroundModes:
+          - audio
         NSPhotoLibraryAddUsageDescription: Lets you save a client document image to your photo library when you choose Save Image while viewing it.
         UILaunchScreen:
           UIColorName: ""
@@ -120,8 +123,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID).widget
-        MARKETING_VERSION: "4.39.0"
-        CURRENT_PROJECT_VERSION: "70"
+        MARKETING_VERSION: "4.40.0"
+        CURRENT_PROJECT_VERSION: "71"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)

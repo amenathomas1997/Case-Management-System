@@ -718,6 +718,10 @@ struct MainTabs: View {
             }
         }
         .task {
+            // 4.40.0: a recording the app closed during is recovered (I-a), and recordings past
+            // the days they are kept go, at launch.
+            RecordingStore.recoverUnfinished()
+            RecordingStore.sweep()
             await api.refreshMe()
             await api.flushQueue()
             // A reminder tapped to launch the app: go there now that the permissions are known.
@@ -727,6 +731,8 @@ struct MainTabs: View {
             // Coming back to the foreground retries anything written offline (not while the
             // phone is in a signer's hands: it uploads once the owner unlocks).
             if phase == .active, !lock.handedOver { Task { await api.flushQueue() } }
+            // 4.40.0: and on coming back to the foreground.
+            if phase == .active { RecordingStore.recoverUnfinished(); RecordingStore.sweep() }
         }
         // The connection coming back (4.26.0) sends what was kept with no signal, such as a
         // document signed in a client's home, without waiting for the app to be reopened.

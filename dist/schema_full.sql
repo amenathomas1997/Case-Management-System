@@ -1105,6 +1105,23 @@ CREATE TABLE `messages` (
   CONSTRAINT `fk_msg_client` FOREIGN KEY (`client_id`) REFERENCES `clients` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `note_recordings`;
+CREATE TABLE `note_recordings` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `note_id` int(10) unsigned NOT NULL,
+  `recorded_by` int(10) unsigned DEFAULT NULL,
+  `app` varchar(60) NOT NULL,
+  `recorded_at` datetime NOT NULL,
+  `duration_seconds` int(10) unsigned NOT NULL,
+  `consent_confirmed_at` datetime NOT NULL,
+  `spoken_notice` tinyint(1) NOT NULL DEFAULT 0,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `note_id` (`note_id`),
+  KEY `recorded_by` (`recorded_by`),
+  CONSTRAINT `fk_noterec_note` FOREIGN KEY (`note_id`) REFERENCES `client_notes` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_noterec_user` FOREIGN KEY (`recorded_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 DROP TABLE IF EXISTS `notifications`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;

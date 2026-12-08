@@ -84,6 +84,9 @@ function client_export_records(PDO $pdo, int $clientId, ?array $user = null): ar
     } else {
         $result['workflow_records_not_included'] = 'Homework practice reports, documentation reviews and referral waitlist entries are not in this export: this site has not applied migration 3.0.16 yet.';
     }
+    // Session recordings the notes were drafted from (4.40.0): when, how long, in which app, by whom
+    // and when everyone's agreement was confirmed. The audio and transcript were never on the server.
+    if (recording_ready()) $extra['note_recordings'] = 'SELECT r.* FROM note_recordings r JOIN client_notes n ON n.id=r.note_id WHERE n.client_id=? ORDER BY r.note_id';
     foreach ($extra as $key => $sql) {
         $query = $pdo->prepare($sql); $query->execute([$clientId]);
         $result[$key] = $query->fetchAll(PDO::FETCH_ASSOC);
