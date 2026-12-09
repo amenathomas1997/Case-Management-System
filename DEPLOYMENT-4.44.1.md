@@ -48,3 +48,7 @@ Web 4.44.1 (version number and release notes only), iPhone app 4.44.1 (build 76)
 **Tests.** `tests/ios_api_regression.py`: 727 passes (three new 4.44.1 checks: router handed to pushed screens, section loads, scoped rows). Older checks that named the replaced code were updated.
 
 **Files.** `ios/Sources/MacNavigation.swift` and about 45 screen files under `ios/Sources`; `ios/project.yml`; `android/gradle.properties`; `public/inc/core.php`; `public/inc/release_notes.php`; `tests/ios_api_regression.py`.
+
+**Rollback.** Reinstall the 4.44.0 apps from the v4.44.0 tag. The website change is only the version number and release notes.
+
+**Published (not deployed), 2026-12-08:** GitHub release v4.44.1 (https://github.com/amenathomas1997/Case-Management-System/releases/tag/v4.44.1) with cms-update-4.44.1.zip, its signature (verified) and cms_dist-4.44.1.tar.gz. CI passed on the first run. Both packages were scanned: no private files, no brand text. The update was rehearsed on a 4.44.0 copy: 3 files replaced, site at 4.44.1, database unchanged at 4.42.0. The owner installs it with Administration, Software update.
