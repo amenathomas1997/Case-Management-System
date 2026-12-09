@@ -87,8 +87,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID)
-        MARKETING_VERSION: "4.44.0"
-        CURRENT_PROJECT_VERSION: "75"
+        MARKETING_VERSION: "4.44.1"
+        CURRENT_PROJECT_VERSION: "76"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
@@ -160,8 +160,8 @@ targets:
         # display name before zipping, and the menu bar and Dock use CFBundleName below.
         PRODUCT_NAME: CaseManagementMac
         PRODUCT_MODULE_NAME: CaseManagementMac
-        MARKETING_VERSION: "4.44.0"
-        CURRENT_PROJECT_VERSION: "75"
+        MARKETING_VERSION: "4.44.1"
+        CURRENT_PROJECT_VERSION: "76"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
         ENABLE_HARDENED_RUNTIME: YES
@@ -208,8 +208,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID).widget
-        MARKETING_VERSION: "4.44.0"
-        CURRENT_PROJECT_VERSION: "75"
+        MARKETING_VERSION: "4.44.1"
+        CURRENT_PROJECT_VERSION: "76"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)

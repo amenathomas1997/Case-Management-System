@@ -29,10 +29,38 @@ import SwiftUI
 private struct StackRouterKey: EnvironmentKey { static let defaultValue: StackRouter? = nil }
 extension EnvironmentValues {
     var stackRouter: StackRouter? {
-        get { self[StackRouterKey.self] }
+        get {
+            #if os(macOS)
+            // 4.44.1: inside a NavigationSplitView the environment set on a NavigationStack does
+            // not reach the screens it pushes (the client record had no router, so its rows fell
+            // back to links that opened when VoiceOver selected them). routeDestination hands the
+            // router on; a screen pushed another way uses the front stack's.
+            self[StackRouterKey.self] ?? FrontRouter.current
+            #else
+            self[StackRouterKey.self]
+            #endif
+        }
         set { self[StackRouterKey.self] = newValue }
     }
 }
+
+#if os(macOS)
+/// The router of the stack in front (the one shown last: a sheet's is in front of its window's).
+enum FrontRouter {
+    nonisolated(unsafe) static weak var current: StackRouter?
+}
+
+/// navigationDestination(for:) that hands the stack's router to the screen it builds.
+private struct RoutedDestination<V: Hashable, D: View>: ViewModifier {
+    @Environment(\.stackRouter) private var router
+    let destination: (V) -> D
+    func body(content: Content) -> some View {
+        content.navigationDestination(for: V.self) { value in
+            destination(value).environment(\.stackRouter, router)
+        }
+    }
+}
+#endif
 
 /// Where the screens of a route type are built (`routeDestination(for:)`). On the Mac it is the
 /// stack's navigationDestination(for:). On the iPhone the screens stay pushed exactly as before
@@ -53,12 +81,23 @@ extension EnvironmentValues {
 }
 
 extension View {
+    /// navigationDestination(for:) for value links the iPhone already had before 4.44.0 (a
+    /// client's id): unchanged on the iPhone; on the Mac the screen is handed the stack's router.
+    @ViewBuilder func valueDestination<V: Hashable, D: View>(for type: V.Type,
+                                                            @ViewBuilder destination: @escaping (V) -> D) -> some View {
+        #if os(macOS)
+        modifier(RoutedDestination(destination: destination))
+        #else
+        navigationDestination(for: type, destination: destination)
+        #endif
+    }
+
     /// The screens for a route type. Put it on the List (or another view around the rows),
     /// never inside a row. Mac: navigationDestination(for:). iPhone: closure links in the rows.
     @ViewBuilder func routeDestination<V: Hashable, D: View>(for type: V.Type,
                                                             @ViewBuilder destination: @escaping (V) -> D) -> some View {
         #if os(macOS)
-        navigationDestination(for: type, destination: destination)
+        modifier(RoutedDestination(destination: destination))
         #else
         // The value destination too, so a row that can't see the resolvers (a screen pushed
         // further on) still opens its screen rather than nothing.
@@ -212,7 +251,10 @@ struct MacSheetTitle: View {
         refresh()
     }
     func remove(_ id: UUID) { routers.removeAll { $0.id == id }; refresh() }
-    func refresh() { canGoBack = routers.last?.router.canGoBack ?? false }
+    func refresh() {
+        canGoBack = routers.last?.router.canGoBack ?? false
+        FrontRouter.current = routers.last?.router
+    }
     func back() { routers.last?.router.back(); refresh() }
     /// Choosing the section already shown goes back to its first screen.
     func toRoot() { routers.last?.router.toRoot(); refresh() }
@@ -229,3 +271,69 @@ struct MacBackTarget: ViewModifier {
     }
 }
 #endif
+
+extension View {
+    /// Loads a section of a List (a client's documents, homework, assessments) when it first
+    /// shows and whenever `id` changes. The load is not cancelled when the row leaves the screen:
+    /// on the Mac a List shows a row below the window only for a moment while it measures it, the
+    /// cancelled load left the section at "Loading…" until someone scrolled to it, and VoiceOver
+    /// then had the row replaced under its cursor (4.44.1). A newer load still cancels the one
+    /// before it, so an old reply never replaces newer rows.
+    func sectionLoad<ID: Equatable>(id: ID, _ load: @escaping @MainActor () async -> Void) -> some View {
+        modifier(SectionLoad(id: id, load: load))
+    }
+
+    /// navigationDestination(isPresented:) whose screen, on the Mac, is handed the stack's router
+    /// (see RoutedDestination). Unchanged on the iPhone.
+    @ViewBuilder func pushedDestination<D: View>(isPresented: Binding<Bool>,
+                                                 @ViewBuilder destination: @escaping () -> D) -> some View {
+        #if os(macOS)
+        modifier(RoutedPush(isPresented: isPresented, destination: destination))
+        #else
+        navigationDestination(isPresented: isPresented, destination: destination)
+        #endif
+    }
+}
+
+private struct SectionLoad<ID: Equatable>: ViewModifier {
+    let id: ID
+    let load: @MainActor () async -> Void
+    @State private var running: Task<Void, Never>?
+    func body(content: Content) -> some View {
+        content.task(id: id) {
+            running?.cancel()
+            let mine = Task { @MainActor in await load() }
+            running = mine
+            await mine.value
+        }
+    }
+}
+
+#if os(macOS)
+private struct RoutedPush<D: View>: ViewModifier {
+    @Environment(\.stackRouter) private var router
+    @Binding var isPresented: Bool
+    let destination: () -> D
+    func body(content: Content) -> some View {
+        content.navigationDestination(isPresented: $isPresented) {
+            destination().environment(\.stackRouter, router)
+        }
+    }
+}
+#endif
+
+/// ForEach for rows of a List that holds more than one kind of record (4.44.1). On the Mac a
+/// List is one table, and its rows are told apart by id across the whole table: a document
+/// numbered 1 and a note numbered 1 in the same list were taken for the same row, so the
+/// document's row showed (and VoiceOver read) the note. Each kind gets its own `scope`, unique
+/// within the screen: ScopedForEach("document", documents) { … }.
+struct ScopedForEach<Item: Identifiable, Row: View>: View {
+    private struct Scoped: Identifiable { let id: String; let item: Item }
+    private let rows: [Scoped]
+    private let row: (Item) -> Row
+    init(_ scope: String, _ items: [Item], @ViewBuilder row: @escaping (Item) -> Row) {
+        rows = items.map { Scoped(id: "\(scope)-\($0.id)", item: $0) }
+        self.row = row
+    }
+    var body: some View { ForEach(rows) { row($0.item) } }
+}

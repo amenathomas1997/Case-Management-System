@@ -87,7 +87,7 @@ struct MessagesView: View {
                 Text("Showing \(threads.count) of \(total) conversations (unread first, then the most recent). Choose a client above to open any other conversation.")
                     .font(.callout)
             }
-            ForEach(threads) { summary in
+            ScopedForEach("thread", threads) { summary in
                 let t = summary.thread
                 OpenRow(value: MessageRoute(clientId: t.clientId, clientName: t.clientName, startChannel: summary.startChannel)) {
                     HStack {
@@ -173,7 +173,7 @@ struct MessageClientPicker: View {
                 } else if shownSearch == nil && error == nil {
                     ProgressView("Loading clients…")
                 }
-                ForEach(clients) { c in
+                ScopedForEach("client", clients) { c in
                     OpenRow(value: MessageRoute(clientId: c.id, clientName: c.name, startChannel: "client")) {
                         Text(c.name)
                     }
@@ -710,7 +710,7 @@ struct MessageDocumentPicker: View {
                 } else if loaded && documents.isEmpty {
                     Text("No documents on file.").foregroundStyle(Color.secondaryText)
                 }
-                ForEach(documents) { document in
+                ScopedForEach("document", documents) { document in
                     Button {
                         onPick(document)
                         dismiss()

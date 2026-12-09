@@ -63,7 +63,7 @@ struct SignaturesView: View {
             }
             if !waitingToSend.isEmpty {
                 HeadedSection("Signed here, waiting to send") {
-                    ForEach(waitingToSend) { item in
+                    ScopedForEach("waiting", waitingToSend) { item in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title).font(.body.weight(.semibold))
                             Text(waitingDetails(item)).font(.callout)
@@ -79,7 +79,7 @@ struct SignaturesView: View {
             }
             if !prepared.isEmpty {
                 HeadedSection("Ready to sign here, even with no signal") {
-                    ForEach(prepared) { item in
+                    ScopedForEach("prepared", prepared) { item in
                         VStack(alignment: .leading, spacing: 8) {
                             Button { confirmation = nil; signing = SigningSession(document: item.document, prepared: true, signBy: item.expiresAt) } label: {
                                 VStack(alignment: .leading, spacing: 3) {
@@ -136,7 +136,7 @@ struct SignaturesView: View {
                 } else if let data, data.signatures.isEmpty {
                     Text("No documents sent to sign yet.").foregroundStyle(Color.secondaryText)
                 }
-                ForEach(data?.signatures ?? []) { row in
+                ScopedForEach("signature", data?.signatures ?? []) { row in
                     VStack(alignment: .leading, spacing: 3) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(row.title).font(.body.weight(.semibold))

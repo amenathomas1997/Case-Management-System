@@ -58,9 +58,9 @@ struct SearchView: View {
             if searched && groups.isEmpty && error == nil {
                 Text("No results for “\(query)”.").foregroundStyle(Color.secondaryText)
             }
-            ForEach(groups) { group in
+            ScopedForEach("group", groups) { group in
                 HeadedSection(group.heading) {
-                    ForEach(group.items) { hit in
+                    ScopedForEach("hit-\(group.id)", group.items) { hit in
                         if let route = route(for: hit) {
                             OpenRow(value: route) { hitRow(hit) }
                         } else {

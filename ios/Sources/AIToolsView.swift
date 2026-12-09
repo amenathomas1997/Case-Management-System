@@ -819,7 +819,7 @@ struct AIProgressReviewView: View {
             if let result { AIResultCard(text: result, notice: notice, reveal: $reveal) }
             if result != nil && !goals.isEmpty {
                 HeadedSection("Record progress") {
-                    ForEach(goals) { g in
+                    ScopedForEach("goal", goals) { g in
                         Text(reviewGoalRowText(g))
                         Button("Record progress for \(String(g.text.prefix(60)))") {
                             recording = Goal(id: g.id, specificGoal: g.text, status: g.status, progressPct: g.pct)

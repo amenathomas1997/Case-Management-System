@@ -55,16 +55,16 @@ struct FollowupsView: View {
 
                 Section {
                     if d.due.isEmpty { Text("Nothing due.").foregroundStyle(Color.secondaryText) }
-                    ForEach(d.due) { f in followupRow(f, due: true) }
+                    ScopedForEach("due", d.due) { f in followupRow(f, due: true) }
                 } header: {
                     Text("Due now (\(d.due.count))").accessibilityAddTraits(.isHeader).accessibilityFocused($dueHeaderFocused)
                 }
                 if !d.upcoming.isEmpty {
-                    HeadedSection("Upcoming") { ForEach(d.upcoming) { f in followupRow(f, due: false) } }
+                    HeadedSection("Upcoming") { ScopedForEach("upcoming", d.upcoming) { f in followupRow(f, due: false) } }
                 }
                 if !d.recent.isEmpty {
                     HeadedSection("Recently recorded (\(d.recent.count))") {
-                        ForEach(d.recent) { f in
+                        ScopedForEach("recent", d.recent) { f in
                             // "<client>, <device>, <n>-day: <outcome>", the website's words (4.36.0).
                             Text(recentFollowupLine(f))
                                 .padding(.vertical, 1)

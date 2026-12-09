@@ -491,7 +491,7 @@ struct AccountView: View {
                 if deviceList.isEmpty {
                     Text(Platform.onDevice("Not signed in to the mobile app on any phone."))
                 }
-                ForEach(deviceList) { device in
+                ScopedForEach("device", deviceList) { device in
                     // The phone's line is one stop; its buttons are rows (stops) of their own.
                     VStack(alignment: .leading, spacing: 2) {
                         Text(device.text)
@@ -632,7 +632,7 @@ struct AccountView: View {
             if s.passkeys.isEmpty {
                 Text("No passkeys on this account.")
             }
-            ForEach(s.passkeys) { passkey in
+            ScopedForEach("passkey", s.passkeys) { passkey in
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(passkey.displayName).font(.body.weight(.semibold))
@@ -1252,7 +1252,7 @@ struct AvailabilityView: View {
                 if let result { Section { Text(result) } }
                 Section {
                     if hours.isEmpty { Text("None yet.") }
-                    ForEach(hours) { block in
+                    ScopedForEach("hours", hours) { block in
                         Text(block.text)
                         Button("Remove \(block.text)", role: .destructive) { removing = block }
                             .disabled(busy)

@@ -178,7 +178,7 @@ struct NotificationsView: View {
                 }
                 if items.isEmpty { Text("Nothing yet.").foregroundStyle(Color.secondaryText) }
                 Section {
-                    ForEach(items) { item in row(item) }
+                    ScopedForEach("alert", items) { item in row(item) }
                 } header: {
                     Text(unread > 0 ? "Alerts (\(unread) new)" : "Alerts").font(.headline).foregroundStyle(.primary).textCase(nil)
                         .accessibilityAddTraits(.isHeader)
@@ -200,7 +200,7 @@ struct NotificationsView: View {
         }
         }
         .navigationTitle("Alerts")
-        .navigationDestination(isPresented: Binding(get: { destination != nil }, set: { if !$0 { destination = nil } })) {
+        .pushedDestination(isPresented: Binding(get: { destination != nil }, set: { if !$0 { destination = nil } })) {
             if let destination { destination.screen }
         }
         .routeDestination(for: AlertDestination.self) { $0.screen }

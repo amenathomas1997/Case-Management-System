@@ -49,7 +49,7 @@ struct DocReviewView: View {
             if loaded {
                 if items.isEmpty { Text("No notes are flagged for review.").foregroundStyle(Color.secondaryText) }
                 Section {
-                    ForEach(items) { item in row(item) }
+                    ScopedForEach("note", items) { item in row(item) }
                 } header: {
                     Text("Flagged notes (\(items.count))").font(.headline).foregroundStyle(.primary).textCase(nil)
                         .accessibilityAddTraits(.isHeader)
@@ -62,7 +62,7 @@ struct DocReviewView: View {
             }
         }
         .navigationTitle("Documentation review")
-        .navigationDestination(isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } })) {
+        .pushedDestination(isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } })) {
             if let opening { ClientDetailView(clientId: opening.clientId, focusNoteId: opening.noteId) }
         }
         #if os(macOS)

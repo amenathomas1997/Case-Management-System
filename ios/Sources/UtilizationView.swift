@@ -189,7 +189,7 @@ struct UtilizationView: View {
                 }
                 Section {
                     if d.rows.isEmpty { Text("No active staff.").foregroundStyle(Color.secondaryText) }
-                    ForEach(Array(utilizationShownRows(d).enumerated()), id: \.offset) { _, r in
+                    ScopedIndexedForEach("staff", utilizationShownRows(d)) { _, r in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(utilizationRowTitle(r)).font(.body.weight(.semibold))
                             Text(utilizationRowDetail(r)).font(.caption).foregroundStyle(Color.secondaryText)

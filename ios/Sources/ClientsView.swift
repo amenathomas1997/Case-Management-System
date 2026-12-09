@@ -120,7 +120,7 @@ struct ClientsView: View {
                          : (api.scoped ? "No clients on your caseload." : "No clients yet."))
                         .foregroundStyle(Color.secondaryText)
                 }
-                ForEach(clients) { client in
+                ScopedForEach("client", clients) { client in
                     OpenRow(value: client.id) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(client.name).font(.body.weight(.semibold))
@@ -139,7 +139,7 @@ struct ClientsView: View {
                 }
             }
             .navigationTitle("Clients")
-            .navigationDestination(for: Int.self) { id in
+            .valueDestination(for: Int.self) { id in
                 ClientDetailView(clientId: id)
             }
             .toolbar {
@@ -589,7 +589,8 @@ struct ClientDetailView: View {
                     }
                     overviewExtras(detail)
                     // The organisation's own fields (4.25.0), answered ones only.
-                    ForEach(Array(detail.extras.customFields.enumerated()), id: \.offset) { _, field in
+                    ForEach(detail.extras.customFields.enumerated().map { (id: "custom-field-\($0.offset)", field: $0.element) }, id: \.id) { entry in
+                        let field = entry.field
                         LabeledContent(field.label, value: field.value)
                     }
                 }
@@ -672,7 +673,7 @@ struct ClientDetailView: View {
                     if detail.releases.isEmpty {
                         Text("No release of information on file.").font(.callout)
                     } else {
-                        ForEach(detail.releases) { r in
+                        ScopedForEach("release", detail.releases) { r in
                             Text(r.text ?? r.summary).font(.callout)
                             // 4.37.0 (S15): a visible button after the release's line.
                             if r.canWithdraw {
@@ -744,7 +745,7 @@ struct ClientDetailView: View {
 
                 if !detail.tracks.isEmpty {
                     HeadedSection("Training tracks") {
-                        ForEach(detail.tracks) { track in
+                        ScopedForEach("track", detail.tracks) { track in
                             OpenRow(value: ClientRoute.track(track.id)) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(track.title).font(.body.weight(.semibold))
@@ -767,7 +768,7 @@ struct ClientDetailView: View {
                 DocumentsSection(clientId: clientId, reloadToken: sectionReload, sharing: detail.extras.supports425)
 
                 HeadedSection(notesHeader) {
-                    ForEach(shownNotes) { note in
+                    ScopedForEach("note", shownNotes) { note in
                         let open = expandedNotes.contains(note.id)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .top) {
@@ -2829,7 +2830,7 @@ struct ClientHistoryView: View {
             if loaded {
                 Section {
                     if history.isEmpty { Text("No status changes recorded.").foregroundStyle(Color.secondaryText) }
-                    ForEach(history) { h in
+                    ScopedForEach("status-change", history) { h in
                         let change = "\(h.oldStatus.map { "From \($0) to " } ?? "Set to ")\(h.newStatus)"
                         VStack(alignment: .leading, spacing: 3) {
                             Text(change).font(.body.weight(.semibold))
@@ -3094,7 +3095,7 @@ struct AfterClosureSection: View {
             if state.surveys.isEmpty {
                 Text("No survey sent yet.").foregroundStyle(Color.secondaryText)
             }
-            ForEach(state.surveys) { Text($0.text).font(.callout) }
+            ScopedForEach("survey", state.surveys) { Text($0.text).font(.callout) }
             Button { askingSend = true } label: {
                 Label(sending ? "Emailing the survey…" : (state.byPhone ? "Email the survey (client prefers phone or post)" : "Email the survey"),
                       systemImage: "envelope")
@@ -3112,7 +3113,7 @@ struct AfterClosureSection: View {
                 Text("None scheduled. Checks are scheduled at 30, 60 and 90 days when the closure is recorded.")
                     .foregroundStyle(Color.secondaryText)
             }
-            ForEach(state.followups) { fu in
+            ScopedForEach("followup", state.followups) { fu in
                 Text(fu.text).font(.callout)
                 if fu.status == "Pending" && fu.dueNow {
                     Button { recording = fu } label: {
@@ -3384,15 +3385,17 @@ struct ClientTimelineView: View {
                     // client_timeline.php's line: the days since the record was created, and the status now.
                     if let summary = reply.statusSummary, !summary.isEmpty { Text(summary) }
                     if reply.statusDays.isEmpty { Text("No status history recorded.").foregroundStyle(Color.secondaryText) }
-                    ForEach(Array(reply.statusDays.enumerated()), id: \.offset) { _, s in Text(s.text) }
+                    ForEach(reply.statusDays.enumerated().map { (id: "status-\($0.offset)", text: $0.element.text) }, id: \.id) { Text($0.text) }
                 }
                 Section {
                     Text("Events (\(reply.total ?? reply.events.count)), newest first")
                         .font(.headline).accessibilityAddTraits(.isHeader)
                 }
-                ForEach(Array(timelineGroups(reply.events).enumerated()), id: \.offset) { _, group in
+                ForEach(timelineGroups(reply.events).enumerated().map { (id: "month-\($0.offset)", index: $0.offset, group: $0.element) }, id: \.id) { month in
+                    let group = month.group
                     HeadedSection(group.month) {
-                        ForEach(Array(group.events.enumerated()), id: \.offset) { _, e in
+                        ForEach(group.events.enumerated().map { (id: "event-\(month.index)-\($0.offset)", event: $0.element) }, id: \.id) { entry in
+                            let e = entry.event
                             Text("\(formatDate(e.date)): \(e.text)")
                         }
                     }

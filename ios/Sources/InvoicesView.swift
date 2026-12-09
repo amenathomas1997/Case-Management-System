@@ -280,7 +280,7 @@ struct InvoicesView: View {
                 if invoiceId == nil {
                     Section {
                         LabeledContent("Unbilled work", value: money(d.unbilled))
-                        ForEach(Array(d.outstanding.enumerated()), id: \.offset) { _, a in
+                        ScopedIndexedForEach("aging", d.outstanding) { _, a in
                             Text(invoiceAgingLine(a))
                         }
                         if d.outstanding.isEmpty { Text("Nothing is outstanding.").foregroundStyle(Color.secondaryText) }
@@ -302,7 +302,7 @@ struct InvoicesView: View {
                 Section {
                     if d.pages > 1 { Text("Invoices (page \(d.page) of \(d.pages), \(d.total) in all)").font(.callout) }
                     if d.invoices.isEmpty { Text("No invoices.").foregroundStyle(Color.secondaryText) }
-                    ForEach(d.invoices) { inv in invoiceRow(inv) }
+                    ScopedForEach("invoice", d.invoices) { inv in invoiceRow(inv) }
                     if d.pages > 1 {
                         Button("Newer invoices") { page = max(1, page - 1); Task { await load() } }
                             .disabled(page <= 1).frame(minHeight: 44)
@@ -534,7 +534,7 @@ struct BulkSubmitInvoicesSheet: View {
         RoutedStack {
             ErrorFocusForm(inNavigationStack: true, error: error, title: "Mark several drafts submitted") {
                 Section {
-                    ForEach(Array(drafts.enumerated()), id: \.element.id) { index, inv in
+                    ScopedIndexedForEach("draft", drafts, key: { String($0.id) }) { index, inv in
                         let toggle = Toggle("\(inv.invoiceNumber), \(inv.clientName), \(money(inv.totalAmount))", isOn: Binding(
                             get: { chosen.contains(inv.id) },
                             set: { on in if on { chosen.insert(inv.id) } else { chosen.remove(inv.id) } }))

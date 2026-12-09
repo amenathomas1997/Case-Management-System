@@ -142,7 +142,7 @@ struct EquipmentView: View {
                     DispatchQueue.main.async { withAnimation(A11y.isReduceMotionEnabled ? nil : .default) { proxy.scrollTo(key, anchor: .center) } }
                 }
             }
-            .navigationDestination(isPresented: Binding(get: { detailItem != nil }, set: { if !$0 { detailItem = nil } })) {
+            .pushedDestination(isPresented: Binding(get: { detailItem != nil }, set: { if !$0 { detailItem = nil } })) {
                 if let item = detailItem { EquipmentDetailView(itemId: item.id, itemName: item.name) }
             }
             .navigationTitle("Equipment")
@@ -952,7 +952,7 @@ struct ReservationsView: View {
                     Text("No active reservations.").foregroundStyle(Color.secondaryText)
                         .accessibilityFocused($focusedReservation, equals: -1)
                 }
-                ForEach(reservations) { r in
+                ScopedForEach("reservation", reservations) { r in
                     VStack(alignment: .leading, spacing: 2) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(r.itemName).font(.body.weight(.semibold))

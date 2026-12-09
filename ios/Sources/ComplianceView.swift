@@ -161,14 +161,14 @@ struct ComplianceView: View {
         let expired = d.counts?.expired ?? d.authRisk.filter(\.expired).count
         Section {
             if d.authRisk.isEmpty { empty("Nothing needs attention right now.") }
-            ForEach(d.authRisk) { t in
+            ScopedForEach("auth", d.authRisk) { t in
                 trackLink(trackId: t.id, clientId: t.clientId, list: "auth") { authRow(t) }
             }
         } header: { heading("Authorizations at risk (\(d.authRisk.count)\(expired > 0 ? ", \(expired) expired" : ""))") }
 
         Section {
             if d.reportsDue.isEmpty { empty("All caught up.") }
-            ForEach(d.reportsDue) { t in
+            ScopedForEach("report", d.reportsDue) { t in
                 trackLink(trackId: t.id, clientId: t.clientId, list: "reports") {
                     VStack(alignment: .leading, spacing: 3) {
                         if let text = t.text { Text(text) } else {
@@ -186,7 +186,7 @@ struct ComplianceView: View {
         if d.counts.map({ $0.equipmentDue != nil }) ?? !d.equipmentDue.isEmpty {
             Section {
                 if d.equipmentDue.isEmpty { empty("No service due.") }
-                ForEach(d.equipmentDue) { item in
+                ScopedForEach("equipment", d.equipmentDue) { item in
                     OpenRow(value: ComplianceRoute.equipment(item.id, name: item.name, list: "service")) {
                         if let text = item.text { Text(text) } else {
                             HStack {
@@ -209,7 +209,7 @@ struct ComplianceView: View {
                 if let total = d.followupsDueTotal, total > fu.count {
                     Text("Showing the first \(fu.count) of \(total) checks due, oldest first.").font(.callout)
                 }
-                ForEach(fu) { f in
+                ScopedForEach("followup", fu) { f in
                     OpenRow(value: ComplianceRoute.followups) { Text(f.text) }
                 }
             } header: { heading("Device follow-ups due (\(d.followupsDueTotal ?? fu.count))") }
@@ -218,7 +218,7 @@ struct ComplianceView: View {
         if let loans = d.loansOverdue {
             Section {
                 if loans.isEmpty { empty("No loans are overdue.") }
-                ForEach(loans) { l in
+                ScopedForEach("loan", loans) { l in
                     OpenRow(value: ComplianceRoute.equipment(l.id, name: l.name, list: "loans")) { Text(l.text) }
                 }
             } header: { heading("Overdue equipment loans (\(loans.count))") }
@@ -227,7 +227,7 @@ struct ComplianceView: View {
         if let contracts = d.contractsRisk {
             Section {
                 if contracts.isEmpty { empty("Nothing needs attention right now.") }
-                ForEach(contracts) { c in
+                ScopedForEach("contract", contracts) { c in
                     OpenRow(value: ComplianceRoute.contract(c.id)) { Text(c.text) }
                 }
             } header: { heading("Contracts at risk (\(contracts.count))") }
@@ -243,24 +243,24 @@ struct ComplianceView: View {
             } header: { heading("Releases of information (\(releases.count + noRelease.count + minors.count))") }
             if !minors.isEmpty {
                 Section {
-                    ForEach(Array(minors.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "minors") }
+                    ScopedIndexedForEach("minor", minors) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "minors") }
                 } header: { heading("Minors and Pre-ETS students with no guardian consent requested (\(minors.count))") }
             }
             if !releases.isEmpty {
                 Section {
-                    ForEach(Array(releases.enumerated()), id: \.offset) { _, r in clientLink(r.clientId, r.text, list: "releases") }
+                    ScopedIndexedForEach("release", releases) { _, r in clientLink(r.clientId, r.text, list: "releases") }
                 } header: { heading("Expiring, expired or withdrawn (\(releases.count))") }
             }
             if !noRelease.isEmpty {
                 Section {
-                    ForEach(Array(noRelease.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "norelease") }
+                    ScopedIndexedForEach("norelease", noRelease) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "norelease") }
                 } header: { heading("No release or consent on file (\(noRelease.count))") }
             }
         }
 
         if let notices = d.noNotice, !notices.isEmpty {
             Section {
-                ForEach(Array(notices.enumerated()), id: \.offset) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "notices") }
+                ScopedIndexedForEach("notice", notices) { _, c in clientLink(c.clientId, c.text ?? c.client, list: "notices") }
             } header: { heading("Privacy notice not recorded (\(notices.count))") }
         }
     }
@@ -268,7 +268,7 @@ struct ComplianceView: View {
     @ViewBuilder private var consentsSection: some View {
         Section {
             if let c = consentRows, !c.isEmpty {
-                ForEach(c) { f in
+                ScopedForEach("consent", c) { f in
                     // 4.34.0: "Adult", a guardian's consent from before the client turned 18, as the website lists it.
                     let when = ["Unsigned": "sent", "Expired": "expired", "Withdrawn": "withdrawn", "Expiring": "expires",
                                 "Adult": "client turned 18 on"][f.kind] ?? ""

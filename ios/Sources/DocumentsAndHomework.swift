@@ -178,7 +178,7 @@ struct DocumentsSection: View {
             } else if loaded && documents.isEmpty {
                 Text("No documents on file.").foregroundStyle(Color.secondaryText)
             }
-            ForEach(documents) { document in
+            ScopedForEach("document", documents) { document in
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
                         downloader.open(document, api: api)
@@ -234,7 +234,7 @@ struct DocumentsSection: View {
         } message: {
             Text("An administrator can restore it for 30 days.")
         }
-        .task(id: reloadToken) { await load() }
+        .sectionLoad(id: reloadToken) { await load() }
         .quickLookPreview($downloader.previewURL)
         .onValueChange(of: downloader.previewURL) { url in
             if url == nil { downloader.removePreview() }
@@ -366,7 +366,7 @@ struct HomeworkSection: View {
             } else if loaded && homework.isEmpty {
                 Text("No homework assigned.").foregroundStyle(Color.secondaryText)
             }
-            ForEach(homework) { item in
+            ScopedForEach("homework", homework) { item in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text(item.title).font(.body.weight(.medium))
@@ -457,7 +457,7 @@ struct HomeworkSection: View {
                 }
             }
         }
-        .task(id: reloadToken) { await load() }
+        .sectionLoad(id: reloadToken) { await load() }
         // Reloaded however the edit sheet closes (saved or cancelled), so the next edit starts
         // from the current version and its edit token — not a stale one the server refuses.
         // A sheet's result is said once it has closed (closing it cut off a message said inside).

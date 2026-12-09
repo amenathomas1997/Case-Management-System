@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.44.1' => [
+        'Mac app, with VoiceOver: a client\'s record no longer opens Documents to sign, Scored assessments, a service track or anything else just because VoiceOver moved onto it. This was the fault 4.44.0 set out to fix; it was fixed in the Clients list but not inside a record or on other screens opened from a list. Press VO-Space or Return to open the item you are on.',
+        'Mac app: a client\'s Documents and Homework no longer sit at "Loading" until you scroll to them, and a document is no longer read as a note (or a goal as an expense, and so on) when the two happen to share a record number. Each row now reads as what it is, with its own buttons.',
+    ],
     '4.44.0' => [
         'The Mac app works much better with VoiceOver and the keyboard. Arrowing through Clients and other lists no longer opens the first item: press Return (or VO-Space) to open the one you are on, and Command-[ to go back to the list, on the same row. Search results open their client, and the client record reads straight through without jumping to another screen.',
         'Also on the Mac: section titles are headings, each sheet says its name, Return signs in, Command-Return sends a message, Command-N adds a new item, the Recording menu pauses and stops a recording, and a list row reads as one item with its buttons beside it. Locking after 2 minutes away keeps your place and what you typed, unless a sheet was open. The iPhone, Android and the website are unchanged.',

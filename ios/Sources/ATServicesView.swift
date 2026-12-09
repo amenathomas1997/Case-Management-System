@@ -121,7 +121,7 @@ struct ATServicesView: View {
             if loaded && modules.isEmpty && error == nil {
                 Text("No AT services are available for your account.")
             }
-            ForEach(modules) { module in
+            ScopedForEach("module", modules) { module in
                 OpenRow(value: module) {
                     VStack(alignment: .leading) {
                         Text(module.label).font(.headline)
@@ -169,7 +169,7 @@ struct ATModuleView: View {
                 }
                 if module.id == "staff_profile" { OpenRow(value: ATRoute.matching) { Text("Find instructor matches") } }
                 if module.id == "cost" && (api.can("admin") || api.can("billing")) { OpenRow(value: ATRoute.profitability) { Text("Service profitability") } }
-                ForEach(shown) { record in
+                ScopedForEach("record", shown) { record in
                     OpenRow(value: ATRoute.record(record.id)) {
                         VStack(alignment: .leading) {
                             Text(record.title)
@@ -263,7 +263,7 @@ struct ATRecordView: View {
             if let data {
                 Section { LabeledContent("Status", value: data.record.status).font(.headline); Text(data.description).font(.callout) }
                 HeadedSection("Record") {
-                    ForEach(data.fields) { field in
+                    ScopedForEach("field", data.fields) { field in
                         if let value = data.record.values[field.key], !value.isEmpty {
                             // The caption is hidden from VoiceOver and its name is spoken with the
                             // value instead, so each field is one swipe that says what it is.
@@ -303,7 +303,7 @@ struct ATRecordView: View {
                 }
                 if let kind = childKind(data.record.kind) {
                     HeadedSection("Related records") {
-                        ForEach(data.children) { item in
+                        ScopedForEach("child", data.children) { item in
                             // The comparison's recommended option says so in its own name, as on the web card.
                             let recommended = data.record.kind == "trial" && data.record.values["preferred_option"] == String(item.id)
                             OpenRow(value: ATRoute.record(item.id)) { Text(item.title + (recommended ? " (recommended)" : "") + " · " + item.status) }
@@ -506,7 +506,7 @@ struct ATEditSheet: View {
                     TextField("Title (required)", text: $title).accessibilityLabel("Title (required)")
                 }
                 Picker("Status", selection: $status) { ForEach(statuses, id: \.self) { Text($0).tag($0) } }
-                ForEach(fields) { field in
+                ScopedForEach("field", fields) { field in
                     let binding = Binding<String>(get: { values[field.key] ?? "" }, set: { values[field.key] = $0 })
                     // What the record was created with and the server refuses to change (its client,
                     // its parent record, a repair or reuse record's device) is shown read-only, as on the website.
@@ -709,7 +709,7 @@ struct ATMatchingView: View {
             if let countText {
                 Section {
                     Text(countText).font(.body.weight(.semibold))
-                    ForEach(matches) { match in
+                    ScopedForEach("match", matches) { match in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(match.name).font(.headline)
                             Text(atMatchLine(match))
@@ -867,7 +867,7 @@ struct ATProfitabilityView: View {
             if loaded && rows.isEmpty { Text("No invoiced tracks to report yet.") }
             if grouping == "track" {
                 Section {
-                    ForEach(rows) { row in
+                    ScopedForEach("row", rows) { row in
                         VStack(alignment: .leading, spacing: 4) {
                             Text("\(row.client) / \(row.title)").font(.body.weight(.semibold))
                             Text("\(row.service) · \(row.funder)").font(.caption)
@@ -883,7 +883,7 @@ struct ATProfitabilityView: View {
                 }
             } else {
                 Section {
-                    ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
+                    ScopedIndexedForEach("group", groups) { _, g in
                         Text("\(g.label.isEmpty ? "Not set" : g.label): " + profitFigures(invoiced: g.invoiced, received: g.received, cost: g.cost, margin: g.margin, unpricedHours: g.unpricedHours))
                     }
                 } header: {

@@ -56,7 +56,7 @@ struct ProcurementView: View {
             } else if !loaded && error == nil {
                 ProgressView("Loading device requests…")
             }
-            ForEach(rows) { r in
+            ScopedForEach("request", rows) { r in
                 OpenRow(value: DeviceRoute.request(r.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(r.deviceName).font(.body.weight(.semibold))
@@ -141,7 +141,7 @@ struct DeviceRequestDetail: View {
                     }
                 }
                 HeadedSection("Quotes") {
-                    ForEach(quotes) { q in
+                    ScopedForEach("quote", quotes) { q in
                         // At accessibility text sizes the vendor, amount and Pick button stack, so
                         // the vendor column is not squeezed into a narrow strip beside them.
                         let layout = typeSize.isAccessibilitySize

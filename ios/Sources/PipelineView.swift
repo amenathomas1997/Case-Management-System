@@ -59,20 +59,20 @@ struct PipelineView: View {
                         .font(.callout)
                 }
                 if d.canSeeReferrals {
-                    section("Referrals awaiting action", d.referrals, empty: "None waiting.") { r in
+                    section("Referrals awaiting action", d.referrals, scope: "referral", empty: "None waiting.") { r in
                         OpenRow(value: PipelineRoute.referral(r.id)) {
                             entry(r, detail: "\(r.status) · \(r.daysText) · \(r.assignedName ?? "unassigned")", kind: "referral")
                         }
                     }
                 }
-                ForEach(d.stages) { stage in
-                    section(stage.name, stage.clients, empty: "No clients in this stage.") { c in
+                ScopedForEach("stage", d.stages) { stage in
+                    section(stage.name, stage.clients, scope: "client", empty: "No clients in this stage.") { c in
                         OpenRow(value: PipelineRoute.client(c.id)) {
                             entry(c, detail: c.daysText + (c.instructor.map { " · \($0)" } ?? ""), kind: "client record")
                         }
                     }
                 }
-                section("Closed in last 90 days", d.closed, empty: "None.") { c in
+                section("Closed in last 90 days", d.closed, scope: "closed", empty: "None.") { c in
                     OpenRow(value: PipelineRoute.closedClient(c.id)) {
                         entry(c, detail: c.status, kind: "client record")
                     }
@@ -92,11 +92,11 @@ struct PipelineView: View {
         .task { await load() }
     }
 
-    @ViewBuilder private func section<Row: View>(_ title: String, _ list: [PipelineEntry], empty: String,
+    @ViewBuilder private func section<Row: View>(_ title: String, _ list: [PipelineEntry], scope: String, empty: String,
                                                  @ViewBuilder row: @escaping (PipelineEntry) -> Row) -> some View {
         Section {
             if list.isEmpty { Text(empty).foregroundStyle(Color.secondaryText) }
-            ForEach(list) { row($0) }
+            ScopedForEach(scope, list) { row($0) }
         } header: {
             Text("\(title) (\(list.count))").font(.headline).foregroundStyle(.primary).textCase(nil)
                 .accessibilityAddTraits(.isHeader)

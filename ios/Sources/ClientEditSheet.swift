@@ -528,7 +528,7 @@ struct ClientEditSheet: View {
                 if !customFields.isEmpty {
                     let fields = customFields
                     HeadedSection("More details") {
-                        ForEach(fields) { field in
+                        ScopedForEach("custom-field", fields) { field in
                             CustomFieldEditor(field: field, value: Binding(
                                 get: { customValues[field.id] ?? "" },
                                 set: { customValues[field.id] = $0 }), entries: typed)
@@ -1011,14 +1011,14 @@ struct AssessmentsSection: View {
                 Text("No assessments recorded.").foregroundStyle(Color.secondaryText)
             }
             if let attachmentError = attachment.error { ErrorBanner(message: attachmentError) }
-            ForEach(assessments) { a in
+            ScopedForEach("assessment", assessments) { a in
                 assessmentRow(a)
                 // 4.37.0: each assessment's buttons are rows of their own, after its one stop.
                 assessmentButtons(a)
             }
             Button { showingAdd = true } label: { Label("Record a tech assessment", systemImage: "plus") }
         }
-        .task(id: reloadToken) { await load() }
+        .sectionLoad(id: reloadToken) { await load() }
         .sheet(item: $evalFor, onDismiss: {
             if let evalResult { announceAfterDismiss(evalResult) }
             evalResult = nil

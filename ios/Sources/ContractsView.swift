@@ -137,7 +137,7 @@ struct ContractsView: View {
             }
             if !loaded && error == nil { ProgressView("Loading contracts…") }
             if loaded && rows.isEmpty && error == nil { Text(show == "closed" ? "No closed contracts." : "No active contracts.") }
-            ForEach(rows) { c in
+            ScopedForEach("contract", rows) { c in
                 OpenRow(value: ContractRoute.contract(c.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(c.name).font(.body.weight(.semibold))
@@ -224,7 +224,7 @@ struct ContractDetail: View {
                         }
                     }
                     HeadedSection("Deliverables") {
-                        ForEach(d.deliverables) { del in deliverableRow(del) }
+                        ScopedForEach("deliverable", d.deliverables) { del in deliverableRow(del) }
                         Button { addDeliverable = true } label: { Label("Add deliverable", systemImage: "plus") }
                     }
                     HeadedSection("Spend") {
@@ -233,7 +233,7 @@ struct ContractDetail: View {
                         if let total = d.spendTotal, total > d.spend.count {
                             Text("Showing the latest \(d.spend.count) of \(total) entries. The website lists them all.").font(.callout)
                         }
-                        ForEach(d.spend) { s in
+                        ScopedForEach("spend", d.spend) { s in
                             Text(contractSpendLine(s))
                             if manages {
                                 Button("Remove", role: .destructive) { removingSpend = s }

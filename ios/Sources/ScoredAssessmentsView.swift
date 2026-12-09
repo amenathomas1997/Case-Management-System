@@ -63,7 +63,7 @@ struct ScoredAssessmentsView: View {
                 } else if !instrumentsLoaded && error == nil {
                     ProgressView("Loading instruments…")
                 }
-                ForEach(instruments) { ins in
+                ScopedForEach("instrument", instruments) { ins in
                     Button { administering = ins } label: {
                         HStack { Text(ins.name); Spacer(); Text("\(ins.items) items").font(.caption).foregroundStyle(Color.secondaryText) }
                     }
@@ -75,7 +75,7 @@ struct ScoredAssessmentsView: View {
                 } else if !rowsLoaded && error == nil {
                     ProgressView("Loading history…")
                 }
-                ForEach(rows) { r in
+                ScopedForEach("assessment", rows) { r in
                     OpenRow(value: ScoredRoute.assessment(r.id)) {
                         VStack(alignment: .leading, spacing: 2) {
                             let score = scoreText(total: r.totalScore, maxScore: r.maxScore, pct: r.pct,
@@ -142,7 +142,7 @@ struct ScoredDetailView: View {
                 HeadedSection("Items") {
                     // Enumerate for stable unique ids: two items can share a label, and
                     // ScoredItemRow's id is the label, which would otherwise collapse rows.
-                    ForEach(Array(d.items.enumerated()), id: \.offset) { _, it in
+                    ScopedIndexedForEach("item", d.items) { _, it in
                         HStack { Text(it.label); Spacer(); Text(scaleLabels[it.score] ?? "\(it.score)").font(.body.weight(.semibold)).foregroundStyle(Color.brand) }
                             .accessibilityElement(children: .combine)
                     }
@@ -221,7 +221,7 @@ struct AdministerSheet: View {
                 } else if itemsLoaded && items.isEmpty {
                     Text("This instrument has no items yet, so it cannot be scored. An administrator can add items on the website.")
                 }
-                ForEach(items) { it in
+                ScopedForEach("item", items) { it in
                     VStack(alignment: .leading) {
                         // Read as part of the picker's name ("Score for …"): one stop per item.
                         Text(it.label).font(.callout).accessibilityHidden(true)

@@ -2222,7 +2222,7 @@ struct RecordingsView: View {
             if recordings.isEmpty {
                 Text(Platform.onDevice("No recordings on this iPhone."))
             }
-            ForEach(recordings) { meta in
+            ScopedForEach("recording", recordings) { meta in
                 Section {
                     // The summary is one stop; each button is its own (no rotor-only actions).
                     Text(recordingSummary(meta))

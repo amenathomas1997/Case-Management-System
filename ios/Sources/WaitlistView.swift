@@ -76,7 +76,7 @@ struct WaitlistView: View {
                 }
                 ForEach(groups, id: \.status) { group in
                     Section {
-                        ForEach(group.items) { item in row(item) }
+                        ScopedForEach("waitlist-item", group.items) { item in row(item) }
                     } header: {
                         Text("\(group.status.isEmpty ? "No status" : group.status) (\(group.items.count))")
                             .accessibilityAddTraits(.isHeader)

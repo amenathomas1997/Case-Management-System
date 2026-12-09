@@ -67,7 +67,7 @@ struct AccommodationsView: View {
             } else if !loaded && error == nil {
                 ProgressView("Loading assessments…")
             }
-            ForEach(rows) { r in
+            ScopedForEach("assessment", rows) { r in
                 OpenRow(value: WorksiteRoute.assessment(r.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(r.clientName).font(.body.weight(.semibold))

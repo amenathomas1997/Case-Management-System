@@ -223,7 +223,7 @@ struct TrackDetailView: View {
                     } else if trackNotes.isEmpty {
                         Text("No notes on this track yet.").foregroundStyle(Color.secondaryText)
                     }
-                    ForEach(trackNotes) { note in
+                    ScopedForEach("note", trackNotes) { note in
                         let open = expandedNotes.contains(note.id)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .top) {
@@ -371,7 +371,7 @@ struct TrackDetailView: View {
                 sheetDone(message)
             }
         }
-        .navigationDestination(isPresented: Binding(get: { historyGoal != nil }, set: { if !$0 { historyGoal = nil } })) {
+        .pushedDestination(isPresented: Binding(get: { historyGoal != nil }, set: { if !$0 { historyGoal = nil } })) {
             if let goal = historyGoal {
                 GoalHistoryView(goalId: goal.id, goalText: goal.specificGoal)
             }
@@ -577,7 +577,7 @@ struct TrackDetailView: View {
             } else if goals.isEmpty {
                 Text("No goals yet.").foregroundStyle(Color.secondaryText)
             }
-            ForEach(goals) { goal in
+            ScopedForEach("goal", goals) { goal in
                 let short = "\(goalPosition(goal)): \(shortGoalText(goal.specificGoal))"
                 VStack(alignment: .leading, spacing: 4) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -653,7 +653,7 @@ struct TrackDetailView: View {
                 Text("No expenses logged on this track.").foregroundStyle(Color.secondaryText)
                     .accessibilityFocused($focusedExpense, equals: 0)
             }
-            ForEach(expenses) { expense in
+            ScopedForEach("expense", expenses) { expense in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(expense.amountText) · \(expense.description)").font(.body)
@@ -710,7 +710,7 @@ struct TrackDetailView: View {
             if workLogsLoaded, let total = workLogsTotal, total > workLogs.count {
                 Text("Older entries are on the track's page on the website.").font(.callout).foregroundStyle(Color.secondaryText)
             }
-            ForEach(workLogs) { log in
+            ScopedForEach("hours", workLogs) { log in
                 let open = expandedLogs.contains(log.id)
                 // Two lines of the description, or all of it at the accessibility text sizes or
                 // when opened with Show full description (4.30.0: the rest could not be seen).
@@ -1046,7 +1046,7 @@ struct AmendmentView: View {
         HeadedSection("Requests and replies (\(rows.count))") {
             if let waiting = d.waitingText, !waiting.isEmpty { Text(waiting).font(.callout) }
             if rows.isEmpty { Text("No amendment requests recorded yet.").foregroundStyle(Color.secondaryText) }
-            ForEach(rows) { row in
+            ScopedForEach("amendment", rows) { row in
                 Text(row.text)
                 if row.awaiting == true {
                     Picker("Reply (required)", selection: Binding(get: { replyStatus[row.id] ?? "" }, set: { replyStatus[row.id] = $0 })) {
@@ -1525,7 +1525,7 @@ struct GoalTemplatePicker: View {
                 } else if loaded && results.isEmpty {
                     Text("No templates match. Try other words or another area.").foregroundStyle(Color.secondaryText)
                 }
-                ForEach(results) { template in
+                ScopedForEach("template", results) { template in
                     Button {
                         onPick(template)
                         dismiss()

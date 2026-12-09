@@ -104,11 +104,11 @@ struct DataQualityView: View {
             if let error { ErrorBanner(message: error) }
             if let d = data {
                 Section { Text(d.summary) }
-                ForEach(Array(d.sections.enumerated()), id: \.offset) { sectionIndex, s in
+                ScopedIndexedForEach("section", d.sections) { sectionIndex, s in
                     Section {
                         Text(s.explanation).font(.callout).foregroundStyle(Color.secondaryText)
                         if s.rows.isEmpty { Text("None.") }
-                        ForEach(Array(s.rows.enumerated()), id: \.offset) { _, row in
+                        ScopedIndexedForEach("row-\(sectionIndex)", s.rows) { _, row in
                             OpenRow(value: ClientCheckRoute.client(row.clientId, list: sectionIndex)) {
                                 Text("\(row.name): \(row.detail)")
                             }
@@ -159,7 +159,7 @@ struct DocAuditView: View {
                 }
                 Section {
                     if d.rows.isEmpty { Text(d.empty) }
-                    ForEach(Array(d.rows.enumerated()), id: \.offset) { _, row in
+                    ScopedIndexedForEach("row", d.rows) { _, row in
                         OpenRow(value: ClientCheckRoute.client(row.clientId, list: 0)) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.name).font(.body.weight(.semibold))
@@ -171,7 +171,7 @@ struct DocAuditView: View {
                     }
                 }
                 Section {
-                    ForEach(Array(d.checks.enumerated()), id: \.offset) { _, c in Text(c).font(.callout) }
+                    ScopedIndexedForEach("check", d.checks) { _, c in Text(c).font(.callout) }
                     if !d.footnote.isEmpty { Text(d.footnote).font(.callout).foregroundStyle(Color.secondaryText) }
                 } header: {
                     Text("What this checks").font(.headline).foregroundStyle(.primary).textCase(nil).accessibilityAddTraits(.isHeader)

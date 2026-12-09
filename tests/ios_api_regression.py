@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.44.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "75"') == 3,
-             'the app, widget and Mac app are version 4.44.0 (75)')
+static_check(project_yml.count('MARKETING_VERSION: "4.44.1"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "76"') == 3,
+             'the app, widget and Mac app are version 4.44.1 (76)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -1514,7 +1514,7 @@ static_check(all(s in release_sheet for s in ('Picker("How", selection: $method)
              and "'signed_id' =>" in php('inc/api_parity.php')
              and 'consent_withdraw(' in php('client.php') and 'privacy_notice_record(' in php('client.php'),
              'S15: a paper release is recorded with its date, releases and the guardian consent are recorded withdrawn (asked first, naming them), and the privacy notice is recorded as the website does')
-releases_block = between(clients_swift, 'ForEach(detail.releases) { r in', 'if detail.extras.supports425 {')
+releases_block = between(clients_swift, 'ScopedForEach("release", detail.releases) { r in', 'if detail.extras.supports425 {')
 static_check('Text(r.text ?? r.summary).font(.callout)' in releases_block and '.accessibilityElement(' not in releases_block
              and '.accessibilityActions' not in releases_block,
              'S15: each release\'s withdraw button is a visible stop after its line, none rotor-only')
@@ -1573,7 +1573,7 @@ static_check('let reply: MessageReply = try await api.call("review_referral", bo
              and 'confirmation = reply.message ?? "Marked as reviewed."' in review_fn
              and 'reply = try await api.call("client_timeline", query: ["client_id": String(clientId)])' in timeline_view
              and 'HeadedSection("Time in each status")' in timeline_view and 'Text("Events (\\(reply.total ?? reply.events.count)), newest first")' in timeline_view
-             and 'ForEach(Array(timelineGroups(reply.events).enumerated()), id: \\.offset) { _, group in\n                    HeadedSection(group.month) {' in timeline_view
+             and 'id: "month-\\($0.offset)"' in timeline_view and 'HeadedSection(group.month) {' in timeline_view
              and decodes(clients_swift, 'ClientTimelineReply', 'statusDays', 'events', 'total')
              and decodes(clients_swift, 'TimelineEvent', 'date', 'month', 'kind', 'text')
              and 'case .timeline: ClientTimelineView(clientId: clientId, clientName: detail.client.name)' in clients_swift
@@ -3977,7 +3977,7 @@ clients444 = src444['ClientsView.swift']
 list444 = between(clients444, 'struct ClientsView: View {', 'struct ClientFiltersSheet: View {')
 record444 = between(clients444, 'struct ClientDetailView: View {', 'private struct ClientRecord: Decodable')
 static_check('RoutedStack {\n            OpeningList(Int.self) {' in list444 and 'OpenRow(value: client.id) {' in list444
-             and 'NavigationLink' not in list444 and '.navigationDestination(for: Int.self) { id in' in list444
+             and 'NavigationLink' not in list444 and '.valueDestination(for: Int.self) { id in' in list444
              and '.accessibilityElement(children: .combine)' in between(list444, 'OpenRow(value: client.id) {', '\n                }\n'),
              '4.44.0: Clients is an OpeningList; arrowing or VoiceOver selects a client, her record opens only when asked; a row reads "Name, Status" as one item')
 static_check('#if os(macOS)\n                if filters != nil {\n                    Button { showingFilters = true }' in list444
@@ -4057,7 +4057,7 @@ static_check('Double-tap' not in mac_wait444 and 'accessibilityHint' not in mac_
              '4.44.0: on the Mac a waitlist entry is one element with Update after it, and no "Double-tap" hint')
 _keys444 = set(re.findall(r'onMac\("(\w+)"\)', dash444)) | set(re.findall(r'SectionLink\("(\w+)"\)', dash444))
 _valid444 = set(re.findall(r'\.(\w+)', between(mac444, 'let all: [MacSection] = [', ']')))
-static_check(len(_keys444) >= 25 and _keys444 <= _valid444 and 'NavigationLink {' not in between(dash444, 'var body: some View {\n        // 4.44.0: a RoutedStack', '.navigationDestination(for: Int.self)')
+static_check(len(_keys444) >= 25 and _keys444 <= _valid444 and 'NavigationLink {' not in between(dash444, 'var body: some View {\n        // 4.44.0: a RoutedStack', '.valueDestination(for: Int.self)')
              .replace('NavigationLink { ScheduleView() }', ''),
              '4.44.0: on the Mac each Dashboard link to a tool opens its sidebar section (a valid MacSection key), never a push without the path %s' % sorted(_keys444 - _valid444))
 _picker444 = between(src444['BookingsView.swift'], 'struct NewRecordClientPicker: View {', 'private func load() async {')
@@ -4299,3 +4299,32 @@ static_check('MacMainWindow.shared.sheetBegan = {' in _lk and 'self?.sheetBegan?
              and _lk.index('holdTitle()\n            putAwayOtherWindows()') > 0
              and 'lock.handedOver || lock.locked ? .hidden : .automatic' in (root / 'ios/Mac/MacApp.swift').read_text(),
              '4.44.0: a sheet opened while locked is put away, the toolbar is hidden and the title kept for the unlock')
+
+# 4.44.1 Mac accessibility: found with the real Mac app and its accessibility tree (static).
+_nav4441 = _src444['MacNavigation.swift']
+_all4441 = {n: t for n, t in swift_sources.items() if n != 'MacNavigation.swift'}
+static_check('private struct RoutedDestination<V: Hashable, D: View>: ViewModifier' in _nav4441
+             and 'destination(value).environment(\\.stackRouter, router)' in _nav4441
+             and 'self[StackRouterKey.self] ?? FrontRouter.current' in _nav4441
+             and 'FrontRouter.current = routers.last?.router' in _nav4441
+             and not [n for n, t in _all4441.items() if '.navigationDestination(' in t]
+             and 'destination().environment(\\.stackRouter, router)' in _nav4441
+             and sum(t.count('.pushedDestination(isPresented:') for t in _all4441.values()) == 10
+             and sum(t.count('.valueDestination(for: Int.self)') for t in _all4441.values()) == 4,
+             '4.44.1: a pushed screen (the client record) is handed its stack\'s router, so its rows are not links that open when VoiceOver selects them')
+static_check('func sectionLoad<ID: Equatable>(id: ID' in _nav4441
+             and 'running?.cancel()\n            let mine = Task { @MainActor in await load() }' in _nav4441
+             and not [n for n, t in _all4441.items() if '.task(id: reloadToken)' in t]
+             and swift_sources['DocumentsAndHomework.swift'].count('.sectionLoad(id: reloadToken) { await load() }') == 2
+             and '.sectionLoad(id: reloadToken) { await load() }' in swift_sources['ClientEditSheet.swift'],
+             '4.44.1: a client\'s Documents, Homework and Assessments load even when their row is below the window')
+_rec4441 = swift_sources['ClientsView.swift']
+static_check('struct ScopedForEach<Item: Identifiable, Row: View>: View' in _nav4441
+             and 'rows = items.map { Scoped(id: "\\(scope)-\\($0.id)", item: $0) }' in _nav4441
+             and 'ScopedForEach("document", documents)' in swift_sources['DocumentsAndHomework.swift']
+             and 'ScopedForEach("homework", ' in swift_sources['DocumentsAndHomework.swift']
+             and 'ScopedForEach("assessment", assessments)' in swift_sources['ClientEditSheet.swift']
+             and all(('ScopedForEach("%s", ' % s) in _rec4441 for s in ('release', 'track', 'note', 'client'))
+             and all(('ScopedForEach("%s", ' % s) in swift_sources['TrackDetailView.swift'] for s in ('note', 'goal', 'expense', 'hours'))
+             and not re.search(r'(?<![A-Za-z])ForEach\((documents|homework|assessments|shownNotes|detail\.tracks|detail\.releases|trackNotes|goals|expenses|workLogs)[,)]', ''.join(_all4441.values())),
+             '4.44.1: rows of different kinds in one Mac list keep their own identity (a document is not read as the note with the same number)')

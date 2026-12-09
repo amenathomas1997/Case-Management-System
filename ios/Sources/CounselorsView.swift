@@ -97,7 +97,7 @@ struct CounselorsView: View {
                 } else if loaded && counselors.isEmpty && error == nil {
                     Text("No counselors on file yet.")
                 }
-                ForEach(counselors) { counselor in
+                ScopedForEach("counselor", counselors) { counselor in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(counselor.displayName).font(.body.weight(.semibold))

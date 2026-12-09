@@ -60,7 +60,7 @@ struct CompetencyView: View {
                             ProgressView(value: Double(mastered), total: Double(skills.count))
                         }
                         HeadedSection("Skills") {
-                            ForEach(skills) { s in
+                            ScopedForEach("skill", skills) { s in
                                 VStack(alignment: .leading) {
                                     // Both read as part of the picker's name: one stop per skill.
                                     Text(s.skill).font(.callout).accessibilityHidden(true)

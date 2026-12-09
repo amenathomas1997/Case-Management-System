@@ -141,7 +141,7 @@ struct ScheduleView: View {
                     let unwritten = notesShown
                     if !unwritten.isEmpty {
                         Section {
-                            ForEach(unwritten) { item in
+                            ScopedForEach("note-to-write", unwritten) { item in
                                 NoteToWriteRow(item: item) { openNote(SessionNoteRequest(target: item, arrival: item.contextLine + ".")) }
                                     .accessibilityFocused($focusedNote, equals: item.sessionId)
                             }
@@ -155,7 +155,7 @@ struct ScheduleView: View {
                     let groups = dayGroups(upcoming)
                     if !ended.isEmpty {
                         Section {
-                            ForEach(ended) { session in sessionRow(session) }
+                            ScopedForEach("ended-session", ended) { session in sessionRow(session) }
                         } header: {
                             Text("Ended — awaiting an outcome (\(ended.count))")
                                 .accessibilityAddTraits(.isHeader)
@@ -167,7 +167,7 @@ struct ScheduleView: View {
                     // VoiceOver rotor can jump to.
                     ForEach(groups, id: \.title) { group in
                         Section {
-                            ForEach(group.sessions) { session in sessionRow(session) }
+                            ScopedForEach("session", group.sessions) { session in sessionRow(session) }
                         } header: {
                             Text("\(group.title) (\(group.sessions.count))")
                                 .accessibilityAddTraits(.isHeader)
@@ -202,7 +202,7 @@ struct ScheduleView: View {
             }
             #if !os(macOS)
             // The row's VoiceOver action (on the Mac the row's own Open button does it).
-            .navigationDestination(isPresented: $showingClient) {
+            .pushedDestination(isPresented: $showingClient) {
                 if let openClientId { ClientDetailView(clientId: openClientId) }
             }
             #endif
@@ -1243,7 +1243,7 @@ struct NewSessionSheet: View {
                 // 4.38.0 (T7): the sessions a plan books, listed by the server before anything is booked.
                 if let planPreview {
                     Section {
-                        ForEach(Array(planPreview.sessions.enumerated()), id: \.offset) { _, line in Text(line).font(.callout) }
+                        ForEach(planPreview.sessions.enumerated().map { (id: "plan-session-\($0.offset)", line: $0.element) }, id: \.id) { Text($0.line).font(.callout) }
                         Toggle("Book these \(planPreview.sessions.count) sessions", isOn: $planApproved)
                             .errorField("Book these sessions")
                     } header: {
@@ -1844,7 +1844,9 @@ struct CompleteSessionSheet: View {
             ErrorFocusForm(inNavigationStack: true, error: error, title: "Complete session") {
                 if let choice = loggedChoice {
                     HeadedSection("Hours already logged that day") {
-                        ForEach(Array(choice.entries.enumerated()), id: \.element.id) { index, entry in
+                        ForEach(choice.entries.enumerated().map { (id: "logged-entry-\($0.element.id)", index: $0.offset, entry: $0.element) }, id: \.id) { row in
+                            let index = row.index
+                            let entry = row.entry
                             Button { Task { await choose(.alreadyLogged(entry.id)) } } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Completed, hours already logged" + (choice.entries.count > 1 ? " as entry \(index + 1)" : ""))
@@ -2250,7 +2252,9 @@ struct GroupSessionSheet: View {
                         Text("No clients can be booked: each needs a status that is not Waitlist or Closed.")
                             .foregroundStyle(Color.secondaryText)
                     }
-                    ForEach(Array(clients.enumerated()), id: \.element.id) { index, client in
+                    ForEach(clients.enumerated().map { (id: "group-client-\($0.element.id)", index: $0.offset, client: $0.element) }, id: \.id) { row in
+                        let index = row.index
+                        let client = row.client
                         let label = Self.clientLabel(client.name, tracks: client.tracks.map(\.title))
                         let on = Binding(get: { picked.contains(client.id) },
                                          set: { if $0 { picked.insert(client.id) } else { picked.remove(client.id) } })
@@ -2503,7 +2507,7 @@ struct GroupAttendanceSheet: View {
                     }
                     if group.canRecord {
                         HeadedSection("Who attended? (untick anyone who did not come: they are recorded as No Show, with no hours logged)") {
-                            ForEach(group.members) { m in
+                            ScopedForEach("member", group.members) { m in
                                 Toggle("\(m.clientName) attended (" + (m.trackId != nil ? "hours logged to \(m.trackTitle ?? "their training track")" : "no training track, so no hours are logged") + ")",
                                        isOn: Binding(get: { attended.contains(m.sessionId) },
                                                      set: { if $0 { attended.insert(m.sessionId) } else { attended.remove(m.sessionId) } }))

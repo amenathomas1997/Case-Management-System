@@ -17,7 +17,7 @@ struct TrainingView: View {
                 let needed = items.filter { ($0["state"] as? String) != "done" }.count
                 Text(items.isEmpty ? "There is no training for you to take." : needed > 0 ? "\(needed) of \(items.count) to take." : "Every training is passed and current.")
             }
-            ForEach(Array(items.enumerated()), id: \.offset) { _, m in
+            ScopedIndexedForEach("module", items) { _, m in
                 let id = m["id"] as? Int ?? 0
                 OpenRow(value: TrainingRoute.module(id)) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -69,7 +69,7 @@ struct TrainingTakeView: View {
                     KBBlocksView(text: m["body"] as? String ?? "")
                 } header: { Text("Read").accessibilityAddTraits(.isHeader) }
                 if let notice { Section { Text(notice).font(.callout.weight(.semibold)) } }
-                ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
+                ScopedIndexedForEach("question", questions) { i, q in
                     let opts = q["options"] as? [String] ?? []
                     Section {
                         // The section header names the question, so the picker's own label is hidden (read once).
@@ -151,7 +151,7 @@ struct CredentialsView: View {
             Text("From 60 days before one expires, it shows on your Home page and an administrator is reminded.")
             Button("Add a credential") { editing = [:]; showEditor = true }
             if loaded && items.isEmpty { Text("None recorded yet.") }
-            ForEach(Array(items.enumerated()), id: \.offset) { _, c in
+            ScopedIndexedForEach("credential", items) { _, c in
                 Button { editing = c; showEditor = true } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c["name"] as? String ?? "").font(.body.weight(.semibold))

@@ -126,7 +126,7 @@ struct ProgramsView: View {
             } else if !loaded && error == nil {
                 ProgressView("Loading cohorts…")
             }
-            ForEach(rows) { c in
+            ScopedForEach("cohort", rows) { c in
                 OpenRow(value: CohortRoute.cohort(c.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(c.name).font(.body.weight(.semibold))
@@ -203,7 +203,7 @@ struct CohortDetail: View {
                         }
                     }
                     Section {
-                        ForEach(d.members) { m in
+                        ScopedForEach("member", d.members) { m in
                             HStack {
                                 Text(m.name)
                                     #if os(macOS)
@@ -259,7 +259,7 @@ struct CohortDetail: View {
                     }
                     HeadedSection("Recent sessions") {
                         if d.sessions.isEmpty { Text("None yet.").foregroundStyle(Color.secondaryText) }
-                        ForEach(d.sessions) { s in
+                        ScopedForEach("session", d.sessions) { s in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.activity).font(.body.weight(.semibold))
                                 Text(s.text ?? "\(formatDate(s.sessionDate)) · \(s.durationMin) min · \(s.presentN) present").font(.caption).foregroundStyle(Color.secondaryText)
@@ -415,7 +415,7 @@ struct CohortSessionSheet: View {
                 // Visible names that stay once the fields are filled.
                 CaptionedField(label: "Topic", text: $topic)
                 HeadedSection("Attendance") {
-                    ForEach(members) { m in
+                    ScopedForEach("member", members) { m in
                         Toggle(m.name, isOn: Binding(get: { present.contains(m.id) }, set: { on in if on { present.insert(m.id) } else { present.remove(m.id) } }))
                     }
                 }

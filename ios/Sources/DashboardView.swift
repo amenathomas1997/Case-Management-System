@@ -266,11 +266,11 @@ struct DashboardView: View {
                 .padding()
             }
             .navigationTitle(api.userName.isEmpty ? "Dashboard" : "Hi, \(api.userName.components(separatedBy: " ").first ?? "")")
-            .navigationDestination(for: Int.self) { id in ClientDetailView(clientId: id) }
+            .valueDestination(for: Int.self) { id in ClientDetailView(clientId: id) }
             #if !os(macOS)
             // Opened from outside the screens: a tapped reminder, or the voice assistant's "open …".
             // (On the Mac each of these is a section of its own: MacMainView opens it there.)
-            .navigationDestination(isPresented: Binding(get: { navigation.dashboardRoute != nil },
+            .pushedDestination(isPresented: Binding(get: { navigation.dashboardRoute != nil },
                                                         set: { if !$0 { navigation.dashboardRoute = nil } })) {
                 if let route = navigation.dashboardRoute { route.screen }
             }
@@ -599,7 +599,7 @@ struct OfflineEntriesView: View {
             if entries.isEmpty && error == nil {
                 Text(Platform.onDevice("No offline entries are waiting on this phone."))
             }
-            ForEach(entries) { entry in
+            ScopedForEach("offline-entry", entries) { entry in
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(entry.kind + (entry.savedAt.map { Platform.onDevice(", kept on this phone ") + $0.formatted(date: .abbreviated, time: .shortened) } ?? ""))
@@ -873,7 +873,9 @@ struct WorkflowActionsView: View {
                 .font(.caption).foregroundStyle(Color.secondaryText)
             if !loaded && error == nil { ProgressView("Loading action items…") }
             if loaded && items.isEmpty { Text("No action items found.") }
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+            ForEach(items.enumerated().map { (id: "action-\($0.offset)", index: $0.offset, item: $0.element) }, id: \.id) { entry in
+                let index = entry.index
+                let item = entry.item
                 if item.url.hasPrefix("tasks.php") {
                     // Tasks open in the app's own Tasks screen (add, edit and complete there).
                     OpenRow(value: ActionCenterRoute.tasks(index)) {
@@ -936,7 +938,9 @@ struct WorkflowBriefingView: View {
                 .disabled(selected == nil || busy)
             Text("AI output is a draft. Verify each claim using the linked records. Nothing is saved or assigned by generating a briefing.")
                 .font(.callout)
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+            ForEach(items.enumerated().map { (id: "brief-\($0.offset)", index: $0.offset, item: $0.element) }, id: \.id) { entry in
+                let index = entry.index
+                let item = entry.item
                 let kind = item.type == "fact" ? "Record summary" : "Proposed next step"
                 HeadedSection(kind) {
                     // Not selectable: the system Copy would keep these client facts on the
@@ -947,7 +951,8 @@ struct WorkflowBriefingView: View {
                         Label("Copy text", systemImage: "doc.on.doc")
                     }
                     .accessibilityLabel("Copy text of \(kind.lowercased()) \(index + 1)")
-                    ForEach(item.sources.keys.sorted(), id: \.self) { key in
+                    ForEach(item.sources.keys.sorted().map { (id: "source-\(index)-\($0)", key: $0) }, id: \.id) { sourceKey in
+                        let key = sourceKey.key
                         if let source = item.sources[key], let url = workflowURL(source.url) {
                             WebPageLink(url: url, page: $webPage) { Text(source.label) }
                         }

@@ -18,7 +18,7 @@ struct AgreementsView: View {
                 Text(items.isEmpty ? "There are no agreements for you to sign."
                      : needed > 0 ? "\(needed) of \(items.count) need your signature." : "Every agreement is signed and current.")
             }
-            ForEach(Array(items.enumerated()), id: \.offset) { _, a in
+            ScopedIndexedForEach("agreement", items) { _, a in
                 let id = a["id"] as? Int ?? 0
                 let needs = (a["state"] as? String) == "needed"
                 OpenRow(value: AgreementRoute.agreement(id)) {

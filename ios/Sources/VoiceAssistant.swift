@@ -1110,7 +1110,7 @@ struct VoiceView: View {
             }
             .navigationTitle("Voice assistant")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: Int.self) { id in ClientDetailView(clientId: id) }
+            .valueDestination(for: Int.self) { id in ClientDetailView(clientId: id) }
             .routeDestination(for: VoiceSearchRoute.self) { route in SearchView(initialQuery: route.query) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

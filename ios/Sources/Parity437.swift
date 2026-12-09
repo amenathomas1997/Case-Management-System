@@ -108,7 +108,7 @@ struct BuiltDocumentView: View {
                     if let title = reply.title, !title.isEmpty {
                         Text(title).font(.headline).accessibilityAddTraits(.isHeader)
                     }
-                    ForEach(Array(paragraphs(reply.text ?? "").enumerated()), id: \.offset) { _, p in
+                    ScopedIndexedForEach("paragraph", paragraphs(reply.text ?? "")) { _, p in
                         Text(p).fixedSize(horizontal: false, vertical: true)
                     }
                 }

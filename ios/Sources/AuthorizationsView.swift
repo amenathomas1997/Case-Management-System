@@ -149,7 +149,7 @@ struct AuthorizationsView: View {
             Section {
                 if let list {
                     if list.rows.isEmpty { Text("No authorization emails are waiting.").foregroundStyle(Color.secondaryText) }
-                    ForEach(list.rows) { row in
+                    ScopedForEach("email", list.rows) { row in
                         NavigationLink { AuthorizationReviewView(emailId: row.id, onDismissed: dismissedHere) } label: { Text(row.text) }
                     }
                 } else if error == nil {
@@ -168,7 +168,7 @@ struct AuthorizationsView: View {
             }
         }
         .navigationTitle("Incoming authorizations")
-        .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
+        .pushedDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let e = opened { AuthorizationReviewView(emailId: e.id, onDismissed: dismissedHere) }
         }
         .screenRefreshable { await load() }
@@ -256,10 +256,10 @@ struct AuthorizationReviewView: View {
                         Text("This email does not say the authorization was approved. Check it with the counselor before starting a track.")
                             .font(.callout.weight(.semibold))
                     }
-                    ForEach(Array(r.already.enumerated()), id: \.offset) { _, line in Text(line).font(.callout) }
+                    ScopedIndexedForEach("already", r.already) { _, line in Text(line).font(.callout) }
                 }
                 Section {
-                    ForEach(Array(r.details.enumerated()), id: \.offset) { _, d in
+                    ScopedIndexedForEach("detail", r.details) { _, d in
                         LabeledContent(d.label, value: d.value)
                     }
                 }

@@ -175,9 +175,9 @@ struct TasksView: View {
                             Label("Complete several tasks at once", systemImage: "checklist.checked")
                         }
                     }
-                    ForEach(groups) { group in
+                    ScopedForEach("group", groups) { group in
                         Section {
-                            ForEach(group.tasks) { task in row(task) }
+                            ScopedForEach("task", group.tasks) { task in row(task) }
                         } header: {
                             Text("\(group.id) (\(group.tasks.count))").font(.headline).foregroundStyle(.primary).textCase(nil)
                                 .accessibilityAddTraits(.isHeader)
@@ -232,7 +232,7 @@ struct TasksView: View {
                 Task { await load() }
             }
         }
-        .navigationDestination(isPresented: Binding(get: { openClient != nil }, set: { if !$0 { openClient = nil } })) {
+        .pushedDestination(isPresented: Binding(get: { openClient != nil }, set: { if !$0 { openClient = nil } })) {
             if let id = openClient { ClientDetailView(clientId: id) }
         }
         #if os(macOS)
@@ -243,7 +243,7 @@ struct TasksView: View {
             }
         }
         #endif
-        .navigationDestination(isPresented: Binding(get: { openReferral != nil }, set: { if !$0 { openReferral = nil } })) {
+        .pushedDestination(isPresented: Binding(get: { openReferral != nil }, set: { if !$0 { openReferral = nil } })) {
             if let id = openReferral { ReferralDetailView(referralId: id) }
         }
         .sheet(isPresented: $adding, onDismiss: announceSheetResult) {
@@ -464,7 +464,7 @@ struct BulkCompleteSheet: View {
             ErrorFocusForm(inNavigationStack: true, error: error, title: "Complete several tasks") {
                 Section {
                     if tasks.isEmpty { Text("No open tasks.") }
-                    ForEach(tasks) { task in
+                    ScopedForEach("task", tasks) { task in
                         Toggle(bulkTaskLabel(task), isOn: Binding(get: { chosen.contains(task.id) },
                                                                   set: { on in if on { chosen.insert(task.id) } else { chosen.remove(task.id) } }))
                     }

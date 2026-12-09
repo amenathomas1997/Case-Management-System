@@ -64,7 +64,7 @@ struct KnowledgeView: View {
             } else if shownQuery == nil && error == nil {
                 ProgressView("Loading articles…")
             }
-            ForEach(articles) { a in
+            ScopedForEach("article", articles) { a in
                 OpenRow(value: KnowledgeRoute.article(a.id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.title).font(.body.weight(.semibold))
@@ -387,7 +387,7 @@ func kbBlocks(_ body: String) -> [KBBlock] {
 struct KBBlocksView: View {
     let text: String
     var body: some View {
-        ForEach(Array(kbBlocks(text).enumerated()), id: \.offset) { _, b in
+        ScopedIndexedForEach("block", kbBlocks(text)) { _, b in
             switch b {
             case .heading(let t):
                 Text(t).font(.headline).padding(.top, 4).accessibilityAddTraits(.isHeader)
@@ -410,3 +410,19 @@ func kbMeta(category: String?, updated: String?, author: String?) -> String {
 
 /// What the knowledge base list opens (4.44.0).
 enum KnowledgeRoute: Hashable { case ask, article(Int) }
+
+/// ScopedForEach (MacNavigation.swift) for lists that have no ids of their own and are told
+/// apart by position: each row's id is "<scope>-<position>", or "<scope>-<key>" when a key
+/// is given. On the Mac a List is one table and tells rows apart by id across the whole
+/// table, so a bare position (0, 1, 2…) would be taken for the record with that number in
+/// another loop of the same list.
+struct ScopedIndexedForEach<Item, Row: View>: View {
+    private struct Scoped: Identifiable { let id: String; let index: Int; let item: Item }
+    private let rows: [Scoped]
+    private let row: (Int, Item) -> Row
+    init(_ scope: String, _ items: [Item], key: ((Item) -> String)? = nil, @ViewBuilder row: @escaping (Int, Item) -> Row) {
+        rows = items.enumerated().map { Scoped(id: "\(scope)-\(key?($0.element) ?? String($0.offset))", index: $0.offset, item: $0.element) }
+        self.row = row
+    }
+    var body: some View { ForEach(rows) { row($0.index, $0.item) } }
+}

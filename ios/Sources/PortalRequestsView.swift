@@ -103,7 +103,7 @@ struct PortalRequestsView: View {
                             .accessibilityFocused($focused, equals: -1)
                     }
                     Section {
-                        ForEach(d.requests) { r in row(r, statuses: d.statuses) }
+                        ScopedForEach("request", d.requests) { r in row(r, statuses: d.statuses) }
                     } header: {
                         Text("Requests (\(d.requests.count))").font(.headline).foregroundStyle(.primary).textCase(nil)
                             .accessibilityAddTraits(.isHeader)
@@ -131,7 +131,7 @@ struct PortalRequestsView: View {
                 }
             }
         }
-        .navigationDestination(isPresented: Binding(get: { openClient != nil }, set: { if !$0 { openClient = nil } })) {
+        .pushedDestination(isPresented: Binding(get: { openClient != nil }, set: { if !$0 { openClient = nil } })) {
             if let id = openClient { ClientDetailView(clientId: id) }
         }
         #if os(macOS)
@@ -431,7 +431,7 @@ struct OfferTimesSheet: View {
                 if let form {
                     if !form.offered.isEmpty {
                         HeadedSection("Offered now") {
-                            ForEach(Array(form.offered.enumerated()), id: \.offset) { _, o in
+                            ScopedIndexedForEach("offered", form.offered) { _, o in
                                 Text(formatDateTime(o.startAt) + (o.staffName.map { ", with \($0)" } ?? ""))
                             }
                         }

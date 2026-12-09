@@ -106,7 +106,7 @@ struct BookingsView: View {
                         } else if !loaded && error == nil {
                             ProgressView("Loading bookings…")
                         }
-                        ForEach(cancelled) { b in row(b) }
+                        ScopedForEach("cancelled-booking", cancelled) { b in row(b) }
                     }
                 } else {
                     // What is coming up first, soonest first; history after it, most recent first.
@@ -117,10 +117,10 @@ struct BookingsView: View {
                         } else if !loaded && error == nil {
                             ProgressView("Loading bookings…")
                         }
-                        ForEach(upcoming) { b in row(b) }
+                        ScopedForEach("upcoming-booking", upcoming) { b in row(b) }
                     }
                     if !past.isEmpty {
-                        HeadedSection("Past") { ForEach(past) { b in row(b) } }
+                        HeadedSection("Past") { ScopedForEach("past-booking", past) { b in row(b) } }
                     }
                 }
             }
@@ -550,7 +550,7 @@ private struct NewRecordClientList: View {
         List {
             if query.isEmpty { choice(noneLabel, id: nil) }
             if query.isEmpty && clients.isEmpty { Text(emptyText) }
-            ForEach(shown) { c in choice(c.name, id: c.id) }
+            ScopedForEach("client", shown) { c in choice(c.name, id: c.id) }
             if !query.isEmpty && shown.isEmpty { Text("No clients match \u{201C}\(query)\u{201D}.") }
         }
         .navigationTitle(title)

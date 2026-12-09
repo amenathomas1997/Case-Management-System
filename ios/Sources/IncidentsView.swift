@@ -51,7 +51,7 @@ struct IncidentsView: View {
                         Text(showClosed ? "No incidents." : "No open incidents.").foregroundStyle(Color.secondaryText)
                             .accessibilityFocused($focusedIncident, equals: -1)
                     }
-                    ForEach(d.incidents) { inc in
+                    ScopedForEach("incident", d.incidents) { inc in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text(inc.type).font(.body.weight(.semibold))

@@ -248,7 +248,7 @@ struct ReferralsView: View {
                 if loaded, let total, let cut = referralsCutText(shown: referrals.count, total: total) {
                     Text(cut).font(.callout).foregroundStyle(Color.secondaryText)
                 }
-                ForEach(referrals) { referral in
+                ScopedForEach("referral", referrals) { referral in
                     OpenRow(value: referral.id) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
@@ -302,7 +302,7 @@ struct ReferralsView: View {
                 case .counselors: CounselorsView()
                 }
             }
-            .navigationDestination(for: Int.self) { id in
+            .valueDestination(for: Int.self) { id in
                 // The list is refreshed after a review, assignment or conversion: going back does
                 // not reload it, and a referral handed to a colleague must leave it.
                 ReferralDetailView(referralId: id) { Task { await load() } }
@@ -400,7 +400,7 @@ struct ReferralDetailView: View {
                 if let dupes = duplicates, !dupes.isEmpty, detail.status != "Converted" {
                     HeadedSection("Possible duplicate — check before converting") {
                         // By position: two matches can read the same (same name, status and day).
-                        ForEach(Array(dupes.enumerated()), id: \.offset) { Text($0.element) }
+                        ForEach(dupes.enumerated().map { (id: "duplicate-\($0.offset)", text: $0.element) }, id: \.id) { Text($0.text) }
                     }
                 } else if duplicates != nil && detail.status != "Converted" {
                     HeadedSection("Duplicate check") {
@@ -506,7 +506,7 @@ struct ReferralDetailView: View {
                 // A repeat referral joins the record already on file (3.0.35 servers).
                 if (detail.status == "New" || detail.status == "Reviewed") && !duplicateClients.isEmpty {
                     HeadedSection("Already on file") {
-                        ForEach(duplicateClients) { dc in
+                        ScopedForEach("duplicate-client", duplicateClients) { dc in
                             Button("Attach to \(dc.name) (\(dc.status))") { attachTarget = dc }
                                 .disabled(busy)
                                 .accessibilityHint(Platform.isMac ? "" : Self.attachHelp)
