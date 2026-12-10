@@ -390,17 +390,19 @@ enum BorderedColours {
     static func drawn(brand: RGB, dark: Bool, increased: Bool, atLeast: Double = 7) -> Drawn {
         let under = backdrops(dark: dark, increased: increased)
         let picked = pick(brand: brand, dark: dark, over: under, atLeast: atLeast)
-        let fills = under.map { fill(tint: picked.tint, over: $0, dark: dark) }
-        let fill = fills.min { contrast(picked.label, $0) < contrast(picked.label, $1) } ?? (dark ? .black : .white)
-        let away: RGB = picked.label.luminance < fill.luminance ? .white : .black
-        let dimmedFill = grey(fill)
+        // The local is `chosen`, not `fill`: a local named like the function it is made from is
+        // a "circular reference" to Xcode 26 (GitHub's Mac), though Xcode 27 accepts it.
+        let fills = under.map { Self.fill(tint: picked.tint, over: $0, dark: dark) }
+        let chosen: RGB = fills.min { contrast(picked.label, $0) < contrast(picked.label, $1) } ?? (dark ? .black : .white)
+        let away: RGB = picked.label.luminance < chosen.luminance ? .white : .black
+        let dimmedFill = grey(chosen)
         let end: RGB = dark ? .white : .black
         var dimmedLabel = end
         for step in 1...20 {
             let candidate = dimmedFill.mixed(with: end, Double(step) / 20)
             if contrast(candidate, dimmedFill) >= dimmedAtLeast { dimmedLabel = candidate; break }
         }
-        return Drawn(label: picked.label, fill: fill, pressed: fill.mixed(with: away, 0.5),
+        return Drawn(label: picked.label, fill: chosen, pressed: chosen.mixed(with: away, 0.5),
                      dimmedLabel: dimmedLabel, dimmedFill: dimmedFill, border: increased ? picked.label : nil)
     }
 }
