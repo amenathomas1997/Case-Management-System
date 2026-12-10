@@ -606,20 +606,24 @@
     const parts = (meta.stretches || []).filter(s => s.track === track).sort((a, b) => a.stretch - b.stretch);
     if (!parts.length) { say('There is no sound kept for this recording.'); return; }
     player = { meta: meta, name: name, track: track, parts: parts, i: 0, url: null };
+    // The player opens named and with focus on its name at once; the sound follows when it has been read.
     show($('rec-player'), true);
-    await loadPart(0, false);
+    const loading = loadPart(0, false);
     focusOn($('rec-player-h'));
+    await loading;
   }
   async function loadPart(i, autoplay) {
     if (!player || i < 0 || i >= player.parts.length) return;
     player.i = i;
     const audio = $('rec-audio');
     if (player.url) { URL.revokeObjectURL(player.url); player.url = null; }
-    const blob = await Store.stretchBlob(player.meta.userId, player.meta.id, player.track, player.parts[i].stretch);
+    const mine = player;
     $('rec-player-h').textContent = 'Playing ' + player.name + (player.parts.length > 1 ? ', part ' + (i + 1) + ' of ' + player.parts.length : '');
     // Not the disabled attribute: the button in use would lose the keyboard's place at either end.
     $('rec-prev-part').setAttribute('aria-disabled', i === 0 ? 'true' : 'false'); $('rec-next-part').setAttribute('aria-disabled', i >= player.parts.length - 1 ? 'true' : 'false');
     show($('rec-prev-part'), player.parts.length > 1); show($('rec-next-part'), player.parts.length > 1);
+    const blob = await Store.stretchBlob(mine.meta.userId, mine.meta.id, mine.track, mine.parts[i].stretch);
+    if (player !== mine || mine.i !== i) return;   // closed, or moved to another part, while this one was being read
     if (!blob) { say('That part could not be read.'); return; }
     player.url = URL.createObjectURL(blob);
     audio.src = player.url;
