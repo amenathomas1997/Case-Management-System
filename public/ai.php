@@ -11,6 +11,18 @@ $post = fn(string $k): string => trim(is_string($_POST[$k] ?? null) ? $_POST[$k]
 $host = fn(string $url): string => strtolower((string)(parse_url($url, PHP_URL_HOST) ?? ''));
 $refused = false;
 
+// 4.47.0: the speech files for recording on the website (inc/speech_files.php). One press downloads
+// for about 25 seconds and says how far it got; pressing again goes on from the next file.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['speech_install'])) {
+    $was = speech_status();
+    $res = speech_install_step();
+    if ($res['downloaded']) audit($user['id'], 'speech.install', 'setting', null, count($res['downloaded']) . ' speech file' . (count($res['downloaded']) === 1 ? '' : 's') . ' downloaded for recording on the website (' . $res['installed'] . ' of ' . $res['total'] . ' installed)');
+    [$said, $kind] = speech_install_words($res);
+    if (!$res['downloaded'] && $res['error'] === null && $was['ready']) $said = 'The speech files were already installed. Nothing was downloaded.';
+    flash($said, $kind);
+    redirect('ai.php#speech-h');
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_ai'])) {
     $enabled = !empty($_POST['ai_enabled']) ? '1' : '0';
     $provider = isset($providers[$post('ai_provider')]) ? $post('ai_provider') : 'anthropic';
@@ -50,7 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_ai'])) {
         }
         $redactNow = !empty($_POST['ai_redact']);
         $redactWas = ai_redaction_on();
-        // Session recording in the apps (4.40.0): off unless turned on; the spoken notice on unless turned off.
+        // Session recording in the apps (4.40.0) and on the website (4.47.0): off unless turned on; the spoken notice on unless turned off.
         $recNow = !empty($_POST['recording_enabled']); $recWas = (setting('recording_enabled') ?? '0') === '1';
         $noticeNow = !empty($_POST['recording_spoken_notice']); $noticeWas = recording_spoken_notice();
         // All settings are saved together or not at all, the key first: a failure
@@ -83,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_ai'])) {
             . ($featChanges ? ' features: ' . implode(', ', $featChanges) : ''));
         // Its own entry when either recording setting changes, so it is easy to find in the audit log.
         if ($recNow !== $recWas || $noticeNow !== $noticeWas) {
-            audit($user['id'], 'recording.config', 'setting', null, 'Session recording in the apps ' . ($recNow ? 'on' : 'off') . ($recNow !== $recWas ? ' (changed)' : '')
+            audit($user['id'], 'recording.config', 'setting', null, 'Session recording in the apps and on the website ' . ($recNow ? 'on' : 'off') . ($recNow !== $recWas ? ' (changed)' : '')
                 . '; spoken notice ' . ($noticeNow ? 'on' : 'off') . ($noticeNow !== $noticeWas ? ' (changed)' : ''));
         }
         flash('AI assistant settings saved.');
@@ -192,9 +204,9 @@ page_header('AI assistant', $user, 'admin', [['admin.php', 'Administration']]);
     </fieldset>
 
     <fieldset>
-      <legend>Session recording in the apps</legend>
+      <legend>Session recording</legend>
       <div class="field">
-        <label><input type="checkbox" name="recording_enabled" value="1" <?= $recOn ? 'checked' : '' ?>> Let staff record sessions in the phone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member's microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)</label>
+        <label><input type="checkbox" name="recording_enabled" value="1" <?= $recOn ? 'checked' : '' ?>> Let staff record sessions in the phone and Mac apps, and on the website in Chrome or Edge (in the room, or on a computer a call in Zoom, Teams, FaceTime, Remote Incident Manager or another program together with the staff member's microphone; speech is turned into text on the phone or computer, and the audio never leaves it)</label>
       </div>
       <div class="field">
         <label><input type="checkbox" name="recording_spoken_notice" value="1" <?= $noticeOn ? 'checked' : '' ?>> Say 'This session is being recorded for case notes.' when a recording starts</label>
@@ -206,6 +218,21 @@ page_header('AI assistant', $user, 'admin', [['admin.php', 'Administration']]);
   </form>
   <p class="muted" style="margin-top:1rem;">Status: <strong><?= $active ? 'Active (' . h($providers[$savedProvider]['label']) . ')' : ($savedEnabled ? 'Enabled, but not fully configured (needs an API key' . ($savedProvider === 'custom' ? ' and base URL' : '') . ')' : 'Off') ?></strong>
     <?= ai_redaction_on() ? ' · <span class="badge badge-closed">Redaction on</span>' : ' · <span class="badge badge-pending">Redaction off</span>' ?></p>
+</section>
+
+<?php // 4.47.0: recording on the website turns speech into text in the staff member's browser with
+// open-source speech software this site downloads once and then serves itself.
+$speech = speech_status(); ?>
+<section class="card" aria-labelledby="speech-h">
+  <h2 id="speech-h" tabindex="-1">Speech files for recording on the website</h2>
+  <p>To record on the website, each staff computer turns speech into text in its own browser, so the audio never leaves that computer. That needs open-source speech software (transformers.js, ONNX Runtime and the Whisper base English model, <?= h(speech_size_words((int)$speech['bytes'])) ?> in all). This website downloads it once from cdn.jsdelivr.net and huggingface.co, checks every file, and from then on sends it to staff browsers itself. The phone and Mac apps do not use it.</p>
+  <p><strong>Status:</strong> <?= $speech['ready'] ? 'Installed (' . (int)$speech['total'] . ' files).' : ((int)$speech['installed'] > 0 ? (int)$speech['installed'] . ' of ' . (int)$speech['total'] . ' files installed. Choose Install the speech files to go on.' : 'Not installed. Recording on the website is not offered until it is.') ?></p>
+  <?php if (!$speech['ready']): ?>
+  <form method="post" action="ai.php">
+    <?= csrf_field() ?>
+    <button type="submit" name="speech_install" value="1" class="btn btn-primary">Install the speech files (<?= h(speech_size_words((int)$speech['bytes'])) ?>)</button>
+  </form>
+  <?php endif; ?>
 </section>
 
 <?php

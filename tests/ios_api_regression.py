@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.46.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "78"') == 3,
-             'the app, widget and Mac app are version 4.46.0 (78)')
+static_check(project_yml.count('MARKETING_VERSION: "4.47.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "79"') == 3,
+             'the app, widget and Mac app are version 4.47.0 (79)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -6666,19 +6666,19 @@ def _r2target(name):
 _r2macapp, _r2macwidget = _r2target('CaseManagementMac'), _r2target('CaseManagementMacWidget')
 _r2pbx = (root / 'ios/CaseManagement.xcodeproj/project.pbxproj').read_text()
 _r2widgetplist = plistlib.loads((root / 'ios/MacWidget/Info.plist').read_bytes())
-static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.46\.0"\n    CURRENT_PROJECT_VERSION: "78"\n', _r2yml)
+static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.47\.0"\n    CURRENT_PROJECT_VERSION: "79"\n', _r2yml)
              and 'groups: [macVersion]' in _r2macapp and 'groups: [macVersion]' in _r2macwidget
              and 'MARKETING_VERSION:' not in _r2macapp and 'MARKETING_VERSION:' not in _r2macwidget
              and 'CFBundleShortVersionString: $(MARKETING_VERSION)' in _r2macwidget and 'CFBundleVersion: $(CURRENT_PROJECT_VERSION)' in _r2macwidget
              and 'postBuildScripts' not in _r2macwidget and 'PlistBuddy' not in _r2yml
-             and _r2yml.count('MARKETING_VERSION: "4.46.0"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "78"') == 3,
+             and _r2yml.count('MARKETING_VERSION: "4.47.0"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "79"') == 3,
              '4.45.0 round 2 IOS2-2: the Mac app and its widget take one version setting group, the widget\'s Info.plist is filled from build settings (no script writes into the built widget), and the version is still written in three places')
-static_check(_r2pbx.count('MARKETING_VERSION = 4.46.0;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 78;') == 8
-             and not re.search(r'MARKETING_VERSION = (?!4\.46\.0;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!78;)', _r2pbx)
+static_check(_r2pbx.count('MARKETING_VERSION = 4.47.0;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 79;') == 8
+             and not re.search(r'MARKETING_VERSION = (?!4\.47\.0;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!79;)', _r2pbx)
              and _r2widgetplist.get('CFBundleShortVersionString') == '$(MARKETING_VERSION)' and _r2widgetplist.get('CFBundleVersion') == '$(CURRENT_PROJECT_VERSION)'
              and 'Version as the Mac app' not in _r2pbx
              and all(name in _r2pbx for name in list(_r2) + list(_r2mac)),
-             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.46.0 (78) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
+             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.47.0 (79) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
 _r2check = _r2rel[_r2rel.index('plist_value() {'):_r2rel.index('# Asks a yes/no question')]
 with tempfile.TemporaryDirectory(prefix='cms-r2widget-') as _r2tmp:
     def _r2bundle(name, app, widget):

@@ -186,7 +186,7 @@ foreach (['settings', 'phone_apps', 'ai', 'federation'] as $p445) {
     $web445a .= $out;
 }
 check(!str_contains($web445a, 'data-stored') && !str_contains($web445a, 'data-field') && !str_contains($web445a, 'save_details') && str_contains($web445a, 'name="csrf"')
-    && str_contains($web445a, 'Let staff record sessions in the phone and Mac apps (') && !str_contains($web445a, 'record sessions in the iPhone app'),
+    && str_contains($web445a, 'Let staff record sessions in the phone and Mac apps, and on the website in Chrome or Edge (') && !str_contains($web445a, 'record sessions in the iPhone app'),
     'Website: its pages carry none of the marks made for the apps, keep their form token, and the recording setting names the phone and Mac apps');
 putenv('CMS_TEST_SESSION_ADD');
 
@@ -380,7 +380,7 @@ $reviewed445 = [
     'offices' => ['save_office', 'set_active'], 'lists' => ['save_lists'], 'wording' => ['save_wording'], 'email_templates' => ['save_tpl'], 'referral_settings' => ['reset_form', 'save_form'],
     'custom_fields' => ['is_active', 'on_referral', 'required', 'save_field'], 'funding_agencies' => ['is_active', 'save_agency'], 'pricing' => ['save_pricing', 'sliding_on', 'vr_first'],
     'sms' => ['include_location', 'save_sms_options', 'send_test'],
-    'ai' => ['ai_baa_confirmed', 'ai_enabled', 'ai_redact', 'clear_key', 'feat', 'recording_enabled', 'recording_spoken_notice', 'save_ai'],
+    'ai' => ['ai_baa_confirmed', 'ai_enabled', 'ai_redact', 'clear_key', 'feat', 'recording_enabled', 'recording_spoken_notice', 'save_ai', 'speech_install'],
     'federation' => ['enabled', 'save', 'test', 'use_graph'], 'phone_apps' => ['download_kit', 'save_details'], 'qbo' => ['qbo_disconnect', 'qbo_since', 'qbo_sync'],
     'update' => ['download', 'have_backup', 'install', 'restore_previous'], 'upgrade' => ['have_backup', 'run_upgrade'], 'system_health' => ['check_backup', 'forget_keys', 'save_graph_expiry', 'test_email'],
 ];

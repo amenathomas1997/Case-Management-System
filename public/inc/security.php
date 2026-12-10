@@ -200,6 +200,14 @@ function csp_policy(string $formAction = ''): string {
         . ($formAction !== '' ? ' ' . $formAction : '') . "; frame-ancestors 'none'";
 }
 
+/** The policy for the website's recorder (4.47.0: record.php, and every file speech_file.php
+ *  serves, since a worker takes its policy from its own script's reply). As csp_policy(), plus
+ *  'wasm-unsafe-eval' so the speech model's WebAssembly may be compiled, and the workers and
+ *  requests it needs, all from this origin only. */
+function csp_policy_recorder(): string {
+    return "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+}
+
 /* ---- 4.39.0: Microsoft sign-in for the phone apps (RFC 8252: system browser, PKCE, one-time code) ----
    Microsoft still returns to sso.php. A sign-in the app started ends in the app: a refusal at once
    with a one-time code carrying the website's message, a success only after the person confirms on

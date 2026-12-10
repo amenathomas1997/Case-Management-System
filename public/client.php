@@ -485,6 +485,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
     // saved with the note below.
     [$upValues, $upErrs] = session_update_checked(session_update_posted($_POST, $id));
     $noteErrs += $upErrs;
+    // 4.47.0: a new note drafted from a recording made on the website carries the recording's
+    // details (inc/recording_web.php); they are checked as the apps' are and saved with the note.
+    $recRaw = $noteId > 0 ? null : recording_web_posted($_POST);
+    $recVal = null;
+    if ($recRaw !== null) {
+        if (!recording_ready()) $noteErrs['note_content'] = 'This website needs its database upgrade (4.40.0) before a note from a session recording can be saved.';
+        elseif (is_string($_POST['addendum_to'] ?? null) && $_POST['addendum_to'] !== '') $noteErrs['note_content'] = 'A session recording cannot be attached to an addendum. Save it as a new note instead.';
+        else {
+            [$recVal, $recErr] = recording_input($recRaw);
+            if ($recErr !== null) $noteErrs['note_content'] = 'The recording\'s details did not arrive as they should, so the note was not saved. Open the recording again from Recordings in this browser and choose Write the note. (' . $recErr . ')';
+            elseif ($recVal['mode'] === 'call' && !recording_mode_ready()) { $recVal = null; $noteErrs['note_content'] = RECORDING_CALL_UPGRADE_MSG; }
+        }
+    }
     // The training track the note is about (4.31.0: the editor has a track picker, preselected
     // to the session's track in session mode). Only this client's own tracks; none is a
     // general note. An edit that sends no track keeps the one it has.
@@ -612,10 +625,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
         try {
             $pdo->prepare('INSERT INTO client_notes (client_id, track_id, note_type, note_format, subject, body, birp_behavior, birp_intervention, birp_response, birp_plan, author_id, idem_key, addendum_to' . ($linkSess ? ', session_id' : '') . ') VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?' . ($linkSess ? ',?' : '') . ')')
                 ->execute(array_merge([$id, $noteTrack, $type, $noteFormat, $subject, $body, $birpCols[0], $birpCols[1], $birpCols[2], $birpCols[3], $user['id'], $idem, $addendumTo], $linkSess ? [(int)$noteSess['id']] : []));
+            $newNoteId = (int)$pdo->lastInsertId();
             $added = save_note_homework($id, (int)($_POST['hw_track'] ?? 0), $_POST, (int)$user['id']);
             $upDone = session_update_save($id, $upValues, (int)$user['id']);
+            if ($recVal !== null && $addendumTo === null) recording_save($newNoteId, $id, $recVal, (int)$user['id'], RECORDING_WEB_APP);
             if ($linkSess) sessnote_written((int)$noteSess['id'], (int)$user['id']);
             $pdo->commit();
+            // The browser that holds the recording is told, on the next page, that its note is saved.
+            if ($recVal !== null && $addendumTo === null && $recRaw['local_id'] !== '') $_SESSION['recording_saved'] = $recRaw['local_id'];
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             // The same key saved by a request that finished first: already done.
@@ -1174,7 +1191,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ai_do'])) $aiHomework
 $aiUpdates = session_update_held('client_note_updates', $id);
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ai_do'])) $aiUpdates = session_update_reposted($_POST, $id) ?? $aiUpdates;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ai_do']) && !ai_enabled()) {
-    flash('The AI assistant is turned off, so nothing was drafted.' . ($noteSrc !== null ? ' What you typed is still in the form.' : ''), 'error');
+    flash('The AI assistant is turned off, so nothing was drafted.' . ($noteIn('from_recording') === '1' ? ' The recording and its text are still in this browser.' : ($noteSrc !== null ? ' What you typed is still in the form.' : '')), 'error');
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do'])) {
     $what = (string)$_POST['ai_do'];
@@ -1183,11 +1200,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
         $fmt = (isset(NOTE_FORMATS[$_POST['note_format'] ?? '']) && $_POST['note_format'] !== 'free') ? $_POST['note_format'] : 'BIRP';
         $raw = trim((string)($_POST['body'] ?? ''));
         foreach (['sec1', 'sec2', 'sec3', 'sec4'] as $sf) { $v = trim((string)($_POST[$sf] ?? '')); if ($v !== '') $raw .= "\n" . $v; }
-        if ($raw === '') { flash('Paste your messy session notes in the box first, then Generate.', 'error'); }
+        // 4.47.0: the text is a recording's, made on the website (the recorder posts here). Its details
+        // are checked first; a call's text is labelled by speaker and the AI is told so, as in the apps.
+        $genRec = recording_web_posted($_POST);
+        $genRecErr = null;
+        if ($genRec !== null) {
+            [$genRecVal, $genRecErr] = recording_input($genRec);
+            if ($genRecErr !== null) $genRecErr = 'The recording\'s details did not arrive as they should, so no note was drafted. Open the recording again from Recordings in this browser and choose Write the note.';
+            elseif (mb_strlen($raw) > RECORDING_TEXT_LIMIT) $genRecErr = RECORDING_TOO_LONG_MSG;
+        }
+        if ($raw === '') { flash($genRec !== null ? 'The recording has no text, so no note was drafted.' : 'Paste your messy session notes in the box first, then Generate.', 'error'); }
+        elseif ($genRecErr !== null) { flash($genRecErr, 'error'); }
         else {
             // 4.46.0: the same reply drafts progress on the client's open goals (the note's track first) and follow-up tasks.
             $genTrack = is_string($_POST['track_id'] ?? null) && ctype_digit($_POST['track_id']) ? (int)$_POST['track_id'] : 0;
-            $g = ai_generate_case_note($raw, $fmt, $client, (int)$user['id'], '', ['goals' => session_update_goals($id, $genTrack ?: null), 'hours' => false]);
+            $g = ai_generate_case_note($raw, $fmt, $client, (int)$user['id'], $genRec !== null && $genRec['mode'] === 'call' ? recording_call_prompt_rule() : '',
+                ['goals' => session_update_goals($id, $genTrack ?: null), 'hours' => false]);
             if ($g['ok']) {
                 $aiSectionFormat = $fmt; $aiSections = $g['sections']; $aiQuestions = $g['questions'];
                 $aiHomework = array_map(fn($hw) => $hw + ['include' => true], $g['homework']);
@@ -1197,11 +1225,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
                 flash('Generated a ' . $fmt . ' note from your notes — review the sections'
                     . ($aiQuestions ? ', answer the check questions' : '')
                     . ($aiHomework ? ', confirm the homework' : '') . session_update_review_words($aiUpdates) . ', then Save note.'
-                    . ' Your pasted notes are still in the narrative box and are saved after the sections under "Narrative" — clear that box if the sections already cover them.'
+                    . ($genRec !== null
+                        // The recording's text is not a narrative for the note: it leaves the form and stays with the recording.
+                        ? ' The text of the recording is not saved in the note; it stays with the recording in this browser.'
+                        : ' Your pasted notes are still in the narrative box and are saved after the sections under "Narrative" — clear that box if the sections already cover them.')
                     . (!empty($g['updates_note']) ? ' ' . $g['updates_note'] : ''));
-            } else flash($g['error'], 'error');
-            audit($user['id'], 'ai.draft', 'client', $id, 'case-note generate (' . $fmt . ')');
+                $genRecDrafted = $genRec !== null;
+            } else flash($g['error'] . ($genRec !== null ? ' The recording and its text are still in this browser: open Recordings in this browser to try again.' : ''), 'error');
+            audit($user['id'], 'ai.draft', 'client', $id, 'case-note generate (' . $fmt . ')' . ($genRec !== null ? ' from a ' . ($genRec['mode'] === 'call' ? 'recording of a call' : 'session recording') . ' made on the website, ' . number_format(mb_strlen($raw)) . ' characters' : ''));
         }
+        // A recording's text never stays in the form; when no note was drafted from it, its details leave too,
+        // so a note typed by hand afterwards is not saved as one drafted from a recording.
+        $genRecPosted = $genRec !== null;
         $tab = 'notes';
     } elseif ($what === 'note') {
         $raw = trim((string)($_POST['body'] ?? ''));
@@ -1706,13 +1741,28 @@ $notesShown = $showAllNotes ? $notes : array_slice($notes, 0, 20);
     <?php elseif ($addendumParent): ?><input type="hidden" name="addendum_to" value="<?= (int)$addendumParent['id'] ?>">
     <?php elseif ($sessNote !== null): ?><input type="hidden" name="session_id" value="<?= (int)$sessNote['id'] ?>"><input type="hidden" name="session_back" value="<?= h($sessBack) ?>"><?php endif; // The same key while this note is being written (a refused save, an AI button), a new one after it is saved; an edit carries one too (4.28.0), so sending it twice adds its homework once. ?>
     <input type="hidden" name="idem_key" value="<?= h(preg_match('/^[0-9a-fA-F-]{36}$/D', $noteIn('idem_key')) ? $noteIn('idem_key') : new_note_key()) ?>">
+    <?php // 4.47.0: a note being drafted from a recording made on the website carries the recording's details.
+    // What the recorder itself sent (from_recording) is a recording's text, however it reached this form:
+    // posted now, or kept across a sign-in or a refused token. Unless a note was drafted from it just now,
+    // the text and the recording's details leave the form, so the text is never saved as a narrative and a
+    // note typed by hand is never saved as one drafted from a recording.
+    $noteFromRecorder = $noteSrc !== null && $noteIn('from_recording') === '1';
+    $noteRecLost = $noteFromRecorder && empty($genRecDrafted);
+    $noteRec = (!$editNote && !$addendumParent && $noteSrc !== null && !$noteRecLost && (empty($genRecPosted) || !empty($genRecDrafted))) ? recording_web_posted($noteSrc) : null;
+    if ($noteRecLost): ?>
+    <p id="note-rec-line">No note was drafted from the recording. The recording and its text are still in that browser: open <a href="record.php">Recordings in this browser</a> and choose Write the note.</p>
+    <?php elseif ($noteRec !== null): ?><?= recording_web_fields_html($noteRec) ?>
+    <p class="muted" id="note-rec-line"><?= h(recording_web_form_words($noteRec)) ?></p>
+    <?php elseif (!$editNote && !$addendumParent && recording_web_offered()): ?>
+    <p><a class="btn btn-secondary" href="<?= h(recording_web_url($id, (int)($sessNote['track_id'] ?? 0), (int)($sessNote['id'] ?? 0))) ?>">Record this session<span class="visually-hidden">: opens the recorder, in Chrome or Edge. Speech is turned into text on this computer and comes back here as a drafted note.</span></a></p>
+    <?php endif; ?>
     <div class="field">
       <label for="note_type">Note type</label>
       <select id="note_type" name="note_type"><?= select_options(cms_choices('note_types', $editNote['note_type'] ?? null), $noteSrc !== null ? ($noteIn('note_type') ?: null) : ($editNote['note_type'] ?? ($addendumParent ? 'Addendum' : null))) ?></select>
     </div>
     <div class="field">
       <label for="subject">Subject <span aria-hidden="true">*</span><span class="visually-hidden"> (required)</span></label>
-      <input type="text" id="subject" name="subject" required maxlength="255" value="<?= h($noteSrc !== null ? $noteIn('subject') : ($editNote['subject'] ?? ($addendumParent ? mb_substr('Addendum: ' . $addendumParent['subject'], 0, 255) : ($sessNote !== null ? sessnote_subject((string)$sessNote['start_at']) : '')))) ?>" <?= field_aria('subject') ?>>
+      <input type="text" id="subject" name="subject" required maxlength="255" value="<?= h($noteSrc !== null && !($noteFromRecorder && $noteIn('subject') === '') ? $noteIn('subject') : ($editNote['subject'] ?? ($addendumParent ? mb_substr('Addendum: ' . $addendumParent['subject'], 0, 255) : ($sessNote !== null ? sessnote_subject((string)$sessNote['start_at']) : '')))) ?>" <?= field_aria('subject') ?>>
       <?= field_error('subject') ?>
     </div>
     <?php // The training track the note is about (4.31.0); in session mode, the session's track.
@@ -1733,7 +1783,8 @@ $notesShown = $showAllNotes ? $notes : array_slice($notes, 0, 20);
     $secVals = [];
     for ($i = 0; $i < 4; $i++) $secVals[$i] = $aiSections[$i] ?? ($noteSrc !== null ? $noteIn('sec' . ($i + 1)) : ($editNote ? (string)$editCols[$i] : ''));
     if ($aiNoteDraft !== null) $bodyVal = $aiNoteDraft;
-    elseif ($noteSrc !== null) $bodyVal = $noteIn('body');
+    // 4.47.0: after a note was drafted from a recording, its text leaves the form (it stays with the recording).
+    elseif ($noteSrc !== null) $bodyVal = (!empty($genRecPosted) || $noteFromRecorder) ? '' : $noteIn('body');
     elseif ($editNote && implode('', $editCols) !== '') {
         // Structured: the sections hold the note. Only a 'Narrative' part saved
         // after them comes back into the narrative box, so saving never drops it.

@@ -102,9 +102,9 @@ $setting440('recording_enabled', null); $setting440('recording_spoken_notice', n
 check($st === 200 && ($d['recording'] ?? null) === ['enabled' => false, 'spoken_notice' => true, 'keep_days' => 30, 'calls' => true] && RECORDING_KEEP_DAYS === 30,
     'S1/S2: recording is off by default; me sends recording {enabled false, spoken_notice true, keep_days 30; 4.42.0: calls true once the database can keep a call}');
 [$code, $out] = $page440('ai', []);
-$recLabel440 = 'Let staff record sessions in the phone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member\'s microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)';   // 4.42.0: the Mac too
+$recLabel440 = 'Let staff record sessions in the phone and Mac apps, and on the website in Chrome or Edge (in the room, or on a computer a call in Zoom, Teams, FaceTime, Remote Incident Manager or another program together with the staff member\'s microphone; speech is turned into text on the phone or computer, and the audio never leaves it)';   // 4.42.0: the Mac too
 $noticeLabel440 = 'Say \'This session is being recorded for case notes.\' when a recording starts';
-check(str_contains($out, '<legend>Session recording in the apps</legend>')
+check(str_contains($out, '<legend>Session recording</legend>')
     && str_contains($out, '<label><input type="checkbox" name="recording_enabled" value="1" > ' . $recLabel440 . '</label>')
     && str_contains($out, '<label><input type="checkbox" name="recording_spoken_notice" value="1" checked> ' . $noticeLabel440 . '</label>'),
     'S1: AI assistant settings has its own fieldset, the hint inside each label, recording unchecked and the spoken notice checked by default');
@@ -113,11 +113,11 @@ $aiForm440 = ['save_ai' => '1', 'ai_enabled' => '1', 'ai_provider' => 'openai', 
 [$code, $out] = $page440('ai', [], $aiForm440 + ['recording_enabled' => '1', 'recording_spoken_notice' => '1']);
 [$st, $d] = $req440('GET', 'me');
 check(setting('recording_enabled') === '1' && $d['recording'] === ['enabled' => true, 'spoken_notice' => true, 'keep_days' => 30, 'calls' => true]
-    && $audits440('recording.config') === 1 && $lastAudit440('recording.config') === 'Session recording in the apps on (changed); spoken notice on',
+    && $audits440('recording.config') === 1 && $lastAudit440('recording.config') === 'Session recording in the apps and on the website on (changed); spoken notice on',
     'S1/S2: turning recording on is saved, audited on its own, and the apps read enabled true');
 [$code, $out] = $page440('ai', [], $aiForm440 + ['recording_enabled' => '1']);
 [$st, $d] = $req440('GET', 'me');
-check($d['recording']['spoken_notice'] === false && $audits440('recording.config') === 2 && $lastAudit440('recording.config') === 'Session recording in the apps on; spoken notice off (changed)',
+check($d['recording']['spoken_notice'] === false && $audits440('recording.config') === 2 && $lastAudit440('recording.config') === 'Session recording in the apps and on the website on; spoken notice off (changed)',
     'S1: turning the spoken notice off is saved and audited; the apps read spoken_notice false');
 [$code, $out] = $page440('ai', [], $aiForm440 + ['recording_enabled' => '1', 'recording_spoken_notice' => '1']);
 [$code, $out] = $page440('ai', [], $aiForm440 + ['recording_enabled' => '1', 'recording_spoken_notice' => '1']);

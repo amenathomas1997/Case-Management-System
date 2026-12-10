@@ -84,6 +84,7 @@ if (!function_exists('staff_guide_topics')) {
                 'guide-ai-review' => 'How do I check AI work?',
                 'guide-voice' => 'How do I use the voice assistant?',
                 'guide-recording' => 'How do I record a session or a call in the apps?',
+                'guide-recording-web' => 'How do I record a session or a call on the website?',
             ]],
             'guide-iphone' => ['How do I use the iPhone app?', [
                 'iphone-signin' => 'How do I sign in?',
@@ -748,6 +749,20 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
 <?= $sgH(4, 'guide-recording') ?>
 <p>An administrator turns session recording on in AI assistant settings. In the iPhone or Mac app, on a client's note, choose Record session. Confirm each time that everyone agreed to be recorded, then record. The audio stays on your phone or Mac for <?= RECORDING_KEEP_DAYS ?> days and is turned into text there. After you stop, choose Generate structured note, then read and fix the note before you save it. The note says it was drafted from a recording.</p>
 <p>On a Mac, choose What to record: This room (microphone), or A call on this Mac and my microphone. For a call in Zoom, FaceTime, Microsoft Teams, Remote Incident Manager or a browser, choose Call sound from: All sound on this Mac, or the call's app. The first time, the Mac asks to allow it; if it was refused, open System Settings, Privacy &amp; Security, Screen &amp; System Audio Recording, and turn the app on under System Audio Recording Only. The app cannot speak the notice into a call: say "This session is being recorded for case notes." yourself and tick I said the notice. Wear headphones on a call so your microphone does not pick up the call's sound, and always when VoiceOver is on. With Remote Incident Manager, turn on its voice conversation setting so the other person's voice plays on your Mac; the other computer's screen reader may be heard in the recording, and the AI is told that speech describes their screen and is not something the client said. The transcript marks each line Staff member or Others on the call.</p>
+
+<?= $sgH(4, 'guide-recording-web') ?>
+<p>You can also record on the website, on a Windows computer or a Mac, in a current version of Google Chrome or Microsoft Edge. Firefox and Safari cannot do it. An administrator turns session recording on and installs the speech files once, in AI assistant settings.</p>
+<ol>
+  <li>Open the client's Client Notes tab, open the Add a note form and choose Record this session.</li>
+  <li>Choose what to record: this room with the computer's microphone, or a call on this computer together with your microphone. For a call, type the program the call is in, for example Zoom.</li>
+  <li>Make sure everyone has agreed, then choose the button. For the room, the computer says "This session is being recorded for case notes." if your administrator left that on. On a call, say it yourself first.</li>
+  <li>For a call, the browser now asks what to share. Choose Entire Screen, or the window the call is in. Turn on Also share system audio (it may be named Also share app audio or Also share tab audio). Choose Share. Only the sound is kept, never the picture, and you keep hearing the call.</li>
+  <li>Pause and Resume as you need. Choose Stop and keep the recording when the session ends.</li>
+  <li>The computer turns the speech into text. Keep the page open; you can use other tabs and programs meanwhile. The first time in each browser, the speech files (about 105 MB) are loaded from this website first.</li>
+  <li>Choose Write the note. The note form opens with the drafted note. Read it, fix it and save it. The note says it was drafted from a recording made on the website.</li>
+</ol>
+<p>The audio never leaves your computer. It is kept in that browser, encrypted, for <?= RECORDING_KEEP_DAYS ?> days, and then deleted. Recordings in this browser (the link under the recorder) lists what is kept: you can play a recording, turn it into text again after an interruption, write its note or delete it. A recording is only on the computer and in the browser it was made in. Clearing the browser's site data deletes it, and a private (incognito) window keeps it only until the window is closed.</p>
+<p>Wear headphones, on a call and whenever a screen reader is on, so the microphone does not record the call's sound or the screen reader. Sharing Entire Screen with system audio records every sound the computer plays, your own screen reader included; sharing only the call's window keeps to the call where the browser offers that. On a Mac, recording a call's sound needs macOS 14.2 or later. With Remote Incident Manager, turn on its voice conversation setting so the other person's voice plays on your computer; the other computer's screen reader may be heard in the recording. The text of a call marks each line Staff member or Others on the call. If sharing stops during a call, the page says so, your microphone goes on recording, and you can choose the call's sound again.</p>
 
 <?= $sgH(3, 'guide-iphone') ?>
 <p>The iPhone app works with VoiceOver. It covers daily work: clients, tracks, notes, hours, the schedule, Tasks, Notifications, Portal requests, Intake progress and Invoices. In Invoices you can mark a draft submitted from its Actions rotor. Client records you have opened can be read without a connection. The app links to this user guide and to the privacy notice.</p>

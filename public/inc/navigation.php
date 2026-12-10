@@ -55,7 +55,7 @@ function cms_help_sections(): array {
         'invoices.php' => 'guide-billing', 'contracts.php' => 'guide-contracts',
         'analytics.php' => 'guide-reports', 'rsa_report.php' => 'guide-report-rsa', 'outcomes.php' => 'guide-report-outcomes', 'funder_report.php' => 'guide-report-funder',
         'report.php' => 'guide-client-reports', 'eval_report.php' => 'guide-client-reports',
-        'ai_tools.php' => 'guide-ai', 'account.php' => 'guide-account',
+        'ai_tools.php' => 'guide-ai', 'record.php' => 'guide-recording-web', 'account.php' => 'guide-account',
         'admin.php' => 'guide-admin', 'users.php' => 'guide-users', 'audit.php' => 'guide-audit', 'trash.php' => 'guide-trash', 'system_health.php' => 'guide-monitoring',
     ];
 }

@@ -38,6 +38,14 @@ Ubuntu, PHP 8.1 (the production version), Node 20 and Python 3.12. Steps:
    Playwright: no unlabelled controls, duplicate ids or broken ARIA references, no page wider than the
    screen at 320 and 1280 pixels with 100% and 200% text, and the keyboard checks. A failure lists each
    page (its file name names the page) and the problem.
+5. **tests/recorder_browser.cjs** (4.47.0): recording on the website, in Chrome with Playwright. The
+   speech software and model (about 102 MB) are downloaded with the website's own installer
+   (`tests/recorder_browser/fetch.php`, every file checked against its SHA-256) and kept in the
+   workflow's cache; Chrome's fake microphone plays a sentence made with espeak-ng; the page records
+   it, keeps it encrypted, turns it into text with the real model and fills the note form. The log
+   prints what the model heard. The browser's share dialog is stood in for (a CI machine has no
+   screen or sound), and nothing but the test's own server on 127.0.0.1 can be reached. It runs only
+   here: started anywhere else it prints SKIP and stops.
 
 ### Job 2: iOS simulator build (optional)
 

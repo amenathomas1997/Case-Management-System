@@ -99,9 +99,20 @@ function recording_summary(array $r): string {
     // The time alone when the agreement was confirmed on the day of the recording, else the date too.
     $when = $conTs !== false && $recTs !== false && date('Y-m-d', $conTs) === date('Y-m-d', $recTs) ? date('g:i A', $conTs) : fmt_datetime_words((string)$r['consent_confirmed_at']);
     $name = trim((string)($r['recorded_by_name'] ?? ''));
-    return 'Drafted from a session recording made in the ' . (string)$r['app'] . ' on ' . fmt_date_words((string)$r['recorded_at'])
+    return 'Drafted from a session recording made ' . recording_made_where((string)$r['app']) . ' on ' . fmt_date_words((string)$r['recorded_at'])
         . ' (' . recording_duration_words((int)$r['duration_seconds']) . '). Everyone on the session agreed to be recorded (confirmed by '
-        . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . '). The recording stayed on that ' . ((string)$r['app'] === 'Mac app' ? 'Mac' : 'phone') . '.';
+        . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . '). ' . recording_stayed_words((string)$r['app']);
+}
+
+/** "in the Mac app", or "on the website" for a recording made in the website's recorder (4.47.0). */
+function recording_made_where(string $app): string {
+    return $app === 'website' ? 'on the website' : 'in the ' . $app;
+}
+
+/** Where the audio stayed: that phone, that Mac, or (4.47.0) the browser on that computer. */
+function recording_stayed_words(string $app): string {
+    if ($app === 'website') return 'The recording stayed in the browser on that computer.';
+    return 'The recording stayed on that ' . ($app === 'Mac app' ? 'Mac' : 'phone') . '.';
 }
 
 /** A recording row's mode: "call", or "room" for every other value (a row from before mig_4.42.0 has none). */
@@ -120,10 +131,10 @@ function recording_call_summary(array $r): string {
     $when = $conTs !== false && $recTs !== false && date('Y-m-d', $conTs) === date('Y-m-d', $recTs) ? date('g:i A', $conTs) : fmt_datetime_words((string)$r['consent_confirmed_at']);
     $name = trim((string)($r['recorded_by_name'] ?? ''));
     $source = trim((string)($r['call_source'] ?? ''));
-    return 'Drafted from a recording of a call made in the ' . (string)$r['app'] . ' on ' . fmt_date_words((string)$r['recorded_at'])
+    return 'Drafted from a recording of a call made ' . recording_made_where((string)$r['app']) . ' on ' . fmt_date_words((string)$r['recorded_at'])
         . ' (' . recording_duration_words((int)$r['duration_seconds']) . '), with the sound from ' . ($source !== '' ? $source : 'the call') . ' and the staff member\'s microphone.'
         . ' Everyone on the call agreed to be recorded (confirmed by ' . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . ').'
-        . ' The recording stayed on that ' . ((string)$r['app'] === 'Mac app' ? 'Mac' : 'phone') . '.';
+        . ' ' . recording_stayed_words((string)$r['app']);
 }
 
 /**
@@ -252,7 +263,7 @@ function recording_save(int $noteId, int $clientId, array $v, int $userId, strin
     if ($mode === 'call') {
         // The consent time comes before the source, and the source is cut if need be, so the whole
         // line fits the audit log's 255 characters and the confirmed time is never lost.
-        $head = 'Case note drafted from a recording of a call made in the ' . $app . ' on ' . fmt_date($v['recorded_at'])
+        $head = 'Case note drafted from a recording of a call made ' . recording_made_where($app) . ' on ' . fmt_date($v['recorded_at'])
             . ' (' . recording_duration_short((int)$v['duration_seconds']) . '). Everyone on the call agreed to be recorded (confirmed ' . fmt_datetime($v['consent_confirmed_at']) . '). Sound from ';
         $tail = ' and the staff member\'s microphone.';
         $source = (string)$v['call_source'];
@@ -261,7 +272,7 @@ function recording_save(int $noteId, int $clientId, array $v, int $userId, strin
         audit($userId, 'note.recording', 'client', $clientId, $head . $source . $tail);
         return;
     }
-    audit($userId, 'note.recording', 'client', $clientId, 'Case note drafted from a session recording made in the ' . $app . ' on ' . fmt_date($v['recorded_at'])
+    audit($userId, 'note.recording', 'client', $clientId, 'Case note drafted from a session recording made ' . recording_made_where($app) . ' on ' . fmt_date($v['recorded_at'])
         . ' (' . recording_duration_short((int)$v['duration_seconds']) . '). Everyone on the session agreed to be recorded (confirmed ' . fmt_datetime($v['consent_confirmed_at']) . ').');
 }
 

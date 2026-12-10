@@ -208,7 +208,11 @@ foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/
 }
 sort($cspLines439);
 $confirmBranch439 = substr($ssoSrc439, (int)strpos($ssoSrc439, '$confirmNonce = bin2hex(random_bytes(16));'), 1200);
-check($cspLines439 === ["public/inc/bootstrap.php: header('Content-Security-Policy: ' . csp_policy());", "public/sso.php: header('Content-Security-Policy: ' . csp_policy(\$ssoApp['scheme'] . ':'));"]
+// 4.47.0: the website's recorder page and the speech files it loads send the recorder's own policy
+// (csp_policy_recorder(): the site policy plus WebAssembly compilation and this site's own workers).
+check($cspLines439 === ["public/inc/bootstrap.php: header('Content-Security-Policy: ' . csp_policy());", "public/record.php: header('Content-Security-Policy: ' . csp_policy_recorder());",
+        "public/speech_file.php: header('Content-Security-Policy: ' . csp_policy_recorder());", "public/sso.php: header('Content-Security-Policy: ' . csp_policy(\$ssoApp['scheme'] . ':'));"]
+    && csp_policy_recorder() === str_replace(["script-src 'self' 'unsafe-inline';", "style-src"], ["script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self';", "style-src"], $csp439)
     && strpos($confirmBranch439, "header('Content-Security-Policy: ' . csp_policy(\$ssoApp['scheme'] . ':'));") !== false
     && strpos($confirmBranch439, 'csp_policy(') < strpos($confirmBranch439, "page_header('Finish signing in to the app')"),
     'R1: every page sends the site policy; only the confirmation page replaces it, with its own validated app scheme: ' . implode(' | ', $cspLines439));

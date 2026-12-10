@@ -330,7 +330,7 @@ check($st === 422 && str_contains($d['error'], '(mode "call")') && $st2 === 422 
 /* ---- S5: the wording ---- */
 file_put_contents($tmp . '/core.php', $originalCore442);   // privacy.php loads inc/ai.php itself; no AI call is made from here on
 [$code, $out] = $page442('ai', []);
-check(str_contains($out, '> Let staff record sessions in the phone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member\'s microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)</label>')
+check(str_contains($out, '> Let staff record sessions in the phone and Mac apps, and on the website in Chrome or Edge (in the room, or on a computer a call in Zoom, Teams, FaceTime, Remote Incident Manager or another program together with the staff member\'s microphone; speech is turned into text on the phone or computer, and the audio never leaves it)</label>')
     && !str_contains($out, 'record sessions in the iPhone app ('),
     'S5: AI assistant settings says the iPhone and Mac apps, and its hint (inside the label) covers calls on a Mac');
 [$code, $out] = $page442('privacy', []);

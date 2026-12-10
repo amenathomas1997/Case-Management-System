@@ -91,6 +91,27 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund playwright@1.48.2)
           CMS_TEST_HTML_DIR="$RUNNER_TEMP/pages" NODE_PATH="$RUNNER_TEMP/pw/node_modules" node tests/accessibility_browser.js
 
+      # Recording on the website (4.47.0) in a real browser. The speech software and model are
+      # downloaded with the website's own installer (every file checked against its SHA-256) and
+      # kept between runs; Chrome's built-in fake microphone plays a spoken sentence made here with
+      # espeak-ng; the page records it, keeps it encrypted, turns it into text with the real model
+      # and fills the note form. Nothing but this test's own server on 127.0.0.1 can be reached.
+      - name: Speech files for the recorder test (cache)
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cms-speech
+          key: cms-speech-${{ hashFiles('public/inc/speech_manifest.php') }}
+
+      - name: tests/recorder_browser.cjs (Playwright + Chrome, real speech model)
+        if: ${{ !cancelled() }}
+        run: |
+          php tests/recorder_browser/fetch.php "$RUNNER_TEMP/cms-speech"
+          sudo apt-get install -y --no-install-recommends espeak-ng > /dev/null
+          espeak-ng -v en-us -s 135 -w "$RUNNER_TEMP/spoken.wav" "The client opened the mail program and sent a message to her counselor."
+          test -d "$RUNNER_TEMP/pw/node_modules/playwright" || (mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund playwright@1.48.2)
+          CMS_SPEECH_DIR="$RUNNER_TEMP/cms-speech" CMS_FAKE_SPEECH_WAV="$RUNNER_TEMP/spoken.wav" NODE_PATH="$RUNNER_TEMP/pw/node_modules" node tests/recorder_browser.cjs
+
       - name: tests/audit_regression.php
         if: ${{ !cancelled() }}
         run: bash .github/ci/fresh-db.sh cms_audit_test && php tests/audit_regression.php
