@@ -413,7 +413,10 @@ async function textReady(page) {
     assert.ok(biggest < 20000, 'the largest thing sent to the website was ' + biggest + ' bytes');
     pass('Everything the browser sent was JSON to recording_web.php or the note form (largest: ' + biggest + ' bytes), nothing went to any other address, and no audio was sent');
     assert.deepEqual(problems, []);
-    assert.ok(notes.every(n => /speech_file\.php|favicon/.test(n)), JSON.stringify(notes));
+    // The browser also notes the requests this test had refused on purpose (the stale token, answered 403 and sent again).
+    const refusedNotes = notes.filter(n => /status of 403 \(Forbidden\).*\/recording_web\.php$/.test(n));
+    assert.ok(refusedNotes.length <= (seen.refused || 0), JSON.stringify(notes));
+    assert.ok(notes.every(n => /speech_file\.php|favicon/.test(n) || refusedNotes.includes(n)), JSON.stringify(notes));
     pass('No script error was reported by the browser' + (notes.length ? ' (' + notes.length + ' optional speech files answered "not found", as expected)' : ''));
     await context.close();
   } finally {
