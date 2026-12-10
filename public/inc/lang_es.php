@@ -107,6 +107,7 @@ return [
 
     // ---- Survey copy ----
     '. Three quick questions — it takes under a minute.' => '. Tres preguntas rápidas — toma menos de un minuto.',
+    '. There are three short questions.' => '. Son tres preguntas cortas.',
     '1. Overall, how satisfied are you with your training? *' => '1. En general, ¿qué tan satisfecho está con su capacitación? *',
     '2. How well did the training meet your goals? *' => '2. ¿Qué tan bien cumplió la capacitación con sus metas? *',
 
@@ -599,6 +600,7 @@ return [
 
     // ---- portal.php: times offered on a request (3.0.52) ----
     'Choose a time' => 'Elija una hora',
+    'On this page' => 'En esta página',
     'Confirm this time' => 'Confirmar esta hora',
     'Choose one of the times first.' => 'Primero elija una de las horas.',
     'Your session is booked. It is listed under Upcoming sessions.' => 'Su sesión quedó reservada. Aparece en Próximas sesiones.',

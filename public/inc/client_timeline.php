@@ -49,6 +49,11 @@ function client_timeline(int $cid, ?int $viewerId = null): array {
     $add('SELECT closed_at at, reason FROM client_closures WHERE client_id = ?', fn($r) => ['what' => 'Case closed: ' . $r['reason'], 'link' => $client . '#after-h']);
     $add("SELECT completed_at at, interval_days FROM closure_followups WHERE client_id = ? AND status = 'Completed'", fn($r) => ['what' => (int)$r['interval_days'] . '-day closure follow-up recorded', 'link' => $client . '#after-h']);
     $add('SELECT created_at at, note_type, subject FROM client_notes WHERE client_id = ?', fn($r) => ['what' => $r['note_type'] . ': ' . mb_strimwidth((string)$r['subject'], 0, 120, '…'), 'link' => $client . '&tab=notes#notes-h']);
+    // Practice quizzes (4.45.0): when one was assigned, and each time the client answered it in the portal.
+    $add("SELECT q.assigned_at at, q.title, t.id FROM client_quizzes q JOIN training_tracks t ON t.id = q.track_id WHERE t.client_id = ? AND q.status <> 'Draft'",
+        fn($r) => ['what' => 'Practice quiz assigned: ' . mb_strimwidth((string)$r['title'], 0, 120, '…'), 'link' => 'track.php?id=' . (int)$r['id'] . '#quizzes']);
+    $add('SELECT a.submitted_at at, a.score, a.total, q.title, t.id FROM client_quiz_attempts a JOIN client_quizzes q ON q.id = a.quiz_id JOIN training_tracks t ON t.id = q.track_id WHERE t.client_id = ? AND a.submitted_at IS NOT NULL',
+        fn($r) => ['what' => 'Practice quiz answered: ' . mb_strimwidth((string)$r['title'], 0, 120, '…') . ', ' . (int)$r['score'] . ' of ' . (int)$r['total'] . ' right', 'link' => 'track.php?id=' . (int)$r['id'] . '#quizzes']);
     // Date-only events (a session date) sort as the start of their day.
     usort($ev, fn($a, $b) => strcmp(strlen($b['at']) === 10 ? $b['at'] . ' 00:00:00' : $b['at'], strlen($a['at']) === 10 ? $a['at'] . ' 00:00:00' : $a['at']));
     return $ev;

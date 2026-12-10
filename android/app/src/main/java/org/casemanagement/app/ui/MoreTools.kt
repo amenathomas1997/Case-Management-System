@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +42,7 @@ fun KnowledgeScreen(api: Api, nav: NavHostController) {
         // 4.37.0 (S26): asking the knowledge base, from its list (as the website).
         if (api.aiHas("kb")) SecondaryButton("Ask the knowledge base") { nav.navigate("aiTools?tool=kb") }
         Show(state, "articles") { list ->
-            Announce(if (search.isNotEmpty()) "${list.size} ${if (list.size == 1) "article" else "articles"} found." else null)
+            Announce(if (search.isNotEmpty()) "${list.size} ${if (list.size == 1) "article" else "articles"} found." else null, whileTrue = true)
             Heading("Articles (${list.size})")
             if (list.isEmpty()) Text(kbEmptyText(search.isNotEmpty()))
             list.forEach { a -> ListRow(listOf(a.optString("title"), listOfNotNull(kbMeta(a.str("category"), a.str("updated_at"), a.str("author")).ifEmpty { null }, if (a.optBoolean("is_public") || a.optInt("is_public") == 1) "Shared with clients" else null).joinToString(", ")), action = "read it", onClick = { nav.navigate("kb/${a.optInt("id")}") }) }
@@ -336,7 +335,12 @@ fun DocReviewScreen(api: Api, nav: NavHostController) {
         Page {
             Heading("Notes to look at (${list.size})")
             if (list.isEmpty()) Text("Nothing to review.")
-            list.forEach { i -> ListRow(listOf(i.optString("client_name") + ": " + (i.str("subject") ?: "Case note"), i.optString("flagged_for"), whenText(i.str("created_at"))), action = "open the client", onClick = { nav.navigate("client/${i.optInt("client_id")}") }) }
+            list.forEach { i -> ListRow(listOf(i.optString("client_name") + ": " + (i.str("subject") ?: "Case note"), i.optString("flagged_for"), whenText(i.str("created_at"))), action = "open the client at this note", onClick = {
+                // 4.45.0: the client's record opens at the flagged note (the record takes it from NoteFocus).
+                if (i.optInt("note_id") > 0) NoteFocus.open(i.optInt("client_id"), i.optInt("note_id"))
+                nav.navigate("client/${i.optInt("client_id")}")
+            }) }
+            if (list.isNotEmpty()) Text("Opening a note goes to the client's record, at that note.")
         }
     }
 }

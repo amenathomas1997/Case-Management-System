@@ -3,6 +3,32 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To notice the connection coming back, and send what was kept without a signal. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 4.45.0: session recording. The microphone is asked for only when staff choose Record session,
+         after the app has said why. The sound stays on this phone (encrypted, under the no-backup
+         folder) and is turned into text by the phone's own on-device recogniser; it is never sent. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- The notification that says a recording is being made, with Stop on it (asked for with the microphone). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- 4.45.0: reminders on this phone are set again after the phone restarts (alarms do not survive one).
+         No exact-alarm permission is asked for. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- To find the phone's own speech recogniser. A session recording is turned into text by the on-device
+         one only. The voice assistant's spoken commands use the on-device one when the phone has it, and
+         otherwise the phone's own speech service (asked to work offline), as the iPhone app does. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- 4.45.0: and the phone's own voice (text to speech), which an app cannot see from Android 11 without
+             this: the recording's spoken notice ("This session is being recorded for case notes.") and the
+             voice assistant's replies read aloud. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <!-- Nothing the app keeps (the session, offline entries) goes into cloud backups or device
          transfers: it is encrypted with a key that stays on this phone. -->
@@ -24,6 +50,33 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
+        <!-- 4.45.0: holds the microphone while a session is recorded, with its notification; not open to other apps.
+             A recording is only ever made as a microphone service. "shortService" is for one case: a start that
+             finds the microphone permission just taken away (Android 14 and later refuse the microphone type
+             then) still has to go to the foreground before it stops, or Android ends the app; it records nothing. -->
+        <service
+            android:name=".RecordingService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|shortService" />
+        <!-- 4.45.0: shows a reminder when its time comes, and sets reminders again after a restart; not open to other apps. -->
+        <receiver android:name=".ReminderReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- 4.45.0: the home-screen widget: sessions today, the next start, how many are checked in. Never a client's name. -->
+        <receiver android:name=".TodayWidgetProvider" android:exported="false" android:label="@string/widget_today_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today_info" />
+        </receiver>
         <activity
             android:name=".MainActivity"
             android:exported="true"

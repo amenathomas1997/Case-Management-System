@@ -145,8 +145,9 @@ check($row && $row['notice_deadline'] === $deadline && $r['notice_deadline'] ===
     && (int)$db->query('SELECT COUNT(*) FROM privacy_incident_clients WHERE incident_id=' . (int)$r['id'] . " AND client_id=$pc")->fetchColumn() === 1
     && $audits436('privacy_incident.add', 'Lost or stolen device (mobile)') === 1
     && $notes436('Privacy incident reported: Lost or stolen device', 'privacy_incidents.php?id=' . $r['id']) === $admins436 && $admins436 > 0
-    && $r['message'] === 'Privacy incident reported. An administrator has been told. The notice deadline is ' . fmt_date($deadline) . '.',
-    'R2: a report saves the incident (deadline +60 days) and its client, audits "<kind> (mobile)", tells every administrator with the link, and says the website\'s sentence');
+    && $r['message'] === 'Privacy incident reported. An administrator has been told. The notice deadline is ' . date('F j, Y', strtotime($deadline)) . '.'
+    && privacy_incident_reported_message($deadline) === 'Privacy incident reported. An administrator has been told. The notice deadline is ' . fmt_date($deadline) . '.',
+    'R2: a report saves the incident (deadline +60 days) and its client, audits "<kind> (mobile)", tells every administrator with the link, and says the website\'s sentence (4.45.0: with the month in full for the apps)');
 $again = $post436('report_privacy_incident', $good);
 check(!empty($again['repeat']) && $again['id'] === $r['id'] && $again['message'] === $r['message'] && $again['notice_deadline'] === $deadline
     && (int)$db->query("SELECT COUNT(*) FROM privacy_incidents WHERE description='V436 synthetic phone left on a bus.'")->fetchColumn() === 1
@@ -243,7 +244,9 @@ check($acct['meetings'] === [['provider' => 'zoom', 'name' => 'Zoom', 'state' =>
 $db->exec("INSERT INTO meeting_accounts (user_id, provider, account_email, access_token, refresh_token, expires_at, refused_at) VALUES (1,'zoom','v436@example.invalid','x','x',NOW(),'2026-11-01 10:00:00')");
 $acct = $get436('account');
 $zoomText = 'Zoom: the connection as v436@example.invalid ended on ' . fmt_date('2026-11-01') . ', so no links are made.';
-check($acct['meetings'][0]['state'] === 'ended' && $acct['meetings'][0]['text'] === $zoomText, 'R5: a refused Zoom connection is "ended", in the website\'s sentence');
+// 4.45.0 (WCAG 3.1.4): the apps are sent the month in full; account.php keeps "Nov 1, 2026".
+check($acct['meetings'][0]['state'] === 'ended' && $acct['meetings'][0]['text'] === 'Zoom: the connection as v436@example.invalid ended on November 1, 2026, so no links are made.' && $zoomText !== $acct['meetings'][0]['text'],
+    'R5: a refused Zoom connection is "ended", in the website\'s sentence with the month in full');
 [$code, $out, $err] = $renderFresh436('account', []);
 check($code === 0 && $err === '' && str_contains($out, h($zoomText)) && str_contains($out, 'Problem: V436 synthetic refusal') && str_contains($out, 'Sync is on, last brought up to date '),
     'R5: account.php shows the same sentences (shared helper)' . ($err ? ": $err" : ''));
@@ -365,8 +368,8 @@ $db->exec("INSERT INTO training_modules (title, body, questions, version, active
 $db->exec("INSERT INTO staff_credentials (user_id, name, expires_on) VALUES (1, 'V436 Synthetic licence', DATE_ADD(CURDATE(), INTERVAL 10 DAY))"); $cr436 = (int)$db->lastInsertId();
 $d1 = $get436('dashboard');
 check($d1['agreements_needed'] === $d0['agreements_needed'] + 1 && $d1['training_needed'] === $d0['training_needed'] + 1
-    && in_array(['name' => 'V436 Synthetic licence', 'words' => 'expires ' . fmt_date(date('Y-m-d', strtotime('+10 days')))], $d1['credentials_due'], true),
-    'R11: a needed agreement, a needed training and an expiring credential are counted, the credential with the website\'s words');
+    && in_array(['name' => 'V436 Synthetic licence', 'words' => 'expires ' . date('F j, Y', strtotime('+10 days'))], $d1['credentials_due'], true),
+    'R11: a needed agreement, a needed training and an expiring credential are counted, the credential with the website\'s words (4.45.0: with the month in full for the apps)');
 $db->exec("DELETE FROM staff_agreements WHERE id=$ag436"); $db->exec("DELETE FROM training_modules WHERE id=$tm436"); $db->exec("DELETE FROM staff_credentials WHERE id=$cr436");
 $d2 = $get436('dashboard');
 check($d2['agreements_needed'] === $d0['agreements_needed'] && $d2['training_needed'] === $d0['training_needed'] && $d2['credentials_due'] === $d0['credentials_due'], 'R11: removed again, the counts go back');
@@ -553,7 +556,10 @@ $ct = $get436('agreement_copy', ['id' => $sig])['copy']['corrections_text'];
 check(str_starts_with($ct, 'Small corrections were made to the current text after you signed: ') && str_contains($ct, ' by V436 Synthetic Colleague') && str_ends_with($ct, '. Your copy above is unchanged.'),
     'R24: a small correction after signing gives corrections_text with its date and name');
 [$code, $out, $err] = $renderFresh436('agreements', ['copy' => $sig]);
-check($code === 0 && str_contains($out, h($ct)), 'R24: agreements.php shows the same sentence (shared helper)' . ($err ? ": $err" : ''));
+// 4.45.0 (WCAG 3.1.4): the apps' sentence has the month in full; the page's is the same sentence with "Dec 8, 2026".
+$ctAt = strtotime((string)$db->query("SELECT changed_at FROM staff_agreement_revisions WHERE agreement_id=$ca")->fetchColumn());
+check($code === 0 && str_contains($ct, date('F j, Y g:i A', $ctAt) . ' by ') && str_contains($out, h(str_replace(date('F j, Y g:i A', $ctAt), date('M j, Y g:i A', $ctAt), $ct))),
+    'R24: agreements.php shows the same sentence (shared helper), with its short month where the apps are sent the full one' . ($err ? ": $err" : ''));
 $db->exec("DELETE FROM staff_agreements WHERE id=$ca");
 
 /* ---- R26: credentials ---- */

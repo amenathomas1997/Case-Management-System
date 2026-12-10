@@ -221,7 +221,7 @@ function duplicate_warning_text(array $dups, ?int $scopeUser = null): string {
     if (!$dups) return '';
     $mine = $scopeUser ? array_values(array_filter($dups, fn($d) => (int)$d['assigned_to'] === $scopeUser)) : $dups;
     $others = count($dups) - count($mine);
-    $parts = array_map(fn($d) => $d['name'] . ($d['dob'] ? ', born ' . fmt_date($d['dob']) : '') . ' (' . $d['status'] . (!empty($d['archived_at']) ? ', archived' : '') . ')', $mine);
+    $parts = array_map(fn($d) => $d['name'] . ($d['dob'] ? ', born ' . fmt_date_words($d['dob']) : '') . ' (' . $d['status'] . (!empty($d['archived_at']) ? ', archived' : '') . ')', $mine);
     if ($others) $parts[] = $others . ' record' . ($others === 1 ? '' : 's') . ' on another caseload';
     return 'Possible duplicate: ' . implode('; ', $parts) . '. Check it is not the same person before adding; Merge duplicate records can join them.';
 }

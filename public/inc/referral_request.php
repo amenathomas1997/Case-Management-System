@@ -278,7 +278,7 @@ function referral_who_sql(string $who, int $uid): array {
 /** A referral's contact line: "Contact overdue since <date>" or "Contact by <date>", or null. */
 function referral_contact_text(?string $due): ?string {
     if ($due === null || $due === '') return null;
-    return ($due < date('Y-m-d') ? 'Contact overdue since ' : 'Contact by ') . fmt_date($due);
+    return ($due < date('Y-m-d') ? 'Contact overdue since ' : 'Contact by ') . fmt_date_words($due);
 }
 
 /** The list heading for a status filter. */

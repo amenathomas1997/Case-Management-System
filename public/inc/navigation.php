@@ -40,10 +40,30 @@ function cms_navigation_items(): array {
     ];
 }
 
+/** The staff guide section (an id in inc/staff_guide.php) that explains each staff page: the
+ *  footer's "Help and glossary" link lands there for signed-in staff (4.45.0). A page not
+ *  listed opens the top of the help page, as before. tests/accessibility.php checks every id. */
+function cms_help_sections(): array {
+    return [
+        'index.php' => 'guide-day', 'tasks.php' => 'guide-day', 'workflows.php' => 'guide-day', 'notifications.php' => 'guide-day',
+        'clients.php' => 'guide-search', 'search.php' => 'guide-search', 'client.php' => 'guide-notes', 'client_edit.php' => 'guide-intake',
+        'referrals.php' => 'guide-intake', 'pipeline.php' => 'guide-intake', 'authorizations.php' => 'guide-auth-email',
+        'portal_requests.php' => 'guide-portal-requests', 'messages.php' => 'guide-messages',
+        'track.php' => 'guide-training', 'track_edit.php' => 'guide-training', 'homework_edit.php' => 'guide-training', 'quiz_edit.php' => 'guide-training',
+        'schedule.php' => 'guide-sessions', 'programs.php' => 'guide-groups', 'at_services.php' => 'guide-at-services',
+        'templates.php' => 'guide-templates', 'equipment.php' => 'guide-equipment', 'procurement.php' => 'guide-purchase', 'followups.php' => 'guide-followup',
+        'invoices.php' => 'guide-billing', 'contracts.php' => 'guide-contracts',
+        'analytics.php' => 'guide-reports', 'rsa_report.php' => 'guide-report-rsa', 'outcomes.php' => 'guide-report-outcomes', 'funder_report.php' => 'guide-report-funder',
+        'report.php' => 'guide-client-reports', 'eval_report.php' => 'guide-client-reports',
+        'ai_tools.php' => 'guide-ai', 'account.php' => 'guide-account',
+        'admin.php' => 'guide-admin', 'users.php' => 'guide-users', 'audit.php' => 'guide-audit', 'trash.php' => 'guide-trash', 'system_health.php' => 'guide-monitoring',
+    ];
+}
+
 /** Every access key on the shared page shell, so pages adding their own (N = add, T = log a
  *  session) can be checked against them: tests assert no key is used twice on a page. */
 function cms_access_keys(): array {
-    $keys = ['m' => 'Skip to main content', '0' => 'Go to main menu', '9' => 'Notifications', 's' => 'Site search'];
+    $keys = ['m' => 'Skip to main content', '0' => 'Go to main menu', '9' => 'Alerts', 's' => 'Site search'];
     foreach (cms_navigation_items() as $item) if (($item[6] ?? '') !== '') $keys[$item[6]] = $item[1];
     return $keys;
 }

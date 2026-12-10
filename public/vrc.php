@@ -218,7 +218,7 @@ if (empty($_SESSION[$sessionKey])) {
       <form method="post" action="vrc.php?t=<?= h($token) ?>" class="stacked mt-1" novalidate><?= csrf_field() ?>
         <?= form_error_summary(['code' => '6-digit code']) ?>
         <div class="field">
-          <label for="code">6-digit code <span class="hint">A code works for 10 minutes after it is emailed, and you can try it 5 times. Email me a code sends a new one.</span></label>
+          <label for="code">6-digit code <?= required_mark() ?> <span class="hint">A code works for 10 minutes after it is emailed, and you can try it 5 times. Email me a code sends a new one.</span></label>
           <input type="text" id="code" name="code" class="otp-input" inputmode="numeric" maxlength="20" autocomplete="one-time-code" required <?= field_aria('code') ?>>
           <?= field_error('code') ?>
         </div>
@@ -639,6 +639,10 @@ if ($convo): ?>
   document.addEventListener('focusin', function (e) { if (!d.hidden && !d.contains(e.target)) closeBtn.focus(); });
   // Typing is activity: at most one keepalive every 5 minutes while the dialog is closed.
   document.addEventListener('input', function () { if (!ended && d.hidden && Date.now() - last > 300000) ping(false); });
+  // So is reading (4.45.0): scrolling by wheel, touch or a screen reader sends no typing.
+  ['scroll', 'wheel', 'touchmove'].forEach(function (name) {
+    document.addEventListener(name, function () { if (!ended && d.hidden && Date.now() - last > 300000) ping(false); }, { capture: true, passive: true });
+  });
   arm();
 })();
 </script>

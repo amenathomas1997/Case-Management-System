@@ -62,7 +62,7 @@ page_header($title, $user, 'account', [['account.php', 'My Account']]);
     <?php foreach ($hours as $a): ?>
     <li><form method="post" action="availability.php" class="inline-form"><?= csrf_field() ?><input type="hidden" name="user" value="<?= $who ?>">
       <?= h(availability_words($a)) ?>
-      <button type="submit" name="remove_hours" value="<?= (int)$a['id'] ?>" class="btn btn-secondary btn-sm">Remove<span class="visually-hidden"> <?= h(availability_words($a)) ?></span></button></form></li>
+      <button type="submit" name="remove_hours" value="<?= (int)$a['id'] ?>" class="btn btn-secondary btn-sm" onclick="<?= js_confirm('Remove the hours ' . availability_words($a) . '?') ?>">Remove<span class="visually-hidden"> <?= h(availability_words($a)) ?></span></button></form></li>
     <?php endforeach; ?>
   </ul>
   <?php endif; ?>

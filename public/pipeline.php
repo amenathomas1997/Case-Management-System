@@ -47,11 +47,11 @@ function days_note(int $d, bool $flag = true): string {
 }
 const PIPELINE_WAITING_STAGES = ['Pending Assessment', 'Waitlist', 'On Hold'];
 
-page_header('Pipeline', $user, 'pipeline');
+page_header('Intake progress', $user, 'pipeline');
 ?>
 <?php // Each name link is a full 44px-high target (the lists stack one-line links). ?>
 <style>.pipeline-list > li > a { display: inline-flex; align-items: center; min-height: 44px; }</style>
-<h1>Intake pipeline</h1>
+<h1>Intake progress</h1>
 <p class="muted">Where every prospect and client sits, and for how long. Long stints in early stages are where revenue slips away:
    referrals and clients waiting more than 30 days (pending assessment, waitlist or on hold) are marked “over 30 days”.</p>
 

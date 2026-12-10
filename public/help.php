@@ -27,6 +27,25 @@ register_translations([
         => 'El enlace funciona durante 180 días. Solo funciona el enlace más reciente: cuando le enviamos uno nuevo, cualquier enlace anterior deja de funcionar. Si su enlace deja de funcionar, comuníquese con nosotros para recibir uno nuevo.',
     'On the portal you can see your upcoming sessions and your progress, mark practice and homework as done with the button “I\'ve done this”, log practice you did on your own, ask for an appointment or other help, share a document with your instructor, send your instructor a message, and update your contact information.'
         => 'En el portal puede ver sus próximas sesiones y su progreso, marcar la práctica y la tarea como hechas con el botón “Ya lo hice”, registrar la práctica que hizo por su cuenta, pedir una cita u otra ayuda, compartir un documento con su instructor, enviar un mensaje a su instructor y actualizar su información de contacto.',
+    'On the portal you can:' => 'En el portal puede:',
+    'See your upcoming sessions and your progress.' => 'Ver sus próximas sesiones y su progreso.',
+    'Mark practice and homework as done with the button “I\'ve done this”.' => 'Marcar la práctica y la tarea como hechas con el botón “Ya lo hice”.',
+    'Log practice you did on your own.' => 'Registrar la práctica que hizo por su cuenta.',
+    'Take practice quizzes your instructor gives you. There is no time limit, and you can take a quiz as many times as you like.' => 'Responder los cuestionarios de práctica que le asigne su instructor. No hay límite de tiempo y puede responder un cuestionario las veces que quiera.',
+    'Ask for an appointment or other help.' => 'Pedir una cita u otra ayuda.',
+    'Share a document with your instructor.' => 'Compartir un documento con su instructor.',
+    'Send your instructor a message.' => 'Enviar un mensaje a su instructor.',
+    'Update your contact information.' => 'Actualizar su información de contacto.',
+    'Signing a release form' => 'Firmar un formulario de autorización',
+    'A release form asks your permission to share some of your information with a person or agency you know, such as your counselor. The page names who receives it, what is shared and why. You do not have to sign it.'
+        => 'Un formulario de autorización le pide permiso para compartir parte de su información con una persona o agencia que usted conoce, como su consejero. La página dice quién la recibe, qué se comparte y por qué. No tiene que firmarlo.',
+    'To sign, type your full name as the page shows it, then choose “Sign and submit”. Typing your name is your electronic signature. You can withdraw a release later by contacting us. A release link stops working {days} days after it is sent; ask us for a new one if yours has expired.'
+        => 'Para firmar, escriba su nombre completo como lo muestra la página y luego elija “Firmar y enviar”. Escribir su nombre es su firma electrónica. Puede retirar una autorización más adelante comunicándose con nosotros. Un enlace de autorización deja de funcionar {days} días después de enviarse; pídanos uno nuevo si el suyo venció.',
+    'Signing a document' => 'Firmar un documento',
+    'We may email you a document to read and sign, such as a consent to services or an equipment loan agreement. Read the whole document on the page. If you have questions, reply to the email before you sign.'
+        => 'Es posible que le enviemos por correo electrónico un documento para leer y firmar, como un consentimiento para servicios o un acuerdo de préstamo de equipo. Lea todo el documento en la página. Si tiene preguntas, responda al correo antes de firmar.',
+    'To sign, type your full name as the page shows it, then choose “Sign and submit”. The page then confirms that it was signed, and you can print or save it. A signing link stops working {days} days after it is sent; ask us for a new one if yours has expired.'
+        => 'Para firmar, escriba su nombre completo como lo muestra la página y luego elija “Firmar y enviar”. La página confirma entonces que quedó firmado, y usted puede imprimirla o guardarla. Un enlace para firmar deja de funcionar {days} días después de enviarse; pídanos uno nuevo si el suyo venció.',
     'Each form on the portal is sent on its own. After you send one, a message at the top of the page says whether it went through. If the page was open for a long time, it may ask you to send the form again; what you typed is kept.'
         => 'Cada formulario del portal se envía por separado. Después de enviar uno, un mensaje en la parte superior de la página indica si se envió. Si la página estuvo abierta mucho tiempo, es posible que le pida enviar el formulario de nuevo; lo que escribió se conserva.',
     'A consent form lets a parent or guardian agree to services for a student. Read the agreement on the page. To sign, type the guardian\'s full name exactly as it is shown above the signature box, then choose “Sign and submit”. Typing the name is your electronic signature; nothing needs to be drawn or printed.'
@@ -76,6 +95,8 @@ if (!$viewer) echo lang_toggle();
   <li><a href="#whats-new">What's new in each release</a></li><?php endif; ?>
   <li><a href="#portal"><?= t('Your client portal') ?></a></li>
   <li><a href="#consent"><?= t('Signing a consent form') ?></a></li>
+  <li><a href="#release"><?= t('Signing a release form') ?></a></li>
+  <li><a href="#sign"><?= t('Signing a document') ?></a></li>
   <li><a href="#referral"><?= t('The referral form') ?></a></li>
   <li><a href="#survey"><?= t('The survey') ?></a></li>
   <li><a href="#forms"><?= t('Filling in forms') ?></a></li>
@@ -122,8 +143,8 @@ if (!$viewer) echo lang_toggle();
 <p>On Funding agencies, set how many business days each agency gives you to contact a new referral (3 if blank) and to hold the first assessment once you accept it (10 if blank). A referral's agency is found from the counselor's agency name, or their email address. Its tasks are then due by those days, and the referral list says when each one must be contacted by.</p>
 <h3 id="admin-offices">Offices</h3>
 <p>Open Administration, Offices, and add each location with its address, phone and time zone (the time zone is used for a client with no state of their own). Put each staff member in an office on their user page, and each client on their edit page; a client you add starts in your own office. The client list and the Schedule's upcoming sessions then have an Office filter, and the client download has an Office column. Close an office rather than delete it: its staff and clients keep it until you move them. With no offices added, nothing about offices appears.</p>
-<h3 id="admin-at-act">The AT Act report</h3>
-<p>Reports, AT Act report, counts a federal fiscal year (October to September) as the AT Act Annual Progress Report asks: device demonstrations (record each under AT services, Device demonstrations: the AT type shown, who took part and what they decided), short-term device loans (by AT type, why lent, who borrowed and, for loans to help decide, what was decided) and device reuse (devices redeployed under AT services, Device reuse, with their savings). Each device's AT type is chosen when it is added, or guessed from its category. Loans missing their details are listed at the end of the report to fill in. Download it as a spreadsheet for your report.</p>
+<h3 id="admin-at-act">The Assistive Technology Act report</h3>
+<p>Reports, Assistive Technology Act report, counts a federal fiscal year (October to September) as the Assistive Technology (AT) Act Annual Progress Report asks: device demonstrations (record each under Assistive technology services, Device demonstrations: the AT type shown, who took part and what they decided), short-term device loans (by AT type, why lent, who borrowed and, for loans to help decide, what was decided) and device reuse (devices redeployed under AT services, Device reuse, with their savings). Each device's AT type is chosen when it is added, or guessed from its category. Loans missing their details are listed at the end of the report to fill in. Download it as a spreadsheet for your report.</p>
 <h3 id="admin-qbo">QuickBooks Online</h3>
 <p>At developer.intuit.com, create an app for QuickBooks Online Accounting with the redirect address shown on Administration, QuickBooks, and enter its Client ID and secret on Settings, QuickBooks Online (tick the sandbox to try it with a test company first). Then choose Connect QuickBooks. Each morning, every submitted invoice is sent to QuickBooks, to its funding agency as the customer (or the client, for private pay), with lines for hours, mileage and expenses and the authorization number; VR invoices never carry the client's name. Payments you record in QuickBooks come back here as payments. Send invoices now does it at once, and the page lists any invoice QuickBooks would not take, with the reason. Intuit asks for the connection to be renewed every 100 days: the page says when.</p>
 <h3 id="admin-outlook">Calendar sync and client self-booking</h3>
@@ -183,7 +204,7 @@ if (!$viewer) echo lang_toggle();
 <h3 id="admin-homework-ai">Turning on AI help for client homework</h3>
 <p>It is off until you turn on "Client portal homework explanations" on the AI assistant page. Clients can then ask the AI to explain their homework, up to 10 times a day. Turn it on only after a signed business associate agreement with your AI provider is recorded on Vendor agreements, and tell clients not to type private information into the question.</p>
 <h3 id="admin-recording">Turning on session recording in the iPhone and Mac apps</h3>
-<p>It is off until you tick "Let staff record sessions in the iPhone and Mac apps" on the AI assistant page; the AI case note generator must be on too. Staff confirm each time that everyone agreed to be recorded, and each recording is in the audit log and on its note. The audio stays on the phone or Mac for <?= RECORDING_KEEP_DAYS ?> days and is turned into text there; only the text goes to your AI provider, when staff choose Generate structured note. On a Mac, staff can also record a call in Zoom, FaceTime, Microsoft Teams, Remote Incident Manager or a browser, together with their microphone: each Mac must allow the app under System Settings, Privacy &amp; Security, Screen &amp; System Audio Recording, System Audio Recording Only. Ask staff to wear headphones on calls. For Remote Incident Manager, turn on its voice conversation setting; the other computer's screen reader may then be heard in the recording.</p>
+<p>It is off until you tick "Let staff record sessions in the phone and Mac apps" on the AI assistant page; the AI case note generator must be on too. Staff confirm each time that everyone agreed to be recorded, and each recording is in the audit log and on its note. The audio stays on the phone or Mac for <?= RECORDING_KEEP_DAYS ?> days and is turned into text there; only the text goes to your AI provider, when staff choose Generate structured note. On a Mac, staff can also record a call in Zoom, FaceTime, Microsoft Teams, Remote Incident Manager or a browser, together with their microphone: each Mac must allow the app under System Settings, Privacy &amp; Security, Screen &amp; System Audio Recording, System Audio Recording Only. Ask staff to wear headphones on calls. For Remote Incident Manager, turn on its voice conversation setting; the other computer's screen reader may then be heard in the recording.</p>
 <h3 id="admin-incident">After a suspected privacy incident</h3>
 <ol>
   <li>Record it straight away on Privacy incidents: what happened, when it was found, and which clients may be affected. The 60-day notice deadline starts when it was found.</li>
@@ -224,13 +245,32 @@ if (!$viewer) echo lang_toggle();
 <section aria-labelledby="portal"><h2 id="portal"><?= t('Your client portal') ?></h2>
 <p><?= t('Your portal is a private page reached through the link we emailed you. Keep the link to yourself: anyone who has it can see your page. There is no password.') ?></p>
 <p><?= t('The link works for 180 days. Only the newest link works: when we send you a new one, any older link stops working. If your link stops working, contact us for a new one.') ?></p>
-<p><?= t('On the portal you can see your upcoming sessions and your progress, mark practice and homework as done with the button “I\'ve done this”, log practice you did on your own, ask for an appointment or other help, share a document with your instructor, send your instructor a message, and update your contact information.') ?></p>
+<p><?= t('On the portal you can:') ?></p>
+<ul>
+  <li><?= t('See your upcoming sessions and your progress.') ?></li>
+  <li><?= t('Mark practice and homework as done with the button “I\'ve done this”.') ?></li>
+  <li><?= t('Log practice you did on your own.') ?></li>
+  <li><?= t('Take practice quizzes your instructor gives you. There is no time limit, and you can take a quiz as many times as you like.') ?></li>
+  <li><?= t('Ask for an appointment or other help.') ?></li>
+  <li><?= t('Share a document with your instructor.') ?></li>
+  <li><?= t('Send your instructor a message.') ?></li>
+  <li><?= t('Update your contact information.') ?></li>
+</ul>
 <p><?= t('Each form on the portal is sent on its own. After you send one, a message at the top of the page says whether it went through. If the page was open for a long time, it may ask you to send the form again; what you typed is kept.') ?></p>
 </section>
 <section aria-labelledby="consent"><h2 id="consent"><?= t('Signing a consent form') ?></h2>
 <p><?= t('A consent form lets a parent or guardian agree to services for a student. Read the agreement on the page. To sign, type the guardian\'s full name exactly as it is shown above the signature box, then choose “Sign and submit”. Typing the name is your electronic signature; nothing needs to be drawn or printed.') ?></p>
 <?php // The limit an administrator set (Lists and time limits), put in after translation (4.29.0). ?>
 <p><?= str_replace('{days}', (string)cms_number('sign_link_days'), t('After you sign, the page confirms it and a record is placed in the student\'s file. You can withdraw consent at any time by contacting us. A consent link stops working {days} days after it is sent; ask us for a new one if yours has expired.')) ?></p>
+</section>
+<?php // 4.45.0: the release and document-signing pages have help of their own (their footer link lands here). ?>
+<section aria-labelledby="release"><h2 id="release"><?= t('Signing a release form') ?></h2>
+<p><?= t('A release form asks your permission to share some of your information with a person or agency you know, such as your counselor. The page names who receives it, what is shared and why. You do not have to sign it.') ?></p>
+<p><?= str_replace('{days}', (string)cms_number('sign_link_days'), t('To sign, type your full name as the page shows it, then choose “Sign and submit”. Typing your name is your electronic signature. You can withdraw a release later by contacting us. A release link stops working {days} days after it is sent; ask us for a new one if yours has expired.')) ?></p>
+</section>
+<section aria-labelledby="sign"><h2 id="sign"><?= t('Signing a document') ?></h2>
+<p><?= t('We may email you a document to read and sign, such as a consent to services or an equipment loan agreement. Read the whole document on the page. If you have questions, reply to the email before you sign.') ?></p>
+<p><?= str_replace('{days}', (string)cms_number('sign_link_days'), t('To sign, type your full name as the page shows it, then choose “Sign and submit”. The page then confirms that it was signed, and you can print or save it. A signing link stops working {days} days after it is sent; ask us for a new one if yours has expired.')) ?></p>
 </section>
 <section aria-labelledby="referral"><h2 id="referral"><?= t('The referral form') ?></h2>
 <p><?= t('Anyone can use the referral form to request assistive technology services: a school, a medical provider, an agency, an employer, a family member, or the person themselves. Required fields are marked with an asterisk (*). If something is missing, a list of the problems appears at the top of the form, with a link to each field.') ?></p>
@@ -251,6 +291,12 @@ if (!$viewer) echo lang_toggle();
 <?php // Clients and guardians reach this list from the public pages' footer, so it is
 // translated like the sections above: [term, Spanish term, meaning, Spanish meaning].
 $glossary = [
+    ['2FA — two-factor authentication (two-step sign-in)', '2FA — autenticación de dos factores (inicio de sesión en dos pasos)',
+        'Signing in with two things: your password, then a 6-digit code from an email or an authenticator app.',
+        'Iniciar sesión con dos cosas: su contraseña y luego un código de 6 dígitos de un correo o de una aplicación de autenticación.'],
+    ['A2P 10DLC — application-to-person texting on a 10-digit long code', 'A2P 10DLC — mensajes de texto de aplicación a persona desde un número de 10 dígitos',
+        'The registration United States phone carriers require before a business may send text messages from an ordinary phone number.',
+        'El registro que exigen las compañías telefónicas de Estados Unidos antes de que una empresa pueda enviar mensajes de texto desde un número de teléfono común.'],
     ['AAC — augmentative and alternative communication', 'AAC — comunicación aumentativa y alternativa',
         'Devices and methods, such as speech-generating devices or symbol boards, that help a person communicate.',
         'Dispositivos y métodos, como los aparatos que generan voz o los tableros de símbolos, que ayudan a una persona a comunicarse.'],
@@ -266,6 +312,9 @@ $glossary = [
     ['BIRP — behavior, intervention, response, plan', 'BIRP — conducta, intervención, respuesta, plan',
         'A structured case-note format with one part for each of those four headings.',
         'Un formato estructurado de nota de caso, con una parte para cada uno de esos cuatro encabezados.'],
+    ['CalDAV — Calendaring Extensions to WebDAV', 'CalDAV — extensiones de calendario para WebDAV',
+        'A standard way for a calendar program, such as Apple Calendar, to read and change a calendar kept on a server.',
+        'Una forma estándar para que un programa de calendario, como Calendario de Apple, lea y cambie un calendario guardado en un servidor.'],
     ['CART — Communication Access Realtime Translation', 'CART — subtitulado en tiempo real para el acceso a la comunicación',
         'Live captioning typed by a trained captioner during a meeting or session.',
         'Subtítulos en vivo que escribe una persona capacitada durante una reunión o sesión.'],
@@ -290,9 +339,21 @@ $glossary = [
     ['EFT — electronic funds transfer', 'EFT — transferencia electrónica de fondos',
         'A direct bank payment. Its reference number is recorded when an invoice is marked paid.',
         'Un pago bancario directo. Su número de referencia se registra cuando una factura se marca como pagada.'],
+    ['HIPAA — Health Insurance Portability and Accountability Act', 'HIPAA — Ley de Portabilidad y Responsabilidad del Seguro Médico',
+        'The United States law that protects the privacy of health information and gives people rights over their own records.',
+        'La ley de Estados Unidos que protege la privacidad de la información de salud y da a las personas derechos sobre sus propios registros.'],
+    ['HTML — HyperText Markup Language', 'HTML — lenguaje de marcado de hipertexto',
+        'The format of web pages. A report downloaded as accessible HTML opens in a web browser and reads well with a screen reader.',
+        'El formato de las páginas web. Un informe descargado como HTML accesible se abre en un navegador y se lee bien con un lector de pantalla.'],
+    ['IP address — Internet Protocol address', 'Dirección IP — dirección de protocolo de internet',
+        'The number that identifies a device or network on the internet. The audit log records it with each sign-in.',
+        'El número que identifica un dispositivo o una red en internet. El registro de auditoría lo guarda con cada inicio de sesión.'],
     ['IPE — individualized plan for employment', 'IPE — plan individualizado de empleo',
         'A plan describing an employment goal and the services intended to help reach it.',
         'Un plan que describe una meta de empleo y los servicios destinados a ayudar a alcanzarla.'],
+    ['JSON — JavaScript Object Notation', 'JSON — notación de objetos de JavaScript',
+        'A plain text file format that programs use to exchange data, such as the key file for a Google calendar connection.',
+        'Un formato de archivo de texto sencillo que los programas usan para intercambiar datos, como el archivo de clave de una conexión con un calendario de Google.'],
     ['KB — knowledge base', 'KB — base de conocimientos',
         'The collection of how-to articles and reference notes staff can search.',
         'La colección de artículos prácticos y notas de referencia en la que el personal puede buscar.'],
@@ -320,15 +381,24 @@ $glossary = [
     ['Pre-ETS — pre-employment transition services', 'Pre-ETS — servicios de transición previos al empleo',
         'Services that help students with disabilities prepare for work and further education.',
         'Servicios que ayudan a estudiantes con discapacidades a prepararse para el trabajo y para continuar sus estudios.'],
+    ['QR code — quick response code', 'Código QR — código de respuesta rápida',
+        'A square pattern a phone camera can read. Equipment labels carry one that opens the item\'s record.',
+        'Un patrón cuadrado que la cámara de un teléfono puede leer. Las etiquetas de equipo llevan uno que abre el registro del artículo.'],
     ['ROI — release of information', 'ROI — autorización para divulgar información',
         'In consent records, permission to share the information described in the release.',
         'En los registros de consentimiento, el permiso para compartir la información descrita en la autorización.'],
     ['RSA — Rehabilitation Services Administration', 'RSA — Administración de Servicios de Rehabilitación',
         'The agency name used in the app\'s service categories and reporting.',
         'El nombre de la agencia que se usa en las categorías de servicio y en los informes de la aplicación.'],
+    ['RSA-911 — the Rehabilitation Services Administration\'s case service report', 'RSA-911 — el informe de servicios de casos de la Administración de Servicios de Rehabilitación',
+        'The report state vocational rehabilitation agencies send to the federal government about each case. The RSA-911 export gives them matching figures.',
+        'El informe que las agencias estatales de rehabilitación vocacional envían al gobierno federal sobre cada caso. La exportación RSA-911 les da cifras que coinciden.'],
     ['Serial number', 'Número de serie',
         'The manufacturer\'s unique number for one device.',
         'El número único que el fabricante asigna a un dispositivo.'],
+    ['SID — string identifier', 'SID — identificador de cadena',
+        'The account number of a text-message service account, entered once on Settings, Text messages.',
+        'El número de cuenta de un servicio de mensajes de texto, que se escribe una vez en Ajustes, Mensajes de texto.'],
     ['SMART goal', 'Meta SMART',
         'A goal that is specific, measurable, achievable, relevant, and time-bound.',
         'Una meta específica, medible, alcanzable, relevante y con un plazo definido.'],
@@ -338,12 +408,18 @@ $glossary = [
     ['Telepractice', 'Telepráctica',
         'A session provided remotely, such as through a video call.',
         'Una sesión que se presta a distancia, por ejemplo, por videollamada.'],
+    ['VPAT — Voluntary Product Accessibility Template', 'VPAT — plantilla voluntaria de accesibilidad del producto',
+        'A standard report of how well a product meets accessibility rules.',
+        'Un informe estándar que indica en qué medida un producto cumple las reglas de accesibilidad.'],
     ['VR — vocational rehabilitation', 'VR — rehabilitación vocacional',
         'Services intended to help people with disabilities prepare for, find, or keep work.',
         'Servicios destinados a ayudar a personas con discapacidades a prepararse para un trabajo, encontrarlo o conservarlo.'],
     ['VRC — vocational rehabilitation counselor', 'VRC — consejero de rehabilitación vocacional',
         'A counselor who helps plan and coordinate vocational rehabilitation services.',
         'Un consejero que ayuda a planificar y coordinar los servicios de rehabilitación vocacional.'],
+    ['WCAG — Web Content Accessibility Guidelines', 'WCAG — Pautas de Accesibilidad para el Contenido Web',
+        'The international rules for making websites usable by people with disabilities. This website aims to meet version 2.2.',
+        'Las reglas internacionales para que los sitios web puedan ser usados por personas con discapacidades. Este sitio web busca cumplir la versión 2.2.'],
     ['WPM — words per minute', 'WPM — palabras por minuto',
         'A typing or reading speed, such as a keyboarding goal of 30 WPM.',
         'Una velocidad de escritura o de lectura, como una meta de mecanografía de 30 WPM.'],

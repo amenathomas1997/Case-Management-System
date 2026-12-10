@@ -118,3 +118,41 @@ foreach ($xp->query('//input[not(@type="hidden")] | //select | //textarea') as $
 
 check($xp->query('//footer//a[@href="mailto:help@example.test"]')->length === 1, 'Footer uses the public contact email');
 check(!str_contains($html, 'private-backups@example.test') && !str_contains($html, 'mailto:notifications@example.test'), 'Configured contact replaces the sender without exposing the backup address');
+
+// Radio groups (4.45.0): an error is tied to the group, never to each radio button. The group is a
+// fieldset with role="radiogroup", marked required, which in error is marked invalid and described by
+// the message; the message is printed right after the legend. On each radio button the message (or
+// "invalid") was read again at every arrow press, and still after an answer was chosen. Read from the
+// source, so it holds for every page without a database.
+$public = __DIR__ . '/../public';
+$radioMarked = [];
+foreach (array_merge(glob($public . '/*.php') ?: [], glob($public . '/inc/*.php') ?: []) as $file) {
+    foreach (explode("\n", (string)file_get_contents($file)) as $n => $line) {
+        if (str_contains($line, 'type="radio"') && preg_match('/aria-invalid|aria-describedby|field_aria\(|\$inv\(|\$aria\(/', $line)) $radioMarked[] = basename($file) . ':' . ($n + 1);
+    }
+}
+check($radioMarked === [], 'No radio button carries an error message or an invalid mark of its own' . ($radioMarked ? ': ' . implode(', ', $radioMarked) : ''));
+$referral = (string)file_get_contents($public . '/community_referral.php');
+check(str_contains($referral, "return 'role=\"radiogroup\" aria-required=\"true\"' . (isset(\$errors[\$k]) ? ' aria-invalid=\"true\" aria-describedby=\"err-' . \$k . '\"' : '');"),
+    'The referral form marks a radio group as a required radiogroup, and in error as invalid and described by its message');
+foreach ([
+    ['portal.php', "'in_use-' . \$fid", 'the portal\'s device check-in (Are you still using it?)'],
+    ['portal.php', '$offField', 'the portal\'s offered times'],
+    ['portal_quiz.php', '$f', 'each question of a portal quiz'],
+    ['survey.php', "'satisfaction'", 'the survey\'s first scale'],
+    ['survey.php', "'goals_met'", 'the survey\'s second scale'],
+    ['templates.php', "'higher_is_better'", 'an instrument\'s direction (Higher ratings mean)'],
+    ['followups.php', '$useKey', 'a device follow-up (Still in use?)'],
+    ['community_referral.php', "'role'", 'the referral form\'s role'],
+    ['community_referral.php', "'vr_case'", 'the referral form\'s open VR case question'],
+    ['community_referral.php', "'income'", 'the referral form\'s monthly income'],
+    ['community_referral.php', "'contact_first'", 'the referral form\'s Who should we contact first?'],
+    ['authorizations.php', "'client_id'", 'an authorization\'s client choice'],
+    ['procurement.php', "'close_to'", 'a purchase request\'s Deny or cancel'],
+] as [$page, $key, $what]) {
+    $src = (string)file_get_contents($public . '/' . $page);
+    $k = preg_quote($key, '~');
+    $tie = $page === 'community_referral.php' ? '<\?= \$radioGroup\(' . $k . '\) \?>' : 'role="radiogroup" aria-required="true" <\?= field_aria\(' . $k . '\) \?>';
+    check(preg_match('~<fieldset[^\n]*?' . $tie . '>\s*<legend>.*?</legend>\s*<\?= (?:field_error|\$err)\(' . $k . '\) \?>~s', $src) === 1,
+        "Radio group, $what ($page): the group is a required radiogroup that carries the error, and the message comes right after its legend");
+}

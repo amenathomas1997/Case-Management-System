@@ -66,11 +66,15 @@ enum Platform {
         #endif
     }
 
-    /// A website page the iPhone shows inside the app (SFSafariViewController): on the Mac it
-    /// opens in the default browser and this returns true; on the iPhone it returns false and the
-    /// caller shows the page as before.
-    @MainActor static func openInBrowserOnMac(_ url: URL) -> Bool {
+    /// A website page the iPhone shows inside the app (SFSafariViewController). Returns false
+    /// when the caller is to show it inside the app: always on the iPhone, and from 4.45.0 on
+    /// the Mac for the website's own pages (record links in the Dashboard, the Action center,
+    /// the briefing and Alerts: InAppWebView is the in-window page there, Mac/MacWebView.swift).
+    /// On the Mac any other address, and every page when `always` (Account's links: a passkey
+    /// can only be added in a browser), opens in the default browser and this returns true.
+    @MainActor static func openInBrowserOnMac(_ url: URL, always: Bool = false) -> Bool {
         #if os(macOS)
+        if !always, url.scheme == "https", url.host == API.base.host { return false }
         NSWorkspace.shared.open(url)
         return true
         #else
@@ -90,13 +94,15 @@ enum Platform {
 }
 
 extension View {
-    /// A screen's refresh: a pull down on the iPhone (SwiftUI's refreshable, as before 4.41.0);
-    /// on the Mac, which has no pull to refresh, Go › Refresh (Command-R, Mac/MacApp.swift).
+    /// A screen's refresh: a pull down on the iPhone (SwiftUI's refreshable, as before 4.41.0)
+    /// and, since 4.45.0 (IP5), a Refresh button in the navigation bar's More menu, for anyone
+    /// who cannot drag (PhoneRefreshable); on the Mac, which has no pull to refresh, Go › Refresh
+    /// (Command-R, Mac/MacApp.swift).
     func screenRefreshable(action: @escaping @MainActor @Sendable () async -> Void) -> some View {
         #if os(macOS)
         modifier(MacRefreshable(action: action))
         #else
-        refreshable(action: action)
+        modifier(PhoneRefreshable(action: action))
         #endif
     }
 }
@@ -132,16 +138,6 @@ enum A11y {
         UIAccessibility.isVoiceOverRunning
         #else
         NSWorkspace.shared.isVoiceOverEnabled
-        #endif
-    }
-
-    /// Whether a row's own buttons are hidden from VoiceOver because the row offers the same
-    /// actions (VoiceOverRows). Never on the Mac: every button stays a control there (4.41.0).
-    static var hidesRowButtons: Bool {
-        #if os(iOS)
-        UIAccessibility.isVoiceOverRunning
-        #else
-        false
         #endif
     }
 

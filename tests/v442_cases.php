@@ -227,15 +227,17 @@ $callLine442 = 'Drafted from a recording of a call made in the Mac app on ' . fm
     . $adminName442 . ' at ' . $when442 . '). The recording stayed on that Mac.';
 $roomLineNow442 = 'Drafted from a session recording made in the iPhone app on ' . fmt_date($recAt442) . ' (45 minutes). Everyone on the session agreed to be recorded (confirmed by '
     . $adminName442 . ' at ' . $when442 . '). The recording stayed on that phone.';
+// 4.45.0 (WCAG 3.1.4): the apps are sent each line with the month in full; the website's pages keep the lines above.
+$inApps442 = fn(string $line): string => str_replace(' on ' . fmt_date($recAt442) . ' (', ' on ' . date('F j, Y', strtotime($recAt442)) . ' (', $line);
 [$st, $d] = $req442('GET', 'client', [], ['id' => $c442]);
 $byId = array_column($d['notes'] ?? [], null, 'id');
 $callApi442 = $byId[$callNote442]['recording'] ?? null; $roomApi442 = $byId[$roomNote442]['recording'] ?? null;
-check($st === 200 && is_array($callApi442) && $callApi442['summary'] === $callLine442 && $callApi442['mode'] === 'call' && $callApi442['call_source'] === 'zoom.us' && $callApi442['app'] === 'Mac app'
+check($st === 200 && is_array($callApi442) && $callApi442['summary'] === $inApps442($callLine442) && str_contains($callApi442['summary'], ' on ' . date('F j, Y', strtotime($recAt442)) . ' (45 minutes)') && $callApi442['mode'] === 'call' && $callApi442['call_source'] === 'zoom.us' && $callApi442['app'] === 'Mac app'
     && is_array($roomApi442) && $roomApi442 === ['recorded_at' => $recAt442, 'duration_seconds' => 2700, 'consent_confirmed_at' => $consentAt442, 'spoken_notice' => false, 'app' => 'iPhone app',
-        'recorded_by_name' => $adminName442, 'summary' => $roomLineNow442, 'mode' => 'room', 'call_source' => null],
+        'recorded_by_name' => $adminName442, 'summary' => $inApps442($roomLineNow442), 'mode' => 'room', 'call_source' => null],
     'S3: the apps read the call\'s line, mode and source; a room recording\'s line is unchanged, with mode "room" and no source');
 [$st, $d] = $req442('GET', 'track_notes', [], ['track_id' => $t442]);
-check($st === 200 && (array_column($d['notes'] ?? [], null, 'id')[$callNote442]['recording']['summary'] ?? '') === $callLine442, 'S3: track_notes sends the call\'s line too');
+check($st === 200 && (array_column($d['notes'] ?? [], null, 'id')[$callNote442]['recording']['summary'] ?? '') === $inApps442($callLine442), 'S3: track_notes sends the call\'s line too');
 [$code, $out] = $page442('client', ['id' => $c442, 'tab' => 'notes']);
 check(str_contains($out, '<p class="note-recording">' . h($callLine442) . '</p>') && str_contains($out, '<p class="note-recording">' . h($roomLineNow442) . '</p>'),
     'S3: the client page shows each note\'s line under its heading');
@@ -328,27 +330,27 @@ check($st === 422 && str_contains($d['error'], '(mode "call")') && $st2 === 422 
 /* ---- S5: the wording ---- */
 file_put_contents($tmp . '/core.php', $originalCore442);   // privacy.php loads inc/ai.php itself; no AI call is made from here on
 [$code, $out] = $page442('ai', []);
-check(str_contains($out, '> Let staff record sessions in the iPhone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member\'s microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)</label>')
+check(str_contains($out, '> Let staff record sessions in the phone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member\'s microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)</label>')
     && !str_contains($out, 'record sessions in the iPhone app ('),
     'S5: AI assistant settings says the iPhone and Mac apps, and its hint (inside the label) covers calls on a Mac');
 [$code, $out] = $page442('privacy', []);
 putenv('CMS_TEST_ANON=1'); putenv('CMS_TEST_SESSION=' . json_encode(['lang' => 'es']));
 [$code2, $out2] = $page442('privacy', ['lang' => 'es']);
 putenv('CMS_TEST_ANON'); putenv('CMS_TEST_SESSION');
-check($code === 0 && str_contains($out, 'On a Mac, staff can also record a call, for example in Zoom, FaceTime, Microsoft Teams or Remote Incident Manager: the sound of the call app they choose, or, if they choose All sound on this Mac, all sound on the Mac except the app itself, VoiceOver and the system\'s speech, is recorded together with their microphone')
+check($code === 0 && str_contains($out, 'On a Mac, staff can also record a call, for example in Zoom, FaceTime, Microsoft Teams or Remote Incident Manager. They first confirm that everyone on the call agreed to be recorded. The recording holds their microphone and the sound of the call app they choose. If they choose All sound on this Mac, it holds all sound on the Mac except the app itself, VoiceOver and the system\'s speech.')
     && str_contains($out, 'Choosing a web browser can also take sound from other apps that show web pages, such as Mail or Messages.')
     && str_contains($out, 'The audio stays on the Mac for 30 days; only the text goes to') && str_contains($out, 'only on the staff member\'s phone or Mac, for 30 days')
-    && str_contains($out, 'On the Mac, the app asks to use the microphone, speech recognition and System Audio Recording (only the sound of the call app the staff member chooses, or all sound on the Mac except the app itself, VoiceOver and the system\'s speech if they choose that), and only to record sessions.')
+    && str_contains($out, 'On the Mac, the app asks to use the microphone, speech recognition and System Audio Recording. System Audio Recording takes only the sound of the call app the staff member chooses. If they choose All sound on this Mac, it takes all sound on the Mac except the app itself, VoiceOver and the system\'s speech. The app uses these only to record sessions.')
     && !str_contains($out, 'does not use the microphone') && !str_contains($out, 'does not record sessions'),
     'S5/SH2: the privacy notice says the Mac app uses the microphone, system audio of the chosen call app (or all sound but the app, VoiceOver and system speech) and speech recognition; the audio stays on the Mac for 30 days and only the text goes to the AI');
-check($code2 === 0 && str_contains($out2, 'En una Mac, el personal también puede grabar una llamada') && str_contains($out2, 'si elige Todo el sonido de esta Mac, todo el sonido de la Mac excepto la propia aplicación, VoiceOver y la voz del sistema')
-    && str_contains($out2, 'o todo el sonido de la Mac excepto la propia aplicación, VoiceOver y la voz del sistema si elige eso)') && str_contains($out2, 'El audio se queda en la Mac durante 30 días; solo el texto va a')
+check($code2 === 0 && str_contains($out2, 'En una Mac, el personal también puede grabar una llamada') && str_contains($out2, 'Si elige Todo el sonido de esta Mac, contiene todo el sonido de la Mac excepto la propia aplicación, VoiceOver y la voz del sistema.')
+    && str_contains($out2, 'Si elige Todo el sonido de esta Mac, toma todo el sonido de la Mac excepto la propia aplicación, VoiceOver y la voz del sistema.') && str_contains($out2, 'El audio se queda en la Mac durante 30 días; solo el texto va a')
     && str_contains($out2, 'En la Mac, la aplicación pide usar el micrófono, el reconocimiento de voz y la grabación de audio del sistema') && !str_contains($out2, 'no graba sesiones') && !str_contains($out2, 'no usa el micrófono'),
     'S5: the Spanish privacy notice says the same');
 $setting442('recording_enabled', '0');
 [$code, $out] = $page442('privacy', []);
 $setting442('recording_enabled', '1');
-check(!str_contains($out, 'On a Mac, staff can also record a call') && str_contains($out, 'and only to record sessions, which is turned off.'), 'S5: with recording off, the call is not described and the Mac\'s permissions say recording is off');
+check(!str_contains($out, 'On a Mac, staff can also record a call') && str_contains($out, 'The app uses these only to record sessions, which is turned off.'), 'S5: with recording off, the call is not described and the Mac\'s permissions say recording is off');
 [$code, $out] = $page442('vendors', []);
 check(str_contains($out, 'Session recordings in the iPhone and Mac apps, including calls recorded on a Mac, are made and kept only on the staff member\'s phone or Mac for 30 days'), 'S5: the vendor agreements page covers the Mac and calls');
 [$code, $out] = $page442('help', []);

@@ -129,7 +129,7 @@ echo lang_toggle();
   <?php endif; ?>
 <?php else: ?>
   <h1><?= t('How did we do,') ?> <?= h(explode(' ', $survey['client_name'])[0]) ?>?</h1>
-  <p><?= t('You recently completed assistive technology training with') ?> <?= h(brand('short')) ?><?= t('. Three quick questions — it takes under a minute.') ?></p>
+  <p><?= t('You recently completed assistive technology training with') ?> <?= h(brand('short')) ?><?= t('. There are three short questions.') ?></p>
   <p><?= t('Questions 1 and 2 need an answer. Question 3 is optional.') ?></p>
   <?php if ($staleNotice): // Announced once, by moving focus to it (no alert role). ?>
   <div class="alert alert-error" id="form-errors" tabindex="-1"><span class="visually-hidden"><?= t('Error:') ?> </span><?= t('This page was open for a long time, so your answers were not sent yet. Everything you chose and typed is still here. Please check it and choose Submit feedback again.') ?></div>
@@ -141,24 +141,26 @@ echo lang_toggle();
     <?php // One focused summary names each unanswered question and links to it (announced once, by the focus move). ?>
     <?= form_error_summary(['satisfaction' => '1. Overall, how satisfied are you with your training?', 'goals_met' => '2. How well did the training meet your goals?',
         'comments' => "3. Anything else you'd like us to know?"], ['satisfaction' => 'sat-1', 'goals_met' => 'goals-1']) ?>
-    <?php // The scale's ends are in the legend (4.28.0: no separate hint line), and on 1 and 10. An unanswered
-    // question marks each of its choices invalid (4.30.0), so the state is heard on the radio itself. ?>
-    <fieldset<?= has_field_error('satisfaction') ? ' aria-describedby="err-satisfaction"' : '' ?>>
+    <?php // The scale's ends are in the legend (4.28.0: no separate hint line), and on 1 and 10. 4.30.0 marked
+    // each choice of an unanswered question invalid. 4.45.0: the question's group alone is marked required and
+    // invalid and is described by the message, which stands right after the legend, as every radio group on the
+    // site is: on each choice "invalid" was said again at every arrow press, and still after an answer was chosen. ?>
+    <fieldset role="radiogroup" aria-required="true" <?= field_aria('satisfaction') ?>>
       <legend><?= t('1. Overall, how satisfied are you with your training?') ?> <span class="hint"><?= t('(required)') ?> <?= t('1 = not satisfied · 10 = extremely satisfied') ?></span></legend>
       <?= field_error('satisfaction') ?>
       <?php // One choice to a line, top to bottom, with the ends of the scale named on 1 and 10. ?>
       <div class="field scale-list">
         <?php for ($i = 1; $i <= 10; $i++): ?>
-        <label><input type="radio" id="sat-<?= $i ?>" name="satisfaction" value="<?= $i ?>" <?= (int)($_POST['satisfaction'] ?? 0) === $i ? 'checked' : '' ?> required<?= has_field_error('satisfaction') ? ' aria-invalid="true"' : '' ?>> <?= $i ?><?= $i === 1 ? ' <span class="hint">' . t('(not satisfied)') . '</span>' : ($i === 10 ? ' <span class="hint">' . t('(extremely satisfied)') . '</span>' : '') ?></label>
+        <label><input type="radio" id="sat-<?= $i ?>" name="satisfaction" value="<?= $i ?>" <?= (int)($_POST['satisfaction'] ?? 0) === $i ? 'checked' : '' ?> required> <?= $i ?><?= $i === 1 ? ' <span class="hint">' . t('(not satisfied)') . '</span>' : ($i === 10 ? ' <span class="hint">' . t('(extremely satisfied)') . '</span>' : '') ?></label>
         <?php endfor; ?>
       </div>
     </fieldset>
-    <fieldset<?= has_field_error('goals_met') ? ' aria-describedby="err-goals_met"' : '' ?>>
+    <fieldset role="radiogroup" aria-required="true" <?= field_aria('goals_met') ?>>
       <legend><?= t('2. How well did the training meet your goals?') ?> <span class="hint"><?= t('(required)') ?> <?= t('1 = not at all · 10 = completely') ?></span></legend>
       <?= field_error('goals_met') ?>
       <div class="field scale-list">
         <?php for ($i = 1; $i <= 10; $i++): ?>
-        <label><input type="radio" id="goals-<?= $i ?>" name="goals_met" value="<?= $i ?>" <?= (int)($_POST['goals_met'] ?? 0) === $i ? 'checked' : '' ?> required<?= has_field_error('goals_met') ? ' aria-invalid="true"' : '' ?>> <?= $i ?><?= $i === 1 ? ' <span class="hint">' . t('(not at all)') . '</span>' : ($i === 10 ? ' <span class="hint">' . t('(completely)') . '</span>' : '') ?></label>
+        <label><input type="radio" id="goals-<?= $i ?>" name="goals_met" value="<?= $i ?>" <?= (int)($_POST['goals_met'] ?? 0) === $i ? 'checked' : '' ?> required> <?= $i ?><?= $i === 1 ? ' <span class="hint">' . t('(not at all)') . '</span>' : ($i === 10 ? ' <span class="hint">' . t('(completely)') . '</span>' : '') ?></label>
         <?php endfor; ?>
       </div>
     </fieldset>

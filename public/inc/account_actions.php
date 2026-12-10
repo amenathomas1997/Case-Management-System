@@ -240,7 +240,7 @@ function account_connections(int $userId): array {
         $syncedAt = !empty($csr['calendar_synced_at']) ? (string)$csr['calendar_synced_at'] : null;
         $error = !empty($csr['calendar_error']) ? (string)$csr['calendar_error'] : null;
         $kindText = $kind !== null ? calendar_kind_name($kind) . ($conn !== null ? ': ' . (string)$conn['label'] : ' (its password or key cannot be read on this server: connect it again)') . '.' : '';
-        $syncText = $syncOn ? 'Sync is on' . ($syncedAt !== null ? ', last brought up to date ' . fmt_datetime($syncedAt) : '') . '.' : '';
+        $syncText = $syncOn ? 'Sync is on' . ($syncedAt !== null ? ', last brought up to date ' . fmt_datetime_words($syncedAt) : '') . '.' : '';
         $calendar = ['kind' => $kind, 'kind_name' => $kind !== null ? calendar_kind_name($kind) : '', 'label' => $conn !== null ? (string)$conn['label'] : null,
             'sync_on' => $syncOn, 'synced_at' => $syncedAt, 'error' => $error,
             'kind_text' => $kindText, 'sync_text' => $syncText,
@@ -255,7 +255,7 @@ function account_connections(int $userId): array {
         $email = $acc && $acc['account_email'] ? (string)$acc['account_email'] : null;
         if ($acc && meeting_refused_at($acc) !== null) {
             $state = 'ended';
-            $text = $name . ': the connection' . ($email !== null ? ' as ' . $email : '') . ' ended on ' . fmt_date(substr((string)$acc['refused_at'], 0, 10)) . ', so no links are made.';
+            $text = $name . ': the connection' . ($email !== null ? ' as ' . $email : '') . ' ended on ' . fmt_date_words(substr((string)$acc['refused_at'], 0, 10)) . ', so no links are made.';
         } elseif ($acc) {
             $state = 'connected';
             $text = $name . ': connected' . ($email !== null ? ' as ' . $email : '') . '.';

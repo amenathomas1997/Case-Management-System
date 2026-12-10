@@ -296,6 +296,26 @@ if (sms_enabled()) {
         // so a later agreement (or texting set up later) never texts old homework.
         db()->exec("UPDATE homework h JOIN training_tracks t ON t.id = h.track_id JOIN clients c ON c.id = t.client_id SET h.sms_notified = 1
             WHERE h.sms_notified = 0 AND (c.sms_consent_at IS NULL OR c.sms_opted_out_at IS NOT NULL OR h.assigned_at < DATE_SUB(CURDATE(), INTERVAL 2 DAY))");
+        // New practice quizzes (4.45.0), by homework's rules: one text per client however many were
+        // assigned, only to a client who agreed to texts, and never the quiz itself.
+        if (function_exists('quiz_ready') && quiz_ready()) {
+            $qz = db()->query("SELECT t.client_id, COUNT(*) n, GROUP_CONCAT(q.id) ids FROM client_quizzes q JOIN training_tracks t ON t.id = q.track_id JOIN clients c ON c.id = t.client_id
+                WHERE q.sms_notified = 0 AND q.status = 'Assigned' AND q.assigned_at >= DATE_SUB(CURDATE(), INTERVAL 2 DAY)
+                  AND c.sms_consent_at IS NOT NULL AND c.sms_opted_out_at IS NULL GROUP BY t.client_id")->fetchAll();
+            foreach ($qz as $z) {
+                $c = sms_client((int)$z['client_id']);
+                if (!$c || sms_client_blocked($c)) continue;
+                $n = (int)$z['n'];
+                $body = client_lang($c) === 'es'
+                    ? 'Hola ' . sms_first_name((string)$c['name']) . ', tiene ' . ($n === 1 ? 'un cuestionario de práctica nuevo' : "$n cuestionarios de práctica nuevos") . ' en su portal de ' . (brand('short') ?: cfg('name')) . '. Responda STOP para no recibir mensajes.'
+                    : 'Hi ' . sms_first_name((string)$c['name']) . ', you have ' . ($n === 1 ? 'a new practice quiz' : "$n new practice quizzes") . ' in your ' . (brand('short') ?: cfg('name')) . ' portal. Reply STOP to stop texts.';
+                $r = sms_to_client((int)$c['id'], $body, 'quiz');
+                if (in_array($r['status'], ['sent', 'held', 'unknown'], true)) db()->exec('UPDATE client_quizzes SET sms_notified = 1 WHERE id IN (' . implode(',', array_map('intval', explode(',', (string)$z['ids']))) . ')');
+            }
+            // Quizzes for clients who do not take texts, and those assigned more than two days ago, are marked too.
+            db()->exec("UPDATE client_quizzes q JOIN training_tracks t ON t.id = q.track_id JOIN clients c ON c.id = t.client_id SET q.sms_notified = 1
+                WHERE q.sms_notified = 0 AND q.status <> 'Draft' AND (c.sms_consent_at IS NULL OR c.sms_opted_out_at IS NOT NULL OR q.assigned_at < DATE_SUB(CURDATE(), INTERVAL 2 DAY))");
+        }
     } catch (Throwable $e) {
         error_log('session_reminders: texts skipped (' . get_class($e) . ')');
     }

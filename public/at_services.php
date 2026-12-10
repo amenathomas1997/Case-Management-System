@@ -10,8 +10,8 @@ $kind=(string)($_GET['kind']??'');$id=(int)($_GET['id']??0);$error=null;$record=
 // on the control it is about with what was chosen kept.
 $issueIn=null;$issueErrors=[];$issueReview=null;
 if(!at_ready()){
-    http_response_code(503);page_header('AT services',$user,'at_services');
-    echo '<h1>AT services</h1><p>This update needs the AT services database migration. Ask your administrator to apply version 2.73.0 before using these workflows.</p>';
+    http_response_code(503);page_header('Assistive technology services',$user,'at_services');
+    echo '<h1>Assistive technology services</h1><p>This update needs the assistive technology services database migration. Ask your administrator to apply version 2.73.0 before using these workflows.</p>';
     page_footer();exit;
 }
 try{
@@ -21,8 +21,8 @@ try{
     if($_SERVER['REQUEST_METHOD']==='POST'){
         // A new record sent twice (Enter pressed again while it loads) is created once.
         if(isset($_POST['save'])){$atNew=!(int)($_POST['id']??0);$atKey=$atNew?web_idem_key($_POST):null;
-            if(($firstId=web_once_get($atKey))!==null){flash('This AT service record was already saved (the form was sent twice), so it was saved once.','info');redirect('at_services.php?id='.$firstId);}
-            $id=at_save($kind,$_POST,$actor);web_once_set($atKey,$id);flash('AT service record saved.');redirect('at_services.php?id='.$id);}
+            if(($firstId=web_once_get($atKey))!==null){flash('This assistive technology service record was already saved (the form was sent twice), so it was saved once.','info');redirect('at_services.php?id='.$firstId);}
+            $id=at_save($kind,$_POST,$actor);web_once_set($atKey,$id);flash('Assistive technology service record saved.');redirect('at_services.php?id='.$id);}
         if($record&&(isset($_POST['issue'])||isset($_POST['issue_change']))){
             $due=$_POST['loan_due']??'';
             $issueIn=['client'=>(int)($_POST['loan_client_id']??0),'equipment'=>(int)($_POST['loan_equipment_id']??0),'due'=>is_scalar($due)?trim((string)$due):''];
@@ -68,14 +68,14 @@ if($error!==null&&$record&&$issueIn!==null&&isset($_POST['issue'])){
 if($record&&$detail===null){try{$detail=at_detail($id,$actor);}catch(Throwable $e){$detail=null;}}
 // The browser title names the workflow or record (and flags an error), so it is
 // clear which AT services page has loaded.
-$pageTitle='AT services';
-if($record)$pageTitle=(isset($_GET['edit'])?'Edit ':'').$record['title'].' — AT services';
-elseif($def)$pageTitle=(isset($_GET['new'])?'New record: ':'').$def['label'].' — AT services';
+$pageTitle='Assistive technology services';
+if($record)$pageTitle=(isset($_GET['edit'])?'Edit ':'').$record['title'].' — Assistive technology services';
+elseif($def)$pageTitle=(isset($_GET['new'])?'New record: ':'').$def['label'].' — Assistive technology services';
 page_header(($error||$issueErrors?'Error — ':'').$pageTitle,$user,'at_services');
 ?>
-<h1>AT services</h1>
+<h1>Assistive technology services</h1>
 <?php // Device follow-ups need the clients permission (followups.php), so the link is offered only with it. ?>
-<p><a href="at_services.php">All AT services</a><?php if(can('clients')):?> · <a href="followups.php">Existing loan follow-ups</a><?php endif;?></p>
+<p><a href="at_services.php">All assistive technology services</a><?php if(can('clients')):?> · <a href="followups.php">Existing loan follow-ups</a><?php endif;?></p>
 <?php if($error&&!$def)echo error_notice($error);?>
 <?php // Where an AT workflow overlaps another module, its description points to that module
 // and the page links there (each link only with the permission that page needs), so the

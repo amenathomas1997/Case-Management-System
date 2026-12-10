@@ -140,7 +140,7 @@ $nextTask = [];
 foreach ($taskIds as $i => $tid) $nextTask[$tid] = $taskIds[$i + 1] ?? ($taskIds[$i - 1] ?? 0);
 $staff = $isAdmin ? db()->query('SELECT id, name FROM users WHERE is_active = 1 ORDER BY name')->fetchAll() : [];
 
-page_header('Tasks', $user, 'tasks');
+page_header('Task list', $user, 'tasks');
 
 function due_note(?int $daysLeft): string {
     if ($daysLeft === null) return '<span class="muted">no due date</span>';
@@ -149,7 +149,7 @@ function due_note(?int $daysLeft): string {
     return '<span class="muted">due in ' . $daysLeft . ' day' . ($daysLeft === 1 ? '' : 's') . '</span>';
 }
 ?>
-<h1>Tasks</h1>
+<h1>Task list</h1>
 <p class="muted">Referral tasks are added for you: "make contact" when a referral arrives (due in 3 business days) and "schedule assessment" when it is converted.</p>
 
 <div class="page-actions">

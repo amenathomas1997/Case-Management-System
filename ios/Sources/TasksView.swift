@@ -204,6 +204,7 @@ struct TasksView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { adding = true } label: { Label("Add task", systemImage: "plus") }
+                    .macHelp("Add task")
                     .disabled(data == nil)
             }
             ToolbarItem(placement: .secondaryAction) {
@@ -218,6 +219,17 @@ struct TasksView: View {
                 }
             }
         }
+        #if os(macOS)
+        // File › Add Task (Command-N) and the Actions menu (4.45.0, MC9).
+        .macNewCommand("Add Task", enabled: data != nil) { adding = true }
+        #endif
+        .macCommands([
+            MacCommand(showAll ? "Show Open Tasks Only" : "Show All Tasks, Including Done") {
+                showAll.toggle()
+                Task { await load(announceView: true) }
+            },
+            MacCommand("Complete Several Tasks at Once", enabled: openShown.count >= 2) { openBulk() },
+        ])
         .confirmationDialog(deleting.map { "Delete the task “\($0.title)” permanently?" } ?? "Delete this task permanently?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { task in
@@ -356,7 +368,7 @@ struct TasksView: View {
                 .accessibilityInputLabels(["Open referral"])
         }
         if data?.canDelete == true {
-            Button("Delete", role: .destructive) { deleting = task }
+            Button("Delete", role: .destructive) { deleting = task }.destructiveTint()
                 .buttonStyle(.borderless)
                 .frame(minHeight: 44)
                 .accessibilityLabel("Delete \(task.title)")
@@ -574,7 +586,7 @@ struct TaskEditSheet: View {
                         .errorField("What needs doing")
                 }
                 HeadedSection("Details") {
-                    TextField("Details", text: $details, axis: .vertical).lineLimit(2...6)
+                    ParagraphField("Details", text: $details, lines: 2...6, caption: false)
                 }
                 Section {
                     TypedDateField("Due date", day: $due, entries: typed, allowsEmpty: true)

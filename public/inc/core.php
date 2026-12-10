@@ -27,7 +27,7 @@ foreach ($configPaths as $p) {
 }
 if (!$CONFIG) { http_response_code(500); exit('Configuration missing.'); }
 
-const APP_VERSION = '4.44.1';
+const APP_VERSION = '4.45.0';
 
 date_default_timezone_set(($CONFIG['app']['timezone'] ?? null) ?: 'America/Chicago'); // db() sets each SQL session to this offset
 
@@ -330,14 +330,14 @@ const EMAIL_TEMPLATES = [
         "Hello {name},\n\nHere is your personal link to view your upcoming training sessions, goals, and resources:\n\n{link}\n\nKeep this link private — anyone with it can view your training page. It keeps working as long as you open it at least once every six months. If you lose it, your instructor can send a new one (which replaces this link).\n",
         '{name} {link} {org_short} {org}'],
     'consent_request' => ['Guardian consent request', 'A consent form to sign — {org_short}',
-        "Hello {name},\n\n{client} has been referred to {org} for services. Please review and sign the consent form at this private link:\n\n{link}\n\nIt takes about a minute. Thank you!\n",
-        '{name} {client} {link} {org_short} {org}'],
+        "Hello {name},\n\n{client} has been referred to {org} for services. Please review and sign the consent form at this private link:\n\n{link}\n\nThis link works through {expires}. Thank you!\n",
+        '{name} {client} {link} {expires} {org_short} {org}'],
     'release_request' => ['Release of information request', 'A release form to sign — {org_short}',
-        "Hello {name},\n\n{org} would like your permission to share some of your training information. Please read the release form at this private link. It names who receives the information, what is shared and why, and you can sign it there:\n\n{link}\n\nYou do not have to sign it, and you can withdraw it later. If you have questions, reply to this email.\n",
-        '{name} {link} {org_short} {org}'],
+        "Hello {name},\n\n{org} would like your permission to share some of your training information. Please read the release form at this private link. It names who receives the information, what is shared and why, and you can sign it there:\n\n{link}\n\nThis link works through {expires}. You do not have to sign it, and you can withdraw it later. If you have questions, reply to this email.\n",
+        '{name} {link} {expires} {org_short} {org}'],
     'sign_request' => ['Document to sign (consent to services, loan agreement, other)', 'A document to sign — {org_short}',
-        "Hello {name},\n\n{org} has sent you a document to read and sign: {document}.\n\nPlease read it at this private link. You sign it there by typing your name:\n\n{link}\n\nIf you have questions, reply to this email.\n",
-        '{name} {document} {link} {org_short} {org}'],
+        "Hello {name},\n\n{org} has sent you a document to read and sign: {document}.\n\nPlease read it at this private link. You sign it there by typing your name:\n\n{link}\n\nThis link works through {expires}. If you have questions, reply to this email.\n",
+        '{name} {document} {link} {expires} {org_short} {org}'],
     'message_notice' => ['New message notice (client or counselor)', 'You have a new message from {org_short}',
         "Hello {name},\n\nYou have a new message from {org}. To read it, open your portal:\n\n{link}\n\nFor your privacy, the message itself is not in this email.\n",
         '{name} {link} {org_short} {org}'],
@@ -386,12 +386,16 @@ const EMAIL_TEMPLATES = [
     'request_closed' => ['Portal request answered (client)', 'Your request to {org_short} was answered',
         "Hello {name},\n\nWe answered a request you sent from your portal. To see the answer, open your portal:\n\n{link}\n",
         '{name} {link} {org_short} {org}'],
+    // 4.45.0: a practice quiz was assigned. The link only: the quiz stays in the portal.
+    'quiz_assigned' => ['Practice quiz assigned (client)', 'You have a new practice quiz from {org_short}',
+        "Hello {name},\n\nYour instructor at {org} gave you a practice quiz. To take it, open your portal:\n\n{link}\n\nYou can take it as many times as you like. For your privacy, the quiz itself is not in this email.\n",
+        '{name} {link} {org_short} {org}'],
     'portal_expiring' => ['Portal link about to expire', 'Your {org_short} portal link expires on {date}',
         "Hello {name},\n\nYour portal link has not been used for a while and stops working on {date}. To keep it working, open it before then:\n\n{link}\n\nIf you no longer need it, you can ignore this email.\n",
         '{name} {link} {date} {org_short} {org}'],
     'survey_invite' => ['Outcome survey invitation', 'How was your training with {org_short}?',
-        "Hello {name},\n\nCongratulations on completing your assistive technology training!\n\nWe'd love your feedback — three quick questions, under a minute:\n\n{link}\n\nThank you for training with {org}.\n",
-        '{name} {link} {org_short} {org}'],
+        "Hello {name},\n\nCongratulations on completing your assistive technology training!\n\nWe'd love your feedback. There are three short questions:\n\n{link}\n\nThis link works through {expires}. Thank you for training with {org}.\n",
+        '{name} {link} {expires} {org_short} {org}'],
     'vrc_code' => ['Counselor portal access code', 'Your portal access code: {code}',
         "Hello {name},\n\nYour access code for the {org_short} counselor portal is:\n\n{code}\n\nIt expires in 10 minutes.\n",
         '{name} {code} {org_short}'],
@@ -399,8 +403,8 @@ const EMAIL_TEMPLATES = [
         "Hello {name},\n\nThis is a friendly reminder of your training session with {org}.\n\nWhen: {when}{where}\nInstructor: {instructor}\n\nIf you need to reschedule, please reply to this email or call your instructor.\n\nSee you {day}!\n",
         '{name} {when} {where} {instructor} {org} {day} {date} {time} {location} {join_link} {portal_link} {contact}'],
     'report_cover' => ['Report email closing note', '',
-        "Please confirm you received this report (one click):\n{ack}\n",
-        '{ack}'],
+        "Please confirm you received this report. Choose this link (it works through {expires}):\n{ack}\n",
+        '{ack} {expires}'],
     // Spanish versions of the emails a client or guardian receives, with the same
     // placeholders. email_template_for_client() sends one whenever the client's
     // preferred language is Spanish (4.30.0: also when the English wording was customised;
@@ -409,26 +413,29 @@ const EMAIL_TEMPLATES = [
         "Hola, {name}:\n\nEste es su enlace personal para ver sus próximas sesiones de capacitación, sus metas y sus recursos:\n\n{link}\n\nMantenga este enlace en privado: cualquier persona que lo tenga puede ver su página de capacitación. Sigue funcionando mientras lo abra al menos una vez cada seis meses. Si lo pierde, su instructor puede enviarle uno nuevo (que reemplaza a este).\n",
         '{name} {link} {org_short} {org}'],
     'consent_request_es' => ['Guardian consent request (Spanish)', 'Un formulario de consentimiento para firmar — {org_short}',
-        "Hola, {name}:\n\n{client} fue referido/a a {org} para recibir servicios. Revise y firme el formulario de consentimiento en este enlace privado:\n\n{link}\n\nToma alrededor de un minuto. ¡Gracias!\n",
-        '{name} {client} {link} {org_short} {org}'],
+        "Hola, {name}:\n\n{client} fue referido/a a {org} para recibir servicios. Revise y firme el formulario de consentimiento en este enlace privado:\n\n{link}\n\nEste enlace funciona hasta el {expires}. ¡Gracias!\n",
+        '{name} {client} {link} {expires} {org_short} {org}'],
     'release_request_es' => ['Release of information request (Spanish)', 'Un formulario de autorización para firmar — {org_short}',
-        "Hola, {name}:\n\n{org} quisiera su permiso para compartir parte de la información de su capacitación. Lea el formulario de autorización en este enlace privado. Dice quién recibe la información, qué se comparte y por qué, y puede firmarlo allí:\n\n{link}\n\nNo tiene que firmarlo, y puede retirarlo más adelante. Si tiene preguntas, responda a este correo.\n",
-        '{name} {link} {org_short} {org}'],
+        "Hola, {name}:\n\n{org} quisiera su permiso para compartir parte de la información de su capacitación. Lea el formulario de autorización en este enlace privado. Dice quién recibe la información, qué se comparte y por qué, y puede firmarlo allí:\n\n{link}\n\nEste enlace funciona hasta el {expires}. No tiene que firmarlo, y puede retirarlo más adelante. Si tiene preguntas, responda a este correo.\n",
+        '{name} {link} {expires} {org_short} {org}'],
     'sign_request_es' => ['Document to sign (Spanish)', 'Un documento para firmar — {org_short}',
-        "Hola, {name}:\n\n{org} le envió un documento para leer y firmar: {document}.\n\nLéalo en este enlace privado. Lo firma allí escribiendo su nombre:\n\n{link}\n\nSi tiene preguntas, responda a este correo.\n",
-        '{name} {document} {link} {org_short} {org}'],
+        "Hola, {name}:\n\n{org} le envió un documento para leer y firmar: {document}.\n\nLéalo en este enlace privado. Lo firma allí escribiendo su nombre:\n\n{link}\n\nEste enlace funciona hasta el {expires}. Si tiene preguntas, responda a este correo.\n",
+        '{name} {document} {link} {expires} {org_short} {org}'],
     'message_notice_es' => ['New message notice (client, Spanish)', 'Tiene un mensaje nuevo de {org_short}',
         "Hola, {name}:\n\nTiene un mensaje nuevo de {org}. Para leerlo, abra su portal:\n\n{link}\n\nPor su privacidad, el mensaje no viene en este correo.\n",
         '{name} {link} {org_short} {org}'],
     'request_closed_es' => ['Portal request answered (client, Spanish)', 'Respondimos su solicitud a {org_short}',
         "Hola, {name}:\n\nRespondimos una solicitud que envió desde su portal. Para ver la respuesta, abra su portal:\n\n{link}\n",
         '{name} {link} {org_short} {org}'],
+    'quiz_assigned_es' => ['Practice quiz assigned (client, Spanish)', 'Tiene un cuestionario de práctica nuevo de {org_short}',
+        "Hola, {name}:\n\nSu instructor de {org} le asignó un cuestionario de práctica. Para responderlo, abra su portal:\n\n{link}\n\nPuede responderlo las veces que quiera. Por su privacidad, el cuestionario no viene en este correo.\n",
+        '{name} {link} {org_short} {org}'],
     'portal_expiring_es' => ['Portal link about to expire (Spanish)', 'Su enlace al portal de {org_short} vence el {date}',
         "Hola, {name}:\n\nHace tiempo que no usa su enlace al portal, y dejará de funcionar el {date}. Para que siga funcionando, ábralo antes de esa fecha:\n\n{link}\n\nSi ya no lo necesita, puede ignorar este correo.\n",
         '{name} {link} {date} {org_short} {org}'],
     'survey_invite_es' => ['Outcome survey invitation (Spanish)', '¿Cómo fue su capacitación con {org_short}?',
-        "Hola, {name}:\n\n¡Felicidades por completar su capacitación en tecnología de asistencia!\n\nNos gustaría conocer su opinión: tres preguntas rápidas, en menos de un minuto:\n\n{link}\n\nGracias por capacitarse con {org}.\n",
-        '{name} {link} {org_short} {org}'],
+        "Hola, {name}:\n\n¡Felicidades por completar su capacitación en tecnología de asistencia!\n\nNos gustaría conocer su opinión. Son tres preguntas cortas:\n\n{link}\n\nEste enlace funciona hasta el {expires}. Gracias por capacitarse con {org}.\n",
+        '{name} {link} {expires} {org_short} {org}'],
     'session_reminder_client_es' => ['Session reminder (client, Spanish)', 'Recordatorio: su sesión de capacitación en tecnología de asistencia {day}',
         "Hola, {name}:\n\nLe recordamos su sesión de capacitación con {org}.\n\nCuándo: {when}{where}\nInstructor: {instructor}\n\nSi necesita cambiar la fecha u hora, responda a este correo o llame a su instructor.\n\n¡Nos vemos {day}!\n",
         '{name} {when} {where} {instructor} {org} {day} {date} {time} {location} {join_link} {portal_link} {contact}'],
@@ -445,12 +452,152 @@ const EMAIL_TEMPLATE_REQUIRED = [
     'release_request' => '{link}', 'release_request_es' => '{link}', 'sign_request' => '{link}', 'sign_request_es' => '{link}',
     'message_notice' => '{link}', 'message_notice_es' => '{link}', 'request_closed' => '{link}', 'request_closed_es' => '{link}',
     'portal_expiring' => '{link}', 'portal_expiring_es' => '{link}', 'counselor_noshow' => '{link}', 'counselor_auth_low' => '{link}',
+    'quiz_assigned' => '{link}', 'quiz_assigned_es' => '{link}',
     'loan_due_client' => '{item}', 'loan_due_client_es' => '{item}', 'loan_overdue_client' => '{item}', 'loan_overdue_client_es' => '{item}',
     'session_booked_client' => '{sessions}', 'session_booked_client_es' => '{sessions}', 'session_cancelled_client' => '{sessions}', 'session_moved_client' => '{sessions}', 'session_moved_client_es' => '{sessions}', 'session_cancelled_client_es' => '{sessions}',
     'report_cover' => '{ack}',
     'referral_closed' => '{ref}', 'referral_closed_es' => '{ref}',
     'times_offered' => '{link}', 'times_offered_es' => '{link}',
 ];
+
+/** The site's own folder for PHP session files: $privateDir/sessions, made on first use and
+ *  readable by the website's user only, with a file that tells the web server never to serve
+ *  anything from it. Null when it cannot be made or written to, so the
+ *  caller stays with the server's folder. It never throws and never warns: a host that
+ *  forbids making the folder still gets its pages. (4.45.0; see inc/bootstrap.php for why.) */
+function cms_session_dir(string $privateDir): ?string {
+    try {
+        if ($privateDir === '' || $privateDir === '.' || !@is_dir($privateDir)) return null;
+        $dir = rtrim($privateDir, '/') . '/sessions';
+        if (!@is_dir($dir)) {
+            if (!@mkdir($dir, 0700) && !@is_dir($dir)) return null;
+            // On a hand-made layout the private folder can sit inside the published one: the new
+            // folder says for itself that nothing in it is served (as the installer's file says for
+            // the private folder). PHP's clean-up only ever removes the session files.
+            if (!@file_exists($dir . '/.htaccess')) {
+                @file_put_contents($dir . '/.htaccess', "# Written by the CMS: nothing in this directory is ever served over HTTP.\n"
+                    . "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\n");
+            }
+        }
+        return @is_writable($dir) ? $dir : null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+/** One line in the server's error log about where sessions are kept: what happened, never a
+ *  session id, a path or anything a person typed. */
+function cms_session_log(string $what): void {
+    @error_log('Sessions: ' . $what);
+}
+/** How long after the site's own sessions folder is first used a session is still carried over
+ *  from the server's folder: long enough for everyone signed in when the release was installed. */
+const CMS_SESSION_ADOPT_DAYS = 3;
+/** Carry one session file from the server's folder into the site's own, once: the browser's
+ *  cookie names it, the site's folder does not have it yet and the old folder does. Moved,
+ *  not copied, so no second copy stays behind. Only a plain folder path is read (not PHP's
+ *  "depth;path" form), and only an id made of the characters PHP itself uses.
+ *  The file must be, as far as can be told, a session PHP wrote for this site: a plain file
+ *  (no link), owned by the website's own user, that no one else can write, of a session's size,
+ *  holding this site's session values. It arrives whole or not at all: written beside its place,
+ *  then linked into it, which never replaces a session already there (where the server has no
+ *  hard links, or PHP's link() is switched off, it is renamed into place instead, only when no
+ *  session is there). And it ends: nothing is carried over once the folder has been in use for
+ *  CMS_SESSION_ADOPT_DAYS days.
+ *  It waits its turn: PHP keeps a session file locked for as long as a request has the session
+ *  open, and writes the session into it when that request ends. A request of the code before
+ *  the update can still be running (the install itself, a long AI draft, an upload), so the
+ *  file is read under that same lock, as session_start() would have waited for it: what that
+ *  request writes at its end (the install's "Version ... was installed" message) is carried
+ *  over with the rest, not left behind in a removed file.
+ *  Carrying over is a convenience and must never cost a page: whatever goes wrong here (a
+ *  function the host has switched off, a full disk, a file that cannot be read) the answer is
+ *  false with one line in the error log, and the person signs in again. */
+function cms_session_adopt(string $dir, string $oldPath, mixed $id): bool {
+    $tmp = null;
+    $held = null;
+    try {
+        if (!is_string($id) || preg_match('/^[A-Za-z0-9,-]{16,256}$/', $id) !== 1) return false;
+        if ($oldPath === '') $oldPath = sys_get_temp_dir();
+        if (str_contains($oldPath, ';') || rtrim($oldPath, '/') === rtrim($dir, '/')) return false;
+        $dir = rtrim($dir, '/');
+        // The folder's first use is written down once; after the days above nothing more is adopted.
+        $since = $dir . '/.adopt-since';
+        if (!@is_file($since)) @file_put_contents($since, (string)time(), LOCK_EX);
+        $first = (int)@file_get_contents($since);
+        if ($first <= 0 || $first > time() + 60 || time() - $first > CMS_SESSION_ADOPT_DAYS * 86400) return false;
+        $from = rtrim($oldPath, '/') . '/sess_' . $id;
+        $to = $dir . '/sess_' . $id;
+        if (@file_exists($to) || @is_link($from) || !@is_file($from) || !@is_readable($from)) return false;
+        $st = @lstat($from);
+        if ($st === false || ($st['mode'] & 0170000) !== 0100000 || ($st['mode'] & 0022) !== 0 || $st['size'] > 1048576) return false;
+        // The website's own user: asked of the system where PHP can, and otherwise read off a file
+        // this request has just written (below). Without either, nothing is carried over.
+        $me = function_exists('posix_geteuid') ? posix_geteuid() : null;
+        if ($me !== null && $st['uid'] !== $me) return false;
+        // The lock PHP's own session handler takes (flock, exclusive), waited for as it waits:
+        // a request that still has this session open finishes and writes it first. Held until
+        // the old file is removed below. Where the lock cannot be taken (a file system without
+        // it), the session is carried over as it stands.
+        $held = @fopen($from, 'r+') ?: @fopen($from, 'r');
+        if ($held === false) { $held = null; return false; }
+        @flock($held, LOCK_EX);
+        // After the wait: another request may have carried the session over meanwhile, and the
+        // file may have been written again. It must still be the same plain file, and pass as before.
+        clearstatcache();
+        $st = @fstat($held);
+        $there = @lstat($from);
+        if (@file_exists($to) || $st === false || $there === false || $there['ino'] !== $st['ino'] || $there['dev'] !== $st['dev']
+            || ($st['mode'] & 0170000) !== 0100000 || ($st['mode'] & 0022) !== 0 || $st['size'] > 1048576 || ($me !== null && $st['uid'] !== $me)) return false;
+        $data = @stream_get_contents($held, 1048577, 0);
+        // This site's sessions always hold its form token or the signed-in person (PHP's own format: name|value).
+        if ($data === false || preg_match('/(?:^|;|\})(?:csrf|user_id)\|[is]:/', $data) !== 1) return false;
+        $tmp = $to . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        if (@file_put_contents($tmp, $data, LOCK_EX) !== strlen($data)) { @unlink($tmp); cms_session_log('a session could not be carried over (its copy could not be written); that person signs in again.'); return false; }
+        @chmod($tmp, 0600);
+        if ($me === null) {
+            // No posix functions on this server: PHP's own session handler refuses a file another
+            // account made, and so does this. The copy just written is the website user's.
+            clearstatcache(true, $tmp);
+            $mine = @fileowner($tmp);
+            if ($mine === false || $st['uid'] !== $mine) { @unlink($tmp); return false; }
+        }
+        // link() fails when the session is already there (made a moment ago by another request).
+        $placed = function_exists('link') && @link($tmp, $to);
+        // No hard links here: rename, which is as whole. It would replace, so only when nothing is there.
+        if (!$placed && !@file_exists($to)) { $placed = @rename($tmp, $to); if ($placed) $tmp = null; }
+        if ($tmp !== null) @unlink($tmp);
+        $tmp = null;
+        if (!$placed) return false;
+        @unlink($from);
+        return true;
+    } catch (Throwable $e) {
+        if (is_string($tmp)) @unlink($tmp);
+        cms_session_log('a session could not be carried over (' . get_class($e) . '); that person signs in again.');
+        return false;
+    } finally {
+        // The old file's lock is given back only now, after the file is gone (or was left alone).
+        if (is_resource($held)) { @flock($held, LOCK_UN); @fclose($held); }
+    }
+}
+
+/** How many days the private link in an email works, by template (0: no such limit, or the
+ *  email states its own). The pages apply the same numbers: consent.php, release.php and
+ *  sign.php (sign_link_days), survey.php (SURVEY_LINK_DAYS) and ack.php (180). */
+function email_link_days(string $key): int {
+    $base = str_ends_with($key, '_es') ? substr($key, 0, -3) : $key;
+    if (in_array($base, ['consent_request', 'release_request', 'sign_request'], true)) return function_exists('cms_number') ? cms_number('sign_link_days') : 60;
+    if ($base === 'survey_invite') return defined('SURVEY_LINK_DAYS') ? (int)SURVEY_LINK_DAYS : 120;
+    return $base === 'report_cover' ? 180 : 0;
+}
+/** The last whole day a link sent at $sentAt (now when null) works when it lasts $days days,
+ *  as a date in words: "March 5, 2027", or "5 de marzo de 2027" in Spanish. The link stops
+ *  at the same time of day on the day after, so the date named is never too late. */
+function email_link_expires(int $days, ?int $sentAt = null, string $lang = 'en'): string {
+    $ts = strtotime('+' . max(0, $days - 1) . ' days', $sentAt ?? time());
+    if ($lang !== 'es') return date('F j, Y', $ts);
+    $months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    return (int)date('j', $ts) . ' de ' . $months[(int)date('n', $ts) - 1] . ' de ' . date('Y', $ts);
+}
 
 /** Render a template: admin override from settings, else the built-in default. */
 function email_template(string $key, array $vars): array {
@@ -462,6 +609,9 @@ function email_template(string $key, array $vars): array {
     $body = ($body !== null && trim($body) !== '') ? $body : $def[2];
     if (isset(EMAIL_TEMPLATE_REQUIRED[$key]) && !str_contains($body, EMAIL_TEMPLATE_REQUIRED[$key])) $body = $def[2];
     $vars += ['app' => (string)cfg('name'), 'org' => brand('org'), 'org_short' => brand('short')];
+    // {expires} (4.45.0): the last whole day the email's private link works, counted from now.
+    // A caller that sends a link made earlier (the survey reminder) passes its own.
+    if (!isset($vars['expires']) && ($days = email_link_days($key)) > 0) $vars['expires'] = email_link_expires($days, null, str_ends_with($key, '_es') ? 'es' : 'en');
     foreach ($vars as $k => $v) {
         $subject = str_replace('{' . $k . '}', (string)$v, $subject);
         $body = str_replace('{' . $k . '}', (string)$v, $body);
@@ -907,6 +1057,37 @@ function fmt_datetime(?string $d, bool $html = false): string {
     $ts = strtotime($d);
     return $ts ? date('M j, Y g:i A', $ts) : no_date_mark($html);
 }
+/* Dates in words for the apps (4.45.0, WCAG 3.1.4 Abbreviations). The website writes "Oct 3, 2026"
+ * and "Fri, Nov 20"; the apps' API (public/api.php calls dates_in_full(true)) is sent the month and
+ * the weekday in full, "October 3, 2026" and "Friday, November 20", because a screen reader on a
+ * phone reads a short month as it is spelled. Only a sentence made when it is asked for, to be read
+ * at once (a row's line, a refusal, a confirmation), goes through the three functions below.
+ * Anything saved, emailed, texted or printed (a note's subject, an audit detail, a task, an alert,
+ * a report, an invoice) keeps fmt_date() and date(), so a record reads the same wherever it was
+ * written. English only: the Spanish sentences have their own dates (when_es()). */
+function dates_in_full(?bool $on = null): bool {
+    static $full = false;
+    if ($on !== null) $full = $on;
+    return $full;
+}
+/** date() for a sentence read at once. $format is written as the website shows it, with the short
+ *  month (M) and weekday (D); the apps get the full words (F and l). An escaped letter (\M) is kept. */
+function date_words(string $format, ?int $ts = null): string {
+    if (dates_in_full()) $format = (string)preg_replace_callback('/\\\\.|[MD]/', fn($m) => ['M' => 'F', 'D' => 'l'][$m[0]] ?? $m[0], $format);
+    return date($format, $ts ?? time());
+}
+/** fmt_date() for a sentence read at once: "Oct 3, 2026" on the website, "October 3, 2026" in the apps. */
+function fmt_date_words(?string $d, bool $html = false): string {
+    if (!$d) return no_date_mark($html);
+    $ts = strtotime($d);
+    return $ts ? date_words('M j, Y', $ts) : no_date_mark($html);
+}
+/** fmt_datetime() for a sentence read at once: "October 3, 2026 2:00 PM" in the apps. */
+function fmt_datetime_words(?string $d, bool $html = false): string {
+    if (!$d) return no_date_mark($html);
+    $ts = strtotime($d);
+    return $ts ? date_words('M j, Y g:i A', $ts) : no_date_mark($html);
+}
 function fmt_money(float $n): string { return '$' . number_format($n, 2); }
 /** A per-mile rate, which carries three decimals (0.655): shown to the tenth of a
  *  cent so rate x miles matches the line amounts; a third decimal of 0 is dropped. */
@@ -1280,6 +1461,11 @@ function audit(?int $userId, string $action, string $entity = '', ?int $entityId
     // 4.41.0: the apps' own details carry api_via_suffix(); one a shared helper still ends with
     // " (mobile)" says " (Mac app)" from the Mac. Only a trailing one: text typed into the detail
     // (a title, a reason) is never changed.
+    // 4.45.0: an administration page run for the apps (inc/headless.php) writes the website's own
+    // entry, marked as coming from the app: " (mobile)" from a phone, " (Mac app)" from the Mac.
+    if (!empty($GLOBALS['HEADLESS_OPEN']) && !str_ends_with((string)$detail, ' (mobile)') && !str_ends_with((string)$detail, '(Mac app)')) {
+        $detail = ltrim(mb_substr((string)$detail, 0, 243) . (function_exists('api_via_suffix') ? api_via_suffix() : ' (mobile)'));
+    }
     if ($detail !== null && str_ends_with($detail, ' (mobile)') && function_exists('app_request_is_mac') && app_request_is_mac()) {
         $detail = substr($detail, 0, -strlen(' (mobile)')) . ' (Mac app)';
     }
@@ -1708,9 +1894,9 @@ function track_program_label(array $track): string {
  */
 function work_authorization_issue(array $track, string $workDate): ?string {
     $exp = (string)($track['expiration_date'] ?? '');
-    if ($exp !== '' && $workDate > substr($exp, 0, 10)) return 'This authorization expired on ' . fmt_date($exp) . '.';
+    if ($exp !== '' && $workDate > substr($exp, 0, 10)) return 'This authorization expired on ' . fmt_date_words($exp) . '.';
     $start = (string)($track['start_date'] ?? '');
-    if ($start !== '' && $workDate < substr($start, 0, 10)) return 'This authorization does not start until ' . fmt_date($start) . '.';
+    if ($start !== '' && $workDate < substr($start, 0, 10)) return 'This authorization does not start until ' . fmt_date_words($start) . '.';
     $status = (string)($track['status'] ?? 'Active');
     if ($status !== 'Active') return 'This training track is ' . $status . '.';
     return null;
@@ -1738,7 +1924,7 @@ function auto_log_session(int $trackId, string $date, float $hours, string $desc
         throw new DomainException('The session date must have a year from 2000 to ' . ((int)date('Y') + 5) . '.');
     }
     if ($date > date('Y-m-d')) {
-        throw new DomainException('This session is dated ' . fmt_date($date) . ', which is in the future. Hours are logged only once a session has taken place.');
+        throw new DomainException('This session is dated ' . fmt_date_words($date) . ', which is in the future. Hours are logged only once a session has taken place.');
     }
     $pdo = db();
     $own = !$pdo->inTransaction();
@@ -1863,6 +2049,9 @@ require_once __DIR__ . '/contracts.php';
 require_once __DIR__ . '/bookings.php';
 require_once __DIR__ . '/utilization.php';
 require_once __DIR__ . '/api_438.php'; // the apps' 4.38.0 actions (billing and administration)
+// Practice quizzes delivered in the client portal (4.45.0), and the apps' actions for them.
+require_once __DIR__ . '/client_quizzes.php';
+require_once __DIR__ . '/api_445.php';
 // Session recordings made in the iPhone app and turned into case notes (4.40.0).
 require_once __DIR__ . '/recordings.php';
 // Funding agencies in other states, client time zones (4.1.0).

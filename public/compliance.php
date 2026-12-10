@@ -18,9 +18,9 @@ $cd = compliance_data($user);
 [$authRisk, $reportsDue, $equipDue, $fuDue, $fuDueTotal, $loansOverdue, $contractsRisk] = [$cd['auth_risk'], $cd['reports_due'], $cd['equip_due'], $cd['fu_due'], $cd['fu_due_total'], $cd['loans_overdue'], $cd['contracts_risk']];
 [$consentRisk, $releaseRisk, $noRelease, $minorsNoConsent, $noNotice] = [$cd['consent_risk'], $cd['release_risk'], $cd['no_release'], $cd['minors_no_consent'], $cd['no_notice']];
 
-page_header('Compliance', $user, 'compliance');
+page_header('Authorizations & compliance', $user, 'compliance');
 ?>
-<h1>Authorization &amp; compliance</h1>
+<h1>Authorizations &amp; compliance</h1>
 <div class="page-actions">
   <a class="btn btn-secondary btn-sm" href="doc_audit.php">Documentation audit</a>
   <?php if (can('billing')): ?><a class="btn btn-secondary btn-sm" href="contracts.php">Grants &amp; contracts</a><?php endif; ?>

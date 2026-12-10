@@ -56,7 +56,7 @@ function session_instructor_overlaps(int $userId, string $userName, array $occur
         if (count($lines) >= 5) { $more++; continue; }
         $hs = strtotime((string)$hit['start_at']); $he = strtotime((string)$hit['end_at']);
         $whose = in_array((int)$hit['client_id'], $own, true) ? (count($own) > 1 ? 'one of these clients' : 'this client') : 'another client';
-        $lines[] = $userName . ' already has a session ' . ($several ? 'on ' . date('D, M j', $hs) . ' ' : '')
+        $lines[] = $userName . ' already has a session ' . ($several ? 'on ' . date_words('D, M j', $hs) . ' ' : '')
             . 'from ' . date('G:i', $hs) . ' to ' . date('G:i', $he) . ' with ' . $whose . '.';
     }
     if ($more) $lines[] = 'And ' . $more . ' more of these dates overlap ' . $userName . '\'s other sessions.';
@@ -371,7 +371,7 @@ function session_check_in(int $sid, int $actor, ?int $scopeUser, ?int $atTs, str
         if ($atTs < time() - 7 * 86400) return $no('That check-in was made more than 7 days ago, so it can no longer be recorded. Record the session\'s outcome instead.', 422);
         if ($atTs < $start - 2 * 3600 || $atTs > $start + 12 * 3600) return $no('The check-in time is not within 2 hours before to 12 hours after the session start, so it was not recorded. Record the session\'s outcome instead.', 422);
     } else {
-        if ($start > time() + 30 * 60) return $no('That session starts at ' . date('g:i A', $start) . ' on ' . date('M j', $start) . '; check-in opens 30 minutes before it.', 422);
+        if ($start > time() + 30 * 60) return $no('That session starts at ' . date('g:i A', $start) . ' on ' . date_words('M j', $start) . '; check-in opens 30 minutes before it.', 422);
         if ($start < time() - 12 * 3600) return $no('That session was scheduled more than 12 hours ago, so it can no longer be checked in. Record its outcome instead.', 422);
     }
     // Claim: two taps, or a colleague checking in meanwhile, record the first arrival only.

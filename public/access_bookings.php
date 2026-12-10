@@ -216,7 +216,7 @@ page_header('Accommodation bookings', $user, 'schedule');
         <label class="visually-hidden" for="bs-<?= (int)$r['id'] ?>">Set status for <?= $which ?></label>
         <select id="bs-<?= (int)$r['id'] ?>" name="to"><?= select_options(BOOKING_STATUSES, $r['status']) ?></select>
         <button type="submit" name="set_status" value="1" class="btn btn-secondary btn-sm"
-          onclick="var s=document.getElementById('bs-<?= (int)$r['id'] ?>').value;return s!=='Cancelled'||s===<?= h(json_encode((string)$r['status'], JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP)) ?>||confirm('Set this booking to Cancelled? It moves to the cancelled list, where it can be restored. Choose OK to cancel the booking, or Cancel to keep it as it is.');">Save<span class="visually-hidden"> status for <?= $which ?></span></button>
+          onclick="var s=document.getElementById('bs-<?= (int)$r['id'] ?>').value;return s!=='Cancelled'||s===<?= h(json_encode((string)$r['status'], JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP)) ?>||confirm(<?= h((string)json_encode('Set the booking for ' . plain_from_html($which) . ' to Cancelled? It moves to the cancelled list, where it can be restored. Choose OK to cancel the booking, or Cancel to keep it as it is.', JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE)) ?>);">Save<span class="visually-hidden"> status for <?= $which ?></span></button>
       </form></td>
     </tr>
   <?php endforeach; ?>

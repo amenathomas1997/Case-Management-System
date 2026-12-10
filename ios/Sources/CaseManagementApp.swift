@@ -2,8 +2,8 @@ import SwiftUI
 import LocalAuthentication
 #if os(iOS)
 import SafariServices
-import WidgetKit
 #endif
+import WidgetKit
 
 @main
 struct CaseManagementApp: App {
@@ -17,8 +17,23 @@ struct CaseManagementApp: App {
     #endif
 
     init() {
+        #if os(macOS)
+        // 4.45.0: the Text size chosen in Account settings, before any window or control exists
+        // (Mac/MacTextSize.swift). It is read once here and stays for the whole launch.
+        MacTextSize.install()
+        // 4.45.0: the app's windows are left out of screenshots and screen sharing
+        // (Mac/MacCaptureProtection.swift), unless turned off on this Mac.
+        MacCaptureProtection.install()
+        #else
+        // 4.45.0: the iPhone's screens are covered while the screen is recorded or mirrored, once
+        // turned on in Account settings (Sources/CaptureCover.swift). Off to start with.
+        CaptureCover.shared.install()
+        #endif
         // A document left in tmp by a crash or a kill during a preview must not outlive the launch.
         PreviewStore.sweep()
+        // 4.45.0: copies kept for reading with no signal, held to the rule on every device (at
+        // most 30 client records, nothing older than 14 days).
+        OfflineCache.trimAll()
         // An unsaved note or hours draft not touched for two weeks is dropped (PHI).
         DraftStore.expire()
         // A tapped reminder is handed to AppNavigation, also when the tap launched the app.
@@ -35,7 +50,9 @@ struct CaseManagementApp: App {
                 // The secondary level of text (a LabeledContent's value, and anything else in
                 // .secondary) in Color.secondaryText, 7:1, instead of the system's grey, about 4:1
                 // (4.26.0 accessibility audit). A colour only: controls keep their own layout.
-                .foregroundStyle(.primary, Color.secondaryText)
+                // 4.45.0: through appForeground, which keeps the bars' icons visible in the dark
+                // appearance (AccessibilityHelpers.swift).
+                .appForeground()
                 // Section headings in the primary colour: the system's grey ones were under
                 // 4.5:1 on the grouped background (4.26.0 accessibility audit).
                 .headerProminence(.increased)
@@ -43,6 +60,8 @@ struct CaseManagementApp: App {
                 .environmentObject(lock)
                 .environmentObject(navigation)
                 .tint(.brand)
+                // 4.45.0 (IP9): an "on" switch keeps its knob visible in the dark appearance.
+                .toggleStyle(BrandSwitchStyle())
         }
         #endif
     }
@@ -58,15 +77,50 @@ final class AppNavigation: ObservableObject {
 
     enum Tab: Hashable { case dashboard, clients, referrals, schedule, equipment }
 
-    /// A screen under the Dashboard's More tools.
+    /// A screen under the Dashboard's More tools. 4.45.0: every section the voice assistant's
+    /// "open …" can name that the app has a screen for, as the Android app (VoiceScreen.kt,
+    /// SECTION_ROUTES), each under the permission its own row on the Dashboard asks for.
     enum DashboardRoute: Hashable {
         case followups, messages, tasks, docReview
+        case bookings, procurement, programs, accommodations, portalRequests, contracts, utilization
+        case knowledge, pipeline, compliance, incidents, invoices, waitlist, alerts, search
+
         @MainActor @ViewBuilder var screen: some View {
             switch self {
             case .followups: FollowupsView()
             case .messages: MessagesView()
             case .tasks: TasksView()
             case .docReview: DocReviewView()
+            case .bookings: BookingsView()
+            case .procurement: ProcurementView()
+            case .programs: ProgramsView()
+            case .accommodations: AccommodationsView()
+            case .portalRequests: PortalRequestsView()
+            case .contracts: ContractsView()
+            case .utilization: UtilizationView()
+            case .knowledge: KnowledgeView()
+            case .pipeline: PipelineView()
+            case .compliance: ComplianceView()
+            case .incidents: IncidentsView()
+            case .invoices: InvoicesView()
+            case .waitlist: WaitlistView()
+            case .alerts: NotificationsView()
+            case .search: SearchView()
+            }
+        }
+
+        /// Whether this account may open it: the condition its own row or button carries.
+        @MainActor func allowed(_ api: API) -> Bool {
+            switch self {
+            case .knowledge, .alerts: return true
+            case .followups, .messages, .tasks, .docReview, .accommodations, .portalRequests, .pipeline,
+                 .compliance, .incidents, .search: return api.can("clients")
+            case .bookings: return api.can("schedule")
+            case .procurement: return api.can("procurement")
+            case .programs: return api.can("programs")
+            case .contracts, .invoices: return api.can("billing")
+            case .utilization: return api.can("analytics")
+            case .waitlist: return api.can("referrals")
             }
         }
     }
@@ -108,14 +162,21 @@ final class AppNavigation: ObservableObject {
             }
             if allowed { tab = target }
         case .dashboard(let route):
-            guard api.can("clients") else { return }
+            guard route.allowed(api) else { return }
             tab = .dashboard
             dashboardRoute = route
         case .quick(let action):
             // The same permissions as the Dashboard's own buttons for these.
             switch action {
             case .logHours: guard api.can("clients") else { return }
-            case .voice: guard api.aiHas("voice"), api.can("clients") else { return }
+            case .voice:
+                guard api.aiHas("voice"), api.can("clients") else { return }
+                #if os(macOS)
+                // 4.45.0: on the Mac the assistant opens over the screen in front (MacMainView),
+                // so the "Open voice assistant" shortcut leaves that screen as it is.
+                MacActions.shared.request(.voice)
+                return
+                #endif
             }
             tab = .dashboard
             dashboardRoute = nil
@@ -141,10 +202,10 @@ struct RootView: View {
             // or a half-written note is still there after Face ID. A different account gets
             // tabs of its own (never the previous account's screens).
             #if os(macOS)
-            // On the Mac the lock is drawn over this window (MacLockCover); a lock that had to
-            // close a sheet, alert or panel builds the window afresh (AppLock.closedWindows), so
-            // SwiftUI never puts that sheet back over the lock screen.
-            MacMainView().id(api.userId).id(lock.closedWindows)
+            // On the Mac the lock is drawn over this window (MacLockCover). 4.45.0: a sheet open
+            // on it stays open, hidden, under the lock (AppLock.hideOtherWindows), so the window
+            // is never built afresh by a lock and nothing typed in a form is lost.
+            MacMainView().id(api.userId)
             #else
             MainTabs().id(api.userId)
             #endif
@@ -169,7 +230,7 @@ struct RootView: View {
             // screen, toolbar or title of a record), as since 4.41.0, but the signed-in window
             // stays built underneath it, invisible, hidden from VoiceOver, disabled and out of
             // reach of the pointer and keyboard (MacLockCover), so the open screens and anything
-            // typed in them are still there after the unlock. Sheets are still closed (AppLock).
+            // typed in them are still there after the unlock. 4.45.0: open sheets too (AppLock).
             MacLockCover(lock: lock, covered: lock.locked || (api.isSignedIn && !lock.hasUnlocked)) {
                 content
             }
@@ -189,10 +250,8 @@ struct RootView: View {
         }
         .onValueChange(of: api.isSignedIn) { signedIn in
             lock.signedInChanged(signedIn)
-            #if os(iOS)
-            // Signed out: the home-screen widget's day summary goes with the account.
+            // Signed out: the widget's day summary goes with the account (4.45.0: on the Mac too).
             if !signedIn { TodaySnapshot.clear(); WidgetCenter.shared.reloadTimelines(ofKind: TodaySnapshot.widgetKind) }
-            #endif
         }
         // Website pages opened inside the app (Action center) keep their own cookies: they go
         // whenever the account changes or signs out, so the next person is not signed in to the
@@ -200,10 +259,10 @@ struct RootView: View {
         .onValueChange(of: api.userId) { _ in
             #if os(iOS)
             SFSafariViewController.DataStore.default.clearWebsiteData()
+            #endif
             // Another account's day is not this one's: the widget waits for this account's schedule.
             TodaySnapshot.clear()
             WidgetCenter.shared.reloadTimelines(ofKind: TodaySnapshot.widgetKind)
-            #endif
         }
         // An expired session asks for sign-in above everything that is open, instead of
         // replacing it, so nothing typed is lost (see API.expireSession).
@@ -735,7 +794,7 @@ struct LockScreen: View {
             // Always available, so a prompt that was dismissed or never appeared can be retried.
             Button("Unlock", action: retry)
                 .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .controlSize(.largeTarget)
                 .onBrandLabel()
                 #if os(macOS)
                 .modifier(MacUnlockButton())
@@ -841,6 +900,9 @@ struct SignedInBehaviour: ViewModifier {
             if pending != nil, mayNavigate { navigation.apply(api) }
         }
         .onValueChange(of: lock.locked) { locked in
+            // 4.45.0: the proof of identity for administration does not outlast a lock (the
+            // administration screens drop what the server answered themselves).
+            if locked { api.dropAdminProof() }
             // The tabs are no longer rebuilt on every unlock (which used to re-run the task
             // above), so the name and permission set are refreshed here instead.
             if !locked {
@@ -906,9 +968,9 @@ struct SignedInBehaviour: ViewModifier {
                         Button { showingOfflineEntries = true } label: {
                             Text("Show offline entries").frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .accessibilityHint(Platform.onDevice("Lists the entries kept on this phone, with what the server said, to retry, copy or discard."))
+                        .borderedButton()
+                        .controlSize(.largeTarget)
+                        .helpInLabel(Platform.onDevice("Lists the entries kept on this phone, with what the server said, to retry, copy or discard."), label: "Show offline entries")
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
@@ -923,7 +985,7 @@ struct SignedInBehaviour: ViewModifier {
                             .foregroundStyle(.black)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint(Platform.onDevice("Shows the entries waiting on this phone."))
+                    .helpInLabel(Platform.onDevice("Shows the entries waiting on this phone."), label: "\(api.pendingSync) entr\(api.pendingSync == 1 ? "y" : "ies") saved offline — will sync automatically")
                 }
             }
         }
@@ -993,7 +1055,8 @@ func formatDateTime(_ raw: String) -> String {
 }
 
 func formatDate(_ raw: String?) -> String {
-    guard let raw, !raw.isEmpty else { return "—" }
+    // 4.45.0 (IP18): words, not a dash, which VoiceOver skips or reads as "em dash".
+    guard let raw, !raw.isEmpty else { return "no date" }
     guard let date = APIDate.parseDay(raw) else { return raw }
     let output = DateFormatter()
     output.dateStyle = .medium
@@ -1069,7 +1132,11 @@ func speechString(_ text: AttributedString) -> NSAttributedString {
 @MainActor func announceAfterDismiss(_ message: String) {
     Task { @MainActor in
         try? await Task.sleep(nanoseconds: 500_000_000)
-        announce(message)
+        // 4.45.0 (MC14): on the Mac an announcement at high priority cuts speech off, so half a
+        // second after a sheet closed "Note saved" could cut off VoiceOver naming the item the
+        // focus went back to. There it waits its turn (medium priority) and is said once, after.
+        // The iPhone as before.
+        A11y.announce(message, queued: Platform.isMac)
     }
 }
 

@@ -57,7 +57,7 @@ $gq = db()->prepare("SELECT l.id, l.loaned_at, l.returned_at, l.purpose, l.borro
 $gq->execute([$r['from'], $r['to']]);
 $gaps = $gq->fetchAll();
 
-page_header('AT Act report', $user, 'analytics', [['analytics.php', 'Reports']]);
+page_header('Assistive Technology Act report', $user, 'analytics', [['analytics.php', 'Reports']]);
 $table = function (string $caption, array $rows, ?array $map = null) use ($label): string {
     ob_start(); ?>
   <table class="table"><caption><?= h($caption) ?></caption>
@@ -67,15 +67,15 @@ $table = function (string $caption, array $rows, ?array $map = null) use ($label
 <?php return (string)ob_get_clean();
 };
 ?>
-<h1>AT Act report, federal fiscal year <?= $fy ?></h1>
-<p><?= h(fmt_date($r['from'])) ?> to <?= h(fmt_date($r['to'])) ?>: device demonstrations, short-term device loans and device reuse, in the categories of the AT Act Annual Progress Report.<?= caseload_scoped() ? ' Loans are your own clients\' only.' : '' ?>
+<h1>Assistive Technology Act report, federal fiscal year <?= $fy ?></h1>
+<p><?= h(fmt_date($r['from'])) ?> to <?= h(fmt_date($r['to'])) ?>: device demonstrations, short-term device loans and device reuse, in the categories of the Assistive Technology (AT) Act Annual Progress Report.<?= caseload_scoped() ? ' Loans are your own clients\' only.' : '' ?>
   <a href="at_act_report.php?fy=<?= $fy - 1 ?>">Fiscal year <?= $fy - 1 ?></a><?= $fy < at_act_fy() ? ' · <a href="at_act_report.php?fy=' . ($fy + 1) . '">Fiscal year ' . ($fy + 1) . '</a>' : '' ?>
   · <a class="btn btn-secondary btn-sm" href="at_act_report.php?fy=<?= $fy ?>&amp;download=1">Download as a spreadsheet (CSV)</a></p>
 
 <section class="card" aria-labelledby="demo-h">
   <h2 id="demo-h">Device demonstrations (<?= $r['demos']['total'] ?>)</h2>
-  <p>Recorded under AT services, Device demonstrations.</p>
-  <?= $table('Demonstrations by AT type', $r['demos']['by_type']) ?>
+  <p>Recorded under Assistive technology services, Device demonstrations.</p>
+  <?= $table('Demonstrations by assistive technology type', $r['demos']['by_type']) ?>
   <?= $table('Participants', ['People with disabilities' => $r['demos']['participants']['individual'], 'Family members or guardians' => $r['demos']['participants']['family']] + array_combine(array_map(fn($k) => 'Professionals: ' . DEMO_PROFESSIONALS[$k], array_keys(DEMO_PROFESSIONALS)), array_map(fn($k) => $r['demos']['participants'][$k], array_keys(DEMO_PROFESSIONALS)))) ?>
   <?= $table('What was decided', $r['demos']['decision'], AT_DECISIONS) ?>
 </section>
@@ -83,7 +83,7 @@ $table = function (string $caption, array $rows, ?array $map = null) use ($label
 <section class="card" aria-labelledby="loan-h">
   <h2 id="loan-h">Short-term device loans (<?= $r['loans']['total'] ?>)</h2>
   <p><?= $r['loans']['still_out'] ?> of them are still out.</p>
-  <?= $table('Devices loaned by AT type', $r['loans']['by_type']) ?>
+  <?= $table('Devices loaned by assistive technology type', $r['loans']['by_type']) ?>
   <?= $table('Why they were lent', $r['loans']['by_purpose'], LOAN_PURPOSES) ?>
   <?= $table('Who borrowed them', $r['loans']['by_borrower'], BORROWER_TYPES) ?>
   <?= $table('What was decided, for loans to help decide', $r['loans']['decision'], AT_DECISIONS) ?>
@@ -91,8 +91,8 @@ $table = function (string $caption, array $rows, ?array $map = null) use ($label
 
 <section class="card" aria-labelledby="reuse-h">
   <h2 id="reuse-h">Device reuse (<?= $r['reuse']['total'] ?>)</h2>
-  <p>Devices redeployed through AT services, Device reuse. Savings, at what they would cost new: <?= h(fmt_money($r['reuse']['savings'])) ?>.</p>
-  <?= $table('Devices reused by AT type', $r['reuse']['by_type']) ?>
+  <p>Devices redeployed through Assistive technology services, Device reuse. Savings, at what they would cost new: <?= h(fmt_money($r['reuse']['savings'])) ?>.</p>
+  <?= $table('Devices reused by assistive technology type', $r['reuse']['by_type']) ?>
 </section>
 
 <section class="card" aria-labelledby="gaps-h">
@@ -100,7 +100,7 @@ $table = function (string $caption, array $rows, ?array $map = null) use ($label
   <?php if ($gaps && !can('equipment')): ?><p><?= count($gaps) ?> loans this year are missing details. Someone with equipment access completes them here.</p><?php $gaps = []; ?>
   <?php elseif (!$gaps): ?><p>None: every loan this year says why it was lent and who borrowed it, and every returned loan to help decide says what was decided.</p>
   <?php else: ?>
-  <p>Fill in what each loan is missing. A device's AT type is set when it is added, or guessed from its category.</p>
+  <p>Fill in what each loan is missing. A device's assistive technology type is set when it is added, or guessed from its category.</p>
   <?php foreach ($gaps as $g): $gid = (int)$g['id']; ?>
   <form method="post" action="at_act_report.php?fy=<?= $fy ?>" class="stacked"><?= csrf_field() ?>
     <fieldset><legend><?= h($g['device']) ?>, lent to <?= h($g['client_name']) ?> on <?= h(fmt_date($g['loaned_at'])) ?></legend>

@@ -200,7 +200,7 @@ page_header('Federation', $user, 'admin', [['admin.php', 'Administration']]);
   <section class="card" aria-labelledby="fed-heading">
     <h2 id="fed-heading">Connection settings</h2>
     <?php if ((string)(setting('sso_auth_time_missing') ?? '') !== ''): // 4.29.0 ?>
-    <p class="alert alert-error">Microsoft did not send the optional claim auth_time (last on <?= h(fmt_date((string)setting('sso_auth_time_missing'))) ?>), so after a device is handed over for signing nobody can sign in with Microsoft on it until they use their password and code. Add auth_time under Token configuration (step 5 below).</p>
+    <p class="alert alert-error">Microsoft did not send the optional claim auth_time (last on <?= h(fmt_date_words((string)setting('sso_auth_time_missing'))) ?>), so after a device is handed over for signing nobody can sign in with Microsoft on it until they use their password and code. Add auth_time under Token configuration (step 5 below).</p>
     <?php endif; ?>
     <?= form_error_summary(['tenant_id' => 'Directory (tenant) ID', 'client_id' => 'Application (client) ID', 'client_secret' => 'Client secret']) ?>
     <?php // novalidate: the server's messages (with a GUID example) are shown in the
@@ -226,7 +226,7 @@ page_header('Federation', $user, 'admin', [['admin.php', 'Administration']]);
             : 'The secret Value from “Certificates &amp; secrets” on the app registration (shown only once when created).' ?><?= $refill ? ' Nothing was saved: if you had typed a new secret, paste it again (a typed secret is never kept after an error).' : '' ?></span></label>
         <input type="password" id="client_secret" name="client_secret" value="" autocomplete="new-password"
                placeholder="<?= $cfg['client_secret'] !== '' ? 'saved — leave blank to keep' : '' ?>"
-               <?= field_aria('client_secret') ?>>
+               <?= field_aria('client_secret') ?><?= headless_attr('stored', $cfg['client_secret'] !== '' ? '1' : '0') ?>>
         <?= field_error('client_secret') ?>
       </div>
       <div class="field">

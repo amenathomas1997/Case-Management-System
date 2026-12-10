@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import org.json.JSONObject
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 
 val A11Y_FORMATS = listOf("Standard print", "Large print", "Plain text", "Braille-ready (BRF)", "Audio", "Accessible PDF")
 val A11Y_CONTACTS = listOf("No preference", "Email", "Phone", "Client portal", "Postal mail")
@@ -140,15 +142,22 @@ fun serverFieldErrors(reply: JSONObject?, byPrefix: List<Pair<String, String>> =
 
 /** A tick box that is one stop, read with its label and state. */
 @Composable
-fun Tick(label: String, checked: Boolean, error: String? = null, onChange: (Boolean) -> Unit) {
+fun Tick(label: String, checked: Boolean, error: String? = null,
+         /** 4.45.0: what is read for the box when that is more than its [label] (a tick of a group says the group's name first). */
+         spoken: String? = null,
+         /** 4.45.0: false when the [error] is already shown beside the group: it is still read with the box. */
+         showError: Boolean = true,
+         onChange: (Boolean) -> Unit) {
     // 4.29.0: an error belongs to the tick box itself (read with it), as with Choice.
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange)
-        .let { m -> if (error != null) m.semantics { error(error) } else m },
+    val edits = LocalFormEdits.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).focusRingRow().toggleable(checked, role = Role.Checkbox, onValueChange = { edits?.dirty = true; onChange(it) })
+        .let { m -> if (error != null) m.semantics { error(error) } else m }
+        .let { m -> if (spoken != null) m.semantics { contentDescription = spoken } else m },
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = checked, onCheckedChange = null)
-        Text(label, modifier = Modifier.padding(start = 8.dp))
+        Text(label, modifier = Modifier.padding(start = 8.dp).let { m -> if (spoken != null) m.clearAndSetSemantics { } else m })
     }
-    if (error != null) Text(error, color = androidx.compose.material3.MaterialTheme.colorScheme.error, style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+    if (error != null && showError) Text(error, color = androidx.compose.material3.MaterialTheme.colorScheme.error, style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(start = 16.dp, bottom = 4.dp).clearAndSetSemantics { })
 }
 
@@ -170,11 +179,20 @@ private fun CustomFieldInput(f: CustomField, value: String, error: String? = nul
 /** A new client (id 0) or a client's details, as the website's client form and the iPhone app's. */
 @Composable
 fun ClientEditScreen(api: Api, nav: NavHostController, id: Int) {
+    // 4.45.0: a staff list that did not load is said, with a way to load it again that keeps what was typed
+    // (before, the instructor list was silently empty), as the iPhone app.
+    var staffError by remember { mutableStateOf<String?>(null) }
+    var staffAgain by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var staffBusy by remember { mutableStateOf(false) }
+    val staffScope = rememberCoroutineScope()
+    suspend fun loadStaff(): List<JSONObject> = try {
+        api.call("staff").optJSONArray("staff").objects().filter { it.optBoolean("can_clients", true) }.also { staffError = null }
+    } catch (e: Exception) { staffError = staffListError(e.message); emptyList() }
     val loaded = rememberLoaded(id) {
         val r = if (id > 0) api.call("client", mapOf("id" to id.toString())).also { api.noteClientDetail(it) } else null
         // The texting agreement (4.17.0) rides along on the client, as the form reads it.
         val c = r?.optJSONObject("client")?.put("_texting", r.optJSONObject("texting"))
-        val staff = if (api.scoped) emptyList() else try { api.call("staff").optJSONArray("staff").objects().filter { it.optBoolean("can_clients", true) } } catch (e: Exception) { emptyList() }
+        val staff = if (api.scoped) emptyList() else loadStaff()
         // A new client (4.25.0): the organisation's own fields and offices come with the form's lists.
         val form = c ?: JSONObject().also { n ->
             val o = try { api.call("form_options") } catch (e: Exception) { null }
@@ -182,7 +200,12 @@ fun ClientEditScreen(api: Api, nav: NavHostController, id: Int) {
         }
         form to staff
     }
-    Show(loaded, "the client") { (c, staff) -> ClientForm(api, nav, id, c, staff, onReload = { loaded.reload() }, loadFailed = !loaded.loading && loaded.error != null) }
+    Show(loaded, "the client") { (c, staff) ->
+        ClientForm(api, nav, id, c, staffAgain ?: staff, onReload = { loaded.reload() }, loadFailed = !loaded.loading && loaded.error != null,
+            staffError = staffError, staffBusy = staffBusy, onStaffRetry = {
+                if (!staffBusy) staffScope.launch { staffBusy = true; try { staffAgain = loadStaff().takeIf { staffError == null } } finally { staffBusy = false } }
+            })
+    }
 }
 
 /** The texting agreement as the form opened it (4.28.0), kept with the snapshot so Reload and Save can tell what was changed here. */
@@ -192,7 +215,8 @@ private fun formSnapshot(c: JSONObject): JSONObject {
 }
 
 @Composable
-private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject, staff: List<JSONObject>, onReload: () -> Unit, loadFailed: Boolean) {
+private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject, staff: List<JSONObject>, onReload: () -> Unit, loadFailed: Boolean,
+                       staffError: String? = null, staffBusy: Boolean = false, onStaffRetry: () -> Unit = {}) {
     val statuses = api.formList("client_statuses", BUILT_IN_STATUSES).let { l -> c.str("status")?.let { if (it in l) l else l + it } ?: l }
     val types = api.formList("client_types", listOf("VR", "Pre-ETS"))
     val reasons = api.formList("closure_reasons", listOf("Goals met", "Declined services", "Moved", "Unable to contact", "Other"))
@@ -363,7 +387,15 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
         Choice(if (stateRequired) "State" else "State, not recorded yet", usState, listOf("" to "Choose a state") + US_STATES, fieldErrors["state"], required = stateRequired) { usState = it }
         if (offices.isNotEmpty()) Choice("Office", office, listOf("" to if (id == 0) "Your own office" else "No office") + offices.map { it.id.toString() to it.name }) { office = it }
         if (api.scoped) Text("Assigned instructor: you. Your account works only its own caseload, so clients you add or edit stay assigned to you.")
-        else Choice("Assigned instructor", assigned.toString(), listOf("0" to "Unassigned") + staff.map { it.optInt("id").toString() to it.optString("name") }) { assigned = it.toInt() }
+        else {
+            if (staffError != null) {
+                // Not the form's error summary: it does not take focus from what is being typed.
+                NoticeText(staffError)
+                SecondaryButton(if (staffBusy) "Loading staff…" else STAFF_RETRY_LABEL) { onStaffRetry() }
+            }
+            // The instructor already on the record stays chosen (and named as far as is known) while the list is missing.
+            Choice("Assigned instructor", assigned.toString(), assignedChoices(staff.map { it.optInt("id") to it.optString("name") }, assigned)) { assigned = it.toInt() }
+        }
         Heading("Guardian")
         Field("Guardian name", guardianName, { guardianName = it }, hint = "optional")
         Field("Guardian phone", guardianPhone, { guardianPhone = it }, hint = "optional", keyboard = KeyboardType.Phone)

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#FF111318</color>
+    <!-- 4.45.0: the home-screen widget in dark theme: each at least 7:1 on its background. -->
+    <color name="widget_background">#FF111318</color>
+    <color name="widget_text">#FFF2F2F7</color>
+    <color name="widget_secondary">#FFD1D1D6</color>
+    <color name="widget_checked">#FF7EE787</color>
 </resources>

@@ -165,7 +165,7 @@ function sms_to_client(int $clientId, string $body, string $purpose, ?int $sessi
         ->execute(['out', $clientId, $sessionId, $phone, $body, mb_substr($purpose, 0, 20), $after ? 'held' : 'queued', $after, $sentBy]);
     $id = (int)db()->lastInsertId();
     if ($after) return ['ok' => true, 'status' => 'held', 'message' => count(sms_client_zones($c)) > 1
-        ? 'The client\'s state is not on their record, so texts go only when it is daytime everywhere in the US (' . sms_unknown_window() . '). This one goes ' . (date('Y-m-d', strtotime($after)) === date('Y-m-d') ? 'at ' . date('g:i A', strtotime($after)) : (date('Y-m-d', strtotime($after)) === date('Y-m-d', strtotime('+1 day')) ? 'tomorrow at ' . date('g:i A', strtotime($after)) : 'on ' . date('D, M j \a\t g:i A', strtotime($after)))) . ' office time. Add their state to text them in their own daytime.'
+        ? 'The client\'s state is not on their record, so texts go only when it is daytime everywhere in the US (' . sms_unknown_window() . '). This one goes ' . (date('Y-m-d', strtotime($after)) === date('Y-m-d') ? 'at ' . date('g:i A', strtotime($after)) : (date('Y-m-d', strtotime($after)) === date('Y-m-d', strtotime('+1 day')) ? 'tomorrow at ' . date('g:i A', strtotime($after)) : 'on ' . date_words('D, M j \a\t g:i A', strtotime($after)))) . ' office time. Add their state to text them in their own daytime.'
         : 'It is outside 8 a.m. to 8 p.m. where the client is, so the text goes at 8 a.m. their time.'];
     return sms_dispatch($id);
 }
@@ -445,8 +445,8 @@ function sms_signature_ok(string $url, array $fields, string $signature): bool {
 
 /** A client's texting standing in words, for their record. */
 function sms_client_words(array $c): string {
-    if (!empty($c['sms_opted_out_at'])) return 'Replied STOP on ' . fmt_date((string)$c['sms_opted_out_at']) . '; they can reply START to get texts again.';
-    if (!empty($c['sms_consent_at'])) return 'Agreed to texts on ' . fmt_date((string)$c['sms_consent_at']) . ($c['sms_consent_source'] ? ' (' . $c['sms_consent_source'] . ')' : '') . '.'
+    if (!empty($c['sms_opted_out_at'])) return 'Replied STOP on ' . fmt_date_words((string)$c['sms_opted_out_at']) . '; they can reply START to get texts again.';
+    if (!empty($c['sms_consent_at'])) return 'Agreed to texts on ' . fmt_date_words((string)$c['sms_consent_at']) . ($c['sms_consent_source'] ? ' (' . $c['sms_consent_source'] . ')' : '') . '.'
         . (array_key_exists('state', $c) && count(sms_client_zones($c)) > 1 ? ' Their state is not on their record, so texts go only from ' . sms_unknown_window() . '; add it to text them in their own daytime.' : '');
     return 'Has not agreed to texts.';
 }

@@ -78,7 +78,7 @@ struct WaitlistView: View {
                     Section {
                         ScopedForEach("waitlist-item", group.items) { item in row(item) }
                     } header: {
-                        Text("\(group.status.isEmpty ? "No status" : group.status) (\(group.items.count))")
+                        Text("\(group.status.isEmpty ? "No status" : group.status) (\(group.items.count))").macSectionHeading()
                             .accessibilityAddTraits(.isHeader)
                     }
                 }
@@ -99,9 +99,9 @@ struct WaitlistView: View {
     }
 
     @ViewBuilder private func row(_ item: WaitlistItem) -> some View {
-        #if os(macOS)
-        // 4.44.0: on the Mac the referral's details are one element and Update is a plain
-        // button after it (no group to interact with, no hint).
+        // The referral's details are one element and Update is a plain button after it (no group
+        // to interact with, no hint): the Mac since 4.44.0; the iPhone since 4.45.0 (IP1), where
+        // the Update button was hidden from VoiceOver behind a double-tap and the Actions rotor.
         VStack(alignment: .leading, spacing: 3) {
             details(item)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -112,23 +112,6 @@ struct WaitlistView: View {
             updateButton(item)
         }
         .padding(.vertical, 2)
-        #else
-        VStack(alignment: .leading, spacing: 3) {
-            details(item)
-            updateButton(item)
-        }
-        .padding(.vertical, 2)
-        // VoiceOver: one stop per referral (name, when received, follow-up date, notes);
-        // Update is on the Actions rotor. A double-tap opens the update form.
-        .accessibilityElement(children: VoiceOverRows.children)
-        .accessibilityLabel(spoken(item))
-        .accessibilityHint("Double-tap to update the status, follow-up date or notes.")
-        .accessibilityFocused($focused, equals: item.referralId)
-        .accessibilityAction { updating = item }
-        .accessibilityActions {
-            Button("Update") { updating = item }
-        }
-        #endif
     }
 
     @ViewBuilder private func details(_ item: WaitlistItem) -> some View {
@@ -146,8 +129,8 @@ struct WaitlistView: View {
 
     private func updateButton(_ item: WaitlistItem) -> some View {
         Button { updating = item } label: { Label("Update", systemImage: "pencil") }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            .borderedButton()
+            .controlSize(.largeTarget)
             .padding(.top, 2)
             .accessibilityLabel("Update waitlist entry for \(item.clientName)")
             .accessibilityInputLabels(["Update", "Update \(item.clientName)"])
@@ -219,7 +202,7 @@ struct WaitlistUpdateSheet: View {
         RoutedStack {
             ErrorFocusForm(inNavigationStack: true, error: error, title: "Update waitlist entry") {
                 if restoredDraft {
-                    Text("Your unsaved changes from earlier were restored. Cancel, then Discard, removes them.")
+                    Text("Your unsaved changes from earlier were restored. Cancel, then Discard, removes them. Unsaved changes are kept on this device for 14 days.")
                         .font(.callout)
                 }
                 HeadedSection(item.clientName) {

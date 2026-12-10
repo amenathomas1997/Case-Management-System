@@ -19,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['qbo_since'])) {
     if ($since === null) { keep_input(); keep_field_errors(['since' => 'Enter the first date as a full date.']); redirect('qbo.php#since'); }
     set_setting('qbo_since', $since);
     audit((int)$user['id'], 'qbo.since', 'settings', null, $since);
-    flash('Invoices submitted on or after ' . fmt_date($since) . ' go to QuickBooks.');
+    flash('Invoices submitted on or after ' . fmt_date_words($since) . ' go to QuickBooks.');
     redirect('qbo.php');
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['qbo_disconnect'])) {
@@ -55,7 +55,7 @@ page_header('QuickBooks Online', $user, 'admin', [['admin.php', 'Administration'
   <button type="submit" class="btn btn-primary">Connect QuickBooks</button>
 </form>
 <?php else: ?>
-<p>Connected<?= $c['company_name'] ? ' to <strong>' . h((string)$c['company_name']) . '</strong>' : '' ?><?= $app['sandbox'] ? ' (sandbox)' : '' ?>. <?= $waiting ?> submitted invoices are waiting to be sent. Last sent or checked: <?= setting('qbo_synced_at') ? h(fmt_datetime((string)setting('qbo_synced_at'))) : 'not yet' ?>.<?= $c['refresh_expires_at'] && strtotime((string)$c['refresh_expires_at']) < time() + 14 * 86400 ? ' <strong>The connection must be renewed by ' . h(fmt_date((string)$c['refresh_expires_at'])) . ': connect again before then.</strong>' : '' ?></p>
+<p>Connected<?= $c['company_name'] ? ' to <strong>' . h((string)$c['company_name']) . '</strong>' : '' ?><?= $app['sandbox'] ? ' (sandbox)' : '' ?>. <?= $waiting ?> submitted invoices are waiting to be sent. Last sent or checked: <?= setting('qbo_synced_at') ? h(fmt_datetime_words((string)setting('qbo_synced_at'))) : 'not yet' ?>.<?= $c['refresh_expires_at'] && strtotime((string)$c['refresh_expires_at']) < time() + 14 * 86400 ? ' <strong>The connection must be renewed by ' . h(fmt_date_words((string)$c['refresh_expires_at'])) . ': connect again before then.</strong>' : '' ?></p>
 <form method="post" action="qbo.php" class="inline-form" novalidate><?= csrf_field() ?>
   <?= form_error_summary(['since' => 'Send invoices submitted on or after']) ?>
   <label for="since">Send invoices submitted on or after <?= required_mark() ?></label>

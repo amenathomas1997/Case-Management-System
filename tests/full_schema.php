@@ -307,22 +307,22 @@ try {
     // starts with ~); 'redirect' marks the pages that only redirect a signed-in
     // user, and 'pdf'/'zip' the downloads. A page without an entry fails.
     $db->exec("INSERT INTO kb_articles (id,title,body) VALUES (1,'Synthetic knowledge article','Synthetic article body')");
-    $pageMarkers = ['index'=>'Dashboard','clients'=>'Clients','client'=>'Kept synthetic client','client_edit'=>'Edit Kept synthetic client','track'=>'Synthetic track',
-        'track_edit'=>'Synthetic track','tasks'=>'Tasks','referrals'=>'Referrals','pipeline'=>'Pipeline','schedule'=>'Schedule','capacity'=>'Capacity',
+    $pageMarkers = ['index'=>'Dashboard','clients'=>'Client records','client'=>'Kept synthetic client','client_edit'=>'Edit Kept synthetic client','track'=>'Synthetic track',
+        'track_edit'=>'Synthetic track','tasks'=>'Task list','referrals'=>'Incoming referrals','pipeline'=>'Intake progress','schedule'=>'Session schedule','capacity'=>'Capacity',
         'access_bookings'=>'Accommodation bookings','equipment'=>'Equipment','followups'=>'Device follow-ups','procurement'=>'~Device (request|purchase)|Procurement~',
-        'programs'=>'~Cohort|Programs~','contracts'=>'~[Cc]ontract~','invoices'=>'Invoices','analytics'=>'~[Aa]nalytics~','outcomes'=>'Outcome report','compliance'=>'Compliance',
-        'incidents'=>'~Incident~','messages'=>'Messages','curriculum'=>'~Competency|Curricul~','templates'=>'~[Tt]emplates~','score_assessment'=>'Scored assessment',
-        'accommodations'=>'~Worksite assessment|Accommodations~','users'=>'Users','account'=>'My Account','admin'=>'Administration','system_health'=>'System health','audit'=>'Audit log','trash'=>'Trash','client_merge'=>'Merge clients',
-        'counselors'=>'Counselor portal','portal_requests'=>'Client requests','email_templates'=>'Email templates','referral_settings'=>'Referral form settings',
+        'programs'=>'~Cohort|Programs~','contracts'=>'~[Cc]ontract~','invoices'=>'Invoices','analytics'=>'~[Aa]nalytics~','outcomes'=>'Outcome report','compliance'=>'Authorizations &amp; compliance',
+        'incidents'=>'~Incident~','messages'=>'~Messages: |Client &amp; counselor messages~','curriculum'=>'~Competency|Curricul~','templates'=>'~[Tt]emplates~','score_assessment'=>'Scored assessment',
+        'accommodations'=>'~Worksite assessment|Accommodation assessments~','users'=>'User management','account'=>'My Account','admin'=>'Administration','system_health'=>'System health','audit'=>'Audit log','trash'=>'Trash','client_merge'=>'Merge duplicate client records',
+        'counselors'=>'Counselor portal','portal_requests'=>'Client portal requests','email_templates'=>'Email templates','referral_settings'=>'Referral form settings',
         'kb'=>'Synthetic knowledge article','search'=>'Search','utilization'=>'Utilization','agency_report'=>'Agency summary','funder_report'=>'Funder report',
         'rsa_report'=>'RSA-911 export','doc_audit'=>'Documentation audit','risk'=>'Risk flags','ai_tools'=>'AI tools','help'=>'Help and glossary','federation'=>'Federation',
-        'report'=>'Training report','eval_report'=>'Evaluation report','invoice_pdf'=>'pdf','client_export'=>'zip','equipment_import'=>'Import equipment',
+        'report'=>'Training progress report','eval_report'=>'Assistive technology evaluation report','invoice_pdf'=>'pdf','client_export'=>'zip','equipment_import'=>'Import equipment',
         'equipment_labels'=>'Equipment QR labels','notifications'=>'Alerts','community_referral'=>'Community Referral','consent'=>'Consent','survey'=>'Survey',
         'ack'=>'Confirmation link','portal'=>'Portal','vrc'=>'Portal link not recognized','login'=>'redirect','forgot'=>'Forgot password','reset'=>'Reset password',
-        'verify'=>'redirect','ai'=>'AI assistant','intake'=>'Guided intake','recommend'=>'AT recommendations','amendment_request'=>'Amendment request',
-        'progress_review'=>'Progress review','translate'=>'Translate','remediate'=>'Remediation','ask'=>'Ask your caseload','kb_ask'=>'Ask the knowledge base',
+        'verify'=>'redirect','ai'=>'AI assistant','intake'=>'AI-guided assessment intake','recommend'=>'AI assistive technology recommendations','amendment_request'=>'Authorization amendment request',
+        'progress_review'=>'AI progress review','translate'=>'Translate','remediate'=>'Remediation','ask'=>'Ask your caseload','kb_ask'=>'Ask the knowledge base',
         'curriculum_ai'=>'Curriculum generator','workflows'=>'Daily action center','privacy'=>'Privacy notice',
-        'release'=>'Release of information','vendors'=>'Vendor agreements','privacy_incidents'=>'Privacy incidents','survey_responses'=>'Survey responses','authorizations'=>'Incoming authorizations','business_summary'=>'Business summary','attendance'=>'Attendance and no-shows','unused_authorizations'=>'Unused authorizations','data_quality'=>'Data quality','exports'=>'Spreadsheet downloads','client_timeline'=>'Timeline','letters'=>'Letters','settings'=>'Settings','upgrade'=>'Database upgrade','client_import'=>'Import clients and authorizations','funding_agencies'=>'Funding agencies','pricing'=>'Pricing rules','wording'=>'Public wording','lists'=>'Lists and time limits','custom_reports'=>'Custom reports','agreements'=>'My agreements','staff_agreements'=>'Staff agreements','training'=>'My training','staff_training'=>'Staff training','credentials'=>'My credentials','staff_report'=>'Staff compliance report','sms'=>'Text messages','phone_apps'=>'Phone apps','availability'=>'My availability','at_act_report'=>'AT Act report','qbo'=>'QuickBooks Online','offices'=>'Offices','vr_portal'=>'VR portal','custom_fields'=>'Custom fields','referral_deadlines'=>'Referral deadlines','agency_scorecard'=>'Agency scorecard'];
+        'release'=>'Release of information','vendors'=>'Vendor agreements','privacy_incidents'=>'Privacy incidents','survey_responses'=>'Survey responses','authorizations'=>'Incoming authorizations','business_summary'=>'Business summary','attendance'=>'Attendance and no-shows','unused_authorizations'=>'Unused authorizations','data_quality'=>'Data quality','exports'=>'Spreadsheet downloads','client_timeline'=>'Timeline','letters'=>'Letters','settings'=>'Settings','upgrade'=>'Database upgrade','client_import'=>'Import clients and authorizations','funding_agencies'=>'Funding agencies','pricing'=>'Pricing rules','wording'=>'Public wording','lists'=>'Lists and time limits','custom_reports'=>'Custom reports','agreements'=>'My agreements','staff_agreements'=>'Staff agreements','training'=>'My training','staff_training'=>'Staff training','credentials'=>'My credentials','staff_report'=>'Staff compliance report','sms'=>'Text messages','phone_apps'=>'Phone apps','availability'=>'My availability','at_act_report'=>'Assistive Technology Act report','qbo'=>'QuickBooks Online','offices'=>'Offices','vr_portal'=>'VR portal','custom_fields'=>'Custom fields','referral_deadlines'=>'Referral deadlines','agency_scorecard'=>'Agency scorecard'];
     $showsOwnContent=function(string $page,string $html)use($pageMarkers):bool{
         $marker=$pageMarkers[$page]??null;
         if($marker===null)return false;
@@ -891,6 +891,10 @@ try {
     require __DIR__.'/v440_cases.php';
     require __DIR__.'/v441_cases.php';
 require __DIR__.'/v442_cases.php';
+require __DIR__.'/v445_cases.php';
+require __DIR__.'/v445_admin_cases.php';
+require __DIR__.'/v445_quiz_cases.php';
+require __DIR__.'/v445_quiz_portal_cases.php';
 
     // Upgrade path: mig_3.0.8.sql applied to a database still in the 3.0.7 shape
     // must give exactly the columns, indexes and foreign keys schema_full.sql
@@ -951,7 +955,7 @@ require __DIR__.'/v442_cases.php';
     $db->exec('SET FOREIGN_KEY_CHECKS=1');
     $db->exec((string)file_get_contents($root.'/tests/fixtures/schema_3.0.7.sql'));
     $db->exec("INSERT INTO clients (id,name,email,counselor_email) VALUES (1,'Upgraded synthetic client','upgraded-client@example.invalid','upgraded-counselor@example.invalid'),(2,'Upgraded client without a counselor',NULL,NULL),(3,'Upgraded client with a blank counselor',NULL,'')");
-    foreach(['3.0.8','3.0.9','3.0.10','3.0.12','3.0.16','3.0.21','3.0.27','3.0.28','3.0.31','3.0.34','3.0.35','3.0.36','3.0.37','3.0.38','3.0.39','3.0.40','3.0.42','3.0.43','3.0.44','3.0.45','3.0.47','3.0.48','3.0.49','3.0.50','3.0.51','3.0.52','3.0.53','3.0.54','3.0.55','4.0.0','4.1.0','4.2.0','4.3.0','4.4.0','4.5.0','4.6.0','4.7.0','4.8.0','4.9.0','4.10.0','4.11.0','4.15.0','4.16.0','4.17.0','4.20.0','4.21.0','4.22.0','4.23.0','4.24.0','4.25.0','4.27.0','4.28.0','4.29.0','4.30.0','4.31.0','4.32.0','4.33.0','4.39.0','4.40.0','4.42.0'] as $version) $migrate($root.'/dist/migrations/mig_'.$version.'.sql');
+    foreach(['3.0.8','3.0.9','3.0.10','3.0.12','3.0.16','3.0.21','3.0.27','3.0.28','3.0.31','3.0.34','3.0.35','3.0.36','3.0.37','3.0.38','3.0.39','3.0.40','3.0.42','3.0.43','3.0.44','3.0.45','3.0.47','3.0.48','3.0.49','3.0.50','3.0.51','3.0.52','3.0.53','3.0.54','3.0.55','4.0.0','4.1.0','4.2.0','4.3.0','4.4.0','4.5.0','4.6.0','4.7.0','4.8.0','4.9.0','4.10.0','4.11.0','4.15.0','4.16.0','4.17.0','4.20.0','4.21.0','4.22.0','4.23.0','4.24.0','4.25.0','4.27.0','4.28.0','4.29.0','4.30.0','4.31.0','4.32.0','4.33.0','4.39.0','4.40.0','4.42.0','4.45.0'] as $version) $migrate($root.'/dist/migrations/mig_'.$version.'.sql');
     check($shape()===$installed,'A real 3.0.7 database upgraded with mig_3.0.8, mig_3.0.9, mig_3.0.10, mig_3.0.12, mig_3.0.16 and mig_3.0.21 has exactly the fresh-install schema, defaults included');
     check((int)$db->query('SELECT COUNT(*) FROM clients WHERE email_verified=1')->fetchColumn()===3,'The 3.0.21 upgrade keeps every existing client\'s email confirmed');
     $db->exec("UPDATE clients SET email_verified=0 WHERE id=1");

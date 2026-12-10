@@ -22,7 +22,7 @@ struct TrainingView: View {
                 OpenRow(value: TrainingRoute.module(id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(m["title"] as? String ?? "Training").font(.body.weight(.semibold))
-                        Text(((m["state"] as? String) == "needed" ? "To take: " + (m["why"] as? String ?? "").lowercased() : (m["why"] as? String ?? "")))
+                        Text(((m["state"] as? String) == "needed" ? "To take: " + SpokenLabel.continuing(m["why"] as? String ?? "") : (m["why"] as? String ?? "")))
                             .font(.subheadline).foregroundStyle(Color.secondaryText)
                     }.accessibilityElement(children: .combine)
                 }
@@ -67,7 +67,7 @@ struct TrainingTakeView: View {
                 Section {
                     Text((m["why"] as? String ?? "") + ". Read it, then answer the \(questions.count) questions; \(m["pass_pct"] as? Int ?? 80)% passes.")
                     KBBlocksView(text: m["body"] as? String ?? "")
-                } header: { Text("Read").accessibilityAddTraits(.isHeader) }
+                } header: { Text("Read").macSectionHeading().accessibilityAddTraits(.isHeader) }
                 if let notice { Section { Text(notice).font(.callout.weight(.semibold)) } }
                 ScopedIndexedForEach("question", questions) { i, q in
                     let opts = q["options"] as? [String] ?? []
@@ -81,7 +81,7 @@ struct TrainingTakeView: View {
                         .pickerStyle(.inline)
                         .labelsHidden()
                     } header: {
-                        Text("\(i + 1). \(q["q"] as? String ?? "")" + (wrong.contains(i + 1) ? " (answered wrongly last time)" : "")).accessibilityAddTraits(.isHeader)
+                        Text("\(i + 1). \(q["q"] as? String ?? "")" + (wrong.contains(i + 1) ? " (answered wrongly last time)" : "")).macSectionHeading().accessibilityAddTraits(.isHeader)
                             // A question left unanswered: the error is shown under it and
                             // VoiceOver is put on it.
                             .errorField("Question \(i + 1)", setsID: false)
@@ -152,12 +152,16 @@ struct CredentialsView: View {
             Button("Add a credential") { editing = [:]; showEditor = true }
             if loaded && items.isEmpty { Text("None recorded yet.") }
             ScopedIndexedForEach("credential", items) { _, c in
+                let name = c["name"] as? String ?? "", words = c["words"] as? String ?? ""
                 Button { editing = c; showEditor = true } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(c["name"] as? String ?? "").font(.body.weight(.semibold))
-                        Text(c["words"] as? String ?? "").font(.subheadline).foregroundStyle(Color.secondaryText)
-                    }.accessibilityElement(children: .combine).accessibilityHint("Change or remove it")
+                        Text(name).font(.body.weight(.semibold))
+                        Text(words).font(.subheadline).foregroundStyle(Color.secondaryText)
+                    }
                 }
+                // One name for the button, with what pressing it is for (round 2, WI2-10: that
+                // was a hint before iOS 18 and macOS 15); Voice Control says the credential.
+                .helpInLabel("Change or remove it", label: SpokenLabel.of(name, help: words), inputLabels: [name])
             }
         }
         .navigationTitle("My credentials")
@@ -195,6 +199,14 @@ struct CredentialEditView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var confirmRemove = false
+    /// 4.45.0 (IP15): what the form held when it opened, so Cancel, a swipe down and the
+    /// VoiceOver escape ask before throwing away what was typed since.
+    @State private var opened: String?
+    @State private var askingDiscard = false
+    /// The date boxes' unreadable text, which Save refuses (4.45.0).
+    @State private var typed = TypedEntries()
+    private var snapshot: String { [type, other, number, issuer, issued, expires, notes].joined(separator: "\u{1F}") }
+    private var hasChanges: Bool { opened != nil && opened != snapshot }
 
     private var id: Int { credential["id"] as? Int ?? 0 }
 
@@ -203,39 +215,53 @@ struct CredentialEditView: View {
         // open a screen of their own at the accessibility text sizes (ReadablePickers).
         ErrorFocusForm(inNavigationStack: true, error: error,
                        title: id > 0 ? (credential["name"] as? String ?? "Credential") : "Add a credential") {
-            Picker("Credential (required)", selection: $type) {
+            HelpedPicker("Credential (required)", errorName: "Credential", selection: $type) {
                 Text("Choose one").tag("")
                 ForEach(types, id: \.self) { Text($0).tag($0) }
             }
-            .errorField("Credential")
             if type == "Other" { CaptionedField(label: "Its name (required)", text: $other, errorName: "Its name") }
             CaptionedField(label: "Number, optional", text: $number, errorName: "Number")
             CaptionedField(label: "Issued by, optional", text: $issuer, errorName: "Issued by")
-            CaptionedField(label: "Date issued, year-month-day, optional", text: $issued, keyboard: .numbersAndPunctuation, errorName: "Date issued")
-            CaptionedField(label: "Expires on, year-month-day; empty if it does not expire", text: $expires, keyboard: .numbersAndPunctuation,
-                           errorName: "Expires on")
+            // 4.45.0: the typed date boxes the other forms have (month/day/year, read back and
+            // checked as it is left), in place of plain text typed as year-month-day; empty is no date.
+            TypedDateField("Date issued", day: $issued, entries: typed, allowsEmpty: true, latest: Date())
+            TypedDateField("Expires on", day: $expires, entries: typed, allowsEmpty: true)   // "leave empty for none": it does not expire
             CaptionedField(label: "Notes, optional", text: $notes, lines: 1...4, errorName: "Notes")
             // Not dimmed while the credential is unchosen: Save then says what is missing, on the field.
             Button(busy ? "Saving…" : "Save") { Task { await save() } }.disabled(busy)
-            if id > 0 { Button("Remove this credential", role: .destructive) { confirmRemove = true } }
+            if id > 0 { Button("Remove this credential", role: .destructive) { confirmRemove = true }.destructiveTint() }
         }
         .navigationTitle(id > 0 ? (credential["name"] as? String ?? "Credential") : "Add a credential")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)
+            }
+        }
         .confirmationDialog("Remove \(credential["name"] as? String ?? "this credential")?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await remove() } }
         }
+        .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard what you typed for this credential?",
+                             asking: $askingDiscard) { dismiss() }
         .onAppear {
+            guard opened == nil else { return }
             let name = credential["name"] as? String ?? ""
-            type = name.isEmpty ? "" : (types.contains(name) ? name : "Other")
-            other = types.contains(name) ? "" : name
+            let kind = name.isEmpty ? "" : (types.contains(name) ? name : "Other")
+            let otherName = types.contains(name) ? "" : name
+            type = kind
+            other = otherName
             number = credential["number"] as? String ?? ""; issuer = credential["issuer"] as? String ?? ""
             issued = credential["issued_on"] as? String ?? ""; expires = credential["expires_on"] as? String ?? ""
             notes = credential["notes"] as? String ?? ""
+            opened = [kind, otherName, credential["number"] as? String ?? "", credential["issuer"] as? String ?? "",
+                      credential["issued_on"] as? String ?? "", credential["expires_on"] as? String ?? "",
+                      credential["notes"] as? String ?? ""].joined(separator: "\u{1F}")
         }
     }
 
     private func save() async {
         let name = type == "Other" ? other.trimmingCharacters(in: .whitespaces) : type
+        // 4.45.0: a date box holding text that is not a date refuses the save, on that box.
+        if typed.refuses(&error) { return }
         let issuedOn = issued.trimmingCharacters(in: .whitespaces)
         let expiresOn = expires.trimmingCharacters(in: .whitespaces)
         // The website's checks and sentences (credentials.php), said here first, on the field.

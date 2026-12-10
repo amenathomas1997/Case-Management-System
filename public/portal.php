@@ -6,6 +6,7 @@ $homeworkExplanation=null;
 require __DIR__ . '/inc/layout.php';
 require_once __DIR__ . '/inc/at_services.php';
 enable_public_translation();
+register_translations(quiz_portal_translations());   // practice quizzes (4.45.0, inc/client_quizzes.php)
 // Copy used only on this page (its Spanish lives here, beside the English).
 register_translations([
     'Send your instructor a request for a new time for this session?' => '¿Enviar a su instructor una solicitud de otro horario para esta sesión?',
@@ -399,8 +400,21 @@ if ($client && $_SERVER['REQUEST_METHOD'] === 'POST') {
     // The client confirms one of the times offered on their request (3.0.52).
     if (isset($_POST['confirm_offer'])) {
         $offer = (int)($_POST['offer_id'] ?? 0);
-        if ($offer <= 0) flash_ui('Choose one of the times first.', 'error');
-        else {
+        if ($offer <= 0) {
+            // No time chosen (4.45.0: with several times none is chosen for the client). The problem is
+            // tied to that request's group of times, with the form's own summary naming the request, as
+            // Book a session ties its own: not a message at the top of the page that names no request.
+            $rqNone = is_string($_POST['request_id'] ?? null) && ctype_digit($_POST['request_id']) ? (int)$_POST['request_id'] : 0;
+            $own = db()->prepare('SELECT id, type, status FROM portal_requests WHERE id = ? AND client_id = ?');
+            $own->execute([$rqNone, (int)$client['id']]);
+            $rqRow = $own->fetch();
+            // Only for a request of this client's that still shows its times; otherwise the plain message.
+            if ($rqRow && in_array($rqRow['type'], OFFER_REQUEST_TYPES, true) && !in_array($rqRow['status'], ['Done', 'Declined'], true) && request_offers($rqNone)) {
+                keep_field_errors(['offer-' . $rqNone => 'Choose one of the times first.']);
+                redirect('portal.php?t=' . $token . '&lang=' . page_lang() . '#offer-' . $rqNone);
+            }
+            flash_ui('Choose one of the times first.', 'error');
+        } else {
             $res = offer_confirm($offer, (int)$client['id']);
             if ($res['error'] === null) flash_ui('Your session is booked. It is listed under Upcoming sessions.');
             else flash_ui($res['error'], 'error');
@@ -867,6 +881,9 @@ $myUploads = $myUploads->fetchAll();
 <?php if ($caseClosed): // Said first: the forms that send things are not offered. ?>
 <p class="alert alert-info"><?= t($closedMsg) ?></p>
 <?php endif; ?>
+<?php // 4.45.0: the sections below are collected first, so one collapsed "On this page" list (a single
+// stop until it is opened) can name exactly the sections this client has (2.4.8).
+ob_start(); ?>
 <?php /* Download links in lists get a 44px target (2.5.5), also where a date follows the link. */ ?>
 <style>.dl-list a{display:inline-flex;align-items:center;min-height:2.75rem;min-width:2.75rem}</style>
 <script>
@@ -964,7 +981,8 @@ document.addEventListener('submit', function (e) {
       <?php if (!empty($s['is_remote']) && !empty($s['meeting_url'])): ?>
         <div style="margin-top:.3rem"><a class="btn btn-primary btn-sm" href="<?= h($s['meeting_url']) ?>" target="_blank" rel="noopener"><?= t('Join online') ?><?= $forSession ?><span class="visually-hidden"> <?= h(__('(opens in a new tab)')) ?></span></a></div>
       <?php endif; ?>
-      <div style="margin-top:.3rem"><a href="portal.php?t=<?= h($token) ?>&amp;ics=<?= (int)$s['id'] ?>&amp;lang=<?= h(page_lang()) ?>"><?= t('Add to calendar') ?><?= $forSession ?><span class="visually-hidden"> <?= t('(downloads a file)') ?></span></a></div>
+      <?php // class="tap": a 44px target (2.5.5); the link sits in a div, which the shared list-link rule does not reach. ?>
+      <div style="margin-top:.3rem"><a class="tap" href="portal.php?t=<?= h($token) ?>&amp;ics=<?= (int)$s['id'] ?>&amp;lang=<?= h(page_lang()) ?>"><?= t('Add to calendar') ?><?= $forSession ?><span class="visually-hidden"> <?= t('(downloads a file)') ?></span></a></div>
       <?php if (!$caseClosed): ?>
       <div style="margin-top:.3rem">
         <form method="post" action="portal.php?t=<?= h($token) ?>&amp;lang=<?= h(page_lang()) ?>" class="inline-form" onsubmit="return confirm(<?= $jsq($askNew) ?>);"><?= csrf_field() ?>
@@ -1036,8 +1054,11 @@ $hwStmt = db()->prepare("SELECT h.*, t.title AS track_title FROM homework h JOIN
     WHERE t.client_id = ? AND h.status = 'Assigned' ORDER BY h.due_date IS NULL, h.due_date");
 $hwStmt->execute([(int)$client['id']]);
 $homework = $hwStmt->fetchAll();
+// Practice quizzes (4.45.0): only those a staff member reviewed and assigned are ever listed.
+$quizList = quiz_portal_list((int)$client['id']);
+$quizOpen = array_values(array_filter($quizList, fn($z) => $z['status'] === 'Assigned'));
 ?>
-<?php if ($homework || !$caseClosed): ?>
+<?php if ($homework || $quizOpen || !$caseClosed): ?>
 <section class="card" aria-labelledby="hw-h">
   <h2 id="hw-h"><?= t('Practice & homework') ?></h2>
   <?php if ($homework): ?>
@@ -1083,6 +1104,19 @@ $homework = $hwStmt->fetchAll();
   <?php endforeach; ?>
   </ul>
   <?php endif; ?>
+  <?php if ($quizOpen): // Each quiz opens on its own page (portal_quiz.php); its title is in the language it was written in.
+        // The link's words are one box, so the space after the colon is kept (a list link is a flex row here). ?>
+  <h3 id="quiz-h"><?= t('Practice quizzes') ?></h3>
+  <ul>
+  <?php foreach ($quizOpen as $z): ?>
+    <li><a href="portal_quiz.php?t=<?= h($token) ?>&amp;quiz=<?= (int)$z['id'] ?>&amp;lang=<?= h(page_lang()) ?>"><span><?= t('Practice quiz') ?>: <span lang="<?= $z['language'] === 'es' ? 'es' : 'en' ?>"><?= h((string)$z['title']) ?></span></span></a>
+      — <?= h((int)$z['questions'] === 1 ? __('1 question') : sprintf(__('%d questions'), (int)$z['questions'])) ?><?= $z['due_date'] ? ', ' . t('due') . ' ' . quiz_portal_when((string)$z['due_date'], false) : '' ?>.
+      <?php if ((int)$z['in_progress'] > 0): ?><?= t('You saved answers to finish later.') ?>
+      <?php elseif ((int)$z['attempts'] > 0): ?><?= h(sprintf(__('Your latest score: %1$d of %2$d right.'), (int)$z['latest_score'], (int)$z['latest_total'])) ?><?= $caseClosed ? '' : ' ' . t('You can take it again.') ?>
+      <?php else: ?><?= t('Not started yet.') ?><?php endif; ?></li>
+  <?php endforeach; ?>
+  </ul>
+  <?php endif; ?>
   <?php if (!$caseClosed): ?>
   <?php // Practice on the client's own is logged here, under the homework it goes with. ?>
   <h3 id="prac-h"><?= t('Log practice') ?></h3>
@@ -1107,7 +1141,8 @@ $homework = $hwStmt->fetchAll();
 $pracHist = portal_practice_history((int)$client['id']);
 $doneHw = portal_completed_homework((int)$client['id']);
 $finished = portal_finished_tracks((int)$client['id']);
-if ($pracHist || $doneHw): ?>
+$quizDone = portal_quiz_results((int)$client['id']);   // answered quizzes, open or closed (4.45.0)
+if ($pracHist || $doneHw || $quizDone): ?>
 <section class="card" aria-labelledby="hist-h">
   <h2 id="hist-h"><?= t('Your practice and finished homework') ?></h2>
   <?php if ($pracHist): ?>
@@ -1122,6 +1157,16 @@ if ($pracHist || $doneHw): ?>
   <?php if ($doneHw): ?>
   <details><summary><?= t('Finished homework') ?> (<?= count($doneHw) ?>)</summary>
   <ul><?php foreach ($doneHw as $dh): ?><li><?= en((string)$dh['title']) ?> (<?= en((string)$dh['track_title']) ?>)</li><?php endforeach; ?></ul>
+  </details>
+  <?php endif; ?>
+  <?php if ($quizDone): // Each line opens that quiz's latest results (portal_quiz.php). ?>
+  <details><summary><?= t('Your quiz results') ?> (<?= count($quizDone) ?>)</summary>
+  <ul>
+  <?php foreach ($quizDone as $z): ?>
+    <li><a href="portal_quiz.php?t=<?= h($token) ?>&amp;quiz=<?= (int)$z['id'] ?>&amp;results=1&amp;lang=<?= h(page_lang()) ?>"><span><?= t('Quiz results') ?>: <span lang="<?= $z['language'] === 'es' ? 'es' : 'en' ?>"><?= h((string)$z['title']) ?></span></span></a>
+      — <?= h(sprintf(__('%1$d of %2$d right'), (int)$z['latest_score'], (int)$z['latest_total'])) ?>, <?= quiz_portal_when((string)$z['latest_at'], false, portal_tz()) ?><?= $z['status'] === 'Closed' ? '. ' . t('Closed. You can read your results.') : '' ?></li>
+  <?php endforeach; ?>
+  </ul>
   </details>
   <?php endif; ?>
 </section>
@@ -1167,9 +1212,11 @@ if ($devLoans || $devRepairs || $devChecks): ?>
     <input type="hidden" name="followup_id" value="<?= $fid ?>">
     <fieldset role="radiogroup" aria-required="true" <?= field_aria('in_use-' . $fid) ?>><legend><?= t('Are you still using it?') ?> <span class="hint"><?= t('(required)') ?></span></legend>
       <?= field_error('in_use-' . $fid) ?>
-      <?php // Each choice is marked invalid itself when the question was left unanswered (4.30.0). ?>
-      <label><input type="radio" id="use-yes-<?= $fid ?>" name="in_use" value="yes"<?= has_field_error('in_use-' . $fid) ? ' aria-invalid="true"' : '' ?>> <?= t('Yes') ?></label>
-      <label><input type="radio" name="in_use" value="no"<?= has_field_error('in_use-' . $fid) ? ' aria-invalid="true"' : '' ?>> <?= t('No') ?></label>
+      <?php // 4.30.0 marked each choice invalid itself when the question was left unanswered. 4.45.0: the group alone
+      // is marked invalid and described by the message (above, after the legend), as every radio group on the site
+      // is: on each choice "invalid" was said again at every arrow press, and still after an answer was chosen. ?>
+      <label><input type="radio" id="use-yes-<?= $fid ?>" name="in_use" value="yes"> <?= t('Yes') ?></label>
+      <label><input type="radio" name="in_use" value="no"> <?= t('No') ?></label>
     </fieldset>
     <div class="field"><label for="sat-<?= $fid ?>"><?= t('How happy are you with it?') ?></label>
       <select id="sat-<?= $fid ?>" name="satisfaction"><option value=""><?= t('Choose') ?></option>
@@ -1217,15 +1264,34 @@ if ($devLoans || $devRepairs || $devChecks): ?>
       <?php // The whole request, with its line breaks (a list of times stays a list). ?>
       <?= $rq['details'] ? '<br>' . portal_request_details_html((string)$rq['details']) : '' ?>
       <?php $offers = !$caseClosed && in_array($rq['type'], OFFER_REQUEST_TYPES, true) && !in_array($rq['status'], ['Done', 'Declined'], true) ? request_offers((int)$rq['id']) : [];
-      if ($offers): ?>
-      <form method="post" action="portal.php?t=<?= h($token) ?>&amp;lang=<?= h(page_lang()) ?>" class="stacked"><?= csrf_field() ?>
-        <fieldset><legend><?= t('Choose a time') ?></legend>
+      if ($offers):
+        // The request's name: its kind and the day it was sent. The button's hidden text and this form's
+        // error summary both say it, in the same words: in Spanish the day is written out in Spanish
+        // ("Cita, domingo, 6 de diciembre") in both, never an English date in one and Spanish in the other.
+        $offField = 'offer-' . (int)$rq['id'];
+        $offName = ($typeLabels[$rq['type']] ?? 'Request') . ', ' . fmt_date($rq['created_at']);
+        $offNameEs = __($typeLabels[$rq['type']] ?? 'Request') . ', ' . when_es((int)strtotime((string)$rq['created_at']), false);
+        $offNameHtml = page_lang() === 'es' ? '<span lang="es">' . h($offNameEs) . '</span>' : h($offName);
+        // The summary's label goes through t(): its Spanish is registered whole.
+        if (has_field_error($offField) && page_lang() === 'es') register_translations([$offName => $offNameEs]); ?>
+      <form method="post" id="<?= h($offField) ?>" action="portal.php?t=<?= h($token) ?>&amp;lang=<?= h(page_lang()) ?>" class="stacked"><?= csrf_field() ?>
+        <input type="hidden" name="request_id" value="<?= (int)$rq['id'] ?>">
+        <?php // 4.45.0: with several times none is chosen for the client (the first used to be, so one
+        // press booked it); a single time is still chosen. Either way the button asks first and
+        // names the time; with none chosen the form is sent and refused, as Book a session is:
+        // one summary that takes focus and links to the first time, and the message inside the
+        // group, right after its legend. The message is tied to the group (marked invalid and
+        // described by it), as "Are you still using it?" above and the portal's quiz questions are:
+        // on each radio button it was read again at every arrow press, and after a time was chosen. ?>
+        <?= form_error_summary([$offField => $offName], [$offField => $offField . '-1']) ?>
+        <fieldset role="radiogroup" aria-required="true" <?= field_aria($offField) ?>><legend><?= t('Choose a time') ?> <?= required_mark() ?></legend>
+        <?= field_error($offField) ?>
         <?php foreach ($offers as $i => $of): $ots = strtotime($of['start_at']); ?>
-          <label><input type="radio" name="offer_id" value="<?= (int)$of['id'] ?>"<?= $i === 0 ? ' checked' : '' ?>> <?= page_lang() === 'es' ? h(portal_when_es($ots)) : en(portal_date('l, F j \a\t g:i A' . (portal_tz() ? ' T' : ''), $ots)) ?>,
+          <label><input type="radio" id="<?= h($offField) ?>-<?= $i + 1 ?>" name="offer_id" value="<?= (int)$of['id'] ?>"<?= count($offers) === 1 ? ' checked' : '' ?>> <?= page_lang() === 'es' ? h(portal_when_es($ots)) : en(portal_date('l, F j \a\t g:i A' . (portal_tz() ? ' T' : ''), $ots)) ?>,
             <?= (int)round((strtotime($of['end_at']) - $ots) / 60) ?> <?= t('minutes') ?><?= (int)$of['is_remote'] ? ', ' . h(__('Remote')) : ($of['location'] ? ', ' . en((string)$of['location']) : '') ?><?= $of['staff_name'] ? ', ' . t('with') . ' ' . h((string)$of['staff_name']) : '' ?></label>
         <?php endforeach; ?>
         </fieldset>
-        <button type="submit" name="confirm_offer" value="1" class="btn btn-primary btn-sm"><?= t('Confirm this time') ?><span class="visually-hidden"> — <?= t($typeLabels[$rq['type']] ?? 'Request') ?>, <?= en(fmt_date($rq['created_at'])) ?></span></button>
+        <button type="submit" name="confirm_offer" value="1" class="btn btn-primary btn-sm" onclick="var r=this.form.querySelector('input[name=offer_id]:checked');if(!r)return true;return confirm(<?= h(json_encode(__('Book this time?'), JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP)) ?>+'\n'+r.parentNode.textContent.replace(/\s+/g,' ').trim());"><?= t('Confirm this time') ?><span class="visually-hidden"> — <?= $offNameHtml ?></span></button>
       </form>
       <?php endif; ?></li>
   <?php endforeach; ?>
@@ -1416,4 +1482,12 @@ if (!$caseClosed || $thread): ?>
 </section>
 <?php endif; ?>
 <?php require __DIR__ . '/inc/at_portal.php';
+$portalBody = (string)ob_get_clean();
+// Each section's h2 (its id and its text as printed, already escaped) becomes a link.
+if (preg_match_all('~<h2 id="([A-Za-z][\w-]*)"[^>]*>(.*?)</h2>~s', $portalBody, $portalToc, PREG_SET_ORDER) >= 4) {
+    echo '<details class="card"><summary>' . t('On this page') . '</summary><nav aria-label="' . h(__('On this page')) . '"><ul>';
+    foreach ($portalToc as $pt) echo '<li><a href="#' . h($pt[1]) . '">' . trim($pt[2]) . '</a></li>';
+    echo '</ul></nav></details>';
+}
+echo $portalBody;
 page_footer();

@@ -29,7 +29,10 @@ struct SignaturePad: View {
         }
         .background(Color.white)
         .clipped()
-        .border(Color.gray, width: 1)
+        // 4.45.0 (MC12): the pad's edge was system gray at 1 point, 2.8:1 on the Mac's window
+        // background (and the white pad itself 1.2:1 against it); the field border colour is
+        // 3:1 or more against the screen in every appearance (WCAG 1.4.11), 2 points wide.
+        .border(Color.fieldBorder, width: 2)
         .overlay(GeometryReader { g in
             Color.clear
                 .onAppear { padSize = g.size }
@@ -69,8 +72,11 @@ struct SignaturePad: View {
         #else
         .accessibilityLabel(spoken("Signature area", "Área de firma"))
         .accessibilityValue(spoken(status, status))
-        .accessibilityHint(spoken("Draw the signature here with one finger. Touches on this area go straight to the pad while VoiceOver is on.",
-                                  "Dibuje la firma aquí con un dedo. Con VoiceOver activado, lo que toque en esta área va directamente a la firma."))
+        // 4.45.0 (IP19): said with the name, not as a hint, which is never read once hints are
+        // turned off; without it nothing says that touches here draw instead of exploring.
+        .helpInLabel(spoken("Draw the signature here with one finger. Touches on this area go straight to the pad while VoiceOver is on.",
+                            "Dibuje la firma aquí con un dedo. Con VoiceOver activado, lo que toque en esta área va directamente a la firma."),
+                     label: spoken("Signature area", "Área de firma"))
         #endif
         // Without this trait VoiceOver swallows the drag and nothing can be drawn.
         .accessibilityAddTraits(.allowsDirectInteraction)
@@ -173,11 +179,16 @@ struct SignatureSheet: View {
                                  onDrawing: { drawing = $0 })
                         .frame(maxWidth: .infinity)
                         .frame(height: padHeight)
-                    HStack {
+                    // One above the other at the accessibility text sizes, where "Save signature"
+                    // had about half the width (round 1, the AX5 check).
+                    SignatureButtons(stacked: typeSize.isAccessibilitySize) {
+                        // Large controls (4.45.0, IP7): the regular size is about 34 points
+                        // tall, under 44, on the screen that is handed to a client.
                         Button("Clear") { strokes = [] }
-                            .buttonStyle(.bordered)
+                            .borderedButton()
+                            .controlSize(.largeTarget)
                             .disabled(strokes.isEmpty || busy)
-                        Spacer()
+                        if !typeSize.isAccessibilitySize { Spacer() }
                         Button {
                             Task { await submit(withSignature: true) }
                         } label: {
@@ -185,6 +196,7 @@ struct SignatureSheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .onBrandLabel()
+                        .controlSize(.largeTarget)
                         .disabled(!hasSignature || busy)
                     }
                     if !hasSignature {
@@ -200,11 +212,13 @@ struct SignatureSheet: View {
                         Text(typedName.isEmpty ? "Complete without signature" : "Complete with typed name only")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .borderedButton()
+                    .controlSize(.largeTarget)
                     .disabled(busy)
-                    .accessibilityHint(typedName.isEmpty
+                    .helpInLabel(typedName.isEmpty
                         ? "Marks the session completed, logs its hours with no signature, and locks the app."
-                        : "Marks the session completed, logs its hours with the typed name as the client's acknowledgement and no drawn signature, and locks the app.")
+                        : "Marks the session completed, logs its hours with the typed name as the client's acknowledgement and no drawn signature, and locks the app.",
+                                 label: typedName.isEmpty ? "Complete without signature" : "Complete with typed name only")
                 }
                 .padding()
             }
@@ -218,7 +232,7 @@ struct SignatureSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { close() }
                         .disabled(busy)
-                        .accessibilityHint("Leaves the session scheduled and locks the app.")
+                        .helpInLabel("Leaves the session scheduled and locks the app.", label: "Cancel")
                         // On the Mac a hint may never be read (4.44.0): it is in the name.
                         .onMac { $0.accessibilityLabel("Cancel, leaves the session scheduled and locks the app") }
                 }
@@ -293,5 +307,160 @@ struct SignatureSheet: View {
         }
         return image.pngData()?.base64EncodedString()
         #endif
+    }
+}
+
+// MARK: - Client signature on logged hours (4.45.0)
+
+/// A drawn signature as the server keeps it (a 600 by 220 PNG, base64): one scale for both axes,
+/// the whole of what was drawn kept, as SignatureSheet renders it. nil when nothing was drawn.
+func signatureImageBase64(strokes: [[CGPoint]], padSize: CGSize) -> String? {
+    guard strokes.contains(where: { !$0.isEmpty }) else { return nil }
+    let size = CGSize(width: 600, height: 220)
+    let ink = strokes.joined()
+    let area = CGRect(x: 0, y: 0,
+                      width: max(padSize.width, ink.map(\.x).max() ?? 0),
+                      height: max(padSize.height, ink.map(\.y).max() ?? 0))
+    let scale = min(size.width / max(area.width, 1), size.height / max(area.height, 1))
+    #if os(macOS)
+    return signaturePNG(strokes, scale: scale, size: size)?.base64EncodedString()
+    #else
+    let image = UIGraphicsImageRenderer(size: size).image { ctx in
+        UIColor.white.setFill()
+        ctx.fill(CGRect(origin: .zero, size: size))
+        UIColor.black.setStroke()
+        for stroke in strokes {
+            guard let first = stroke.first else { continue }
+            let path = UIBezierPath()
+            path.lineWidth = 3
+            path.move(to: CGPoint(x: first.x * scale, y: first.y * scale))
+            for p in stroke.dropFirst() { path.addLine(to: CGPoint(x: p.x * scale, y: p.y * scale)) }
+            path.stroke()
+        }
+    }
+    return image.pngData()?.base64EncodedString()
+    #endif
+}
+
+/// The client's drawn signature for an hours entry (4.45.0, as the Android app's Log hours has
+/// it on the form): drawn here with the device handed to the client, then kept on the Log hours
+/// form and sent with the entry (log_hours signature_b64). Nothing is sent from this sheet. The
+/// device is in the client's hands while it is open, so however it closes the app locks (as
+/// SignatureSheet); the Log hours form and what was typed in it are still there after the unlock.
+struct HoursSignatureSheet: View {
+    /// The client whose hours they are; "" when the track's client is not known.
+    let clientName: String
+    /// The drawn signature as a PNG in base64, once "Use this signature" is chosen.
+    let onDone: (String) -> Void
+    @EnvironmentObject private var lock: AppLock
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @State private var strokes: [[CGPoint]] = []
+    @State private var padSize = CGSize(width: 600, height: 220)
+    @State private var drawing = false
+
+    private var inkLength: CGFloat {
+        strokes.reduce(0) { total, s in
+            total + zip(s, s.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
+        }
+    }
+    /// An accidental tap or tiny mark isn't a signature.
+    private var hasSignature: Bool { inkLength >= 60 }
+    private var padStatus: String {
+        if strokes.isEmpty { return "Empty" }
+        return hasSignature ? "Signature drawn" : "Mark too short to use"
+    }
+    private var padHeight: CGFloat {
+        if verticalSizeClass == .compact { return 130 }
+        return typeSize.isAccessibilitySize ? 160 : 220
+    }
+    private var signer: String { clientName.isEmpty ? "the client" : clientName }
+
+    /// Closes the sheet behind the app lock, however it closes.
+    private func close() {
+        lock.lockNow()
+        dismiss()
+    }
+
+    var body: some View {
+        RoutedStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    MacSheetTitle("Client signature for these hours")
+                    Text(Platform.onDevice("Hand the phone to \(signer) to sign for these hours. The signature is kept with the hours entry and shown on the invoice as proof of service. When this closes, the app locks until you unlock it; the hours form stays as you left it."))
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SignaturePad(strokes: $strokes, padSize: $padSize, status: padStatus, onDrawing: { drawing = $0 })
+                        .frame(maxWidth: .infinity)
+                        .frame(height: padHeight)
+                    SignatureButtons(stacked: typeSize.isAccessibilitySize) {
+                        Button("Clear") { strokes = [] }
+                            .borderedButton()
+                            .controlSize(.largeTarget)
+                            .disabled(strokes.isEmpty)
+                            .accessibilityLabel("Clear the signature")
+                            .accessibilityInputLabels(["Clear", "Clear the signature"])
+                        if !typeSize.isAccessibilitySize { Spacer() }
+                        Button {
+                            guard hasSignature, let png = signatureImageBase64(strokes: strokes, padSize: padSize) else { return }
+                            onDone(png)
+                            close()
+                        } label: {
+                            Text("Use this signature")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .onBrandLabel()
+                        .controlSize(.largeTarget)
+                        .disabled(!hasSignature)
+                        .helpInLabel(hasSignature ? "Keeps it with the hours entry and locks the app. The hours are logged from the form."
+                                                  : "Available once a signature has been drawn.", label: "Use this signature")
+                    }
+                }
+                .padding()
+            }
+            .scrollDisabled(drawing)
+            .navigationTitle("Client signature for these hours")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { close() }
+                        .helpInLabel("Keeps no signature and locks the app.", label: "Cancel")
+                        .onMac { $0.accessibilityLabel("Cancel, keeps no signature and locks the app") }
+                }
+            }
+            // No swipe-down: every way out goes through the lock.
+            .interactiveDismissDisabled(true)
+            .onValueChange(of: strokes.count) { count in
+                if count == 0 {
+                    announce("Signature cleared.")
+                } else if count == 1 {
+                    announce(hasSignature ? "Signature drawn. Use this signature is available."
+                                          : "Mark recorded. Keep signing: it is too short to use yet.")
+                }
+            }
+            .onValueChange(of: hasSignature) { ready in
+                if ready && strokes.count > 1 { announce("Signature drawn. Use this signature is available.") }
+            }
+        }
+        // In the signer's hands from now on: nothing naming other entries is said.
+        .onAppear { lock.handOver() }
+        .onDisappear { lock.endHandOver() }
+    }
+}
+
+/// The two buttons under a signature pad: side by side, or one above the other at the
+/// accessibility text sizes so that neither label has to break in half the width.
+private struct SignatureButtons<Content: View>: View {
+    let stacked: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if stacked {
+            VStack(alignment: .leading, spacing: 12) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack { content() }
+        }
     }
 }

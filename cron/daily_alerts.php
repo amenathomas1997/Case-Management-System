@@ -186,7 +186,7 @@ try {
             'Call this former client: are they still employed or independent, still using their technology, and do they need more service? Record the answers in After closure on the client page.',
             (int)$cf['client_id'], null, business_days_from(3), $cf['assigned_to'] ? (int)$cf['assigned_to'] : null, null, 'closefu-' . (int)$cf['id']);
     }
-    $rem = db()->query("SELECT s.id, s.token, s.client_id, c.name, c.email FROM surveys s JOIN clients c ON c.id = s.client_id
+    $rem = db()->query("SELECT s.id, s.token, s.client_id, s.sent_at, c.name, c.email FROM surveys s JOIN clients c ON c.id = s.client_id
         WHERE s.completed_at IS NULL AND s.channel = 'Email' AND s.reminded_at IS NULL AND s.sent_at <= DATE_SUB(NOW(), INTERVAL 7 DAY)
           AND s.sent_at > DATE_SUB(NOW(), INTERVAL 60 DAY) AND c.archived_at IS NULL AND c.email_verified = 1 AND c.email IS NOT NULL
           AND (c.a11y_contact IS NULL OR c.a11y_contact NOT IN ('Phone', 'Postal mail'))
@@ -194,7 +194,9 @@ try {
     foreach ($rem as $sv) {
         if (!filter_var($sv['email'], FILTER_VALIDATE_EMAIL)) continue;
         $lang = client_lang((int)$sv['client_id']);
-        [$subj, $body] = email_template_for_client('survey_invite', (int)$sv['client_id'], ['name' => $sv['name'], 'link' => cfg('base_url') . '/survey.php?t=' . $sv['token'] . ($lang === 'es' ? '&lang=es' : '')]);
+        // 4.45.0: the reminder names the day this link, sent earlier, stops working (not a day counted from today).
+        [$subj, $body] = email_template_for_client('survey_invite', (int)$sv['client_id'], ['name' => $sv['name'], 'link' => cfg('base_url') . '/survey.php?t=' . $sv['token'] . ($lang === 'es' ? '&lang=es' : ''),
+            'expires' => email_link_expires(email_link_days('survey_invite'), strtotime((string)$sv['sent_at']) ?: null, $lang === 'es' ? 'es' : 'en')]);
         // An unknown outcome (4.28.0) may have arrived: marked, so the client is never reminded twice.
         if (send_app_mail_outcome($sv['email'], 'Reminder: ' . $subj, $body) !== 'refused') db()->prepare('UPDATE surveys SET reminded_at = NOW() WHERE id = ?')->execute([(int)$sv['id']]);
     }

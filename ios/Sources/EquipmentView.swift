@@ -150,7 +150,11 @@ struct EquipmentView: View {
             .onValueChange(of: search) { _ in Task { await searchChanged() } }
             .screenRefreshable { confirmation = nil; await load() }
             .task { await load() }
-            .toolbar { ToolbarItem(placement: .primaryAction) { Button { showingAdd = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add equipment") } }
+            .toolbar { ToolbarItem(placement: .primaryAction) { Button { showingAdd = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add equipment").macHelp("Add equipment") } }
+            #if os(macOS)
+            // File › Add Equipment (Command-N) while the list is in front (4.45.0, MC9).
+            .macNewCommand("Add Equipment") { showingAdd = true }
+            #endif
             .sheet(item: $loaningItem, onDismiss: afterLoan) { item in
                 LoanSheet(item: item) { message in
                     error = nil
@@ -246,8 +250,22 @@ struct EquipmentView: View {
                 .foregroundStyle(item.overdue ? Color.alertRed : Color.secondaryText)
             }
             }
-            .macRowSummary(itemSpokenLabel(item))
-            .onMac { $0.accessibilityFocused($focusedItem, equals: item.id) }
+            .rowSummary(itemSpokenLabel(item))
+            .accessibilityFocused($focusedItem, equals: item.id)
+            // The buttons below are the next stops (4.45.0, IP1: on the iPhone they were only
+            // on the Actions rotor); the rotor keeps them as a shortcut.
+            .onPhoneRow {
+                $0.accessibilityActions {
+                    if let loanId = item.loanId, item.borrowerId != nil {
+                        if !returning.contains(loanId) {
+                            Button("Mark returned") { pendingReturn = item }
+                        }
+                    } else if item.status == "Available" {
+                        Button("Loan out") { loaningItem = item }
+                    }
+                    Button("Service and details") { detailItem = item }
+                }
+            }
             // A loan outside the user's caseload is masked (no borrower id) and the
             // server refuses its return, so no button is offered for it. Any open loan
             // can be returned, whatever the item's status says. Both buttons are large
@@ -258,8 +276,8 @@ struct EquipmentView: View {
                 } label: {
                     Label("Mark returned", systemImage: "arrow.uturn.backward.circle")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .borderedButton()
+                .controlSize(.largeTarget)
                 .padding(.top, 4)
                 .disabled(returning.contains(loanId))
                 .accessibilityLabel("Mark \(item.name) returned")
@@ -270,8 +288,8 @@ struct EquipmentView: View {
                 } label: {
                     Label("Loan out", systemImage: "arrow.up.forward.circle")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .borderedButton()
+                .controlSize(.largeTarget)
                 .padding(.top, 4)
                 .accessibilityLabel("Loan \(item.name) out")
                 .accessibilityInputLabels(["Loan out", "Loan \(item.name) out"])
@@ -286,27 +304,8 @@ struct EquipmentView: View {
             .accessibilityInputLabels(["Service & details", "Service and details for \(item.name)"])
         }
         .padding(.vertical, 4)
-        // VoiceOver: the whole item is one stop (one flick per item). Double-tap opens Service &
-        // details; Mark returned or Loan out (the visible button's own code, confirmation
-        // included) and Service & details are on the Actions rotor. On the Mac (4.44.0) the
-        // item's lines are one item and its buttons are items beside it.
-        .onPhoneRow {
-            $0.accessibilityElement(children: VoiceOverRows.children)
-                .accessibilityLabel(itemSpokenLabel(item))
-                .accessibilityHint("Double-tap for service and details.")   // "Actions available" is said by VoiceOver
-                .accessibilityAction { detailItem = item }
-                .accessibilityActions {
-                    if let loanId = item.loanId, item.borrowerId != nil {
-                        if !returning.contains(loanId) {
-                            Button("Mark returned") { pendingReturn = item }
-                        }
-                    } else if item.status == "Available" {
-                        Button("Loan out") { loaningItem = item }
-                    }
-                    Button("Service and details") { detailItem = item }
-                }
-                .accessibilityFocused($focusedItem, equals: item.id)
-        }
+        // VoiceOver: the item's lines are one stop and its buttons (Mark returned or Loan out,
+        // Service & details) the stops after it, on the iPhone as on the Mac (4.45.0, IP1).
         .id(entry.key)
     }
 
@@ -540,7 +539,7 @@ struct LoanSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Loan") { Task { await submit() } }
                         .disabled(busy || selectedClient == nil)
-                        .accessibilityHint(selectedClient == nil ? "Choose a client first." : "")
+                        .helpInLabel(selectedClient == nil ? "Choose a client first." : "", label: "Loan")
                         .onMac { $0.accessibilityLabel(selectedClient == nil ? "Loan, choose a client first" : "Loan") }
                 }
             }
@@ -587,6 +586,8 @@ struct EquipmentFull: Decodable {
     let id: Int; let name: String; let category: String; let serial: String?; let itemCondition: String
     let status: String; let lastServiceDate: String?; let maintenanceIntervalDays: Int?
     let value: Double?; let purchaseDate: String?; let usefulLifeMonths: Int?; let bookValue: Double?
+    /// 4.45.0: the item's notes, shown on its detail (nil when there are none).
+    let notes: String?
 }
 struct EquipmentDetailResponse: Decodable {
     let item: EquipmentFull; let maintenance: [MaintenanceEntry]
@@ -600,6 +601,14 @@ struct EquipmentDetailResponse: Decodable {
     let statusActions: [String]?
     let retireText: String?
     let manageable: Bool?
+    /// 4.45.0: every service entry there is (the server lists the latest 50); nil from an older server.
+    let maintenanceTotal: Int?
+}
+
+/// "Service history (latest 50 of 72)" when the list stops short, else "Service history (3)".
+func countedHeading(_ label: String, shown: Int, total: Int?) -> String {
+    if let total, total > shown { return "\(label) (latest \(shown) of \(total))" }
+    return "\(label) (\(shown))"
 }
 
 /// set_equipment_status's reply (4.37.0, S1).
@@ -680,8 +689,18 @@ struct EquipmentDetailView: View {
                 Section {
                     LabeledContent("Status", value: d.item.status)
                     LabeledContent("Condition", value: d.item.itemCondition)
+                    // 4.45.0: the category and the item's notes, as the website and the Android app.
+                    if !d.item.category.isEmpty { LabeledContent("Category", value: d.item.category) }
                     if let s = d.item.serial, !s.isEmpty { LabeledContent("Serial", value: s) }
-                    if let l = d.item.lastServiceDate { LabeledContent("Last service", value: formatDate(l)) }
+                    LabeledContent("Last service", value: d.item.lastServiceDate.map { formatDate($0) } ?? "None logged")
+                    if let n = d.item.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Notes").font(.caption).foregroundStyle(Color.secondaryText)
+                            Text(n).font(.callout)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Notes: \(n)")
+                    }
                 }
                 statusSection(d)
                 if d.item.value != nil || d.item.bookValue != nil {
@@ -705,10 +724,12 @@ struct EquipmentDetailView: View {
                     // a yearly calibration), typed rather than stepped in fixed amounts.
                     KeyboardCaptionedField(label: "Service every (days, 0 for no schedule)",
                                            text: Binding(get: { intervalText }, set: { intervalText = $0; intervalNote = nil; intervalError = nil }),
-                                           keyboard: .numberPad)
+                                           keyboard: .numberPad,
+                                           // Shown under the box and said in its name (round 2, WI2-10).
+                                           hint: "Whole days from 0 to 3650. A change is kept only after Save interval.",
+                                           // The error, while there is one, is read with the field it is about.
+                                           spokenError: intervalError.map { "Error: \($0)" })
                         .disabled(savingInterval)
-                        // The error, while there is one, is read with the field it is about.
-                        .accessibilityHint(intervalError.map { "Error: \($0)" } ?? "Whole days from 0 to 3650. A change is kept only after Save interval.")
                     Button(savingInterval ? "Saving interval…" : "Save interval") { Task { await saveInterval() } }
                         .disabled(savingInterval)
                     if let intervalError {
@@ -726,12 +747,17 @@ struct EquipmentDetailView: View {
                         Button { reserving = true } label: { Label("Reserve for a client", systemImage: "calendar.badge.plus") }
                     }
                 }
-                HeadedSection("Service history") {
+                // 4.45.0: how many entries there are in all, and where the older ones are.
+                HeadedSection(countedHeading("Service history", shown: d.maintenance.count, total: d.maintenanceTotal)) {
                     if d.maintenance.isEmpty { Text("No service logged.").foregroundStyle(Color.secondaryText) }
+                    if (d.maintenanceTotal ?? 0) > d.maintenance.count {
+                        Text("The older entries are on the website's equipment page.").font(.callout)
+                    }
                     ForEach(Array(d.maintenance.enumerated()), id: \.offset) { _, m in
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(m.serviceType) · \(formatDate(m.serviceDate))").font(.body.weight(.semibold))
                             if let c = m.cost { Text("Cost \(money(c))").font(.caption).foregroundStyle(Color.secondaryText) }
+                            if let by = m.byName, !by.isEmpty { Text("By \(by)").font(.caption).foregroundStyle(Color.secondaryText) }
                             if let n = m.notes, !n.isEmpty { Text(n).font(.callout) }
                         }
                         // One stop per service entry.
@@ -960,26 +986,20 @@ struct ReservationsView: View {
                             Text("\(r.clientName) · \(r.status)").font(.caption).foregroundStyle(Color.secondaryText)
                             if let f = r.neededFrom { Text("Needed from \(formatDate(f))").font(.caption).foregroundStyle(Color.secondaryText) }
                         }
-                        .macRowSummary(reservationSpoken(r))
-                        .onMac { $0.accessibilityFocused($focusedReservation, equals: r.id) }
+                        .rowSummary(reservationSpoken(r))
+                        .accessibilityFocused($focusedReservation, equals: r.id)
+                        .onPhoneRow { $0.accessibilityAction(named: "Cancel reservation") { pendingCancel = r } }
                         // A visible single-tap way to cancel, as well as the swipe action below.
                         Button { pendingCancel = r } label: { Label("Cancel reservation", systemImage: "xmark.circle") }
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
+                            .borderedButton()
+                            .controlSize(.largeTarget)
                             .padding(.top, 4)
                             .accessibilityLabel("Cancel reservation of \(r.itemName) for \(r.clientName)")
                             .accessibilityInputLabels(["Cancel reservation", "Cancel reservation of \(r.itemName) for \(r.clientName)"])
                     }
-                    // VoiceOver: one stop per reservation; Cancel reservation (confirmed first, as
-                    // the button and swipe action are) is on the Actions rotor. On the Mac
-                    // (4.44.0) the lines are one item and Cancel reservation a button beside it.
-                    .onPhoneRow {
-                        $0.accessibilityElement(children: VoiceOverRows.children)
-                            .accessibilityLabel(reservationSpoken(r))
-                            .accessibilityAction { announceRowActions() }
-                            .accessibilityAction(named: "Cancel reservation") { pendingCancel = r }
-                            .accessibilityFocused($focusedReservation, equals: r.id)
-                    }
+                    // VoiceOver: the lines are one stop and Cancel reservation (confirmed first)
+                    // the button after it, on the iPhone as on the Mac (4.45.0, IP1: it was only
+                    // on the Actions rotor); the rotor keeps it as a shortcut.
                     // Confirmed first: a cancelled waitlist place cannot be given back.
                     .swipeActions(allowsFullSwipe: false) {
                         Button { pendingCancel = r } label: {
@@ -1018,7 +1038,11 @@ struct ReservationsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .screenRefreshable { await load() }
         .task { await load() }
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add reservation") } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add reservation").macHelp("Add reservation") } }
+        #if os(macOS)
+        // File › Add Reservation (Command-N) while this screen is in front (4.45.0, MC9).
+        .macNewCommand("Add Reservation") { adding = true }
+        #endif
         .sheet(isPresented: $adding, onDismiss: announceSheetResult) { ReservationSheet(fixedItemId: nil) { message in sheetResult = message; Task { await load() } } }
     }
     private func announceSheetResult() {
@@ -1114,8 +1138,8 @@ struct ReservationSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Reserve") { Task { await submit() } }
                         .disabled(busy || selectedClient == nil || (fixedItemId == nil && selectedItem == nil))
-                        .accessibilityHint(fixedItemId == nil && selectedItem == nil ? "Choose an item first."
-                            : (selectedClient == nil ? "Choose a client first." : ""))
+                        .helpInLabel(fixedItemId == nil && selectedItem == nil ? "Choose an item first."
+                            : (selectedClient == nil ? "Choose a client first." : ""), label: "Reserve")
                         // On the Mac (4.44.0) why it is unavailable is in its name: a hint may never be read.
                         .onMac { $0.accessibilityLabel(fixedItemId == nil && selectedItem == nil ? "Reserve, choose an item first"
                             : (selectedClient == nil ? "Reserve, choose a client first" : "Reserve")) }
@@ -1229,8 +1253,8 @@ struct AddEquipmentSheet: View {
                 KeyboardCaptionedField(label: "Useful life in months (optional; 1 to 600, default 36)", text: $usefulLife,
                                        keyboard: .numberPad, errorName: "Useful life")
                 // Any whole number of days, as on the website; left empty (or 0) for no schedule.
-                KeyboardCaptionedField(label: "Service interval in days (optional)", text: $interval, keyboard: .numberPad)
-                    .accessibilityHint("Whole days from 0 to 3650. Leave empty or enter 0 for no service schedule.")
+                KeyboardCaptionedField(label: "Service interval in days (optional)", text: $interval, keyboard: .numberPad,
+                                       hint: "Whole days from 0 to 3650. Leave empty or enter 0 for no service schedule.")
                 CaptionedField(label: "Notes", text: $notes)
             }
             .navigationTitle("Add equipment").navigationBarTitleDisplayMode(.inline)
@@ -1241,7 +1265,10 @@ struct AddEquipmentSheet: View {
                         .disabled(busy)
                 }
                 // Left enabled: a missing name is explained by the error banner, not a dimmed button.
-                ToolbarItem(placement: .confirmationAction) { Button("Add") { Task { await submit() } }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") { Task { await submit() } }.disabled(busy)
+                        .accessibilityLabel("Add equipment").accessibilityInputLabels(["Add", "Add equipment"])   // named for the Buttons rotor and Voice Control (4.45.0, IP22)
+                }
             }
             .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this new item?",
                                  asking: $askingDiscard) { dismiss() }

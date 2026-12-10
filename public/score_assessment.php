@@ -32,10 +32,10 @@ if (!empty($_GET['scored'])) {
     $recMin = (int)$rec['scale_min'] < (int)$rec['scale_max'] ? (int)$rec['scale_min'] : 0;
     $recLow = count($items) * $recMin;
     // Named for the instrument and client, so two open tabs can be told apart.
-    page_header('Scored assessment: ' . $rec['instrument'] . ' — ' . $client['name'], $user, 'clients');
+    page_header('Scored assessment: ' . $rec['instrument'] . ' — ' . $client['name'], $user, 'clients', [['client.php?id=' . $cid, (string)$client['name']], ['client.php?id=' . $cid . '&tab=assessments', 'Assessments']]);
     ?>
     <p><a href="client.php?id=<?= $cid ?>&tab=assessments"><span aria-hidden="true">&larr; </span><?= h($client['name']) ?></a></p>
-    <h1><?= h($rec['instrument']) ?></h1>
+    <h1>Scored assessment: <?= h($rec['instrument']) ?> — <?= h($client['name']) ?></h1>
     <p class="muted"><?= h($client['name']) ?> · <?= fmt_date($rec['assessed_on']) ?> · by <?= h($rec['assessor'] ?? 'Unknown') ?></p>
     <div class="progress-wrap card">
       <label for="sa-score" class="progress-caption"><strong>Score:</strong> <?= (int)$rec['total_score'] ?> <?= $recLow === 0 ? 'of ' . (int)$rec['max_score'] : 'on a range of ' . $recLow . ' to ' . (int)$rec['max_score'] ?> (<?= $pct ?>%)</label>
@@ -122,10 +122,10 @@ if ($saving) {
     }
 }
 
-page_header('Scored assessment' . ($instrument ? ': ' . $instrument['name'] : '') . ' — ' . $client['name'], $user, 'clients');
+page_header('Scored assessment' . ($instrument ? ': ' . $instrument['name'] : '') . ' — ' . $client['name'], $user, 'clients', [['client.php?id=' . $cid, (string)$client['name']], ['client.php?id=' . $cid . '&tab=assessments', 'Assessments']]);
 ?>
 <p><a href="client.php?id=<?= $cid ?>&tab=assessments"><span aria-hidden="true">&larr; </span><?= h($client['name']) ?></a></p>
-<h1>Scored assessment — <?= h($client['name']) ?></h1>
+<h1>Scored assessment<?= $instrument ? ': ' . h($instrument['name']) : '' ?> — <?= h($client['name']) ?></h1>
 
 <?php if (!$instrument): ?>
 <section class="card">

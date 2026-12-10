@@ -1266,7 +1266,7 @@ page_header($tabLabels[$tab] . ' — ' . $client['name'], $user, 'clients', $tab
 </div>
 <?php endif; ?>
 <div class="page-actions">
-  <a class="btn btn-secondary" href="at_services.php?client_id=<?= $id ?>">AT services and learning</a>
+  <a class="btn btn-secondary" href="at_services.php?client_id=<?= $id ?>">Assistive technology services and learning</a>
   <a class="btn btn-secondary" href="client_edit.php?id=<?= $id ?>">Edit profile / status</a>
   <a class="btn btn-secondary" href="track_edit.php?client_id=<?= $id ?>">Add training track</a>
   <form method="post" action="client.php?id=<?= $id ?>" class="inline-form"><?= csrf_field() ?>
@@ -1312,7 +1312,7 @@ if ($hasA11y): ?>
   <dl class="props">
     <?php if (!empty($client['a11y_screen_reader'])): ?><dt>Screen reader</dt><dd>Uses a screen reader</dd><?php endif; ?>
     <?php if (!empty($client['a11y_format'])): ?><dt>Preferred format</dt><dd><?= h($client['a11y_format']) ?></dd><?php endif; ?>
-    <?php if (!empty($client['a11y_primary_tech'])): ?><dt>Primary AT</dt><dd><?= h($client['a11y_primary_tech']) ?></dd><?php endif; ?>
+    <?php if (!empty($client['a11y_primary_tech'])): ?><dt>Primary assistive technology</dt><dd><?= h($client['a11y_primary_tech']) ?></dd><?php endif; ?>
     <?php if (!empty($client['a11y_contact'])): ?><dt>Preferred contact</dt><dd><?= h($client['a11y_contact']) ?></dd><?php endif; ?>
     <?php if (!empty($client['a11y_notes'])): ?><dt>Access notes</dt><dd style="white-space:pre-wrap"><?= h($client['a11y_notes']) ?></dd><?php endif; ?>
   </dl>
@@ -1587,7 +1587,7 @@ if ($afterClosure !== null):
   </ul>
   <?php endif; ?>
   <form method="post" action="client.php?id=<?= $id ?>" class="inline-form"><?= csrf_field() ?>
-    <button type="submit" name="send_survey" value="1" class="btn btn-secondary btn-sm">Email the survey</button>
+    <button type="submit" name="send_survey" value="1" class="btn btn-secondary btn-sm" onclick="<?= js_confirm('Email the outcome survey to ' . $client['name'] . '?') ?>">Email the survey</button>
   </form>
   <details id="phone-survey"<?= isset($_GET['phone_survey']) || has_field_error('satisfaction') || has_field_error('goals_met') ? ' open' : '' ?>><summary>Enter survey answers taken by phone</summary>
     <form method="post" action="client.php?id=<?= $id ?>"><?= csrf_field() ?><?= web_idem_field() ?>
@@ -1917,7 +1917,7 @@ $notesShown = $showAllNotes ? $notes : array_slice($notes, 0, 20);
 
 <?php elseif ($tab === 'assessments'): ?>
 <div class="page-actions"><a class="btn btn-secondary btn-sm" href="curriculum.php?client=<?= $id ?>">Curriculum &amp; competency tracking</a>
-<?php if (ai_feature_enabled('recommend')): ?><a class="btn btn-secondary btn-sm" href="recommend.php?client=<?= $id ?>">AI AT recommendations</a><?php endif; ?>
+<?php if (ai_feature_enabled('recommend')): ?><a class="btn btn-secondary btn-sm" href="recommend.php?client=<?= $id ?>">AI assistive technology recommendations</a><?php endif; ?>
 <?php if (ai_feature_enabled('intake')): ?><a class="btn btn-secondary btn-sm" href="intake.php?client=<?= $id ?>">AI guided intake</a><?php endif; ?></div>
 <section class="card" aria-labelledby="scored-h">
   <h2 id="scored-h">Scored assessments</h2>

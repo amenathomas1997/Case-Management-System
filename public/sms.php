@@ -75,10 +75,10 @@ page_header('Text messages', $user, 'admin', [['admin.php', 'Administration']]);
     <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">Status</th></tr></thead>
     <tbody>
     <?php foreach ($log as $l): ?>
-      <tr><td><?= fmt_datetime($l['created_at']) ?></td>
+      <tr><td><?= fmt_datetime_words($l['created_at']) ?></td>
         <th scope="row"><?= $l['direction'] === 'in' ? 'From ' : 'To ' ?><?= $l['client_name'] ? '<a href="client.php?id=' . (int)$l['client_id'] . '">' . h($l['client_name']) . '</a>' : ($l['user_name'] ? h($l['user_name']) . ' (staff)' : 'unknown number ' . h(substr((string)$l['phone'], 0, -4) . '••••')) ?></th>
-        <td><?= h(['reminder' => 'Reminder', 'booked' => 'Session booked', 'moved' => 'Session moved', 'cancelled' => 'Session cancelled', 'homework' => 'New homework', 'message' => 'Message', 'reply' => 'Reply', 'alert' => 'Staff alert', 'test' => 'Test'][$l['purpose']] ?? $l['purpose']) ?>: <?= h(mb_strimwidth((string)$l['body'], 0, 120, '…')) ?></td>
-        <td><?= h(['held' => 'Waiting for 8 a.m.', 'queued' => 'Queued', 'sending' => 'Sending', 'sent' => 'Sent', 'delivered' => 'Delivered', 'undelivered' => 'Not delivered', 'failed' => 'Failed', 'blocked' => 'Not sent', 'unknown' => 'Not confirmed', 'received' => 'Received'][$l['status']] ?? $l['status']) ?><?= $l['error'] ? ': ' . h((string)$l['error']) : '' ?><?= $l['status'] === 'held' && $l['send_after'] ? ' (' . fmt_datetime($l['send_after']) . ')' : '' ?></td></tr>
+        <td><?= h(['reminder' => 'Reminder', 'booked' => 'Session booked', 'moved' => 'Session moved', 'cancelled' => 'Session cancelled', 'homework' => 'New homework', 'quiz' => 'New practice quiz', 'message' => 'Message', 'reply' => 'Reply', 'alert' => 'Staff alert', 'test' => 'Test'][$l['purpose']] ?? $l['purpose']) ?>: <?= h(mb_strimwidth((string)$l['body'], 0, 120, '…')) ?></td>
+        <td><?= h(['held' => 'Waiting for 8 a.m.', 'queued' => 'Queued', 'sending' => 'Sending', 'sent' => 'Sent', 'delivered' => 'Delivered', 'undelivered' => 'Not delivered', 'failed' => 'Failed', 'blocked' => 'Not sent', 'unknown' => 'Not confirmed', 'received' => 'Received'][$l['status']] ?? $l['status']) ?><?= $l['error'] ? ': ' . h((string)$l['error']) : '' ?><?= $l['status'] === 'held' && $l['send_after'] ? ' (' . fmt_datetime_words($l['send_after']) . ')' : '' ?></td></tr>
     <?php endforeach; ?>
     </tbody>
   </table></div>

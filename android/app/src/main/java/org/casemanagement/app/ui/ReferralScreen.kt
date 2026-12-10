@@ -16,6 +16,19 @@ import org.casemanagement.app.str
 import org.json.JSONObject
 
 /** One referral in full, with what can be done with it, as on the website and the iPhone app. */
+fun closeReferralTitle(name: String): String = "Close the referral for $name?"
+
+/** 4.45.0: what the confirming button of a referral question is called: the action the question names, never a bare "Yes". */
+fun referralYes(title: String): String = when {
+    title.startsWith("Assign") -> "Assign"
+    title.startsWith("Unassign") -> "Unassign"
+    title.startsWith("Make") -> "Make a client"
+    title.startsWith("Add") -> "Add to the record"
+    title.startsWith("Close") -> "Close the referral"
+    else -> "Yes"
+}
+fun closeReferralText(reason: String): String = "Reason: $reason. The referrer may be emailed that it was closed, and that email cannot be unsent. The referral itself can be reopened."
+
 @Composable
 fun ReferralScreen(api: Api, nav: NavHostController, id: Int) {
     val state = rememberLoaded(id) {
@@ -40,20 +53,21 @@ fun ReferralScreen(api: Api, nav: NavHostController, id: Int) {
         val ref = r.optJSONObject("referral") ?: return@Show
         val status = ref.optString("status")
         val open = status == "New" || status == "Reviewed"
+        ScreenTitle(ref.str("client_name")?.let { "Referral: $it" })
         Page {
             Heading(ref.optString("client_name"), large = true)
             NoticeText(notice)
             ErrorText(error)
-            ListRow(listOf("Status: $status"))
-            ListRow(listOf("Received " + whenText(ref.str("created_at"))))
-            ref.str("reference")?.let { ListRow(listOf("Reference: $it")) }
-            ref.str("referral_source")?.takeIf { it != "counselor" }?.let { ListRow(listOf("Referred by: " + if (it == "self") "the person themself" else it)) }
-            ref.str("counselor_name")?.let { ListRow(listOf("From: $it", ref.str("counselor_agency") ?: "", ref.str("counselor_email") ?: "", ref.str("counselor_phone") ?: "")) }
-            listOfNotNull(ref.str("client_phone")?.let { "Phone: $it" }, ref.str("client_email")?.let { "Email: $it" }).forEach { ListRow(listOf(it)) }
-            ListRow(listOf(ref.str("assigned_name")?.let { "Assigned to $it" } ?: "Unassigned"))
-            r.optJSONArray("possible_duplicates").let { a -> List(a?.length() ?: 0) { a!!.optString(it) } }.forEach { ListRow(listOf("Possible duplicate: $it")) }
-            Heading("The referral")
-            Text(ref.optString("body"))
+            // 4.45.0: the referral in full, in the iPhone app's sections (who might already be this person first).
+            val dupes = r.optJSONArray("possible_duplicates")?.let { a -> List(a.length()) { a.optString(it) } }
+            referralSections(ref, dupes).forEach { (heading, rows) ->
+                Heading(heading)
+                rows.forEach { ListRow(listOf(it)) }
+                if (heading == "Referral") {
+                    ref.str("subject")?.let { Text(it, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+                    Text(ref.optString("body"))
+                }
+            }
 
             Heading("What you can do")
             if (status == "New") SecondaryButton("Mark as reviewed") { run { api.call("review_referral", body = JSONObject().put("id", id)).optString("message").ifEmpty { "Marked as reviewed." } } }
@@ -75,8 +89,10 @@ fun ReferralScreen(api: Api, nav: NavHostController, id: Int) {
                         val b = JSONObject().put("id", id)
                         if (confirmCounselor) b.put("confirm_counselor_email", 1)
                         val res = api.call("convert_referral", body = b)
-                        nav.navigate("client/${res.optInt("client_id")}")
-                        "Client record made."
+                        // 4.45.0: what was held back from the new record is said on it (the iPhone's warnings).
+                        val said = convertedMessage(res)
+                        if (res.optInt("client_id") > 0) { Flash.pending = said; nav.navigate("client/${res.optInt("client_id")}") }
+                        said
                     }
                 }
                 r.optJSONArray("duplicate_clients").objects().forEach { c ->
@@ -94,7 +110,8 @@ fun ReferralScreen(api: Api, nav: NavHostController, id: Int) {
                 Field("Note", closeNote, { closeNote = it }, hint = if (closeReason == "Other") "required for Other" else "optional")
                 SecondaryButton("Close the referral") {
                     if (closeReason.isEmpty()) { error = "Choose why the referral is closed."; return@SecondaryButton }
-                    run {
+                    // 4.45.0 (3.3.6): closing can email the referrer, and an email cannot be unsent, so it asks first.
+                    ask = Triple(closeReferralTitle(ref.optString("client_name")), closeReferralText(closeReason)) {
                         val res = api.call("close_referral", body = JSONObject().put("id", id).put("reason", closeReason).put("note", closeNote.trim()))
                         "Referral closed." + if (res.optBoolean("emailed")) " The referrer was emailed." else ""
                     }
@@ -104,6 +121,7 @@ fun ReferralScreen(api: Api, nav: NavHostController, id: Int) {
         }
     }
     ask?.let { (title, text, block) ->
-        Confirm(title, text, "Yes", { run(block) }, { ask = null })
+        // 4.45.0: the button that confirms says what it does, as everywhere else in the app (it was a bare "Yes").
+        Confirm(title, text, referralYes(title), { run(block) }, { ask = null })
     }
 }

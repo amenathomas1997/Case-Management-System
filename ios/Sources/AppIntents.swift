@@ -1,7 +1,8 @@
 import AppIntents
 import Foundation
 
-// Siri and the Shortcuts app ("Log hours in <the app's name>…"). Each intent runs inside the app's
+// Siri and the Shortcuts app ("Log hours in <the app's name>…"), on the iPhone and, from 4.45.0,
+// on the Mac (the same four, also found in Spotlight there). Each intent runs inside the app's
 // process: the ones that open a screen hand AppNavigation the destination, which MainTabs acts
 // on once the app is unlocked (and only if the account may open it). No intent says anything
 // that identifies a client: Siri's reply can be spoken aloud anywhere.
@@ -48,8 +49,8 @@ struct TodaysSessionsIntent: AppIntent {
     static var description = IntentDescription("Says how many sessions are scheduled today and when the next one starts. Never names a client.")
     // Spoken by Siri without bringing the app forward (an opened app silences the reply).
     static var openAppWhenRun = false
-    // Only once the phone is unlocked (4.27.0): the day's session times are not for whoever
-    // is holding a locked phone.
+    // Only once the phone (or the Mac) is unlocked (4.27.0): the day's session times are not
+    // for whoever is holding a locked phone.
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @MainActor
@@ -60,7 +61,11 @@ struct TodaysSessionsIntent: AppIntent {
     /// What Siri says: from the day summary the app saved when the schedule last loaded.
     static func summary(_ snapshot: TodaySnapshot?, now: Date) -> String {
         guard let snapshot, snapshot.isToday else {
+            #if os(macOS)
+            return "I don't have today's schedule yet. Open Schedule in the app to load it."
+            #else
             return "I don't have today's schedule yet. Open the app's Schedule tab to load it."
+            #endif
         }
         let count = snapshot.sessions.count
         if count == 0 { return "No sessions are scheduled today." }

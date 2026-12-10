@@ -304,6 +304,6 @@ class TypedDatesTest {
         assertTrue(s.contains("dateLabel(name, required, extra)")); assertTrue(s.contains("timeLabel(name, required, extra)"))
         assertTrue(s.contains("keyboard = KeyboardType.Text, autoCorrect = false, spoken = spoken, imeAction = androidx.compose.ui.text.input.ImeAction.Done"))
         // The error is said once, when the box is left with it.
-        assertTrue(s.contains("view.announceForAccessibility(e)"))
+        assertTrue(s.contains("announce(view, e)"))
     }
 }

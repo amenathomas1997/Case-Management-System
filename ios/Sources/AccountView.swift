@@ -191,8 +191,8 @@ private struct AccountWebView: UIViewControllerRepresentable {
     }
 }
 #else
-/// The Mac opens website pages in the default browser (Platform.openInBrowserOnMac), so this
-/// sheet is never asked for there; if it were, it opens the page there and closes.
+/// The Mac opens Account's website pages in the default browser (Platform.openInBrowserOnMac,
+/// always), so this sheet is never asked for there; if it were, it opens the page there and closes.
 private struct AccountWebView: View {
     let url: URL
     let onDone: @MainActor () -> Void
@@ -213,7 +213,9 @@ private struct SecureCaptionedField: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
                 .accessibilityHidden(true)
-            SecureField(label, text: $text, prompt: Text(label))
+            SecureField(macCaptionedTitle(label), text: $text, prompt: Text(label))
+                .macCaptioned()
+                .accessibilityLabel(label)
                 .textContentType(content)
         }
     }
@@ -235,6 +237,10 @@ private func sectionHeader(_ title: String) -> some View {
 /// The signed-in person's own settings, as My Account on the website: password, two-step
 /// sign-in, passkeys and the calendar address, plus this iPhone's settings, signing out, help
 /// and privacy. Every change re-checks the account password on the server.
+/// The screens Account settings opens on the Mac (4.45.0, MC8): routes on the stack's path, so
+/// Go › Back works in them as everywhere else. The iPhone keeps its links.
+enum AccountRoute: Hashable { case availability, offlineEntries, recordings }
+
 struct AccountView: View {
     @EnvironmentObject var api: API
     @EnvironmentObject var lock: AppLock
@@ -262,6 +268,9 @@ struct AccountView: View {
     // Calendar
     @State private var calPassword = ""
     @State private var calAddress: String?
+    /// What the last copy said, shown under its button (4.45.0, IP12).
+    @State private var copiedKeyNotice: String?
+    @State private var copiedAddressNotice: String?
     @State private var confirmingReplace = false
     @AccessibilityFocusState private var calAddressFocused: Bool
     // Signing out
@@ -294,6 +303,12 @@ struct AccountView: View {
 
     init() {}
 
+    /// The mobile number typed differs from the saved one (the Mac's Text size setting does not
+    /// offer "Quit and reopen" while something typed here would be lost).
+    private var mobileEdited: Bool {
+        alertFieldsSeeded && mobileText.trimmingCharacters(in: .whitespacesAndNewlines) != (summary?.mobile ?? "")
+    }
+
     /// The code's digits only, so a pasted "123 456" still counts as six.
     private var codeDigits: String { totpCode.filter { $0.isASCII && $0.isNumber } }
 
@@ -319,8 +334,16 @@ struct AccountView: View {
             notificationsSection
             signOutSection
             helpSection
+            aboutSection
         }
         .navigationTitle("Account settings")
+        .macRouteDestination(for: AccountRoute.self) { route in
+            switch route {
+            case .availability: AvailabilityView()
+            case .offlineEntries: OfflineEntriesView()
+            case .recordings: RecordingsView()
+            }
+        }
         .task { await load() }
         .screenRefreshable { await load() }
         .sheet(item: $webPage) { page in
@@ -414,7 +437,12 @@ struct AccountView: View {
     /// 4.36.0: the person's own booking hours, as My availability on the website.
     private var availabilitySection: some View {
         Section {
+            #if os(macOS)
+            // A route on the Mac (4.45.0, MC8), so Go › Back (Command-[) leaves the screen.
+            OpenButton(value: AccountRoute.availability) { Text("My availability") }
+            #else
             NavigationLink { AvailabilityView() } label: { Text("My availability") }
+            #endif
         } header: { sectionHeader("My availability") }
     }
 
@@ -443,10 +471,9 @@ struct AccountView: View {
     @ViewBuilder private func alertEmailSection(_ s: AccountSummary) -> some View {
         if s.alertEmail != nil {
             Section {
-                Picker("Email me about alerts", selection: $alertEmailChoice) {
+                HelpedPicker("Email me about alerts", errorName: "Email me about alerts", selection: $alertEmailChoice) {
                     ForEach(Array(alertEmailChoices(s).enumerated()), id: \.offset) { _, choice in Text(choice.label).tag(choice.value) }
                 }
-                .errorField("Email me about alerts")
                 Button { Task { await saveAlertSettings(["alert_email": alertEmailChoice]) } } label: {
                     Text("Save alert emails").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
@@ -503,7 +530,7 @@ struct AccountView: View {
                             .disabled(busy)
                     }
                     if device.canReportLost {
-                        Button("Report lost and wipe \(device.name)", role: .destructive) { reportingLost = device }
+                        Button("Report lost and wipe \(device.name)", role: .destructive) { reportingLost = device }.destructiveTint()
                             .disabled(busy)
                     }
                 }
@@ -532,7 +559,7 @@ struct AccountView: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
             .disabled(busy)
-            .accessibilityHint(passwordEffects(passkeys: s.passkeys.count, calFeed: s.hasCalFeed, prepared: PreparedSignatures.all(owner: api.userId).count))
+            .helpInLabel(passwordEffects(passkeys: s.passkeys.count, calFeed: s.hasCalFeed, prepared: PreparedSignatures.all(owner: api.userId).count), label: "Change password")
         } header: { sectionHeader("Password") } footer: {
             Text(passwordEffects(passkeys: s.passkeys.count, calFeed: s.hasCalFeed, prepared: PreparedSignatures.all(owner: api.userId).count)).foregroundStyle(Color.secondaryText)
         }
@@ -546,9 +573,9 @@ struct AccountView: View {
                 SecureCaptionedField(label: "Account password, to turn it off", text: $totpOffPassword)
                 Button(role: .destructive) { Task { await totpDisable() } } label: {
                     Text("Turn off authenticator app").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
+                }.destructiveTint()
                 .disabled(busy || totpOffPassword.isEmpty)
-                .accessibilityHint("Sign-in codes then arrive by email only.")
+                .helpInLabel("Sign-in codes then arrive by email only.", label: "Turn off authenticator app")
             } else if let setup {
                 Text("In your authenticator app (Microsoft Authenticator, Google Authenticator, 1Password and others), choose Add account, then Enter a setup key, and enter the key below. Or choose Open in authenticator app.")
                 LabeledContent("Account name", value: setup.accountName)
@@ -560,7 +587,7 @@ struct AccountView: View {
                     }
                     .accessibilityRemoveTraits(.isButton)
                     .accessibilityAddTraits(.isLink)
-                    .accessibilityHint(Platform.onDevice("Adds this account to an authenticator app on this iPhone. Then come back here to enter its code."))
+                    .helpInLabel(Platform.onDevice("Adds this account to an authenticator app on this iPhone. Then come back here to enter its code."), label: "Open in authenticator app")
                 }
                 // The password first and the timed code last, so the code is entered just before
                 // confirming, inside its 30-second window (as on the website).
@@ -587,8 +614,8 @@ struct AccountView: View {
         } header: { sectionHeader("Two-step sign-in") }
     }
 
-    /// The setup key in groups of four, as one VoiceOver stop that spells it out; Copy is in the
-    /// Actions rotor (and on screen).
+    /// The setup key in groups of four, as one VoiceOver stop that spells it out; Copy setup key
+    /// is the next stop (4.45.0, IP1: it was only on the Actions rotor), and on the rotor too.
     private func setupKeyRow(_ setup: TotpSetup) -> some View {
         let grouped = stride(from: 0, to: setup.secret.count, by: 4).map { start -> String in
             let from = setup.secret.index(setup.secret.startIndex, offsetBy: start)
@@ -600,31 +627,25 @@ struct AccountView: View {
                 Text("Setup key (spaces don't matter)").font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
                 Text(grouped).font(.body.monospaced())
             }
-            // On the Mac (4.44.0) the key is one item, spelled out, and Copy a button beside it.
-            .onMac {
-                $0.accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Setup key")
-                    .accessibilityValue(Text(setup.secret).speechSpellsOutCharacters())
-                    .accessibilityFocused($setupKeyFocused)
+            // The key is one item, spelled out, and Copy a button beside it (the Mac since
+            // 4.44.0, the iPhone since 4.45.0).
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Setup key")
+            .accessibilityValue(Text(setup.secret).speechSpellsOutCharacters())
+            .accessibilityFocused($setupKeyFocused)
+            .onPhoneRow {
+                $0.accessibilityActions {
+                    Button("Copy setup key") { copySetupKey(setup.secret) }
+                }
             }
             Button { copySetupKey(setup.secret) } label: {
                 Label("Copy setup key", systemImage: "doc.on.doc")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            .borderedButton()
+            .controlSize(.largeTarget)
+            CopiedNotice(text: copiedKeyNotice)
         }
         .padding(.vertical, 4)
-        .onPhoneRow {
-            $0.accessibilityElement(children: VoiceOverRows.children)
-                .accessibilityLabel("Setup key")
-                .accessibilityValue(Text(setup.secret).speechSpellsOutCharacters())
-                .accessibilityHint("Copy setup key is in the Actions rotor.")
-                .accessibilityAction { announceRowActions() }
-                .accessibilityActions {
-                    Button("Copy setup key") { copySetupKey(setup.secret) }
-                }
-                .accessibilityFocused($setupKeyFocused)
-        }
     }
 
     private func passkeySection(_ s: AccountSummary) -> some View {
@@ -639,27 +660,32 @@ struct AccountView: View {
                         Text(passkeyDates(passkey).prefix(1).uppercased() + passkeyDates(passkey).dropFirst())
                             .font(.caption).foregroundStyle(Color.secondaryText)
                     }
-                    .macRowSummary("\(passkey.displayName), \(passkeyDates(passkey))")
+                    // The passkey is one item and Remove a button beside it (the Mac since
+                    // 4.44.0, the iPhone since 4.45.0, IP1); Remove is on the Actions rotor too
+                    // and still asks first.
+                    .rowSummary("\(passkey.displayName), \(passkeyDates(passkey))")
+                    .onPhoneRow {
+                        $0.accessibilityActions {
+                            if !busy { Button("Remove") { removing = passkey } }
+                        }
+                    }
                     Spacer()
                     Button(role: .destructive) { removing = passkey } label: { Text("Remove") }
                         .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .controlSize(.largeTarget)
+                        .destructiveTint()
                         .disabled(busy)
-                }
-                // One VoiceOver stop per passkey; Remove is in the Actions rotor (it still asks first).
-                // On the Mac (4.44.0) the passkey is one item and Remove a button beside it.
-                .onPhoneRow {
-                    $0.accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel("\(passkey.displayName), \(passkeyDates(passkey))")
-                        .accessibilityActions {
-                            if !busy { Button("Remove") { removing = passkey } }
-                        }
+                        // Named with its passkey: every row has the same button.
+                        .accessibilityLabel("Remove passkey \(passkey.displayName)")
+                        .accessibilityInputLabels(["Remove", "Remove \(passkey.displayName)"])
                 }
             }
             webLink("Add a passkey on the website", path: "account.php#passkeys", icon: "person.badge.key",
                     hint: "Opens My Account on the website inside the app, where you may need to sign in. Your device creates the passkey there.")
         } header: { sectionHeader("Passkeys") } footer: {
-            Text("Sign in with Face ID, Touch ID or your password manager instead of a password and code.")
+            // A Mac has no Face ID (4.45.0, MC16).
+            Text(Platform.isMac ? "Sign in with Touch ID or your password manager instead of a password and code."
+                 : "Sign in with Face ID, Touch ID or your password manager instead of a password and code.")
                 .foregroundStyle(Color.secondaryText)
         }
     }
@@ -670,29 +696,24 @@ struct AccountView: View {
             if let calAddress {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(calAddress).font(.callout.monospaced())
-                        // On the Mac (4.44.0) the address is one item and Copy a button beside it.
-                        .onMac {
-                            $0.accessibilityLabel("Calendar address")
-                                .accessibilityValue(calAddress)
-                                .accessibilityFocused($calAddressFocused)
+                        // The address is one item and Copy a button beside it (the Mac since
+                        // 4.44.0, the iPhone since 4.45.0, IP1: Copy was only on the rotor).
+                        .accessibilityLabel("Calendar address")
+                        .accessibilityValue(calAddress)
+                        .accessibilityFocused($calAddressFocused)
+                        .onPhoneRow {
+                            $0.accessibilityActions {
+                                Button("Copy address") { copyCalAddress(calAddress) }
+                            }
                         }
                     Button { copyCalAddress(calAddress) } label: {
                         Label("Copy address", systemImage: "doc.on.doc")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .borderedButton()
+                    .controlSize(.largeTarget)
+                    CopiedNotice(text: copiedAddressNotice)
                 }
                 .padding(.vertical, 4)
-                .onPhoneRow {
-                    $0.accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel("Calendar address")
-                        .accessibilityValue(calAddress)
-                        .accessibilityHint("Copy address is in the Actions rotor.")
-                        .accessibilityActions {
-                            Button("Copy address") { copyCalAddress(calAddress) }
-                        }
-                        .accessibilityFocused($calAddressFocused)
-                }
                 // One tap to subscribe in Calendar (4.0.0): the same address as webcal://.
                 if let webcal = URL(string: calAddress.replacingOccurrences(of: "https://", with: "webcal://")) {
                     Link("Subscribe in Calendar", destination: webcal)
@@ -708,9 +729,9 @@ struct AccountView: View {
                 }
                 Button(role: .destructive) { confirmingReplace = true } label: {
                     Text("Replace the address").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
+                }.destructiveTint()
                 .disabled(busy || calPassword.isEmpty)
-                .accessibilityHint("Asks first. The old address stops working.")
+                .helpInLabel("Asks first. The old address stops working.", label: "Replace the address")
             } else {
                 Button { Task { await calRegen() } } label: {
                     Text("Create my calendar address").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -742,30 +763,58 @@ struct AccountView: View {
                  : "This iPhone has no passcode, so the app cannot lock. Set a passcode in the iPhone's Settings to protect client records.")
                 .font(.callout)
             #endif
-            // The voice assistant and session recording are not in the Mac app (4.41.0).
-            #if os(iOS)
-            Picker("Voice assistant: pause before sending", selection: $pauseSeconds) {
+            #if os(macOS)
+            // 4.45.0 (MC7, MC13): the Mac's own Text size (Mac/MacTextSize.swift). It applies at
+            // the next launch; "Quit and reopen" is offered only while nothing typed here could
+            // be lost.
+            MacTextSizeSetting(nothingTyped: totpPassword.isEmpty && totpCode.isEmpty && totpOffPassword.isEmpty
+                               && calPassword.isEmpty && everywherePassword.isEmpty && !mobileEdited)
+            // 4.45.0: the app's windows out of screenshots and screen sharing (on unless turned off here).
+            MacCaptureSetting()
+            #else
+            // 4.45.0: the iPhone's screens covered while the screen is recorded or mirrored (off
+            // until turned on here; iOS lets no app block a screenshot).
+            CaptureCoverSetting()
+            #endif
+            // 4.45.0: the voice assistant is in the Mac app too, so its listening options are
+            // here on both (the same settings as under Listening options in the assistant).
+            HelpedPicker("Voice assistant: pause before sending", help: "How long a pause in speech sends what was heard.", selection: $pauseSeconds) {
                 Text("1.8 seconds").tag(1.8)
                 Text("3 seconds").tag(3.0)
                 Text("5 seconds").tag(5.0)
-                Text("Until I tap the microphone").tag(0.0)
+                Text(Platform.pointerWords("Until I tap the microphone")).tag(0.0)
             }
-            .accessibilityHint("How long a pause in speech sends what was heard.")
             Toggle("Voice assistant: read replies with VoiceOver", isOn: $repliesViaVoiceOver)
-                .accessibilityHint("When VoiceOver is on, replies are read by VoiceOver and shown on a braille display instead of in the assistant's own voice.")
+                .helpInLabel("When VoiceOver is on, replies are read by VoiceOver and shown on a braille display instead of in the assistant's own voice.", label: "Voice assistant: read replies with VoiceOver")
             Toggle("Voice assistant: start listening when opened", isOn: $voiceAutoListen)
-                .accessibilityHint("The microphone opens by itself when the assistant opens, so no tap is needed first.")
-            #endif
+                .helpInLabel(Platform.pointerWords("The microphone opens by itself when the assistant opens, so no tap is needed first."), label: "Voice assistant: start listening when opened")
+            #if os(macOS)
+            OpenButton(value: AccountRoute.offlineEntries) {
+                LabeledContent("Offline entries", value: api.pendingSync == 0 ? "None waiting" : "\(api.pendingSync) waiting")
+            }
+            #else
             NavigationLink { OfflineEntriesView() } label: {
                 LabeledContent("Offline entries", value: api.pendingSync == 0 ? "None waiting" : "\(api.pendingSync) waiting")
             }
+            #endif
             // 4.40.0: session recordings kept on this iPhone (play, write the note, delete); 4.42.0
             // on the Mac too.
-            NavigationLink { RecordingsView() } label: {
-                LabeledContent(Platform.onDevice("Recordings on this iPhone"), value: recordingCount == 0 ? "None" : "\(recordingCount)")
+            Group {
+                #if os(macOS)
+                OpenButton(value: AccountRoute.recordings) {
+                    LabeledContent(Platform.onDevice("Recordings on this iPhone"), value: recordingCount == 0 ? "None" : "\(recordingCount)")
+                }
+                #else
+                NavigationLink { RecordingsView() } label: {
+                    LabeledContent(Platform.onDevice("Recordings on this iPhone"), value: recordingCount == 0 ? "None" : "\(recordingCount)")
+                }
+                #endif
             }
             .onAppear { recordingCount = RecordingStore.count(owner: api.userId) }
-        } header: { sectionHeader(Platform.onDevice("This iPhone")) }
+        } header: { sectionHeader(Platform.onDevice("This iPhone")) } footer: {
+            // 4.45.0: the one rule for what a device keeps for reading with no signal.
+            Text(CachePolicy.statement).foregroundStyle(Color.secondaryText)
+        }
     }
 
     /// Local reminders, scheduled on this iPhone from what the app has already loaded. Off until
@@ -775,7 +824,7 @@ struct AccountView: View {
             Toggle(Platform.onDevice("Reminders on this iPhone"), isOn: Binding(get: { notificationsOn }, set: { on in
                 Task { await setNotifications(on) }
             }))
-            .accessibilityHint("A session starting in 30 minutes, and at 8:00 how many device follow-ups are due today.")
+            .helpInLabel("A session starting in 30 minutes, and at 8:00 how many device follow-ups are due today.", label: Platform.onDevice("Reminders on this iPhone"))
             if notificationsRefused {
                 Text(Platform.onDevice("iOS is not allowing reminders from this app. Turn on Notifications for \(appDisplayName) in the iPhone's Settings, then turn this on again."))
                     .font(.callout)
@@ -810,18 +859,24 @@ struct AccountView: View {
                 Button(role: .destructive) { confirmingSignOut = true } label: {
                     Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
+                }.destructiveTint()
                 .disabled(busy)
-                .accessibilityHint(Platform.onDevice("Asks first. Signs out of the app on this iPhone only."))
-            } header: { sectionHeader("Sign out") }
+                .helpInLabel(Platform.onDevice("Asks first. Signs out of the app on this iPhone only."), label: "Sign out")
+            } header: { sectionHeader("Sign out") } footer: {
+                // 4.45.0 (IP10): the lock's fixed time is stated where the person can find it.
+                if !Platform.isMac {
+                    Text("The app locks after 2 minutes in the background. Face ID, Touch ID or the passcode opens it again where you left off; nothing you typed is lost.")
+                        .foregroundStyle(Color.secondaryText)
+                }
+            }
             Section {
                 Text(everywhereText)
                 SecureCaptionedField(label: "Account password, to sign out everywhere", text: $everywherePassword)
                 Button(role: .destructive) { confirmingEverywhere = true } label: {
                     Text("Sign out everywhere").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
+                }.destructiveTint()
                 .disabled(busy || everywherePassword.isEmpty)
-                .accessibilityHint("Asks first.")
+                .helpInLabel("Asks first.", label: "Sign out everywhere")
             } header: { sectionHeader("Sign out everywhere") }
         }
     }
@@ -834,24 +889,53 @@ struct AccountView: View {
 
     private var helpSection: some View {
         Section {
+            #if os(macOS)
+            // 4.45.0: on the Mac too these open inside the app, as the sidebar's rows of the
+            // same names (MacWebPageView); they opened in the browser.
+            Button { MacActions.shared.request(.section(.userGuide)) } label: {
+                Label("User guide", systemImage: "book").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            Button { MacActions.shared.request(.section(.privacyPolicy)) } label: {
+                Label("Privacy policy", systemImage: "hand.raised").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            #else
             webLink("User guide", path: "help.php#staff-guide", icon: "book",
                     hint: "Opens the website's user guide inside the app.")
             webLink("Privacy policy", path: "privacy.php", icon: "hand.raised",
                     hint: "Opens the privacy policy inside the app.")
+            #endif
         } header: { sectionHeader("Help and privacy") }
+    }
+
+    /// The server this app talks to, this app's version and the website's (4.45.0, as the
+    /// Android app's More screen): what a support call asks for first.
+    private var aboutSection: some View {
+        Section {
+            LabeledContent("Server", value: API.base.host ?? API.base.absoluteString)
+            LabeledContent("App version", value: Self.appVersionText)
+            if let website = api.serverVersion, !website.isEmpty {
+                LabeledContent("Website version", value: website)
+            }
+        } header: { sectionHeader("About this app") }
+    }
+
+    /// "4.45.0 (86)": the version, then the build.
+    private static var appVersionText: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        return "\(info["CFBundleShortVersionString"] as? String ?? "unknown") (\(info["CFBundleVersion"] as? String ?? "unknown"))"
     }
 
     /// A website page opened inside the app, announced as a link.
     /// A nil hint adds none (4.36.0's sections: the label says it all).
     private func webLink(_ title: String, path: String, icon: String, hint: String?) -> some View {
-        Button { if !Platform.openInBrowserOnMac(siteURL(path)) { webPage = AccountWebPage(url: siteURL(path)) } } label: {
+        Button { if !Platform.openInBrowserOnMac(siteURL(path), always: true) { webPage = AccountWebPage(url: siteURL(path)) } } label: {
             Label(title, systemImage: icon).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .accessibilityRemoveTraits(.isButton)
         .accessibilityAddTraits(.isLink)
         // On the Mac (4.44.0) the page opens in the browser, not inside the app: said in the
         // link's name (a Mac hint may never be read), and the iPhone's hint left out.
-        .accessibilityHint(Platform.isMac ? "" : (hint ?? ""))
+        .helpInLabel(Platform.isMac ? "" : (hint ?? ""), label: title)
         .onMac { $0.accessibilityLabel(title + ", opens in your browser") }
     }
 
@@ -972,7 +1056,9 @@ struct AccountView: View {
             try? await Task.sleep(nanoseconds: 400_000_000)
             calAddressFocused = true
             try? await Task.sleep(nanoseconds: 600_000_000)
-            sayQueued("Copy address is in the Actions rotor.")
+            // The button is an item beside the address, not only on a rotor (the Mac, 4.45.0
+            // MC16; the iPhone, 4.45.0 IP1).
+            sayQueued("The Copy address button is next to it.")
         }
     }
 
@@ -988,12 +1074,16 @@ struct AccountView: View {
 
     private func copySetupKey(_ key: String) {
         api.copyProtected(key)
-        announce("Setup key copied. The copy is cleared from the clipboard in 10 minutes.")
+        let message = "Setup key copied. The copy is cleared from the clipboard in 10 minutes."
+        copiedKeyNotice = message   // shown under the button (4.45.0, IP12)
+        announce(message)
     }
 
     private func copyCalAddress(_ address: String) {
         api.copyProtected(address)
-        announce("Calendar address copied. The copy is cleared from the clipboard in 10 minutes.")
+        let message = "Calendar address copied. The copy is cleared from the clipboard in 10 minutes."
+        copiedAddressNotice = message   // shown under the button (4.45.0, IP12)
+        announce(message)
     }
 
     /// The server ended every app session with the password change: this one is signed out as
@@ -1254,15 +1344,14 @@ struct AvailabilityView: View {
                     if hours.isEmpty { Text("None yet.") }
                     ScopedForEach("hours", hours) { block in
                         Text(block.text)
-                        Button("Remove \(block.text)", role: .destructive) { removing = block }
+                        Button("Remove \(block.text)", role: .destructive) { removing = block }.destructiveTint()
                             .disabled(busy)
                     }
                 } header: { availabilityHeader("Hours (\(hours.count))") }
                 Section {
-                    Picker("Day", selection: $weekday) {
+                    HelpedPicker("Day", errorName: "Day", selection: $weekday) {
                         ForEach(Array(dayChoices.enumerated()), id: \.offset) { _, day in Text(day.label).tag(day.value) }
                     }
-                    .errorField("Day")
                     TypedTimeField("From", date: $from, entries: typed)
                     TypedTimeField("To", date: $to, entries: typed)
                     Picker("How", selection: $mode) {
@@ -1398,7 +1487,7 @@ private struct ReportLostSheet: View {
                 Section {
                     Button(role: .destructive) { Task { await report() } } label: {
                         Text(busy ? "Reporting…" : "Report lost and wipe").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
+                    }.destructiveTint()
                     .disabled(busy)
                     .accessibilityLabel("Report lost and wipe")
                     Button("Cancel") { dismiss() }

@@ -26,14 +26,34 @@ import org.json.JSONObject
 
 /*
  * The action center and the AI case briefing (4.26.0), as the iPhone app has them, and the
- * website's help and privacy pages opened in the phone's browser.
+ * website's help and privacy pages opened inside the app.
  */
 
-/** Opens a page of the organisation's website in the phone's browser; false when it cannot. */
-fun openSitePage(api: Api, context: Context, path: String): Boolean {
-    val url = sitePage(api.base, path) ?: return false
-    return openLink(context, Intent(Intent.ACTION_VIEW, url.toUri()))
+/**
+ * Opens a page of the organisation's website; false when it cannot. 4.45.0: it opens inside the app
+ * (a Custom Tab: the phone's browser shown over the app, closed with Back, as the iPhone app's
+ * in-app page), and in the browser itself only when the phone offers no such tab.
+ */
+fun openSitePage(api: Api, context: Context, path: String): Boolean = openSitePage(api.base, context, path)
+
+/** 4.45.0: [openSitePage] for the server at [apiUrl] (the address typed on Sign in, before it is kept). */
+fun openSitePage(apiUrl: String, context: Context, path: String): Boolean {
+    val url = sitePage(apiUrl, path) ?: return false
+    return openInAppBrowser(context, url)
 }
+
+/** Opens [url] in a browser tab over the app, or the default browser when none offers one; false when nothing can open it. */
+fun openInAppBrowser(context: Context, url: String): Boolean {
+    return try {
+        androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, url.toUri())
+        true
+    } catch (e: android.content.ActivityNotFoundException) {
+        openLink(context, Intent(Intent.ACTION_VIEW, url.toUri()))
+    }
+}
+
+/** What a row that opens a website page does, said after "double tap to". */
+const val OPEN_SITE_ACTION = "open the website page in the app"
 
 /** As on the website: a date before today (the server's day) is past due. */
 private fun overdue(due: String): Boolean = due.take(10) < today()
@@ -48,19 +68,19 @@ fun ActionCenterScreen(api: Api, nav: NavHostController) {
         ErrorText(error)
         // Only where the briefing AI feature is on: otherwise every try would end in "turned off".
         if (api.can("clients") && api.aiHas("briefing")) ListRow(listOf("AI case briefing", "A draft summary of a client's records, with links to each source"), onClick = { nav.navigate("briefing/0") })
-        ListRow(listOf("All workflow tools on the website"), action = "open it in the browser", onClick = {
+        ListRow(listOf("All workflow tools on the website"), action = OPEN_SITE_ACTION, onClick = {
             error = if (openSitePage(api, context, "workflows.php")) null else "No browser on this phone can open the website."
         })
         Show(state, "action items") { items ->
             Heading("Action items (${items.size})")
-            Text("Tasks open in the app's Tasks screen; the other items open on the website in the browser, where you may need to sign in.")
+            Text("Tasks open in the app's Tasks screen; the other items open as website pages inside the app, where you may need to sign in.")
             if (items.isEmpty()) Text("No action items found.")
             items.forEach { item ->
                 val due = item.due?.let { ", due " + dayText(it) + if (overdue(it)) ", overdue" else "" } ?: ""
                 if (item.url.startsWith("tasks.php")) {
                     ListRow(listOf(item.title, item.kind + due), action = "open Tasks", onClick = { nav.navigate("tasks") })
                 } else {
-                    ListRow(listOf(item.title, item.kind + due), action = "open it in the browser", onClick = {
+                    ListRow(listOf(item.title, item.kind + due), action = OPEN_SITE_ACTION, onClick = {
                         error = if (openSitePage(api, context, item.url)) null else "No browser on this phone can open this link."
                     })
                 }
@@ -122,7 +142,7 @@ fun BriefingScreen(api: Api, clientId: Int) {
                     error = null; notice = "Copied the ${label.lowercase()} ${i + 1}."
                 })
                 item.sources.forEach { src ->
-                    ListRow(listOf("Source: " + src.label), action = "open it in the browser", onClick = {
+                    ListRow(listOf("Source: " + src.label), action = OPEN_SITE_ACTION, onClick = {
                         error = if (openSitePage(api, context, src.url)) null else "No browser on this phone can open this link."
                     })
                 }
@@ -164,9 +184,9 @@ fun HelpScreen(api: Api) {
     Page {
         ErrorText(error)
         Heading("On the website")
-        ListRow(listOf("Help and glossary on the website"), action = "open it in the browser", onClick = { open("help.php") })
-        ListRow(listOf("User guide"), action = "open it in the browser", onClick = { open("help.php#staff-guide") })
-        ListRow(listOf("Privacy policy"), action = "open it in the browser", onClick = { open("privacy.php") })
+        ListRow(listOf("Help and glossary on the website"), action = OPEN_SITE_ACTION, onClick = { open("help.php") })
+        ListRow(listOf("User guide"), action = OPEN_SITE_ACTION, onClick = { open("help.php#staff-guide") })
+        ListRow(listOf("Privacy policy"), action = OPEN_SITE_ACTION, onClick = { open("privacy.php") })
         Heading("Common terms")
         GLOSSARY.forEach { (term, meaning) -> ListRow(listOf(term, meaning)) }
     }

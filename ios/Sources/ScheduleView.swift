@@ -1,7 +1,5 @@
 import SwiftUI
-#if os(iOS)
 import WidgetKit
-#endif
 
 /// GET schedule, with the counts 3.0.12 servers add: the server sends only the next
 /// upcomingLimit upcoming sessions, and upcomingTotal says how many there are in all.
@@ -10,10 +8,28 @@ private struct ScheduleListResponse: Decodable {
     let sessions: [Session]
     let upcomingTotal: Int?
     let upcomingLimit: Int?
+    /// 4.45.0: how many clients are in each group sitting (the server's group_size), by session
+    /// id, read beside the sessions so an older server (which sends none) still decodes.
+    let groupSizes: [Int: Int]
     private enum CodingKeys: String, CodingKey { case sessions, upcomingTotal, upcomingLimit }
+    private struct GroupSize: Decodable {
+        let id: Int?
+        let groupSize: Int?
+        private enum CodingKeys: String, CodingKey { case id, groupSize }
+        init(from d: Decoder) throws {
+            let c = try d.container(keyedBy: CodingKeys.self)
+            id = try? c.decodeIfPresent(Int.self, forKey: .id)
+            groupSize = try? c.decodeIfPresent(Int.self, forKey: .groupSize)
+        }
+    }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         sessions = try c.decode([Session].self, forKey: .sessions)
+        var sizes: [Int: Int] = [:]
+        for row in (try? c.decode([GroupSize].self, forKey: .sessions)) ?? [] {
+            if let id = row.id, let n = row.groupSize, n > 1 { sizes[id] = n }
+        }
+        groupSizes = sizes
         upcomingTotal = try? c.decodeIfPresent(Int.self, forKey: .upcomingTotal)
         upcomingLimit = try? c.decodeIfPresent(Int.self, forKey: .upcomingLimit)
     }
@@ -93,6 +109,15 @@ struct ScheduleView: View {
     /// the Complete session sheet, kept after no answer (or "still being processed"), so trying
     /// again is recognised by the server instead of completing the session twice.
     @State private var completionKeys: [Int: String] = [:]
+    /// 4.45.0: sessions whose completion (hours, miles, goal, signature) is kept on this phone
+    /// with no signal, read from the offline entries so it is still known after the app restarts.
+    /// Such a session offers no second completion and no other outcome until it has been sent.
+    @State private var completedOffline: Set<Int> = []
+    /// Of those, the ones the server has since refused (hours already logged that day, a closed
+    /// track): the row says so and where to read why, so the completion is never lost in silence.
+    @State private var completionRefused: Set<Int> = []
+    /// 4.45.0: the size of each group sitting ("Group of 4" on the row), by session id.
+    @State private var groupSizes: [Int: Int] = [:]
     /// Completed sessions whose case note is not written yet (notes_to_write); nil from an older
     /// server, which hides the section.
     @State private var notesToWrite: NotesToWriteResponse?
@@ -146,7 +171,7 @@ struct ScheduleView: View {
                                     .accessibilityFocused($focusedNote, equals: item.sessionId)
                             }
                         } header: {
-                            Text("Notes to write (\(max(unwritten.count, notesToWrite?.total ?? 0)))")
+                            Text("Notes to write (\(max(unwritten.count, notesToWrite?.total ?? 0)))").macSectionHeading()
                                 .accessibilityAddTraits(.isHeader)
                         }
                     }
@@ -157,10 +182,10 @@ struct ScheduleView: View {
                         Section {
                             ScopedForEach("ended-session", ended) { session in sessionRow(session) }
                         } header: {
-                            Text("Ended — awaiting an outcome (\(ended.count))")
+                            Text("Ended — awaiting an outcome (\(ended.count))").macSectionHeading()
                                 .accessibilityAddTraits(.isHeader)
                         } footer: {
-                            Text("Mark each one completed, cancelled or a no-show.")
+                            Text("Mark each one completed, cancelled or a no-show.").foregroundStyle(Color.secondaryText)
                         }
                     }
                     // Upcoming sessions by day (Today, Tomorrow, Later), each a heading the
@@ -169,14 +194,14 @@ struct ScheduleView: View {
                         Section {
                             ScopedForEach("session", group.sessions) { session in sessionRow(session) }
                         } header: {
-                            Text("\(group.title) (\(group.sessions.count))")
+                            Text("\(group.title) (\(group.sessions.count))").macSectionHeading()
                                 .accessibilityAddTraits(.isHeader)
                         } footer: {
                             // Only the next upcomingLimit are sent: said, so the list is not taken
                             // for every booked session.
                             if group.title == groups.last?.title,
                                let total = upcomingTotal, let limit = upcomingLimit, total > limit {
-                                Text("Showing the next \(limit) of \(total) upcoming sessions; the rest are on the website's Schedule.")
+                                Text("Showing the next \(limit) of \(total) upcoming sessions; the rest are on the website's Schedule.").foregroundStyle(Color.secondaryText)
                             }
                         }
                     }
@@ -223,6 +248,7 @@ struct ScheduleView: View {
                     Button { showingNewSession = true } label: {
                         Label("New session", systemImage: "plus")
                     }
+                    .macHelp("New session")
                     .disabled(offlineSince != nil)
                 }
                 // 4.35.0: as the website's "Schedule a group session" form.
@@ -231,6 +257,7 @@ struct ScheduleView: View {
                         Button { showingGroupSession = true } label: {
                             Label("Schedule a group session", systemImage: "person.3")
                         }
+                        .macHelp("Schedule a group session")
                         .disabled(offlineSince != nil)
                     }
                 }
@@ -241,6 +268,7 @@ struct ScheduleView: View {
                         Button { showingLogHours = true } label: {
                             Label("Log hours", systemImage: "clock.badge.checkmark")
                         }
+                        .macHelp("Log hours")
                     }
                 }
             }
@@ -248,6 +276,9 @@ struct ScheduleView: View {
             // File › New Session (Command-N), 4.44.0.
             .macNewCommand("New Session", enabled: offlineSince == nil) { showingNewSession = true }
             #endif
+            // The Actions menu (4.45.0, MC9): the toolbar's other two buttons, by name.
+            .macCommands((groupsOffered ? [MacCommand("Schedule a Group Session", enabled: offlineSince == nil) { showingGroupSession = true }] : [])
+                         + (api.can("clients") ? [MacCommand("Log Hours", key: "l") { showingLogHours = true }] : []))
             .sheet(isPresented: $showingNewSession, onDismiss: announceSheetResult) {
                 NewSessionSheet { message in
                     confirmation = message
@@ -585,17 +616,45 @@ struct ScheduleView: View {
     private func sessionSummary(_ session: Session, started: Bool) -> String {
         var parts = [session.client, formatDateTime(session.startAt)]
         if session.overdue == true { parts.append("Ended — awaiting an outcome") }
+        if completedOffline.contains(session.id) { parts.append(offlineCompletionText(session)) }
         if let checked = checkedInText(session) { parts.append(checked) }
         if let instructor = session.instructor, !instructor.isEmpty { parts.append("Instructor: \(instructor)") }
+        if let size = groupSizes[session.id] { parts.append("Group of \(size)") }
         if session.isRemote == true {
             parts.append(joinURL(session) != nil ? "Remote, with an online meeting link" : "Remote")
         } else if let location = session.location, !location.isEmpty {
             parts.append(location)
         }
+        if completedOffline.contains(session.id) { return parts.joined(separator: ". ") }
         if session.trackId != nil { parts.append("Completing logs hours automatically") }
         if !started { parts.append("Can be marked completed once it has started.") }
         return parts.joined(separator: ". ")
     }
+
+    /// 4.45.0: said on a session completed with no signal, until the completion has been sent.
+    static let completedOfflineText = "Completed offline — will sync when connected"
+
+    /// 4.45.0: the sessions with a completion waiting among this account's offline entries.
+    static func queuedCompletions(_ entries: [API.PendingCall]) -> Set<Int> {
+        var ids: Set<Int> = []
+        for entry in entries where entry.action == "complete_session" {
+            if let obj = (try? JSONSerialization.jsonObject(with: entry.body)) as? [String: Any],
+               let id = (obj["session_id"] as? NSNumber)?.intValue { ids.insert(id) }
+        }
+        return ids
+    }
+
+    private func refreshCompletedOffline() {
+        let entries = (try? api.ownQueuedEntries()) ?? []
+        completedOffline = Self.queuedCompletions(entries)
+        completionRefused = Self.queuedCompletions(entries.filter { $0.lastError != nil })
+    }
+
+    /// What a session's row says about its completion kept on this phone.
+    private func offlineCompletionText(_ session: Session) -> String {
+        completionRefused.contains(session.id) ? Self.completionRefusedText : Self.completedOfflineText
+    }
+    static let completionRefusedText = Platform.onDevice("The completion saved on this phone was not accepted by the server. Open Offline entries to read why. Discard it there to complete the session again.")
 
     /// The session's meeting link, when it is one the row offers to open.
     private func joinURL(_ session: Session) -> URL? {
@@ -642,8 +701,12 @@ struct ScheduleView: View {
         // each minute, so it appears at the start time with the screen left open.
         TimelineView(.everyMinute) { context in
             let started = hasStarted(session, at: context.date)
-            // Read-only while the list is the copy kept on this phone.
-            let busy = completing.contains(session.id) || offlineSince != nil
+            // 4.45.0: a completion kept on this phone closes the row's outcomes until it is sent.
+            let waiting = completedOffline.contains(session.id)
+            // Read-only while the list is the copy kept on this phone, except Mark completed
+            // (4.45.0), which is then kept on this phone with its hours, miles and signature.
+            let busy = completing.contains(session.id) || offlineSince != nil || waiting
+            let completeBusy = completing.contains(session.id) || waiting
             let checkIn = canCheckIn(session, at: context.date)
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -654,6 +717,11 @@ struct ScheduleView: View {
                     if session.overdue == true {
                         Text("Ended — awaiting an outcome").font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
                     }
+                    if waiting {
+                        let refused = completionRefused.contains(session.id)
+                        Label(offlineCompletionText(session), systemImage: refused ? "exclamationmark.triangle" : "checkmark.circle")
+                            .font(.callout.weight(.medium)).foregroundStyle(refused ? Color.alertRed : Color.brandTeal)
+                    }
                     if let checked = checkedInText(session) {
                         Label(checked, systemImage: "person.crop.circle.badge.checkmark")
                             .font(.callout.weight(.medium)).foregroundStyle(Color.brandTeal)
@@ -662,6 +730,10 @@ struct ScheduleView: View {
                     if let instructor {
                         Text("Instructor: \(instructor)").font(.callout).foregroundStyle(Color.secondaryText)
                     }
+                    // 4.45.0: how many clients are in a group sitting, as the website's group card.
+                    if let size = groupSizes[session.id] {
+                        Text("Group of \(size)").font(.callout).foregroundStyle(Color.secondaryText)
+                    }
                     if session.isRemote == true {
                         Text("Remote").font(.caption2.weight(.semibold)).foregroundStyle(Color.brandTeal)
                             .padding(.horizontal, 6).padding(.vertical, 2)
@@ -669,7 +741,7 @@ struct ScheduleView: View {
                     } else if let location = session.location, !location.isEmpty, mapsURL(location) == nil {
                         Text(location).font(.callout).foregroundStyle(Color.secondaryText)
                     }
-                    if session.trackId != nil {
+                    if session.trackId != nil, !waiting {
                         Text("Completing logs hours automatically")
                             .font(.caption).foregroundStyle(Color.secondaryText)
                     }
@@ -689,10 +761,10 @@ struct ScheduleView: View {
                     if checkIn, !checkingIn.contains(session.id) {
                         Button("Check in") { Task { await self.checkIn(session) } }
                     }
+                    if started, !completeBusy {
+                        Button("Mark completed") { markCompleted(session) }
+                    }
                     if !busy {
-                        if started {
-                            Button("Mark completed") { markCompleted(session) }
-                        }
                         Button("Cancel session") { pendingOutcome = SessionOutcome(session: session, to: "Cancelled") }
                         if started {
                             Button("No-show") { pendingOutcome = SessionOutcome(session: session, to: "No Show") }
@@ -754,23 +826,26 @@ struct ScheduleView: View {
                         Label("Check in", systemImage: "person.crop.circle.badge.checkmark")
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .controlSize(.largeTarget)
                     .padding(.top, 4)
                     .onBrandLabel()     // dark text on the dark appearance's light-blue fill
                     .disabled(checkingIn.contains(session.id))
                     .accessibilityLabel("Check in to \(name)")
                     .accessibilityInputLabels(["Check in", "Check in to \(name)"])
                 }
-                if started {
+                if waiting {
+                    // Said in the row's summary: nothing more to do here until it has been sent.
+                    EmptyView()
+                } else if started {
                     Button {
                         markCompleted(session)
                     } label: {
                         Label("Mark completed", systemImage: "checkmark.circle")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)        // 44-point targets (the regular size is about 34)
+                    .borderedButton()
+                    .controlSize(.largeTarget)        // 44-point targets (the regular size is about 34)
                     .padding(.top, 4)
-                    .disabled(busy)
+                    .disabled(completeBusy)
                     .accessibilityLabel("Mark \(name) completed")
                     .accessibilityInputLabels(["Mark completed", "Mark \(name) completed"])
                 } else {
@@ -804,8 +879,8 @@ struct ScheduleView: View {
                         .accessibilityInputLabels(["No-show", "Mark \(name) as a no-show"])
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .borderedButton()
+                .controlSize(.largeTarget)
                 .padding(.top, 4)           // 8 points from Mark completed with the row's spacing
                 .disabled(busy)
                 // 4.35.0: outside the row's one VoiceOver stop, so each is reached by swiping
@@ -842,8 +917,8 @@ struct ScheduleView: View {
                         .accessibilityInputLabels(["Cancel the whole group", "Cancel the whole group for \(session.client)"])
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .borderedButton()
+                .controlSize(.largeTarget)
                 .disabled(busy)
                 // 4.35.0: a group whose start has passed records who attended in one step.
                 if let uid = session.groupUid, started, groupsOffered {
@@ -852,8 +927,8 @@ struct ScheduleView: View {
                     } label: {
                         Label("Record attendance for the group", systemImage: "person.3.fill")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .borderedButton()
+                    .controlSize(.largeTarget)
                     .disabled(busy)
                     .accessibilityLabel("Record attendance for the group: \(name)")
                     .accessibilityInputLabels(["Record attendance for the group", "Record attendance for the group with \(session.client)"])
@@ -938,7 +1013,7 @@ struct ScheduleView: View {
     /// The day summary for the home-screen widget and the "Today's sessions" Siri shortcut:
     /// today's session times and check-ins, never a name (see TodaySnapshot).
     private func writeTodaySnapshot() {
-        #if os(iOS)
+        // 4.45.0: on the Mac too (its widget and the same shortcut).
         let now = Date()
         let entries: [TodaySnapshot.Entry] = ownSessions.compactMap { session in
             guard let start = APIDate.parseDateTimeCentral(session.startAt),
@@ -948,7 +1023,6 @@ struct ScheduleView: View {
         }
         TodaySnapshot(day: TodaySnapshot.dayString(now), sessions: entries, savedAt: now).save()
         WidgetCenter.shared.reloadTimelines(ofKind: TodaySnapshot.widgetKind)
-        #endif
     }
 
     /// Cancelled or No Show (set_session_status): closes the session without logging hours.
@@ -1001,6 +1075,8 @@ struct ScheduleView: View {
             // With no signal, the last list the server sent is shown read-only instead.
             let (response, savedAt): (ScheduleListResponse, Date?) = try await api.callCached("schedule", cacheKey: "schedule")
             sessions = response.sessions
+            groupSizes = response.groupSizes
+            refreshCompletedOffline()
             upcomingTotal = response.upcomingTotal
             upcomingLimit = response.upcomingLimit
             loaded = true
@@ -1017,6 +1093,19 @@ struct ScheduleView: View {
             if reportsFailure { showFormError(error.localizedDescription, in: &self.error) }
             else { self.error = error.localizedDescription }
         }
+    }
+
+    /// 4.45.0: what is said when a completion is kept on this phone, naming the client.
+    static func completedOfflineNotice(_ client: String) -> String {
+        Platform.onDevice("No connection — the completion of the session with \(client) is saved on this phone and will sync automatically.")
+    }
+
+    /// 4.45.0: the case note for a session completed with no signal, from the session's own row.
+    static func offlineNoteTarget(_ session: Session) -> SessionNoteTarget? {
+        guard let clientId = session.clientId, clientId > 0 else { return nil }
+        return SessionNoteTarget(sessionId: session.id, clientId: clientId, clientName: session.client,
+                                 trackId: session.trackId, sessionDate: String(session.startAt.prefix(10)),
+                                 startAt: session.startAt, noteSubject: nil)
     }
 
     /// "Mark completed" on a session with no track (no signature step).
@@ -1051,6 +1140,7 @@ struct ScheduleView: View {
         confirmation = nil
         var refusedLogged: [LoggedHoursEntry] = []
         var refusedFields: [String: String] = [:]
+        var offlineBody: [String: Any]?
         do {
             error = nil
             var body: [String: Any] = ["session_id": session.id]
@@ -1076,6 +1166,7 @@ struct ScheduleView: View {
                 if let goalId = details.goalId { body["goal_id"] = goalId }
                 if let category = details.category { body["rsa_category"] = category }
             }
+            offlineBody = body
             let result: CompleteSessionReply = try await api.call("complete_session", body: body, refusal: { reply in
                 refusedLogged = LoggedHoursEntry.list(reply["logged_hours"])
                 refusedFields = (reply["errors"] as? [String: String]) ?? [:]
@@ -1099,6 +1190,29 @@ struct ScheduleView: View {
                 if let request { noteAfterSheet = request } else { sheetResult = c }
             }
             await load()
+            return request
+        } catch APIError.network {
+            // 4.45.0: no signal. The completion is kept on this phone with its hours, miles,
+            // goal and the client's signature (in the protected offline entries, removed once
+            // sent) under the same retry key, so a first try that did reach the server is
+            // recognised and the session is never completed twice. Its case note can still be
+            // written next: it is sent after the completion, in the order they were saved.
+            guard let queued = offlineBody else { throw APIError.network }
+            do {
+                try api.enqueue("complete_session", body: queued, label: "Session completed, \(formatDateTime(session.startAt))")
+            } catch {
+                throw APIError.server("Could not save the completion offline. \(error.localizedDescription)")
+            }
+            completionKeys[session.id] = nil
+            completedOffline.insert(session.id)
+            let done = Self.completedOfflineNotice(session.client)
+            confirmation = done
+            let request: SessionNoteRequest? = api.can("clients") ? Self.offlineNoteTarget(session).map {
+                SessionNoteRequest(target: $0, arrival: done + " " + $0.contextLine + ".")
+            } : nil
+            if signingSession?.id == session.id {
+                if let request { noteAfterSheet = request } else { sheetResult = done }
+            }
             return request
         } catch {
             if !IdemKey.keeps(error) { completionKeys[session.id] = nil }
@@ -1245,36 +1359,33 @@ struct NewSessionSheet: View {
                     Section {
                         ForEach(planPreview.sessions.enumerated().map { (id: "plan-session-\($0.offset)", line: $0.element) }, id: \.id) { Text($0.line).font(.callout) }
                         Toggle("Book these \(planPreview.sessions.count) sessions", isOn: $planApproved)
-                            .errorField("Book these sessions")
+                            .errorField("Book these sessions", spokenLabel: "Book these \(planPreview.sessions.count) sessions")
                     } header: {
                         Text(sessionPlanPreviewHeading(planPreview.sessions.count)).font(.headline).foregroundStyle(.primary).textCase(nil)
                             .accessibilityAddTraits(.isHeader)
                     }
                 }
-                Picker("Client (required)", selection: $selectedClient) {
+                HelpedPicker("Client (required)", errorName: "Client", selection: $selectedClient) {
                     Text("Choose…").tag(nil as Int?)
                     ForEach(clients) { client in
                         Text(client.name).tag(client.id as Int?)
                     }
                 }
-                .errorField("Client")
                 if !clientTracks.isEmpty {
-                    Picker("Training track", selection: $selectedTrack) {
+                    HelpedPicker("Training track", errorName: "Training track", selection: $selectedTrack) {
                         Text("None").tag(nil as Int?)
                         ForEach(clientTracks) { track in
                             Text(track.title).tag(track.id as Int?)
                         }
                     }
-                    .errorField("Training track")
                     Text("Link a track so completing the session logs hours automatically.")
                         .font(.caption).foregroundStyle(Color.secondaryText)
                 }
-                Picker("Instructor", selection: $selectedStaff) {
+                HelpedPicker("Instructor", errorName: "Instructor", selection: $selectedStaff) {
                     ForEach(staff) { member in
                         Text(member.name).tag(member.id as Int?)
                     }
                 }
-                .errorField("Instructor")
                 // Typed (4.43.0): the session's date box, then its start time box.
                 TypedDateTimeFields("Session", date: $date, entries: typed)
                 Stepper(value: $duration, in: 0.25...12, step: 0.25) {
@@ -1284,7 +1395,7 @@ struct NewSessionSheet: View {
                 if planPattern == "weekly" || planPattern == "days" {
                     Stepper(value: $repeatWeeks, in: 1...weeksLimit) {
                         Text(repeatWeeks == 1 ? (planPattern == "days" ? "One week" : "One session")
-                             : (planPattern == "days" ? "For \(repeatWeeks) weeks" : "Repeats weekly ×\(repeatWeeks)"))
+                             : (planPattern == "days" ? "For \(repeatWeeks) weeks" : "Repeats weekly, \(repeatWeeks) sessions"))
                     }
                     .voiceOverAdjustable("Repeats", value: repeatWeeks == 1 ? (planPattern == "days" ? "One week" : "One session only")
                                          : (planPattern == "days" ? "\(repeatWeeks) weeks" : "Weekly, \(repeatWeeks) sessions"),
@@ -1295,10 +1406,9 @@ struct NewSessionSheet: View {
                 Toggle("Remote session", isOn: $isRemote)
                 // 4.38.0 (T8): the link made in the instructor's own connected account.
                 if isRemote, let providers = options?.meetingProviders, !providers.isEmpty {
-                    Picker("Make the meeting link (in the instructor's own connected account, instead of typing one)", selection: $meetingMake) {
+                    HelpedPicker("Make the meeting link (in the instructor's own connected account, instead of typing one)", errorName: "Make the meeting link", selection: $meetingMake) {
                         ForEach(sessionMeetingChoices(providers), id: \.key) { c in Text(c.label).tag(c.key) }
                     }
-                    .errorField("Make the meeting link")
                 }
                 // Each name (and the link's format) stays visible above its field once it holds text.
                 if isRemote && meetingMake.isEmpty {
@@ -1341,7 +1451,9 @@ struct NewSessionSheet: View {
 
     /// The website's "More than one session" part of the form (4.38.0, T7).
     @ViewBuilder private func planSection(_ options: BookingOptions) -> some View {
-        DisclosureGroup("More than one session: several days a week, a list of dates, or the whole authorization") {
+        // A button on the Mac (FoldedRows; round 1, MR2).
+        FoldedRows(show: "Show the fields for more than one session: several days a week, a list of dates, or the whole authorization",
+                   hide: "Hide the fields for more than one session") {
             Picker("How often", selection: $planPattern) {
                 ForEach(options.planPatterns, id: \.key) { p in Text(p.label).tag(p.key) }
             }
@@ -1351,7 +1463,7 @@ struct NewSessionSheet: View {
                 ForEach(Array(options.weekdays.enumerated()), id: \.element.n) { index, day in
                     let toggle = Toggle(day.label, isOn: Binding(get: { planDays.contains(day.n) },
                                                                  set: { on in if on { planDays.insert(day.n) } else { planDays.remove(day.n) } }))
-                    if index == 0 { toggle.errorField("Days of the week") } else { toggle }
+                    if index == 0 { toggle.errorField("Days of the week", spokenLabel: day.label) } else { toggle }
                 }
             }
             if planPattern == "days" {
@@ -1364,6 +1476,8 @@ struct NewSessionSheet: View {
                 CaptionedField(label: "Dates (one per line, month/day/year, optionally with a time)", text: $planDates, lines: 3...12, errorName: "Dates")
                     .autocorrectionDisabled()
             }
+        } label: {
+            Text("More than one session: several days a week, a list of dates, or the whole authorization")
         }
     }
 
@@ -1736,6 +1850,14 @@ struct CompleteSessionSheet: View {
     @State private var loggedChoice: LoggedHoursChoice?
     /// The refusal's message, said once the signature sheet (and its app lock) has gone.
     @State private var choiceMessage: String?
+    /// 4.45.0 (IP15): what the form held once it had opened, so Cancel, a swipe down and the
+    /// VoiceOver escape ask before throwing away hours or miles typed since (only a swipe down
+    /// with miles typed was stopped, and Cancel asked nothing).
+    @State private var openedHours: String?
+    @State private var askingDiscard = false
+    private var hasChanges: Bool {
+        (openedHours != nil && openedHours != hoursText) || !milesText.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     /// The scheduled length in quarter hours, as the server would log it.
     private var scheduledHours: Double {
@@ -1864,17 +1986,15 @@ struct CompleteSessionSheet: View {
                 CaptionedField(label: "Miles driven (optional)", text: $milesText, keyboard: .decimalPad, errorName: "Miles")
                 let shown = Self.visitChoicesShown(openGoals: openGoals.count, categories: categories.count)
                 if shown.goal {
-                    Picker("Goal worked on", selection: $goalId) {
+                    HelpedPicker("Goal worked on", errorName: "Goal worked on", selection: $goalId) {
                         Text("None").tag(nil as Int?)
-                        ForEach(openGoals) { g in Text(g.specificGoal).lineLimit(2).tag(g.id as Int?) }
+                        ForEach(openGoals) { g in Text(g.specificGoal).tag(g.id as Int?) }   // whole, never cut to two lines (4.45.0, IP20)
                     }
-                    .errorField("Goal worked on")
                 }
                 if shown.service {
-                    Picker("Service delivered", selection: $category) {
+                    HelpedPicker("Service delivered", errorName: "Service delivered", selection: $category) {
                         ForEach(categories, id: \.self) { Text($0).tag($0) }
                     }
-                    .errorField("Service delivered")
                 }
                 Button("Get the client's signature") {
                     if let details = checked() { error = nil; loggedChoice = nil; signing = SigningStep(details: details) }
@@ -1892,15 +2012,18 @@ struct CompleteSessionSheet: View {
                 .accessibilityValue(busy ? "Saving" : "")
             }
             .navigationTitle("Complete session")
-            // Nothing typed is lost to a swipe down: Cancel is the way out.
-            .interactiveDismissDisabled(busy || !milesText.isEmpty)
+            // Nothing typed is lost to a swipe down or to Cancel without being asked.
+            .discardChangesGuard(hasChanges: hasChanges, busy: busy,
+                                 question: "Leave without completing the session? The hours and miles you typed will be lost.",
+                                 asking: $askingDiscard) { dismiss() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(busy)
+                    Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)
                 }
             }
             .onAppear {
                 if hoursText.isEmpty { hoursText = String(format: "%g", scheduledHours) }
+                if openedHours == nil { openedHours = hoursText.isEmpty ? String(format: "%g", scheduledHours) : hoursText }
             }
             .task { await loadVisitChoices() }
             .sheet(item: $signing, onDismiss: {
@@ -2274,10 +2397,9 @@ struct GroupSessionSheet: View {
                     }
                 }
                 // The website's group form labels (schedule.php).
-                Picker("Group session instructor", selection: $staffId) {
+                HelpedPicker("Group session instructor", errorName: "Instructor", selection: $staffId) {
                     ForEach(choices?.staff ?? []) { Text($0.name).tag($0.id as Int?) }
                 }
-                .errorField("Instructor")
                 // Typed (4.43.0): a date box and a start time box.
                 TypedDateField("Group session date", date: $day, entries: typed, required: true, errorName: "Date")
                 TypedTimeField("Group session start time", date: $time, entries: typed, required: true, errorName: "Start time")

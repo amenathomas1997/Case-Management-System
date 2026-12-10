@@ -411,7 +411,7 @@ function privacy_incident_client_choices(array $user): array {
 
 /** "Privacy incident reported. …" with the notice deadline (privacy_incidents.php and the apps). */
 function privacy_incident_reported_message(string $deadline): string {
-    return 'Privacy incident reported. An administrator has been told. The notice deadline is ' . fmt_date($deadline) . '.';
+    return 'Privacy incident reported. An administrator has been told. The notice deadline is ' . fmt_date_words($deadline) . '.';
 }
 
 /**
@@ -506,7 +506,7 @@ function client_records_copy_html(int $clientId): string {
     $e = fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
     $date = fn($v): string => $v ? $e(fmt_date((string)$v)) : '';
     $out = '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-        . '<title>Your records — ' . $e(brand('org')) . '</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:1rem auto;padding:0 1rem;line-height:1.5}</style></head><body>'
+        . '<title>Your records — ' . $e(brand('org')) . '</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:1rem auto;padding:0 1rem;line-height:1.5}p,li,dd{max-width:70ch}p{margin:0 0 2.25em}</style></head><body>'
         . '<h1>Your records from ' . $e(brand('org')) . '</h1><p>Prepared ' . $e(date('F j, Y')) . ' for ' . $e($c['name']) . '.</p>';
     $out .= '<h2>Your details</h2><ul>';
     foreach (['Name' => $c['name'], 'Date of birth' => $c['dob'] ? fmt_date($c['dob']) : '', 'Email' => $c['email'], 'Phone' => $c['phone'], 'Address' => $c['address'],
@@ -679,10 +679,10 @@ function app_devices(int $userId): array {
 function app_device_state(array $d): string {
     // The app removes the session when it confirms the wipe (4.27.0), so a row with
     // wiped_at was told to wipe but has not confirmed yet.
-    if (!empty($d['wiped_at'])) return 'Told to wipe ' . fmt_datetime($d['wiped_at']) . ': told again each time it connects until the app confirms';
+    if (!empty($d['wiped_at'])) return 'Told to wipe ' . fmt_datetime_words($d['wiped_at']) . ': told again each time it connects until the app confirms';
     if (!empty($d['wipe_requested_at'])) return 'Reported lost: wiped the next time it connects';
-    if (isset($d['live']) && !(int)$d['live']) return 'Signed out ' . fmt_datetime($d['expires_at']) . ' when the session ended; it can still be reported lost';
-    return 'Signed in' . ($d['last_used_at'] ? ', last used ' . fmt_datetime($d['last_used_at']) : '');
+    if (isset($d['live']) && !(int)$d['live']) return 'Signed out ' . fmt_datetime_words($d['expires_at']) . ' when the session ended; it can still be reported lost';
+    return 'Signed in' . ($d['last_used_at'] ? ', last used ' . fmt_datetime_words($d['last_used_at']) : '');
 }
 
 /** Sign one phone out ($lost false), or report it lost so it wipes itself ($lost true). */
@@ -709,7 +709,7 @@ function app_device_name(array $d): string {
 
 /** One phone in words, as the list reads it (4.36.0, shared with the apps): "<name>: signed in <date>. <state>." */
 function app_device_line(array $d): string {
-    return app_device_name($d) . ': signed in ' . fmt_date($d['created_at']) . '. ' . app_device_state($d) . '.';
+    return app_device_name($d) . ': signed in ' . fmt_date_words($d['created_at']) . '. ' . app_device_state($d) . '.';
 }
 
 /** Which buttons a phone has (4.36.0, shared with the apps): Sign out only while its session is
@@ -756,7 +756,7 @@ function app_devices_html(array $devices, string $action, array $hidden): string
 /** The confirmation once a paper release is recorded (4.37.0: shared by client.php and the apps'
  *  request_release with method Paper). $v is release_input()'s values. */
 function release_paper_message(array $v): string {
-    return 'Paper release recorded for ' . $v['recipient_name'] . '. It is valid until ' . fmt_date(date('Y-m-d', strtotime($v['signed_on'] . ' +' . release_validity_days() . ' days'))) . '.';
+    return 'Paper release recorded for ' . $v['recipient_name'] . '. It is valid until ' . fmt_date_words(date('Y-m-d', strtotime($v['signed_on'] . ' +' . release_validity_days() . ' days'))) . '.';
 }
 
 /** One release as client.php's Releases list says it (4.37.0: shared with the apps' client reply):
@@ -815,7 +815,7 @@ function privacy_notice_record(int $clientId, string $how, int $actor, string $c
 /** The privacy notice line client.php shows, without its link. $client needs privacy_notice_at and _how. */
 function privacy_notice_text(array $client): string {
     return !empty($client['privacy_notice_at'])
-        ? 'Given ' . fmt_date($client['privacy_notice_at']) . ' (' . mb_strtolower((string)$client['privacy_notice_how']) . ').'
+        ? 'Given ' . fmt_date_words($client['privacy_notice_at']) . ' (' . mb_strtolower((string)$client['privacy_notice_how']) . ').'
         : 'Not recorded. The notice is at the privacy notice page.';
 }
 

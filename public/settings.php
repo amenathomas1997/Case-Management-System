@@ -109,7 +109,7 @@ $current = function (string $k) {
     <div class="field">
       <?php if ($kind === 'secret'): ?>
       <label for="<?= $field ?>"><?= h($label) ?> (<?= $stored !== '' ? 'one is stored here; leave empty to keep it' : (!empty($GLOBALS['CONFIG_FILE'][explode('.', $k)[0]][explode('.', $k)[1]] ?? null) ? 'config.php has one; leave empty to keep using it' : 'none set') ?>)</label>
-      <input type="password" id="<?= $field ?>" name="<?= $field ?>" autocomplete="off" <?= field_aria($field) ?>><?= field_error($field) ?>
+      <input type="password" id="<?= $field ?>" name="<?= $field ?>" autocomplete="off" <?= field_aria($field) ?><?= headless_attr('stored', $stored !== '' || !empty($GLOBALS['CONFIG_FILE'][explode('.', $k)[0]][explode('.', $k)[1]] ?? null) ? '1' : '0') ?>><?= field_error($field) ?>
       <?php if ($stored !== ''): ?><label><input type="checkbox" name="<?= $field ?>_clear" value="1"> Remove the stored secret (use config.php's)</label><?php endif; ?>
       <?php elseif ($kind === 'yesno'): ?>
       <label for="<?= $field ?>"><?= h($label) ?></label>

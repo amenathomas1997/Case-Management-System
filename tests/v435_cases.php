@@ -339,8 +339,8 @@ foreach ([30, 60, 90] as $d) $db->prepare('INSERT INTO closure_followups (client
 $fuIds = $db->query("SELECT id FROM closure_followups WHERE client_id=$cc ORDER BY interval_days")->fetchAll(PDO::FETCH_COLUMN);
 $cl = $get435('client', ['id' => $cc]);
 check(is_array($cl['after_closure']) && count($cl['after_closure']['followups']) === 3 && !array_filter($cl['after_closure']['followups'], fn($f) => $f['status'] !== 'Pending' || $f['due_now'])
-    && $cl['after_closure']['followups'][0]['text'] === '30-day check, due ' . fmt_date(date('Y-m-d', strtotime('+30 days'))) . '.' && $cl['after_closure']['by_phone'] === false,
-    'Q9: a closed client\'s record carries after_closure with three pending checks and the website\'s lines');
+    && $cl['after_closure']['followups'][0]['text'] === '30-day check, due ' . date('F j, Y', strtotime('+30 days')) . '.' && $cl['after_closure']['by_phone'] === false,
+    'Q9: a closed client\'s record carries after_closure with three pending checks and the website\'s lines (4.45.0: with the month in full for the apps)');
 check($get435('client', ['id' => $q3c])['after_closure'] === null, 'Q9: an open client with nothing after closure has after_closure null');
 $s = $call('send_survey', ['client_id' => $cc, 'idem_key' => $key435()]);
 check(in_array($s['status'], ['sent', 'unknown'], true), 'Q9: send_survey emails the survey to a confirmed address');

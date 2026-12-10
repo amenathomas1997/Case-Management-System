@@ -54,6 +54,13 @@ struct SignaturesView: View {
     @State private var prepared: [PreparedSignature] = []
     /// Signed here with no signal, waiting to be sent (4.26.0).
     @State private var waitingToSend: [OfflineSignatures.Waiting] = []
+    /// 4.45.0, as the Android app: prepared documents past their two days, listed with the
+    /// reason; "Send now" for what waits; a refused signature that can be removed; and a
+    /// document already waiting to be signed here that is being kept on the device.
+    @State private var expiredPrepared: [PreparedSignature] = []
+    @State private var sendingNow = false
+    @State private var removingWaiting: OfflineSignatures.Waiting?
+    @State private var keeping: Int?
 
     var body: some View {
         List {
@@ -73,7 +80,42 @@ struct SignaturesView: View {
                             }
                         }
                         .padding(.vertical, 2)
-                        .accessibilityElement(children: .combine)
+                        .rowSummary("\(item.title). \(waitingDetails(item))" + (item.lastError.map { " Not accepted: \($0)" } ?? ""))
+                        // One the server refused stays until staff remove it (asked first).
+                        if item.lastError != nil {
+                            Button(role: .destructive) { removingWaiting = item } label: {
+                                Label(Platform.onDevice("Remove from this phone"), systemImage: "trash")
+                            }.destructiveTint()
+                            .buttonStyle(.bordered)
+                            .controlSize(.largeTarget)
+                            .accessibilityLabel(Platform.onDevice("Remove the signature for \(item.title) from this phone"))
+                            .accessibilityInputLabels([Platform.onDevice("Remove from this phone"), "Remove \(item.title)"])
+                        }
+                    }
+                    Button { Task { await sendNow() } } label: {
+                        Label(sendingNow ? "Sending…" : "Send now", systemImage: "arrow.up.circle")
+                    }
+                    .disabled(sendingNow)
+                    .accessibilityLabel(sendingNow ? "Sending the signatures" : "Send the waiting signatures now")
+                    .accessibilityInputLabels(["Send now"])
+                }
+            }
+            if !expiredPrepared.isEmpty {
+                HeadedSection("Prepared here, now out of time") {
+                    ScopedForEach("expired", expiredPrepared) { item in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.title).font(.body.weight(.semibold))
+                            Text("Signer: \(item.signerName). " + ClientParity.preparedExpired).font(.callout)
+                        }
+                        .padding(.vertical, 2)
+                        .rowSummary("\(item.title). Signer: \(item.signerName). " + ClientParity.preparedExpired)
+                        Button(role: .destructive) { removingPrepared = item } label: {
+                            Label(Platform.onDevice("Remove from this phone"), systemImage: "trash")
+                        }.destructiveTint()
+                        .buttonStyle(.bordered)
+                        .controlSize(.largeTarget)
+                        .accessibilityLabel(Platform.onDevice("Remove \(item.title) from this phone"))
+                        .accessibilityInputLabels([Platform.onDevice("Remove from this phone"), "Remove \(item.title)"])
                     }
                 }
             }
@@ -103,16 +145,16 @@ struct SignaturesView: View {
                                 Button(Platform.onDevice("Remove from this phone"), role: .destructive) { removingPrepared = item }
                             }
                             // A visible single-tap way (4.30.0): the long-press menu was the only one
-                            // outside VoiceOver, which has it on the Actions rotor (not a second stop).
+                            // outside VoiceOver. 4.45.0 (IP1): a stop for VoiceOver too, not only
+                            // on the Actions rotor.
                             Button(role: .destructive) { removingPrepared = item } label: {
                                 Label(Platform.onDevice("Remove from this phone"), systemImage: "trash")
-                            }
+                            }.destructiveTint()
                             .buttonStyle(.bordered)
-                            .controlSize(.large)
+                            .controlSize(.largeTarget)
                             .tint(Color.alertRed)
                             .accessibilityLabel(Platform.onDevice("Remove \(item.title) from this phone"))
                             .accessibilityInputLabels([Platform.onDevice("Remove from this phone"), "Remove \(item.title)"])
-                            .accessibilityHidden(A11y.hidesRowButtons)
                         }
                         .padding(.vertical, 2)
                     }
@@ -143,8 +185,9 @@ struct SignaturesView: View {
                             Text("\(row.status) · \(row.method)").font(.callout)
                             Text(details(row)).font(.caption).foregroundStyle(Color.secondaryText)
                         }
-                        .macRowSummary("\(row.title). \(row.status), \(row.method). \(details(row))")
+                        .rowSummary("\(row.title). \(row.status), \(row.method). \(details(row))")
                         .onMac { $0.contextMenu { rowActions(row) } }
+                        .onPhoneRow { $0.accessibilityActions { rowActions(row) } }
                         // Visible buttons (4.30.0): Withdraw and Sign here now were only in the
                         // long-press menu and on the Actions rotor.
                         if row.status == "Waiting to be signed here" || row.isOpen {
@@ -158,32 +201,38 @@ struct SignaturesView: View {
                                     }
                                     .accessibilityLabel("Sign \(row.title) here now")
                                     .accessibilityInputLabels(["Sign here now", "Sign \(row.title)"])
+                                    // 4.45.0: one started with a signal can still be kept to
+                                    // sign with none, as the Android app offers.
+                                    if canKeep(row) {
+                                        Button { Task { await keep(row) } } label: {
+                                            Label(keeping == row.id ? "Keeping…" : Platform.onDevice("Keep on this phone to sign with no signal"),
+                                                  systemImage: "arrow.down.doc")
+                                        }
+                                        .disabled(keeping != nil)
+                                        .accessibilityLabel(keeping == row.id ? "Keeping \(row.title)"
+                                                            : Platform.onDevice("Keep \(row.title) on this phone to sign with no signal"))
+                                        .accessibilityInputLabels([Platform.onDevice("Keep on this phone"), "Keep \(row.title)"])
+                                    }
                                 }
                                 if row.isOpen {
                                     Button(role: .destructive) { withdrawing = row } label: {
                                         Label("Withdraw", systemImage: "xmark.circle")
-                                    }
+                                    }.destructiveTint()
                                     .tint(Color.alertRed)
                                     .accessibilityLabel("Withdraw \(row.title)")
                                     .accessibilityInputLabels(["Withdraw", "Withdraw \(row.title)"])
                                 }
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
+                            .borderedButton()   // the destructive one keeps destructiveTint (the style leaves that role alone)
+                            .controlSize(.largeTarget)
                             .padding(.top, 4)
                         }
                     }
                     .padding(.vertical, 2)
-                    // One stop per document while VoiceOver runs; Withdraw and Sign here now are
-                    // then on the Actions rotor. Otherwise the row holds its buttons, for Voice
-                    // Control, Switch Control and Full Keyboard Access. On the Mac (4.44.0) the
-                    // lines are one item and the buttons are items beside it.
-                    .onPhoneRow {
-                        $0.accessibilityElement(children: VoiceOverRows.children)
-                            .accessibilityLabel("\(row.title). \(row.status), \(row.method). \(details(row))")
-                            .accessibilityActions { rowActions(row) }
-                            .contextMenu { rowActions(row) }
-                    }
+                    // The lines are one stop and Sign here now and Withdraw the buttons after
+                    // it, on the iPhone as on the Mac (4.45.0, IP1: with VoiceOver they were only
+                    // on the Actions rotor); the rotor and the long-press menu keep them too.
+                    .onPhoneRow { $0.contextMenu { rowActions(row) } }
                 }
             }
         }
@@ -237,6 +286,14 @@ struct SignaturesView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+        .confirmationDialog(removingWaiting.map { Platform.onDevice("Remove the signature for \($0.title) from this phone? The server did not accept it, and it will not be sent. This cannot be undone.") } ?? "",
+                            isPresented: Binding(get: { removingWaiting != nil }, set: { if !$0 { removingWaiting = nil } }),
+                            titleVisibility: .visible) {
+            Button(Platform.onDevice("Remove from this phone"), role: .destructive) {
+                if let item = removingWaiting { removeWaiting(item) }
+            }
+            Button("Keep it", role: .cancel) {}
+        }
         .confirmationDialog(withdrawing.map { "Withdraw \($0.title)? It can no longer be signed." } ?? "",
                             isPresented: Binding(get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }),
                             titleVisibility: .visible) {
@@ -251,6 +308,9 @@ struct SignaturesView: View {
     private func rowActions(_ row: SignatureRow) -> some View {
         if row.status == "Waiting to be signed here" {
             Button("Sign here now") { Task { await resume(row) } }
+            if canKeep(row) {
+                Button(Platform.onDevice("Keep on this phone to sign with no signal")) { Task { await keep(row) } }
+            }
         }
         if row.isOpen {
             Button("Withdraw", role: .destructive) { withdrawing = row }
@@ -283,6 +343,7 @@ struct SignaturesView: View {
     /// What this phone keeps for this client: prepared documents and signatures waiting to send.
     private func refreshKept() {
         prepared = PreparedSignatures.forClient(clientId, owner: api.userId)
+        expiredPrepared = PreparedSignatures.expired(clientId: clientId, owner: api.userId)
         waitingToSend = OfflineSignatures.waiting(clientId: clientId, api: api)
     }
 
@@ -323,6 +384,73 @@ struct SignaturesView: View {
             signing = SigningSession(document: r.signature, startedAt: row.sentAt)
         } catch {
             showFormError("Could not open \(row.title). \(error.localizedDescription)", in: &self.error)
+        }
+    }
+
+    /// A document waiting to be signed here that this device does not keep yet (and can keep).
+    private func canKeep(_ row: SignatureRow) -> Bool {
+        row.status == "Waiting to be signed here" && API.phoneCanKeepClientData
+            && !prepared.contains(where: { $0.id == row.id }) && !waitingToSend.contains(where: { $0.documentId == row.id })
+    }
+
+    /// Keeps a document already waiting to be signed here on the device, to sign with no signal
+    /// (4.45.0). Its two days still count from when the server started it.
+    private func keep(_ row: SignatureRow) async {
+        guard keeping == nil else { return }
+        keeping = row.id
+        defer { keeping = nil }
+        error = nil
+        do {
+            let r: SigningDocumentResponse = try await api.call("signature", query: ["client_id": String(clientId), "id": String(row.id)])
+            let item = PreparedSignature(document: r.signature, clientId: clientId, clientName: client.name, started: row.sentAt)
+            guard !item.isExpired else {
+                showFormError("\(row.title) was started more than two days ago, so it can no longer be signed here. Withdraw it and start it again.", in: &error)
+                return
+            }
+            guard PreparedSignatures.add(item, owner: api.userId) else {
+                showFormError(Platform.onDevice("\(row.title) could not be kept on this phone. Sign it with a signal (Sign here now), or withdraw it."), in: &error)
+                return
+            }
+            refreshKept()
+            let message = Platform.onDevice("“\(row.title)” is ready to sign on this phone, even with no signal. It is listed above. Sign it by \(item.expiresAt.formatted(date: .abbreviated, time: .shortened)).")
+            confirmation = message
+            announce(message)
+        } catch {
+            showFormError(Platform.onDevice("The document could not be read. Nothing was kept on this phone. ") + error.localizedDescription, in: &self.error)
+        }
+    }
+
+    /// "Send now": the signatures kept with no signal are sent, and the result said once.
+    private func sendNow() async {
+        guard !sendingNow else { return }
+        sendingNow = true
+        defer { sendingNow = false }
+        error = nil
+        announce("Sending the signatures.")
+        await api.flushQueue()
+        refreshKept()
+        let refused = waitingToSend.filter { $0.lastError != nil }.count
+        let message: String
+        if waitingToSend.isEmpty { message = ClientParity.sendNowAllSent }
+        else if refused > 0 { message = "The server did not accept \(refused) \(refused == 1 ? "signature" : "signatures"). The reason is with each one." }
+        else { message = ClientParity.sendNowNotYet }
+        confirmation = message
+        announce(message)
+        await load(flush: false)
+        onChanged()
+    }
+
+    /// A signature the server refused, removed from the device (asked first).
+    private func removeWaiting(_ item: OfflineSignatures.Waiting) {
+        do {
+            error = nil
+            try api.discardQueued(item.id)
+            refreshKept()
+            let message = Platform.onDevice("The signature for \(item.title) was removed from this phone. It was not sent.")
+            confirmation = message
+            announce(message)
+        } catch {
+            showFormError(Platform.onDevice("Could not remove the signature for \(item.title) from this phone. ") + error.localizedDescription, in: &self.error)
         }
     }
 
@@ -400,13 +528,12 @@ struct SignatureRequestSheet: View {
                         ForEach(kindChoices, id: \.key) { Text($0.label).tag($0.key) }
                     }
                     if kind == "loan" {
-                        Picker("Equipment on loan", selection: $loanId) {
+                        HelpedPicker("Equipment on loan", errorName: "Equipment on loan", selection: $loanId) {
                             Text("Choose an item").tag(0)
                             ForEach(openLoans) { loan in
                                 Text(loan.name + ((loan.serial ?? "").isEmpty ? "" : ", serial \(loan.serial!)")).tag(loan.id)
                             }
                         }
-                        .errorField("Equipment on loan")
                     }
                     if kind == "document" {
                         CaptionedField(label: "Title (required)", text: $title, errorName: "Title")
@@ -680,6 +807,7 @@ struct InPersonSigningView: View {
                 }
                 .environment(\.locale, Locale(identifier: spanish ? "es" : "en"))
                 .fixedSize(horizontal: false, vertical: true)
+                .readingText()   // 4.45.0 (IP16): the document a client reads before signing
 
                 tx("Sign", "Firmar").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
                 VStack(alignment: .leading, spacing: 4) {
@@ -693,8 +821,9 @@ struct InPersonSigningView: View {
                         .autocorrectionDisabled()
                         .submitLabel(.done)
                         .accessibilityLabel(tx("Type your full name to sign", "Escriba su nombre completo para firmar"))
-                        .accessibilityHint(tx("Capital letters, accents and punctuation do not need to match.",
-                                              "No importa si las mayúsculas, los acentos o la puntuación son diferentes."))
+                        .helpInLabel(tx("Capital letters, accents and punctuation do not need to match.",
+                                              "No importa si las mayúsculas, los acentos o la puntuación son diferentes."),
+                                     label: tx("Type your full name to sign", "Escriba su nombre completo para firmar"))
                     tx("Capital letters, accents and punctuation do not need to match.",
                        "No importa si las mayúsculas, los acentos o la puntuación son diferentes.")
                         .font(.caption).foregroundStyle(Color.secondaryText).accessibilityHidden(true)
@@ -712,7 +841,8 @@ struct InPersonSigningView: View {
                 } label: {
                     tx("Clear drawing", "Borrar firma dibujada")
                 }
-                .buttonStyle(.bordered)
+                .borderedButton()
+                .controlSize(.largeTarget)   // 44 points or more (4.45.0, IP7: the signer's own screen)
                 .disabled(strokes.isEmpty || busy)
                 Button {
                     Task { await sign() }
@@ -762,7 +892,7 @@ struct InPersonSigningView: View {
                     askingCancel = false
                 } label: {
                     tx("Stop without signing", "Salir sin firmar").frame(maxWidth: .infinity, minHeight: 44)
-                }
+                }.destructiveTint()
                 .buttonStyle(.bordered)
                 Button {
                     askingCancel = false
@@ -803,11 +933,21 @@ struct InPersonSigningView: View {
                 }
                 if status.isSigned { onSigned(nil, false); return }
             }
+            // 4.45.0: what became of the request is always reported (it was silent unless the
+            // document turned out signed), in the Android app's words.
+            var signedMeanwhile = false
             do {
-                let _: SignatureListReply = try await api.call("withdraw_signature", body: ["client_id": clientId, "id": id])
-            } catch APIError.server(let message) where message.lowercased().contains("already signed") {
-                onSigned(nil, false)
-            } catch {}
+                let _: SignatureListReply = try await api.call("withdraw_signature", body: ["client_id": clientId, "id": id],
+                                                               refusal: { signedMeanwhile = SigningOutcome.flag($0["signed"]) })
+                onNotice(ClientParity.withdrawnUnsigned(title))
+            } catch APIError.server(let message) {
+                let words = message.lowercased()
+                if signedMeanwhile || words.contains("already signed") { onNotice(ClientParity.signedNotWithdrawn(title)) }
+                else if words.contains("withdrawn") { onNotice(ClientParity.alreadyWithdrawn(title)) }
+                else { onNotice(ClientParity.couldNotWithdraw(title)) }
+            } catch {
+                onNotice(ClientParity.couldNotWithdraw(title))
+            }
         }
         close()
     }
@@ -990,11 +1130,10 @@ struct ReleaseRequestSheet: View {
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
                     HeadedSection("Who may receive the information") {
-                        Picker("Recipient type (required)", selection: $recipientType) {
+                        HelpedPicker("Recipient type (required)", errorName: "Recipient type", selection: $recipientType) {
                             Text("Choose a type").tag("")
                             ForEach(choices.recipientTypes, id: \.self) { Text($0).tag($0) }
                         }
-                        .errorField("Recipient type")
                         CaptionedField(label: "Recipient's name or organisation (required)", text: $recipientName, errorName: "Recipient's name")
                         CaptionedField(label: "Recipient's email (optional)", text: $recipientEmail, keyboard: .emailAddress)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()

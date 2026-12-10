@@ -185,12 +185,8 @@ struct LetterView: View {
                 else if edited { askingDiscard = true }
                 else { dismiss() }
             }
-            .confirmationDialog("Discard this letter?", isPresented: $askingDiscard, titleVisibility: .visible) {
-                Button("Discard", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            } message: {
-                Text("What you changed in this letter is not saved.")
-            }
+            .discardQuestion("Discard this letter?", asking: $askingDiscard, message: "What you changed in this letter is not saved.",
+                             discard: "Discard") { dismiss() }
             .confirmationDialog(switchLetterQuestion(name(pendingKey ?? "")),
                                 isPresented: Binding(get: { pendingKey != nil }, set: { if !$0 { pendingKey = nil } }),
                                 titleVisibility: .visible) {

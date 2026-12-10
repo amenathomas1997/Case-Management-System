@@ -683,7 +683,7 @@ page_header('Equipment & loans', $user, 'equipment');
         <input type="text" id="name" name="name" required maxlength="190" value="<?= h($oldItem('name')) ?>" <?= field_aria('name') ?>><?= field_error('name') ?></div>
       <div class="field"><label for="category">Category</label>
         <select id="category" name="category"><?= select_options(cms_list_items('equipment_categories'), $oldItem('category', 'Other')) ?></select></div>
-      <div class="field"><label for="at_type">AT Act type</label>
+      <div class="field"><label for="at_type">Assistive Technology Act type</label>
         <select id="at_type" name="at_type"><option value="">Guessed from the category</option><?= select_options(AT_ACT_TYPES, $oldItem('at_type') ?: null) ?></select></div>
       <div class="field"><label for="serial">Serial number</label>
         <input type="text" id="serial" name="serial" maxlength="120" value="<?= h($oldItem('serial')) ?>" <?= field_aria('serial') ?>><?= field_error('serial') ?></div>

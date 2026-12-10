@@ -2,11 +2,11 @@ package org.casemanagement.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -108,22 +108,33 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
     var error by remember { mutableStateOf<String?>(null) }
     // 4.34.0: Cancel and No-show are asked about first (they cannot be changed back).
     var confirmStatus by remember { mutableStateOf<Pair<JSONObject, String>?>(null) }
+    var confirmCheckIn by remember { mutableStateOf<JSONObject?>(null) }
     // 4.35.0: Cancel the series or the whole group, asked about first ("series" or "group").
     var confirmMore by remember { mutableStateOf<Pair<JSONObject, String>?>(null) }
     // 4.35.0: the group whose attendance is being recorded, kept across rotation.
     var groupUid by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // 4.45.0: "My sessions only", kept between visits as on the iPhone.
+    var mineOnly by remember { mutableStateOf(api.store.bool(SCHEDULE_MINE_KEY)) }
 
+    // 4.45.0: reminders follow the schedule as last loaded from the server (not the saved copy), as the iPhone app.
+    androidx.compose.runtime.LaunchedEffect(state.data) {
+        val (r, savedAt) = state.data ?: return@LaunchedEffect
+        if (savedAt == null) org.casemanagement.app.Reminders.scheduleSessions(context, reminderSessions(parseSchedule(r), api.serverZone), api.userId)
+    }
     Show(state, "the schedule") { (r, savedAt) ->
-        val sessions = parseSchedule(r)
+        val sessions = mySessions(parseSchedule(r), mineOnly, api.userId)
         Page {
             OfflineCopyNotice(savedAt)
             NoticeText(notice)
             PrimaryButton("Schedule a session") { nav.navigate("newSession") }
             // 4.35.0: a group session, as the website's schedule page (an older server has no such action).
             if (serverAtLeast(api.serverVersion, "4.35")) SecondaryButton("Schedule a group session") { nav.navigate("newGroupSession") }
+            // 4.45.0: logging hours reads client tracks, which needs the clients permission.
+            if (api.can("clients")) SecondaryButton("Log hours") { nav.navigate("hours/0/0") }
             ErrorText(error)
+            Tick("My sessions only", mineOnly) { mineOnly = it; api.store.put(SCHEDULE_MINE_KEY, it) }
             toWrite.data?.takeIf { it.items.isNotEmpty() && api.can("clients") }?.let { w ->
                 Heading("Notes not written yet (${w.total})")
                 w.items.forEach { n ->
@@ -164,15 +175,8 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
             title = { Text(s.optString("client") + ", " + timeText(s.str("start_at")), modifier = Modifier.semantics { heading() }) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if ("check_in" in offered && !s.optBoolean("overdue")) TextButton(onClick = {
-                        // The time the button was pressed (4.27.0), sent only with a copy kept to send later with no
-                        // signal, so a late check-in is accepted; one sent now is timed by the server.
-                        val pressedAt = org.casemanagement.app.isoTime(System.currentTimeMillis())
-                        act {
-                            saveOrQueue(api, "check_in_session", JSONObject().put("session_id", id), "Check-in: " + s.optString("client"),
-                                "Checked in.") { it.put("checked_in_at", pressedAt) }.message
-                        }
-                    }) { Text("Check in now") }
+                    // 4.45.0 (3.3.6): a check-in records the time and cannot be taken back here, so it asks first, naming the client and the session.
+                    if ("check_in" in offered && !s.optBoolean("overdue")) TextButton(onClick = { chosen = null; confirmCheckIn = s }) { Text("Check in now") }
                     if ("group" in offered && serverAtLeast(api.serverVersion, "4.35")) TextButton(onClick = { chosen = null; groupUid = s.str("group_uid") }) { Text("Record attendance for the group") }
                     if ("complete" in offered) TextButton(onClick = { chosen = null; completingJson = s.toString() }) { Text("Complete the session") }
                     // 4.34.0: Move is offered on an ended session too, as on the website.
@@ -187,10 +191,36 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
                             if (!openLink(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))) error = "No app on this phone can open the meeting link."
                         }) { Text("Join the online meeting") }
                     }
+                    // 4.45.0: the way there, and the client's record, from the session (as the iPhone app).
+                    directionsTo(s.str("location"), s.optBoolean("is_remote"))?.let { (place, uri) ->
+                        TextButton(onClick = {
+                            chosen = null
+                            if (!openLink(context, Intent(Intent.ACTION_VIEW, uri.toUri()))) error = "No maps app on this phone can show directions."
+                        }) { Text("Directions to $place") }
+                    }
+                    if (s.optInt("client_id") > 0 && api.can("clients")) TextButton(onClick = { chosen = null; nav.navigate("client/${s.optInt("client_id")}") }) {
+                        Text("Open ${s.optString("client")}'s record")
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { chosen = null }) { Text("Close") } },
         )
+    }
+
+    confirmCheckIn?.let { s ->
+        Confirm(checkInTitle(s.optString("client"), timeText(s.str("start_at"))), CHECK_IN_TEXT, "Check in now", {
+            error = null
+            // The time the question was answered (4.27.0), sent only with a copy kept to send later with no
+            // signal, so a late check-in is accepted; one sent now is timed by the server.
+            val pressedAt = org.casemanagement.app.isoTime(System.currentTimeMillis())
+            scope.launch {
+                try {
+                    notice = saveOrQueue(api, "check_in_session", JSONObject().put("session_id", s.optInt("id")), "Check-in: " + s.optString("client"),
+                        "Checked in.") { it.put("checked_in_at", pressedAt) }.message
+                    state.reload()
+                } catch (e: ApiException) { error = e.message }
+            }
+        }, { confirmCheckIn = null }, no = "Not yet")
     }
 
     confirmStatus?.let { (s, to) ->
@@ -340,7 +370,7 @@ private fun CompleteDialog(api: Api, s: JSONObject, onDone: (String, NoteToWrite
 
     AlertDialog(
         // Not closed by a tap outside: a client's finger slipping while signing must not lose the entry.
-        onDismissRequest = {},
+        onDismissRequest = {}, busy = true,   // 4.45.0: closed only by its own buttons, so no "discard?" question either
         title = { Text("Complete: " + s.optString("client"), modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -367,3 +397,8 @@ private fun CompleteDialog(api: Api, s: JSONObject, onDone: (String, NoteToWrite
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )
 }
+
+/** 4.45.0: the question asked before a check-in is recorded, naming the client and the session. */
+fun checkInTitle(client: String, time: String): String =
+    "Check in " + client.ifBlank { "this client" } + (if (time.isNotBlank()) " for the $time session" else "") + " now?"
+const val CHECK_IN_TEXT = "This records that the session started now. It cannot be taken back in the app."

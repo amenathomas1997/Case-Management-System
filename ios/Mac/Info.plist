@@ -37,8 +37,8 @@
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Sound from the call app you choose (for example Zoom, FaceTime, Teams or Remote Incident Manager), or all sound on this Mac if you choose that, is recorded with your microphone when you record a session. Recordings stay on this Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>The microphone is used to record sessions you choose to record. Recordings stay on this Mac.</string>
+	<string>The microphone is used to record sessions you choose to record and for the hands-free voice assistant. Recordings stay on this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Speech recognition turns session recordings into text on this Mac; recordings never leave it.</string>
+	<string>Speech recognition turns session recordings into text on this Mac; recordings never leave it. Spoken commands for the voice assistant are recognized on this Mac when it supports that; otherwise they are sent to Apple to be recognized.</string>
 </dict>
 </plist>

@@ -121,7 +121,7 @@ private fun TypedBox(
         } else if (e != null && e != left) {
             left = e
             // Said once, as it appears.
-            @Suppress("DEPRECATION") view.announceForAccessibility(e)
+            announce(view, e)
         }
     }
 

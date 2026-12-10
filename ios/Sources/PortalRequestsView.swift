@@ -139,6 +139,7 @@ struct PortalRequestsView: View {
             switch route { case .client(let id): ClientDetailView(clientId: id) }
         }
         #endif
+        #if os(macOS)
         .alert(closing?.to == "Declined" ? "Why is the request refused?" : "How was it handled?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
             TextField("Outcome the client sees", text: $outcomeText)
             Button("Save") {
@@ -149,6 +150,17 @@ struct PortalRequestsView: View {
         } message: {
             Text("The client sees this in their portal.")
         }
+        #else
+        // 4.45.0 (IP4): a small sheet with a named field. In the alert the field's only name was
+        // its placeholder (1.73:1 on white), which went as soon as anything was typed.
+        .sheet(isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
+            PortalOutcomeSheet(declined: closing?.to == "Declined", clientName: closing?.request.clientName ?? "",
+                               original: closing?.request.outcome ?? "", text: $outcomeText) {
+                if let c = closing { Task { await setStatus(c.request, c.to, outcome: outcomeText) } }
+                closing = nil
+            }
+        }
+        #endif
         .sheet(item: $offering, onDismiss: {
             if let message = sheetResult { announceAfterDismiss(message) }
             sheetResult = nil
@@ -170,14 +182,24 @@ struct PortalRequestsView: View {
                 Spacer()
                 Text(r.status).font(.caption).foregroundStyle(Color.secondaryText)
             }
-            #if os(macOS)
-            // 4.44.0: on the Mac this line is the request's one item, read in full (the lines
-            // below are hidden, as it says them), and the Status menu and buttons are the next
-            // items, not inside a group to interact with.
+            // This line is the request's one item, read in full (the lines below are hidden, as
+            // it says them), and the Status menu and buttons are the next items (the Mac since
+            // 4.44.0; the iPhone since 4.45.0, IP1: there each status and the client record
+            // were only on the Actions rotor, which keeps them as a shortcut).
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(r.spoken)
             .accessibilityFocused($focused, equals: r.id)
-            #endif
+            .onPhoneRow {
+                $0.accessibilityActions {
+                    if !saving.contains(r.id) {
+                        ForEach(statuses.filter { $0 != r.status }, id: \.self) { s in
+                            Button("Mark \(s)") { Task { await setStatus(r, s) } }
+                        }
+                    }
+                    if r.canOffer { Button(r.offered.isEmpty ? "Offer times" : "Offer different times") { offering = r } }
+                    if api.can("clients") { Button("Open client record") { openClient = r.clientId } }
+                }
+            }
             Group {
                 Text("\(r.typeLabel) · sent \(formatDate(r.createdAt))").font(.caption).foregroundStyle(Color.secondaryText)
                 if let s = r.sessionStart { Text("Session \(formatDateTime(s))").font(.caption).foregroundStyle(Color.secondaryText) }
@@ -201,28 +223,34 @@ struct PortalRequestsView: View {
                     .contentShape(Rectangle())
             }
             .disabled(saving.contains(r.id))
+            // Names the request (4.45.0, IP1), so the Form Controls rotor and Voice Control tell
+            // one row's Status from another's; "Status" stays speakable.
+            .onPhoneRow {
+                $0.accessibilityLabel("Status for \(r.clientName), \(r.typeLabel.lowercased()) request")
+                    .accessibilityValue(r.status)
+                    .accessibilityInputLabels(["Status", "Status for \(r.clientName)"])
+            }
         }
         .padding(.vertical, 2)
-        #if !os(macOS)
-        // One VoiceOver stop per request; each status and the client record are on the Actions rotor.
-        .accessibilityElement(children: VoiceOverRows.children)
-        .accessibilityLabel(r.spoken)
-        .accessibilityFocused($focused, equals: r.id)
-        .accessibilityAction { announceRowActions() }
-        .accessibilityActions {
-            ForEach(statuses.filter { $0 != r.status }, id: \.self) { s in
-                Button("Mark \(s)") { Task { await setStatus(r, s) } }
-            }
-            if r.canOffer { Button(r.offered.isEmpty ? "Offer times" : "Offer different times") { offering = r } }
-            if api.can("clients") { Button("Open client record") { openClient = r.clientId } }
-        }
-        #endif
         #if os(macOS)
-        // The client record, a visible button on the Mac (on the iPhone it is on the Actions rotor).
+        // The client record, a visible button.
         if api.can("clients") {
             OpenButton(value: PortalRoute.client(r.clientId)) { Text("Open client record") }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Open the client record for \(r.clientName)")
+        }
+        #else
+        // 4.45.0 (IP6): a visible button on the iPhone too; it was only on the Actions rotor, so
+        // a sighted person and Voice Control had no way from a request to its client.
+        if api.can("clients") {
+            Button { openClient = r.clientId } label: {
+                Label("Open client record", systemImage: "person.crop.circle")
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Open the client record for \(r.clientName)")
+            .accessibilityInputLabels(["Open client record", "Open the client record for \(r.clientName)"])
         }
         #endif
             // 4.35.0: as the website's "Offer times" on an open appointment or reschedule
@@ -451,20 +479,17 @@ struct OfferTimesSheet: View {
                     if form.keepsLength {
                         Text("The session keeps its length.")
                     } else {
-                        Picker("Length", selection: $minutes) {
+                        HelpedPicker("Length", errorName: "Length", selection: $minutes) {
                             ForEach(form.lengths, id: \.self) { Text("\($0) minutes").tag($0) }
                         }
-                        .errorField("Length")
                     }
-                    Picker("With", selection: $staffId) {
+                    HelpedPicker("With", errorName: "With", selection: $staffId) {
                         ForEach(form.staff) { Text($0.name).tag($0.id) }
                     }
-                    .errorField("With")
                     if !form.keepsLength && !form.tracks.isEmpty {
-                        Picker("Training track", selection: $trackId) {
+                        HelpedPicker("Training track", errorName: "Training track", selection: $trackId) {
                             ForEach(form.tracks) { Text($0.title).tag($0.id) }
                         }
-                        .errorField("Training track")
                     }
                     Toggle("Remote", isOn: $remote)
                     CaptionedField(label: "Location (optional)", text: $location)
@@ -554,3 +579,47 @@ struct OfferTimesSheet: View {
 
 /// A request's client record, opened on the Mac's path (4.44.0).
 enum PortalRoute: Hashable { case client(Int) }
+
+#if !os(macOS)
+/// The outcome the client sees when a copy-of-records or correction request is closed (4.45.0,
+/// IP4): a sheet with a named, required field, in place of an alert whose field had only a
+/// placeholder. Leaving with something typed asks first.
+struct PortalOutcomeSheet: View {
+    let declined: Bool
+    let clientName: String
+    let original: String
+    @Binding var text: String
+    let save: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var askingDiscard = false
+
+    private var title: String { declined ? "Why is the request refused?" : "How was it handled?" }
+    private var typed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasChanges: Bool { typed != original.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        RoutedStack {
+            Form {
+                Section {
+                    CaptionedField(label: "Outcome the client sees (required)", text: $text, prompt: "Outcome", lines: 2...6,
+                                   hint: "\(clientName.isEmpty ? "The client" : clientName) sees this in the portal.")
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(typed.isEmpty)
+                        .helpInLabel(typed.isEmpty ? "Type the outcome first." : "", label: "Save")
+                }
+            }
+            .discardChangesGuard(hasChanges: hasChanges, busy: false, question: "Discard the outcome you typed?",
+                                 asking: $askingDiscard) { dismiss() }
+        }
+    }
+}
+#endif

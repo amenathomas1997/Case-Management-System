@@ -24,7 +24,7 @@ function client_document_save_html(int $clientId, string $category, string $titl
 function plain_document_html(string $title, string $body, string $lang = 'en'): string {
     $paras = array_filter(array_map('trim', preg_split('/\R{2,}/', trim($body)) ?: []), fn($p) => $p !== '');
     return '<!doctype html><html lang="' . h($lang) . '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . h($title) . '</title>'
-        . '<style>body{font-family:Arial,Helvetica,sans-serif;font-size:1.15rem;line-height:1.6;max-width:44rem;margin:2rem auto;padding:0 1rem;color:#000;background:#fff}</style></head><body>'
+        . '<style>body{font-family:Arial,Helvetica,sans-serif;font-size:1.15rem;line-height:1.6;max-width:44rem;margin:2rem auto;padding:0 1rem;color:#000;background:#fff}p{max-width:70ch;margin:0 0 2.4em}</style></head><body>'
         . '<h1>' . h($title) . '</h1>' . implode('', array_map(fn($p) => '<p>' . nl2br(h($p)) . '</p>', $paras)) . '</body></html>';
 }
 
@@ -221,4 +221,11 @@ function letter_ai_draft(int $cid, string $key, int $uid): array {
     if (!$res['ok']) return ['ok' => false, 'text' => '', 'error' => (string)$res['error'], 'truncated' => false, 'asked' => $asked];
     $restore = array_filter(['[CLIENT]' => $vals['{client}'], '[COUNSELOR]' => $vals['{counselor}'], '[STAFF]' => $vals['{instructor}']], fn($v) => $v !== '[not on file]' && $v !== '');
     return ['ok' => true, 'text' => strtr(trim((string)$res['text']), $restore), 'error' => null, 'truncated' => !empty($res['truncated']), 'asked' => $asked];
+}
+
+/** The quizzes a client has answered (4.45.0), for the portal's history: each with its latest
+ *  score, its number of attempts and whether it is still open (inc/client_quizzes.php). */
+function portal_quiz_results(int $clientId): array {
+    if (!function_exists('quiz_portal_list')) return [];
+    return array_values(array_filter(quiz_portal_list($clientId), fn($q) => (int)$q['attempts'] > 0));
 }

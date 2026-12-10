@@ -15,15 +15,24 @@ struct MacScenes: Scene {
         // brings back the same one, and its size and place are remembered between launches.
         Window(appDisplayName, id: "main") {
             RootView()
-                .foregroundStyle(.primary, Color.secondaryText)
+                .appForeground()
                 .headerProminence(.increased)
                 .environmentObject(api)
                 .environmentObject(lock)
                 .environmentObject(navigation)
                 .tint(.brand)
+                // 4.45.0: the Text size setting's control size and row height (MacTextSize).
+                .macTextSize()
+                // 4.45.0 round 2 (IOS2-1): the controls inside list rows are found through their
+                // accessibility elements, which SwiftUI otherwise builds only while an assistive
+                // app is running (MacRowKeys). Sheets inherit it.
+                .rowControlsPublished()
                 .frame(minWidth: 900, minHeight: 600)
                 // 4.42.0: while recording, the time with Pause or Resume and Stop in the menu bar.
-                .onAppear { MacRecordingStatusItem.shared.attach(lock: lock) }
+                .onAppear {
+                    MacRecordingStatusItem.shared.attach(lock: lock)
+                    MacKeys.install()
+                }
         }
         .defaultSize(width: 1180, height: 780)
         .commands { MacCommands(api: api, lock: lock, navigation: navigation) }
@@ -43,6 +52,8 @@ struct MacCommands: Commands {
     @ObservedObject var back = MacBack.shared
     @ObservedObject var newItem = MacNew.shared
     @ObservedObject var recorder = SessionRecorder.macShared
+    /// 4.45.0: the Actions menu follows the screen in front.
+    @ObservedObject var screen = MacScreenCommands.shared
 
     /// Signed in, unlocked, not asking to sign in again, and not in a client's hands (a
     /// signature or in-person signing is up): no command is offered to a signer.
@@ -51,6 +62,21 @@ struct MacCommands: Commands {
     }
     /// Going to another section also waits for an open sheet to close, so nothing in it is lost.
     private var canSwitch: Bool { ready && !window.sheetOpen }
+
+    /// 4.45.0: the voice assistant's two commands follow the assistant (MacVoice).
+    @ObservedObject var voice = MacVoice.shared
+    private var voiceOffered: Bool { api.aiHas("voice") && api.can("clients") }
+    /// The Voice Assistant command of the screen in front (the Dashboard, a client's record, a
+    /// track: the assistant then knows what is on screen), if it has one.
+    private var screenVoice: MacCommand? { screen.front.first { $0.title == MacVoice.commandTitle } }
+    /// The screen's other commands: its Voice Assistant command is shown once, below them.
+    private var screenCommands: [MacCommand] { screen.front.filter { $0.title != MacVoice.commandTitle } }
+
+    /// Help's two pages: in the window when a section can be shown now, otherwise in the browser.
+    private func showPage(_ section: MacSection, _ page: MacWebPage) {
+        if canSwitch { MacActions.shared.request(.section(section)) }
+        else if let url = page.url { NSWorkspace.shared.open(url) }
+    }
 
     var body: some Commands {
         // No new windows: the app has one. File › New is the front screen's own add button
@@ -95,11 +121,25 @@ struct MacCommands: Commands {
                 Toggle("Text Replacement", isOn: text.binding(\.textReplacement, "toggleAutomaticTextReplacement:"))
                     .disabled(!text.editing)
             }
+            // 4.45.0 (MC15): the standard Transformations and Speech items, which replacing this
+            // group had removed. Speech reads the selected text, or all of it, in the text being
+            // edited; it is how some low-vision and dyslexic users check what they wrote.
+            Menu("Transformations") {
+                Button("Make Upper Case") { MacTextCommand.send("uppercaseWord:") }.disabled(!text.editing)
+                Button("Make Lower Case") { MacTextCommand.send("lowercaseWord:") }.disabled(!text.editing)
+                Button("Capitalize") { MacTextCommand.send("capitalizeWord:") }.disabled(!text.editing)
+            }
+            Menu("Speech") {
+                Button("Start Speaking") { MacTextCommand.send("startSpeaking:") }.disabled(!text.editing)
+                Button("Stop Speaking") { MacTextCommand.send("stopSpeaking:") }.disabled(!text.editing)
+            }
         }
         CommandGroup(replacing: .help) {
-            Button("User Guide") { if let url = MacWebPage.userGuide.url { NSWorkspace.shared.open(url) } }
+            // 4.45.0: shown inside the app, as the sidebar's rows of the same names; in the
+            // browser, as before, while nobody is signed in or a sheet is open.
+            Button("User Guide") { showPage(.userGuide, MacWebPage.userGuide) }
                 .disabled(lock.locked || lock.handedOver)
-            Button("Privacy Policy") { if let url = MacWebPage.privacyPolicy.url { NSWorkspace.shared.open(url) } }
+            Button("Privacy Policy") { showPage(.privacyPolicy, MacWebPage.privacyPolicy) }
                 .disabled(lock.locked || lock.handedOver)
         }
         #if DEBUG
@@ -112,7 +152,11 @@ struct MacCommands: Commands {
         CommandMenu("Go") {
             // 4.44.0: back from a pushed screen (a client's record, a referral) to the one it
             // came from, as the toolbar's back button does.
-            Button("Back") { MacBack.shared.back() }
+            // 4.45.0 (MC4): with unsaved changes on the screen in front, it asks first.
+            // W1: it belongs to the window in front. Under a confirmation, an alert or a sheet
+            // with nothing to go back to it is off (and does nothing if the key still arrives):
+            // it never pops the screen underneath. In a website page it goes back in the page.
+            Button("Back") { MacUnsaved.shared.leaving(backOnly: true) { MacBack.shared.back() } }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(!ready || !back.canGoBack)
             Button("Refresh") { MacRefresh.shared.run() }
@@ -131,6 +175,52 @@ struct MacCommands: Commands {
                 .keyboardShortcut("5", modifiers: .command).disabled(!canSwitch || !api.can("equipment"))
             Button("Alerts") { MacActions.shared.request(.section(.alerts)) }.disabled(!canSwitch)
             Button("Account settings") { MacActions.shared.request(.section(.account)) }.disabled(!canSwitch)
+            if api.showsAdministration {
+                Button("Administration") { MacActions.shared.request(.section(.administration)) }.disabled(!canSwitch)
+            }
+        }
+        // 4.45.0 (MC9): the main actions of the screen in front (its toolbar's buttons), so each
+        // has a named menu command, some with a shortcut, and none needs the toolbar.
+        CommandMenu("Actions") {
+            if screenCommands.isEmpty && !voiceOffered {
+                Button("No Actions for This Screen") {}.disabled(true)
+            }
+            ForEach(screenCommands) { command in
+                if let key = command.key {
+                    Button(command.title) { command.action() }
+                        .keyboardShortcut(KeyEquivalent(key), modifiers: command.shift ? [.command, .shift] : .command)
+                        .disabled(!canSwitch || !command.enabled)
+                } else {
+                    Button(command.title) { command.action() }.disabled(!canSwitch || !command.enabled)
+                }
+            }
+            // 4.45.0: the voice assistant from any screen, Command-Shift-M. On the Dashboard, a
+            // client's record and a track it is that screen's own command (the assistant then
+            // knows the client and track shown); anywhere else it opens over the screen in
+            // front, which stays as it is. While the assistant is open the same shortcut is its
+            // microphone button, under that button's name (the one command of this menu that is
+            // offered with a sheet open), and Stop is here too: both work wherever the keyboard
+            // focus is in the assistant.
+            if voiceOffered {
+                if !screenCommands.isEmpty { Divider() }
+                if let micTitle = voice.micTitle {
+                    // W12: not while another sheet (Add note, a confirmation) is in front of the
+                    // assistant: the microphone would open behind it. `back.sheetDepth` is read
+                    // so the item follows sheets as they open and close.
+                    Button(micTitle) { voice.runMic() }
+                        .keyboardShortcut("m", modifiers: [.command, .shift])
+                        .disabled(!ready || !voice.micEnabled || !voice.inFront(sheets: back.sheetDepth))
+                } else {
+                    Button(MacVoice.commandTitle) {
+                        if let own = screenVoice { own.action() } else { MacActions.shared.request(.voice) }
+                    }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .disabled(!canSwitch || screenVoice?.enabled == false)
+                }
+                Button("Stop the Voice Assistant") { voice.runStop() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(!ready || !voice.busy)
+            }
         }
         // 4.44.0: while a session is being recorded, Pause or Resume and Stop from the keyboard
         // (as the menu bar item and the Dock offer them). Stop works while locked, as there.
@@ -164,11 +254,20 @@ struct MacNewCommand: ViewModifier {
     let enabled: Bool
     let action: @MainActor () -> Void
     @State private var id = UUID()
+    /// 4.45.0 (IC-3): the menu runs the action the screen built last, not the one it was handed
+    /// when the screen appeared (which may have captured values that have changed since).
+    @StateObject private var latest = Latest()
+    @MainActor final class Latest: ObservableObject { var action: @MainActor () -> Void = {} }
     func body(content: Content) -> some View {
+        let _ = (latest.action = action)
         content
-            .onAppear { MacNew.shared.set(.init(id: id, title: title, enabled: enabled, action: action)) }
+            .onAppear { register() }
             .onDisappear { MacNew.shared.remove(id) }
-            .onChange(of: enabled) { MacNew.shared.set(.init(id: id, title: title, enabled: enabled, action: action)) }
+            .onChange(of: enabled) { register() }
+            .onChange(of: title) { register() }
+    }
+    private func register() {
+        MacNew.shared.set(.init(id: id, title: title, enabled: enabled) { [latest] in latest.action() })
     }
 }
 
@@ -176,6 +275,40 @@ extension View {
     /// Offers File › New `title` (Command-N) while this screen is in front.
     func macNewCommand(_ title: String, enabled: Bool = true, action: @escaping @MainActor () -> Void) -> some View {
         modifier(MacNewCommand(title: title, enabled: enabled, action: action))
+    }
+}
+
+/// 4.45.0 (MC2): Tab in a text box. A multi-line text box (a TextEditor, which a note's body now
+/// is on the Mac) is a text view, where Tab would type a tab and only Control-Tab moved on: a
+/// keyboard user tabbing through a form stopped there. Tab and Shift-Tab now move to the next
+/// and the previous control, as in every other field. Option-Tab still types a tab.
+@MainActor enum MacKeys {
+    private static var monitor: Any?
+
+    static func install() {
+        guard monitor == nil else { return }
+        // 4.45.0 (W2): the controls inside list rows, from the keyboard (MacRowKeys).
+        MacRowKeys.install()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Local monitors run on the main thread.
+            nonisolated(unsafe) let event = event
+            let handled = MainActor.assumeIsolated { handle(event) == nil }
+            return handled ? nil : event
+        }
+    }
+
+    /// Nil when the key was handled here.
+    static func handle(_ event: NSEvent) -> NSEvent? {
+        // A list has the keyboard: Tab, the arrows, Space, Return and Escape among a row's
+        // controls (nil when the key was used there).
+        guard let event = MacRowKeys.handle(event) else { return nil }
+        guard event.type == .keyDown, event.keyCode == 48,
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              let window = event.window ?? NSApp.keyWindow,
+              let text = window.firstResponder as? NSTextView,
+              !text.isFieldEditor, text.isEditable, !text.hasMarkedText() else { return event }
+        if event.modifierFlags.contains(.shift) { window.selectPreviousKeyView(text) } else { window.selectNextKeyView(text) }
+        return nil
     }
 }
 
@@ -233,10 +366,67 @@ enum MacTextCommand {
     }
 }
 
+/// The voice assistant's commands in the Actions menu (4.45.0). The assistant on screen
+/// (VoiceView) says here what its microphone button does now and whether there is anything to
+/// stop; the menu shows that and runs it, so Command-Shift-M and Command-Shift-S work wherever
+/// the keyboard focus is in the assistant.
+@MainActor final class MacVoice: ObservableObject {
+    static let shared = MacVoice()
+    /// One name for the command that opens it, so the menu shows it once.
+    static let commandTitle = "Voice Assistant"
+    /// What the microphone button does now ("Start listening"…); nil while no assistant is open.
+    @Published private(set) var micTitle: String?
+    @Published private(set) var micEnabled = false
+    /// Listening, working or speaking: there is something to stop.
+    @Published private(set) var busy = false
+    private var owner: UUID?
+    private var mic: (@MainActor () -> Void)?
+    private var stop: (@MainActor () -> Void)?
+    /// The assistant's own window (its sheet), found once it is up (W12).
+    private weak var window: NSWindow?
+    private var windowKnown = false
+
+    /// Whether the assistant is the window in front: false while another sheet is over it.
+    /// `sheets` is MacBack's count, passed so a view that calls this follows it.
+    func inFront(sheets: Int? = nil) -> Bool {
+        guard owner != nil, windowKnown else { return true }
+        return window == nil || MacBack.shared.frontWindow === window
+    }
+
+    func set(_ id: UUID, micTitle: String, micEnabled: Bool, busy: Bool,
+             mic: @escaping @MainActor () -> Void, stop: @escaping @MainActor () -> Void) {
+        if owner != id {
+            // A new assistant: its sheet is the window in front once it has finished opening.
+            window = nil
+            windowKnown = false
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                guard let self, self.owner == id, !self.windowKnown else { return }
+                self.window = MacBack.shared.frontWindow
+                self.windowKnown = true
+            }
+        }
+        owner = id
+        if self.micTitle != micTitle { self.micTitle = micTitle }
+        if self.micEnabled != micEnabled { self.micEnabled = micEnabled }
+        if self.busy != busy { self.busy = busy }
+        self.mic = mic
+        self.stop = stop
+    }
+    func clear(_ id: UUID) {
+        guard owner == id else { return }
+        owner = nil; mic = nil; stop = nil
+        window = nil; windowKnown = false
+        micTitle = nil; micEnabled = false; busy = false
+    }
+    func runMic() { if inFront() { mic?() } }
+    func runStop() { stop?() }
+}
+
 /// What a menu command asks the window to do.
 @MainActor final class MacActions: ObservableObject {
     static let shared = MacActions()
-    enum Action: Hashable { case section(MacSection), search, signOut }
+    enum Action: Hashable { case section(MacSection), search, signOut, voice }
     @Published var pending: Action?
     /// 4.44.0: Command-F on Clients (focus its search field) and on Search (focus its field).
     @Published var findInClients = 0
@@ -290,7 +480,9 @@ enum MacSection: Hashable {
     case documentationReview, deviceFollowups, messages, incidents, utilization, procurement
     case programs, accommodations, bookings, contracts, knowledge, agreements, training
     case credentials, glossary, aiTools, search, account
-    /// Website pages: choosing one opens it in the browser and the sidebar stays where it was.
+    /// 4.45.0: everything the website's administration pages change (AdminHomeView).
+    case administration
+    /// Website pages, shown inside the app (4.45.0, MacWebPageView).
     case userGuide, privacyPolicy
 
     init(_ tab: AppNavigation.Tab) {
@@ -346,6 +538,8 @@ extension MacSection {
         case .procurement: return api.can("procurement")
         case .programs: return api.can("programs")
         case .aiTools: return api.aiEnabled
+        // Only once `me` has said the account holds the Administration permission.
+        case .administration: return api.showsAdministration
         }
     }
 }
@@ -359,13 +553,19 @@ struct MacMainView: View {
     @SceneStorage("macSection") private var stored: String = "dashboard"
     @State private var selection: MacSection? = .dashboard
     @ObservedObject private var window = MacMainWindow.shared
+    @ObservedObject private var unsaved = MacUnsaved.shared
     @State private var confirmingSignOut = false
     @State private var unreadAlerts: Int?
+    /// 4.45.0: the voice assistant opened from the Actions menu or a shortcut (MacActions.voice).
+    @State private var showingVoice = false
 
     var body: some View {
         NavigationSplitView {
-            MacSidebar(selection: $selection, unreadAlerts: unreadAlerts)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+            MacSidebar(shown: selection, unreadAlerts: unreadAlerts) { open($0) }
+                // 4.45.0 (W9): wider with the Text size, so long names fit on fewer lines (they
+                // wrap, never end in "…": sectionRow).
+                .navigationSplitViewColumnWidth(min: 220, ideal: (260 * MacTextSize.current.scale).rounded(),
+                                                max: (360 * MacTextSize.current.scale).rounded())
         } detail: {
             detail(selection ?? .dashboard)
                 // A different section starts at its own first screen.
@@ -389,7 +589,8 @@ struct MacMainView: View {
             handle(actions.pending)
         }
         .onValueChange(of: selection) { section in
-            if let section, section.webPage == nil { stored = section.storageKey }
+            // Administration is never the section the app reopens at (4.45.0: nothing of it is in saved state).
+            if let section, section.webPage == nil, section != .administration { stored = section.storageKey }
             // The iPhone's tab follows, so AppNavigation's requests see where the person is.
             if let tab = section?.tab, navigation.tab != tab { navigation.tab = tab }
         }
@@ -399,7 +600,7 @@ struct MacMainView: View {
         // still leaves a More-tools section.
         .onReceive(navigation.$tab.dropFirst()) { tab in
             guard !lock.handedOver else { return }
-            if selection?.tab != tab { selection = MacSection(tab) }
+            if selection?.tab != tab { unsaved.leaving { selection = MacSection(tab) } }
         }
         // 4.44.0: a Dashboard screen asked for from outside (a reminder, the voice assistant)
         // is its own section here, so it is never pushed into the Dashboard's stack.
@@ -407,13 +608,27 @@ struct MacMainView: View {
             guard !lock.handedOver, let route else { return }
             navigation.dashboardRoute = nil
             let section = MacSection(route)
-            if section.allowed(api) { selection = section }
+            if section.allowed(api), selection != section { unsaved.leaving { selection = section } }
+        }
+        // 4.45.0 (MC4): leaving a screen that holds unsaved changes (Go › Back, another section,
+        // Search, the sidebar) asks first, and names what would be lost.
+        // Round 2 (WM2-2): the question is now an alert with the same keys wherever it is asked
+        // (MacUnsaved.ask: Return and Escape keep editing, Command-D discards, said in its
+        // words). This dialog is only what is left for a window that is not known yet; its
+        // Discard has Command-D too.
+        .confirmationDialog("Leave without saving \(unsaved.what)?", isPresented: $unsaved.asking, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { unsaved.discard() }
+                .keyboardShortcut("d", modifiers: .command)
+            Button("Keep editing", role: .cancel) { unsaved.keep() }
+        } message: {
+            Text("\(MacUnsaved.keepLead) Command-D discards them.")
         }
         // The website's version is checked again when the Mac wakes (the sidebar's update line).
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             Task { await api.refreshMe() }
         }
         .onValueChange(of: actions.pending) { handle($0) }
+        .sheet(isPresented: $showingVoice) { VoiceView() }
         .task { await loadAlertCount() }
         // Once a day the website's version is checked again (the sidebar's update line).
         .task {
@@ -443,18 +658,33 @@ struct MacMainView: View {
         guard !lock.handedOver, !lock.locked else { return }
         switch action {
         case .section(let section):
-            guard !window.sheetOpen, section.allowed(api) else { return }
-            // 4.44.0: choosing the section already shown goes back to its first screen.
-            if selection == section { MacBack.shared.toRoot() } else { selection = section }
+            open(section)
         case .search:
             guard !window.sheetOpen, api.can("clients") else { return }
             // 4.44.0: on Clients, Command-F searches the list; on Search it returns to the field.
-            switch selection {
-            case .clients: MacBack.shared.toRoot(); actions.findInClients += 1
-            case .search: MacBack.shared.toRoot(); actions.findInSearch += 1
-            default: selection = .search
+            unsaved.leaving {
+                switch selection {
+                case .clients: MacBack.shared.toRoot(); actions.findInClients += 1
+                case .search: MacBack.shared.toRoot(); actions.findInSearch += 1
+                default: selection = .search
+                }
             }
         case .signOut: confirmingSignOut = true
+        case .voice:
+            // 4.45.0: over the screen in front, which is not left (nothing typed there is lost).
+            guard !window.sheetOpen, api.aiHas("voice"), api.can("clients") else { return }
+            showingVoice = true
+        }
+    }
+
+    /// Shows a section: asked for in the sidebar (Return, a click, VoiceOver's press) or the Go
+    /// menu. Never while a sheet is open, locked or in a signer's hands. 4.44.0: choosing the
+    /// section already shown goes back to its first screen. 4.45.0: unsaved changes on the
+    /// screen being left are asked about first (MacUnsaved).
+    private func open(_ section: MacSection) {
+        guard !lock.handedOver, !lock.locked, !window.sheetOpen, section.allowed(api) else { return }
+        unsaved.leaving {
+            if selection == section { MacBack.shared.toRoot() } else { selection = section }
         }
     }
 
@@ -508,6 +738,7 @@ struct MacMainView: View {
         case .aiTools: AIToolsView()
         case .search: SearchView()
         case .account: AccountView()
+        case .administration: AdminHomeView()
         case .userGuide: MacWebPageView(page: .userGuide, title: "User guide")
         case .privacyPolicy: MacWebPageView(page: .privacyPolicy, title: "Privacy policy")
         case .dashboard, .clients, .referrals, .schedule, .equipment: EmptyView()
@@ -523,6 +754,22 @@ extension MacSection {
         case .messages: self = .messages
         case .tasks: self = .tasks
         case .docReview: self = .documentationReview
+        case .bookings: self = .bookings
+        case .procurement: self = .procurement
+        case .programs: self = .programs
+        case .accommodations: self = .accommodations
+        case .portalRequests: self = .portalRequests
+        case .contracts: self = .contracts
+        case .utilization: self = .utilization
+        case .knowledge: self = .knowledge
+        case .pipeline: self = .intakeProgress
+        case .compliance: self = .compliance
+        case .incidents: self = .incidents
+        case .invoices: self = .invoices
+        // The waitlist is a screen of Referrals on the Mac, as on the iPhone.
+        case .waitlist: self = .referrals
+        case .alerts: self = .alerts
+        case .search: self = .search
         }
     }
 
@@ -543,7 +790,7 @@ extension MacSection {
                                  .documentationAudit, .invoices, .atServices, .compliance, .documentationReview,
                                  .deviceFollowups, .messages, .incidents, .utilization, .procurement, .programs,
                                  .accommodations, .bookings, .contracts, .knowledge, .agreements, .training,
-                                 .credentials, .glossary, .aiTools, .search, .account]
+                                 .credentials, .glossary, .aiTools, .search, .account, .administration]
         guard let found = all.first(where: { $0.storageKey == stored }) else { return nil }
         self = found
     }
@@ -551,13 +798,28 @@ extension MacSection {
 
 /// The sidebar: the same sections, names and permissions as the iPhone app's tabs and its
 /// Dashboard's More tools (DashboardView), with the update line at the foot.
+///
+/// 4.45.0 (MC4): the sidebar no longer changes section as its selection moves. Its list is a
+/// table, whose selection follows the arrow keys and the VoiceOver cursor: walking from Clients
+/// down to Tasks showed, loaded and threw away every section on the way, and an open client
+/// record was gone at the first arrow (WCAG 3.2.5, and "nothing changes on focus"). Arrowing now
+/// only moves the highlight; Return, a click or VoiceOver's press (VO-Space) shows the section,
+/// as in every other list of the app (OpeningList). The section shown is in bold and says so.
 struct MacSidebar: View {
     @EnvironmentObject var api: API
-    @Binding var selection: MacSection?
+    /// The section the window shows.
+    let shown: MacSection?
     let unreadAlerts: Int?
+    let open: (MacSection) -> Void
+    /// The row the arrow keys or the VoiceOver cursor are on.
+    @State private var highlighted: MacSection?
+    /// 4.45.0 (W8): the sidebar has the keyboard. When it does not, the highlight is on the
+    /// section shown: it used to stay on the row last arrowed to, so the sidebar could mark
+    /// Tasks while the window showed Clients.
+    @FocusState private var focused: Bool
 
     var body: some View {
-        List(selection: $selection) {
+        List(selection: $highlighted) {
             Section("Main") {
                 row("Dashboard", "gauge.medium", .dashboard)
                 if api.can("clients") { row("Clients", "person.2", .clients) }
@@ -606,44 +868,59 @@ struct MacSidebar: View {
             Section("You") {
                 if api.can("clients") { row("Search", "magnifyingglass", .search) }
                 row("Account settings", "person.crop.circle", .account)
+                if api.showsAdministration { row("Administration", "gearshape.2", .administration) }
             }
         }
         .listStyle(.sidebar)
+        .focused($focused)
+        .onChange(of: focused) { _, has in if !has, highlighted != shown { highlighted = shown } }
+        // Return or a double-click on the highlighted row shows its section.
+        .contextMenu(forSelectionType: MacSection.self, menu: { _ in EmptyView() },
+                     primaryAction: { sections in if let section = sections.first { open(section) } })
+        .onAppear { highlighted = shown }
+        // The highlight follows the section shown (the Go menu, a reminder).
+        .onValueChange(of: shown) { highlighted = $0 }
         .navigationTitle(appDisplayName)
         .safeAreaInset(edge: .bottom) { MacUpdateLine() }
     }
 
     private func row(_ title: String, _ systemImage: String, _ section: MacSection) -> some View {
-        Label(title, systemImage: systemImage).tag(section)
+        sectionRow(title, systemImage, section)
     }
 
-    /// A website page: a row like the others; choosing it shows its Open button (Return), which
-    /// opens the page in the default browser.
+    /// A website page: a row like the others. 4.45.0: choosing it shows the page inside the app
+    /// (MacWebPageView), so its name no longer says it opens in the browser.
     private func webRow(_ title: String, _ systemImage: String, _ section: MacSection) -> some View {
-        Label(title + " (opens in your browser)", systemImage: systemImage)
-            .tag(section)
-            .accessibilityAddTraits(.isLink)
+        sectionRow(title, systemImage, section)
     }
-}
 
-/// A website page chosen in the sidebar: Return (or the button) opens it in the browser.
-struct MacWebPageView: View {
-    let page: MacWebPage
-    let title: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("The \(title.lowercased()) is a page of the website. It opens in your browser.")
-            if let url = page.url {
-                Button("Open the \(title.lowercased()) in your browser") { NSWorkspace.shared.open(url) }
-                    .keyboardShortcut(.defaultAction)
-            }
-            Spacer()
+    /// One row: a click shows its section at once; to VoiceOver it is a button, whose press
+    /// shows the section, and the row of the section shown says "showing".
+    private func sectionRow(_ title: String, _ systemImage: String, _ section: MacSection) -> some View {
+        // 4.45.0 (MR3): at the Text size chosen. A sidebar draws a row's name and icon at its
+        // own size unless the font is on the words and the icon themselves (a font round the
+        // whole row is not used, and the least row height of other lists is not either:
+        // measured, the rows stayed 32 points tall with 13 point words at every step).
+        // W9: a long name wraps onto more lines; it is never cut short.
+        Label {
+            Text(title)
+                .font(MacTextSize.sidebarRow)
+                .fontWeight(shown == section ? .semibold : .regular)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: systemImage).font(MacTextSize.sidebarRow)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .navigationTitle(title)
+            .frame(maxWidth: .infinity, minHeight: MacTextSize.current.minRowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { open(section) })
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(shown == section ? "showing" : "")
+            .accessibilityAction { open(section) }
+            // The row is opened with Return: it is not one of a row's own controls (MacRowKeys).
+            .accessibilityIdentifier(MacRowKeys.rowIdentifier)
+            .tag(section)
     }
 }
 

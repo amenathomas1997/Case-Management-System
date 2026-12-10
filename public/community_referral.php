@@ -67,9 +67,16 @@ $hintInline = function (string $x): string {
 $err = function (string $k) use (&$errors): string {
     return isset($errors[$k]) ? '<p class="field-error" id="err-' . $k . '">' . t($errors[$k]) . '</p>' : '';
 };
-// A radio or check box group in error (4.30.0): every choice in it is marked invalid itself, and the
-// error is printed right after the group's legend, so it is not reached only through the fieldset.
+// A check box group in error (4.30.0): every box in it is marked invalid itself, and the error is
+// printed right after the group's legend, so it is not reached only through the fieldset.
 $inv = function (string $k) use (&$errors): string { return isset($errors[$k]) ? ' aria-invalid="true"' : ''; };
+// A radio group in error (4.45.0; 4.30.0 marked each choice, as the check boxes above still are): the group
+// itself is a radiogroup marked required, and in error it is marked invalid and described by the message,
+// which is printed right after its legend. Nothing is on the choices: there "invalid" was said again at
+// every arrow press, and still after an answer was chosen. The error summary links to the first choice.
+$radioGroup = function (string $k) use (&$errors): string {
+    return 'role="radiogroup" aria-required="true"' . (isset($errors[$k]) ? ' aria-invalid="true" aria-describedby="err-' . $k . '"' : '');
+};
 $aria = function (string $k, string $describe = '') use (&$errors): string {
     $ids = [];
     if (isset($errors[$k])) $ids[] = 'err-' . $k;
@@ -499,17 +506,17 @@ if ($errors): ?>
     <input type="text" id="fax_contact" name="fax_contact" tabindex="-1" autocomplete="off">
   </div>
 
-  <fieldset id="role-group" <?= isset($errors['role']) ? 'aria-describedby="err-role"' : '' ?>>
-    <legend><h2 class="legend-h"><?= t('I am referring as a…') ?> <span aria-hidden="true">*</span></h2></legend>
+  <fieldset id="role-group" <?= $radioGroup('role') ?>>
+    <legend><h2 class="legend-h"><?= t('I am referring as a…') ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></h2></legend>
     <?= $err('role') ?>
     <?php $roleNum = 0; foreach (REFERRER_ROLES as $value => $label): if (!in_array($value, referral_form_config()['roles'], true)) continue; ?>
     <div class="field">
-      <label><input type="radio" name="role" id="role-<?= $roleNum++ ?>" value="<?= h($value) ?>" <?= $source === $value ? 'checked' : '' ?> required<?= $inv('role') ?> data-role-radio> <?= t($label) ?></label>
+      <label><input type="radio" name="role" id="role-<?= $roleNum++ ?>" value="<?= h($value) ?>" <?= $source === $value ? 'checked' : '' ?> required data-role-radio> <?= t($label) ?></label>
     </div>
     <?php endforeach; ?>
     <?php foreach ($extraSources as $value): // added on Lists and time limits (4.11.0) ?>
     <div class="field">
-      <label><input type="radio" name="role" id="role-<?= $roleNum++ ?>" value="<?= h($value) ?>" <?= $source === $value ? 'checked' : '' ?> required<?= $inv('role') ?> data-role-radio data-acts-as="other"> <?= page_lang() === 'es' ? '<span lang="en">' . h($value) . '</span>' : h($value) ?></label>
+      <label><input type="radio" name="role" id="role-<?= $roleNum++ ?>" value="<?= h($value) ?>" <?= $source === $value ? 'checked' : '' ?> required data-role-radio data-acts-as="other"> <?= page_lang() === 'es' ? '<span lang="en">' . h($value) . '</span>' : h($value) ?></label>
     </div>
     <?php endforeach; ?>
   </fieldset>
@@ -520,7 +527,7 @@ if ($errors): ?>
   <fieldset>
     <legend><h2 class="legend-h"><?= t('About you') ?></h2></legend>
     <div class="field">
-      <label for="referrer_name"><?= t('Your name') ?> <span aria-hidden="true">*</span></label>
+      <label for="referrer_name"><?= t('Your name') ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></label>
       <input type="text" id="referrer_name" name="referrer_name" required maxlength="120" autocomplete="name" value="<?= $old('referrer_name') ?>" <?= $aria('referrer_name') ?>>
       <?= $err('referrer_name') ?>
     </div>
@@ -590,23 +597,23 @@ if ($errors): ?>
   $askRoles = $pr['ask'] === 'all' ? 'self school medical family other' : 'self';
   $asksOthers = $pr['ask'] === 'all'; ?>
   <?php if ($pr['vr_first']): ?>
-  <fieldset data-role="<?= h($askRoles) ?>" id="vrcase-group" <?= isset($errors['vr_case']) ? 'aria-describedby="err-vr_case"' : '' ?>>
-    <legend><h2 class="legend-h"><?php if ($asksOthers): // worded for whoever is filling it in, as the request box is ?><span data-self-text<?= $role === 'self' ? '' : ' hidden' ?>><?= t('Do you have an open case with a vocational rehabilitation (VR) agency?') ?></span><span data-other-text<?= $role === 'self' ? ' hidden' : '' ?>><?= t('Does the person have an open case with a vocational rehabilitation (VR) agency?') ?></span><?php else: ?><?= t('Do you have an open case with a vocational rehabilitation (VR) agency?') ?><?php endif; ?> <span aria-hidden="true">*</span></h2></legend>
+  <fieldset data-role="<?= h($askRoles) ?>" id="vrcase-group" <?= $radioGroup('vr_case') ?>>
+    <legend><h2 class="legend-h"><?php if ($asksOthers): // worded for whoever is filling it in, as the request box is ?><span data-self-text<?= $role === 'self' ? '' : ' hidden' ?>><?= t('Do you have an open case with a vocational rehabilitation (VR) agency?') ?></span><span data-other-text<?= $role === 'self' ? ' hidden' : '' ?>><?= t('Does the person have an open case with a vocational rehabilitation (VR) agency?') ?></span><?php else: ?><?= t('Do you have an open case with a vocational rehabilitation (VR) agency?') ?><?php endif; ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></h2></legend>
     <?= $err('vr_case') ?>
     <?php $vrNum = 0; foreach (VR_CASE_ANSWERS as $value => $label): ?>
-    <div class="field"><label><input type="radio" name="vr_case" id="vrcase-<?= $vrNum++ ?>" value="<?= h($value) ?>" <?= $vrChoice === $value ? 'checked' : '' ?><?= $inv('vr_case') ?> data-req-roles="<?= h($askRoles) ?>"> <?= t($label) ?></label></div>
+    <div class="field"><label><input type="radio" name="vr_case" id="vrcase-<?= $vrNum++ ?>" value="<?= h($value) ?>" <?= $vrChoice === $value ? 'checked' : '' ?> data-req-roles="<?= h($askRoles) ?>"> <?= t($label) ?></label></div>
     <?php endforeach; ?>
   </fieldset>
   <?php endif; ?>
   <?php if ($pr['sliding_on']): ?>
-  <fieldset data-role="<?= h($askRoles) ?>" id="income-group" <?= isset($errors['income']) ? 'aria-describedby="err-income"' : '' ?>>
-    <legend><h2 class="legend-h"><?= t('Monthly income') ?> <span aria-hidden="true">*</span></h2> <span class="hint"><?= fee_copy(t($asksOthers
+  <fieldset data-role="<?= h($askRoles) ?>" id="income-group" <?= $radioGroup('income') ?>>
+    <legend><h2 class="legend-h"><?= t('Monthly income') ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></h2> <span class="hint"><?= fee_copy(t($asksOthers
         ? ($pr['youth_age'] > 0 ? 'The person\'s monthly income, including benefits, or their parents\' income if they are under {age}. This only decides whether training is free. We will confirm with you; nothing is charged now.' : 'The person\'s monthly income, including benefits. This only decides whether training is free. We will confirm with you; nothing is charged now.')
         : ($pr['youth_age'] > 0 ? 'Your monthly income, including benefits. If you are under {age}, give your parents\' income instead. This only decides whether training is free. We will confirm with you; nothing is charged now.' : 'Your monthly income, including benefits. This only decides whether training is free. We will confirm with you; nothing is charged now.'))) ?></span></legend>
     <?= $err('income') ?>
     <?php $incomeNum = 0; foreach (INCOME_BRACKETS as $value => $label): ?>
     <div class="field">
-      <label><input type="radio" name="income" id="income-<?= $incomeNum++ ?>" value="<?= h($value) ?>" <?= $incomeChoice === $value ? 'checked' : '' ?><?= $inv('income') ?> data-req-roles="<?= h($askRoles) ?>">
+      <label><input type="radio" name="income" id="income-<?= $incomeNum++ ?>" value="<?= h($value) ?>" <?= $incomeChoice === $value ? 'checked' : '' ?> data-req-roles="<?= h($askRoles) ?>">
         <?= fee_copy(t($label)) ?> — <strong><?= fee_copy(t($value === 'below_2000' ? 'free' : '{rate} per hour')) ?></strong></label>
     </div>
     <?php endforeach; ?>
@@ -615,7 +622,7 @@ if ($errors): ?>
 
   <?php // Asked of every referrer, self-referrers included (4.19.0): it sets the person's time zone for reminders and texts. ?>
   <div class="field">
-    <label for="client_state"><span data-self-text<?= $role === 'self' ? '' : ' hidden' ?>><?= t('Your state') ?></span><span data-other-text<?= $role === 'self' ? ' hidden' : '' ?>><?= t('Their state') ?></span> <span aria-hidden="true">*</span></label>
+    <label for="client_state"><span data-self-text<?= $role === 'self' ? '' : ' hidden' ?>><?= t('Your state') ?></span><span data-other-text<?= $role === 'self' ? ' hidden' : '' ?>><?= t('Their state') ?></span> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></label>
     <select id="client_state" name="client_state" required autocomplete="<?= $role === 'self' ? 'address-level1' : 'off' ?>" <?= $aria('client_state') ?>><?= kv_options(US_STATES, html_entity_decode($old('client_state'), ENT_QUOTES), __('Choose a state'), true) ?></select>
     <?= $err('client_state') ?>
   </div>
@@ -623,7 +630,7 @@ if ($errors): ?>
   <fieldset data-role="counselor school medical family agency other">
     <legend><h2 class="legend-h"><?= t('About the person you\'re referring') ?></h2></legend>
     <div class="field">
-      <label for="client_name"><?= t('Their full name') ?> <span aria-hidden="true">*</span></label>
+      <label for="client_name"><?= t('Their full name') ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></label>
       <input type="text" id="client_name" name="client_name" maxlength="120" value="<?= $old('client_name') ?>"
              data-req-roles="counselor school medical family agency other" <?= $aria('client_name') ?>>
       <?= $err('client_name') ?>
@@ -647,13 +654,13 @@ if ($errors): ?>
       <?= $err('grade_level') ?>
     </div>
     <div class="field" data-role="school">
-      <label for="guardian_name"><?= t('Parent / guardian name') ?> <span aria-hidden="true">*</span></label>
+      <label for="guardian_name"><?= t('Parent / guardian name') ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></label>
       <input type="text" id="guardian_name" name="guardian_name" maxlength="120" value="<?= $old('guardian_name') ?>"
              data-req-roles="school" <?= $aria('guardian_name') ?>>
       <?= $err('guardian_name') ?>
     </div>
     <div class="field" data-role="school">
-      <label for="guardian_phone"><?= t('Parent / guardian phone') ?> <span aria-hidden="true">*</span></label>
+      <label for="guardian_phone"><?= t('Parent / guardian phone') ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></label>
       <input type="tel" id="guardian_phone" name="guardian_phone" maxlength="40" value="<?= $old('guardian_phone') ?>"
              data-req-roles="school" <?= $aria('guardian_phone') ?>>
       <?= $err('guardian_phone') ?>
@@ -665,7 +672,7 @@ if ($errors): ?>
   // page script shows the wording for the chosen role, and a hidden wording is
   // left out of the label and the description. ?>
   <div class="field" id="need-section">
-    <h2 class="legend-h"><label for="body"><span data-other-text<?= $role === 'self' ? ' hidden' : '' ?>><?= t('What does this person need help with?') ?></span><span data-self-text<?= $role === 'self' ? '' : ' hidden' ?>><?= t('What do you need help with?') ?></span> <span aria-hidden="true">*</span> <span class="hint"><span data-other-text<?= $role === 'self' ? ' hidden' : '' ?>><?= t('Tell us which tasks they want technology to help with, the devices or software they use, and any accessibility barriers.') ?></span><span data-self-text<?= $role === 'self' ? '' : ' hidden' ?>><?= t('Tell us which tasks you want technology to help with, the devices or software you use, and any accessibility barriers.') ?></span></span></label></h2>
+    <h2 class="legend-h"><label for="body"><span data-other-text<?= $role === 'self' ? ' hidden' : '' ?>><?= t('What does this person need help with?') ?></span><span data-self-text<?= $role === 'self' ? '' : ' hidden' ?>><?= t('What do you need help with?') ?></span> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span> <span class="hint"><span data-other-text<?= $role === 'self' ? ' hidden' : '' ?>><?= t('Tell us which tasks they want technology to help with, the devices or software they use, and any accessibility barriers.') ?></span><span data-self-text<?= $role === 'self' ? '' : ' hidden' ?>><?= t('Tell us which tasks you want technology to help with, the devices or software you use, and any accessibility barriers.') ?></span></span></label></h2>
     <textarea id="body" name="body" required <?= $aria('body') ?>><?= $old('body') ?></textarea>
     <?= $err('body') ?>
   </div>
@@ -682,15 +689,15 @@ if ($errors): ?>
 
   <fieldset data-role="medical family agency other">
     <legend><h2 class="legend-h"><?= t('Contact and consent') ?></h2></legend>
-    <fieldset class="field" data-role="family" id="contact-first-group" <?= isset($errors['contact_first']) ? 'aria-describedby="err-contact_first"' : '' ?>>
-      <legend><h3 class="legend-h"><?= t('Who should we contact first?') ?> <span aria-hidden="true">*</span></h3></legend>
+    <fieldset class="field" data-role="family" id="contact-first-group" <?= $radioGroup('contact_first') ?>>
+      <legend><h3 class="legend-h"><?= t('Who should we contact first?') ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></h3></legend>
       <?= $err('contact_first') ?>
-      <label><input type="radio" name="contact_first" id="cf-0" value="client" <?= ($_POST['contact_first'] ?? '') === 'client' ? 'checked' : '' ?><?= $inv('contact_first') ?> data-req-roles="family"> <?= t('The person themselves') ?></label>
-      <label><input type="radio" name="contact_first" value="referrer" <?= ($_POST['contact_first'] ?? '') === 'referrer' ? 'checked' : '' ?><?= $inv('contact_first') ?> data-req-roles="family"> <?= t('Me first') ?></label>
+      <label><input type="radio" name="contact_first" id="cf-0" value="client" <?= ($_POST['contact_first'] ?? '') === 'client' ? 'checked' : '' ?> data-req-roles="family"> <?= t('The person themselves') ?></label>
+      <label><input type="radio" name="contact_first" value="referrer" <?= ($_POST['contact_first'] ?? '') === 'referrer' ? 'checked' : '' ?> data-req-roles="family"> <?= t('Me first') ?></label>
     </fieldset>
     <div class="field" data-role="medical family agency other">
       <label><input type="checkbox" id="consent-box" name="consent" value="1" <?= !empty($_POST['consent']) ? 'checked' : '' ?>
-          data-req-roles="medical family agency other" <?= $aria('consent') ?>> <?= t('The person (or their guardian) knows about this referral and agrees to be contacted.') ?> <span aria-hidden="true">*</span></label>
+          data-req-roles="medical family agency other" <?= $aria('consent') ?>> <?= t('The person (or their guardian) knows about this referral and agrees to be contacted.') ?> <span aria-hidden="true">*</span><span class="visually-hidden"> (<?= t('required') ?>)</span></label>
       <?= $err('consent') ?>
     </div>
   </fieldset>

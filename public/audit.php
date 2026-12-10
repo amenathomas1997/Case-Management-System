@@ -64,6 +64,8 @@ if ($clientFilter) {
         // Documentation reviews (inc/workflows.php) are logged against one note as 'client_note'.
         'client_note' => $byClient('client_notes'),
     ];
+    // Practice quizzes (4.45.0) are logged against the quiz; before the database upgrade there is no such table.
+    if (function_exists('quiz_ready') && quiz_ready()) $clientChildren['quiz'] = $byTrack('client_quizzes');
     // A duplicate merged into this client was deleted, but what was done under
     // its own id stays logged there; the merge entry ("merged #N ...") names
     // it, and a merged record may itself have absorbed earlier duplicates.
@@ -141,7 +143,8 @@ $pageUrl = fn(int $p): string => 'audit.php?' . http_build_query($pageQs + ['pag
 // success=0 by design so it is listed below as a counselor-portal code failure.
 // Filter them in SQL so the 100-row window holds only real sign-in attempts:
 // every failure (password step "login:<email>", "verify:<email>" code and "reauth:<email>"
-// password re-check failures, and those counselor-portal code failures), and
+// password re-check failures, "admin-proof-code:<id>" wrong Administration codes in the apps
+// (4.45.0), and those counselor-portal code failures), and
 // successes keyed by an email address. Any future success=1 bucket is excluded
 // the same way without being listed here. The longest look-back is 24 hours
 // (the daily caps on "vrc-send-<id>" and "portal-up-<id>"), so the 30-day prune
@@ -157,8 +160,8 @@ function audit_entity_label(string $entity): string {
         'client_note' => 'Case note', 'note' => 'Case note', 'client_documents' => 'Client document', 'client_document' => 'Client document',
         'invoice' => 'Invoice', 'equipment' => 'Equipment item', 'user' => 'Team member', 'referral' => 'Referral',
         'access_booking' => 'Accommodation booking', 'incident' => 'Incident', 'contract' => 'Contract', 'cohort' => 'Cohort',
-        'at_record' => 'AT record', 'task' => 'Task', 'message' => 'Message', 'scheduled_session' => 'Scheduled session',
-        'session' => 'Scheduled session', 'homework' => 'Homework', 'smart_goal' => 'Goal', 'goal' => 'Goal', 'track_expense' => 'Expense',
+        'at_record' => 'Assistive technology record', 'task' => 'Task', 'message' => 'Message', 'scheduled_session' => 'Scheduled session',
+        'session' => 'Scheduled session', 'homework' => 'Homework', 'quiz' => 'Practice quiz', 'smart_goal' => 'Goal', 'goal' => 'Goal', 'track_expense' => 'Expense',
         'device_request' => 'Device request', 'worksite_assessment' => 'Worksite assessment', 'consent_form' => 'Consent form',
         'kb_article' => 'Knowledge base article', 'setting' => 'Setting', 'group' => 'Permission group', 'template' => 'Template',
     ];
@@ -180,7 +183,7 @@ function audit_action_subjects(): array {
         'goal_template' => 'Goal template', 'group' => 'Permission group', 'homework' => 'Homework', 'hours' => 'Hours',
         'incident' => 'Incident', 'instrument' => 'Assessment instrument', 'invoice' => 'Invoice', 'kb' => 'Knowledge base',
         'login' => 'Sign-in', 'message' => 'Message', 'note' => 'Case note', 'passkey' => 'Passkey', 'password' => 'Password',
-        'portal' => 'Client portal', 'portal_request' => 'Client portal request', 'reauth' => 'Password re-check',
+        'portal' => 'Client portal', 'portal_request' => 'Client portal request', 'quiz' => 'Practice quiz', 'reauth' => 'Password re-check',
         'referral' => 'Referral', 'referral_form' => 'Referral form settings', 'report' => 'Report',
         'retention' => 'Record retention', 'session' => 'Session', 'signature' => 'Signature', 'task' => 'Task',
         'totp' => 'Authenticator app', 'track' => 'Training track', 'trash' => 'Trash', 'user' => 'Team member',
@@ -228,9 +231,12 @@ function audit_action_label(string $code): string {
     return $subjects[substr($code, 0, $dot)] . ': ' . ($verbs[$rest] ?? str_replace(['_', '.'], ' ', $rest));
 }
 
-/** Plain wording for a sign-in attempt's key: an email address, or a limiter key. */
-function audit_login_label(string $key): string {
+/** Plain wording for a sign-in attempt's key: an email address, or a limiter key. $names (4.45.0):
+ *  team members' names by id, for a key that holds an account's number and no email address. */
+function audit_login_label(string $key, array $names = []): string {
     if (preg_match('/^vrc-fail-(\d+)$/', $key, $m)) return 'Counselor portal code failure (counselor link #' . $m[1] . ')';
+    // 4.45.0: a wrong code when confirming it is you for Administration in the phone and Mac apps (inc/api_admin.php).
+    if (preg_match('/^admin-proof-code:(\d+)$/', $key, $m)) return 'Administration code in the app: ' . ($names[(int)$m[1]] ?? 'team member #' . $m[1]);
     if (str_starts_with($key, 'login:')) return substr($key, 6);
     if (str_starts_with($key, 'verify:')) return 'Sign-in code: ' . substr($key, 7);
     if ($key === 'verify-anon') return 'Sign-in code sent with no sign-in pending (counted against the sender only)';
@@ -273,7 +279,7 @@ page_header('Audit log', $user, 'admin', [['admin.php', 'Administration']]);
     </select>
   </div>
   <div class="field">
-    <label for="client">Client record <span class="hint">Views of their documents, signatures and reports, and changes to their file and to its linked records: tracks, hours, goals, homework, invoices, sessions, AT services, referrals, tasks, incidents, device requests, bookings and documentation reviews of their notes. Entries made under a duplicate record later merged into this one are included. Entries for a linked record that has since been deleted (such as a voided draft invoice) are not matched.</span></label>
+    <label for="client">Client record <span class="hint">Views of their documents, signatures and reports, and changes to their file and to its linked records: tracks, hours, goals, homework, invoices, sessions, assistive technology services, referrals, tasks, incidents, device requests, bookings and documentation reviews of their notes. Entries made under a duplicate record later merged into this one are included. Entries for a linked record that has since been deleted (such as a voided draft invoice) are not matched.</span></label>
     <select id="client" name="client">
       <option value="0">Any record</option>
       <?php // 4.30.0: plain names; the record number only where two clients share a name, and
@@ -346,10 +352,10 @@ page_header('Audit log', $user, 'admin', [['admin.php', 'Administration']]);
     <caption class="visually-hidden" id="login-cap">Sign-in attempts: when, email or check, result and IP address</caption>
     <thead><tr><th scope="col">When</th><th scope="col">Email or check</th><th scope="col">Result</th><th scope="col">IP address</th></tr></thead>
     <tbody>
-    <?php foreach ($logins as $l): ?>
+    <?php $staffNames = array_column($staff, 'name', 'id'); foreach ($logins as $l): ?>
       <tr>
         <td><?= fmt_datetime($l['attempted_at']) ?></td>
-        <td><?= h(audit_login_label((string)$l['email'])) ?></td>
+        <td><?= h(audit_login_label((string)$l['email'], $staffNames)) ?></td>
         <td><?= $l['success'] ? '<span class="badge badge-closed">Success</span>' : '<span class="badge badge-hold">Failed</span>' ?></td>
         <td class="muted"><?= h($l['ip']) ?></td>
       </tr>

@@ -195,9 +195,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ---- Validate ----
     // PHP extensions the app calls without a fallback (PDF pages use iconv, the
-    // exports zip, mail and sign-in use curl and openssl), checked before
+    // exports zip, mail and sign-in use curl and openssl; 4.45.0: administration in the
+    // phone and Mac apps reads pages with dom), checked before
     // anything is changed so a missing one is not found only once the site runs.
-    $missingExt = array_values(array_filter(['pdo_mysql', 'mbstring', 'iconv', 'curl', 'zip', 'openssl'], fn(string $x): bool => !extension_loaded($x)));
+    // (The same list is in README.md and in the package's README.txt, dist/make_dist.sh. A site
+    // installed before 4.45.0 on a server without dom keeps working after the update: only
+    // administration in the apps is refused there, with a sentence that says why.)
+    $missingExt = array_values(array_filter(['pdo_mysql', 'mbstring', 'iconv', 'curl', 'zip', 'openssl', 'dom'], fn(string $x): bool => !extension_loaded($x)));
     if ($missingExt) $errors[] = 'This server\'s PHP is missing the ' . implode(', ', $missingExt) . ' extension' . (count($missingExt) > 1 ? 's' : '') . ', which the app needs. Turn ' . (count($missingExt) > 1 ? 'them' : 'it') . ' on in your hosting panel\'s PHP settings (on cPanel: Select PHP Version, or EasyApache) and run the installer again. Nothing was changed.';
     if (!preg_match('#^https://#', $baseUrl)) field_fail('base_url', 'Base URL must start with https://');
     // Named by the labels on the form (what a screen reader reads), never the internal field keys.
@@ -591,25 +595,29 @@ $privateDirWebDir = $privateDirValue !== '' ? web_dir_component(resolve_path($pr
 header('Cache-Control: no-store');   // the success page shows the off-site backup password once
 ?><!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CMS Installer</title>
+<title><?= $done ? 'Installed — ' : ($errors ? 'Error — ' : '') ?>CMS Installer</title>
 <style>
-*{box-sizing:border-box}input:not([type=checkbox]),button{min-height:44px}input[type=checkbox]{width:24px;height:24px}label:has(input[type=checkbox]){min-height:44px}
+*{box-sizing:border-box}input:not([type=checkbox]),select,button{min-height:44px}input[type=checkbox]{width:24px;height:24px}label:has(input[type=checkbox]){min-height:44px}
 body{font-family:system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#1a1a2e}
 h1{color:#1e3a8a} fieldset{border:1px solid #ccd;border-radius:8px;margin:0 0 1rem;padding:1rem}
-label{display:block;font-weight:600;margin:.6rem 0 .2rem} input{width:100%;padding:.5rem;border:2px solid #667;border-radius:6px;font-size:1rem}
+label{display:block;font-weight:600;margin:.6rem 0 .2rem} input,select{width:100%;padding:.5rem;border:2px solid #667;border-radius:6px;font-size:1rem;font-family:inherit;background:#fff;color:#1a1a2e}
+p,li,label{max-width:70ch} p{margin:0 0 2.25em}
+:focus-visible{outline:3px solid #1a1a2e;outline-offset:2px}
 input[type=checkbox]{width:24px;height:24px;margin-right:.5rem}
 button{background:#1e40af;color:#fff;border:0;border-radius:8px;padding:.7rem 1.4rem;font-size:1rem;font-weight:600;cursor:pointer}
 .err{background:#fef2f2;border:2px solid #dc2626;color:#991b1b;padding:.7rem 1rem;border-radius:8px;margin-bottom:1rem}
 .ok{background:#ecfdf5;border:2px solid #059669;color:#065f46;padding:.7rem 1rem;border-radius:8px;margin-bottom:1rem}
 .warn{background:#fffbeb;border:2px solid #b45309;color:#78350f;padding:.7rem 1rem;border-radius:8px;margin:.6rem 0}
-.field-error{color:#991b1b;font-weight:600;margin:.2rem 0 .4rem} .err a{color:#991b1b}
+.field-error{color:#991b1b;font-weight:600;margin:.2rem 0 .4rem} .err a{color:#991b1b;display:inline-block;min-height:44px;padding:.65rem 0}
 .hint{font-weight:400;color:#556;font-size:.9rem} code{background:#eef;padding:.1rem .3rem;border-radius:4px}
 pre{background:#eef;padding:.6rem .8rem;border-radius:6px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
 </style></head><body>
+<main>
 <h1>Case Management System — Installer</h1>
 
 <?php if ($done): ?>
-  <div class="ok"><strong>Installed successfully.</strong></div>
+  <?php // Announced once, by moving focus to it (no live role: a region already in the page when it loads is often not read). ?>
+  <div class="ok" id="install-result" tabindex="-1"><strong>Installed successfully.</strong> The off-site backup password below is shown only once: store it before you leave this page.</div>
   <?php if ($leftovers): ?>
   <div class="err"><h2>Secure the installer now</h2>
     <p>The web server was not allowed to delete <?= count($leftovers) === 1 ? 'this installer file' : 'these installer files' ?><?= !$lockOk ? ' or to create <code>install.lock</code>' : '' ?>. Until <?= count($leftovers) === 1 ? 'it is' : 'they are' ?> gone, the installer could be run again — taking over this site — or the database layout downloaded. Delete <?= count($leftovers) === 1 ? 'it' : 'them' ?> from the docroot now with your hosting file manager:</p>
@@ -625,7 +633,7 @@ pre{background:#eef;padding:.6rem .8rem;border-radius:6px;overflow-x:auto;white-
   <h2>Finish up (manual steps)</h2>
   <ol>
     <li><strong>Confirm <code>install.php</code>, <code>install.php.enabled</code> and <code>schema_full.sql</code> are gone, and <code>install.lock</code> is present.</strong> The installer does this itself on success (and <code>.htaccess</code> denies them); if your host blocked it, fix it in the docroot now.</li>
-    <li>Sign in at <code><?= htmlspecialchars($baseUrl) ?>/login.php</code> — 2FA codes email via PHP mail() until Graph is configured; add Azure Graph credentials (tenant/client/secret; Mail.Send, plus Mail.ReadWrite for email filing and off-site backups over 2 MB) in <code>config.php</code> for reliable delivery.</li>
+    <li>Sign in at <code><?= htmlspecialchars($baseUrl) ?>/login.php</code> — two-step sign-in codes (2FA, two-factor authentication) are emailed with PHP mail() until Microsoft Graph is configured; add Azure Graph credentials (tenant/client/secret; Mail.Send, plus Mail.ReadWrite for email filing and off-site backups over 2 MB) in <code>config.php</code> for reliable delivery.</li>
     <li>Copy the files from the install bundle's <code>cron/</code> folder into <code><?= htmlspecialchars($cronDir) ?></code>. The scripts need no editing: they read the two small settings files the installer wrote there. Keep those files; if either is missing, create it with exactly this content.<br>
       <code><?= htmlspecialchars($cronDir) ?>/cron_config.php</code> (tells the scripts where the app's <code>inc/</code> folder is):
       <pre><?= htmlspecialchars($cronConfig) ?></pre>
@@ -652,17 +660,18 @@ host=<?= htmlspecialchars($dbHost) ?>
   </ol>
 <?php else: ?>
   <?php if ($errors): ?>
-  <div class="err" role="alert"><h2>The installation could not continue</h2>
+  <?php // One summary that takes focus (no live role, so it is read once); each line links to its field. ?>
+  <div class="err" id="install-result" tabindex="-1"><h2>Error: the installation could not continue</h2>
     <ul><?php foreach ($errors as $e) { $f = array_search($e, $errorFor, true); echo '<li>' . ($f !== false ? '<a href="#' . $f . '">' . htmlspecialchars($e) . '</a>' : htmlspecialchars($e)) . '</li>'; } ?></ul></div>
   <?php endif; ?>
-  <p>Requires PHP 8.1+ and <strong>MariaDB 10.4 or newer</strong> (MySQL is not supported).</p>
+  <p>Requires PHP 8.1+ and <strong>MariaDB 10.4 or newer</strong> (MySQL is not supported). Fields marked (required) must be filled in.</p>
   <form method="post">
     <fieldset><legend>Branding</legend>
-      <label for="brand_name">Business / app name <span class="hint">(titles, emails — e.g., “Riverbend Vision Services CMS”)</span></label>
+      <label for="brand_name">Business / app name <span class="hint">(required; titles, emails — e.g., “Riverbend Vision Services CMS”)</span></label>
       <input id="brand_name" name="brand_name" required autocomplete="organization" value="<?= htmlspecialchars(field('brand_name')) ?>"<?= field_err_attr('brand_name') ?>><?= field_err_msg('brand_name') ?>
-      <label for="brand_short">Short brand <span class="hint">(header — e.g., “Riverbend Vision”)</span></label>
+      <label for="brand_short">Short brand <span class="hint">(required; header — e.g., “Riverbend Vision”)</span></label>
       <input id="brand_short" name="brand_short" required autocomplete="off" value="<?= htmlspecialchars(field('brand_short')) ?>"<?= field_err_attr('brand_short') ?>><?= field_err_msg('brand_short') ?>
-      <label for="brand_org">Full organization name <span class="hint">(report letterheads)</span></label>
+      <label for="brand_org">Full organization name <span class="hint">(required; report letterheads)</span></label>
       <input id="brand_org" name="brand_org" required autocomplete="organization" value="<?= htmlspecialchars(field('brand_org')) ?>"<?= field_err_attr('brand_org') ?>><?= field_err_msg('brand_org') ?>
       <label for="brand_tagline">Tagline <span class="hint">(invoice letterhead subtitle)</span></label>
       <input id="brand_tagline" name="brand_tagline" autocomplete="off" value="<?= htmlspecialchars(field('brand_tagline')) ?>">
@@ -671,7 +680,7 @@ host=<?= htmlspecialchars($dbHost) ?>
       <label for="brand_accent">Accent color <span class="hint">(6-digit hex)</span></label><input id="brand_accent" name="brand_accent" autocomplete="off" value="<?= htmlspecialchars(field('brand_accent', '#0f766e')) ?>"<?= field_err_attr('brand_accent') ?>><?= field_err_msg('brand_accent') ?>
     </fieldset>
     <fieldset><legend>Site</legend>
-      <label for="base_url">Base URL <span class="hint">(https://cms.example.com — no trailing slash)</span></label>
+      <label for="base_url">Base URL <span class="hint">(required; https://cms.example.com — no trailing slash)</span></label>
       <input id="base_url" name="base_url" required autocomplete="url" value="<?= htmlspecialchars(field('base_url')) ?>"<?= field_err_attr('base_url') ?>><?= field_err_msg('base_url') ?>
       <label for="private_dir">Private directory <span class="hint">(config, uploads and backups — must be outside the docroot; created if missing)</span></label>
       <input id="private_dir" name="private_dir" autocomplete="off" value="<?= htmlspecialchars($privateDirValue) ?>"<?= field_err_attr('private_dir') ?>><?= field_err_msg('private_dir') ?>
@@ -679,7 +688,7 @@ host=<?= htmlspecialchars($dbHost) ?>
       <div class="warn" role="alert"><strong>Warning:</strong> this path is under a folder named “<?= htmlspecialchars($privateDirWebDir) ?>”, which web servers normally publish. The config, uploaded client documents and nightly database backups kept there could become downloadable. Use a directory outside “<?= htmlspecialchars($privateDirWebDir) ?>” if your hosting account has one. If it does not, tick the box below to continue: the installer writes a deny-all <code>.htaccess</code> into the directory, which protects it on Apache-compatible servers only.</div>
       <label for="private_dir_confirm"><input type="checkbox" id="private_dir_confirm" name="private_dir_confirm" value="1"<?= !empty($_POST['private_dir_confirm']) ? ' checked' : '' ?>>I understand the risk and want to use this directory anyway</label>
       <?php endif; ?>
-      <label for="mail_from">Mail-from address <span class="hint">(the mailbox the app sends email from)</span></label>
+      <label for="mail_from">Mail-from address <span class="hint">(required; the mailbox the app sends email from)</span></label>
       <input id="mail_from" name="mail_from" required autocomplete="off" value="<?= htmlspecialchars(field('mail_from')) ?>"<?= field_err_attr('mail_from') ?>><?= field_err_msg('mail_from') ?>
       <label for="support_email">Public contact email <span class="hint">(optional — shown in the page footer for help requests; leave blank to show the mail-from address, but fill it in if that mailbox is not monitored)</span></label>
       <input id="support_email" name="support_email" type="email" maxlength="190" autocomplete="off" value="<?= htmlspecialchars(field('support_email')) ?>"<?= field_err_attr('support_email') ?>><?= field_err_msg('support_email') ?>
@@ -702,14 +711,14 @@ host=<?= htmlspecialchars($dbHost) ?>
     </fieldset>
     <fieldset><legend>Database (empty MariaDB 10.4+ database)</legend>
       <label for="db_host">Database host</label><input id="db_host" name="db_host" autocomplete="off" value="<?= htmlspecialchars(field('db_host', 'localhost')) ?>">
-      <label for="db_name">Database name</label><input id="db_name" name="db_name" required autocomplete="off" value="<?= htmlspecialchars(field('db_name')) ?>"<?= field_err_attr('db_name') ?>><?= field_err_msg('db_name') ?>
-      <label for="db_user">Database user</label><input id="db_user" name="db_user" required autocomplete="off" value="<?= htmlspecialchars(field('db_user')) ?>"<?= field_err_attr('db_user') ?>><?= field_err_msg('db_user') ?>
+      <label for="db_name">Database name <span class="hint">(required)</span></label><input id="db_name" name="db_name" required autocomplete="off" value="<?= htmlspecialchars(field('db_name')) ?>"<?= field_err_attr('db_name') ?>><?= field_err_msg('db_name') ?>
+      <label for="db_user">Database user <span class="hint">(required)</span></label><input id="db_user" name="db_user" required autocomplete="off" value="<?= htmlspecialchars(field('db_user')) ?>"<?= field_err_attr('db_user') ?>><?= field_err_msg('db_user') ?>
       <label for="db_pass">Database password</label><input id="db_pass" name="db_pass" type="password" autocomplete="off">
     </fieldset>
     <fieldset><legend>Admin account</legend>
-      <label for="admin_name">Administrator's name</label><input id="admin_name" name="admin_name" required maxlength="120" autocomplete="name" value="<?= htmlspecialchars(field('admin_name')) ?>"<?= field_err_attr('admin_name') ?>><?= field_err_msg('admin_name') ?>
-      <label for="admin_email">Administrator's email <span class="hint">(used to sign in)</span></label><input id="admin_email" name="admin_email" type="email" required maxlength="183" autocomplete="email" value="<?= htmlspecialchars(field('admin_email')) ?>"<?= field_err_attr('admin_email') ?>><?= field_err_msg('admin_email') ?>
-      <label for="admin_pass">Administrator's password <span class="hint">(10+ characters)</span></label><input id="admin_pass" name="admin_pass" type="password" required minlength="10" autocomplete="new-password"<?= field_err_attr('admin_pass') ?>><?= field_err_msg('admin_pass') ?>
+      <label for="admin_name">Administrator's name <span class="hint">(required)</span></label><input id="admin_name" name="admin_name" required maxlength="120" autocomplete="name" value="<?= htmlspecialchars(field('admin_name')) ?>"<?= field_err_attr('admin_name') ?>><?= field_err_msg('admin_name') ?>
+      <label for="admin_email">Administrator's email <span class="hint">(required; used to sign in)</span></label><input id="admin_email" name="admin_email" type="email" required maxlength="183" autocomplete="email" value="<?= htmlspecialchars(field('admin_email')) ?>"<?= field_err_attr('admin_email') ?>><?= field_err_msg('admin_email') ?>
+      <label for="admin_pass">Administrator's password <span class="hint">(required; 10+ characters)</span></label><input id="admin_pass" name="admin_pass" type="password" required minlength="10" autocomplete="new-password"<?= field_err_attr('admin_pass') ?>><?= field_err_msg('admin_pass') ?>
     </fieldset>
     <p id="install-progress" role="status"></p>
     <button type="submit">Install</button>
@@ -730,4 +739,9 @@ host=<?= htmlspecialchars($dbHost) ?>
   })();
   </script>
 <?php endif; ?>
+</main>
+<script>
+// The result of the last press (the error summary, or "Installed successfully") takes focus once the page has loaded.
+window.addEventListener('load', function () { var r = document.getElementById('install-result'); if (r) r.focus(); });
+</script>
 </body></html>

@@ -10,6 +10,17 @@ csrf_check();
 $user = require_login();
 require_perm('admin');
 
+// 4.45.0: the phone and Mac apps save these details without making the zip (a phone has no use
+// for it): the same check and the same settings as the download. The website has no such button.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_details']) && !isset($_POST['download_kit'])) {
+    [$v, $errs] = appkit_check($_POST);
+    if ($errs) { keep_input(); keep_field_errors($errs); redirect('phone_apps.php#kit-h'); }
+    foreach ($v as $k => $val) set_setting('appkit_' . $k, $val);
+    audit($user['id'], 'appkit.save', 'settings', null, $v['app_id'] . ', ' . $v['display_name']);
+    flash('Phone app details saved: ' . $v['display_name'] . ', app ID ' . $v['app_id'] . '. The next app kit downloaded on the website uses them.');
+    redirect('phone_apps.php#kit-h');
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['download_kit'])) {
     [$v, $errs] = appkit_check($_POST);
     if ($errs) { keep_input(); keep_field_errors($errs); redirect('phone_apps.php#kit-h'); }
@@ -56,6 +67,7 @@ page_header('Phone apps', $user, 'admin', [['admin.php', 'Administration']]);
       <input type="text" id="apple_team" name="apple_team" maxlength="10" autocapitalize="characters" spellcheck="false" value="<?= $val('apple_team') ?>" <?= field_aria('apple_team') ?>><?= field_error('apple_team') ?></div>
     <div class="field"><label for="mac_download_url">Mac app download page <span class="hint">optional; the https address where you put the Mac app for staff, which the app opens when a newer version is out</span></label>
       <input type="url" id="mac_download_url" name="mac_download_url" maxlength="300" autocapitalize="none" spellcheck="false" value="<?= $val('mac_download_url') ?>" <?= field_aria('mac_download_url') ?>><?= field_error('mac_download_url') ?></div>
+    <?php if (defined('CMS_HEADLESS')): ?><button type="submit" name="save_details" value="1" class="btn btn-primary">Save phone app details</button><?php endif; ?>
     <button type="submit" name="download_kit" value="1" class="btn btn-primary">Download the app kit (zip)</button>
   </form>
 </section>

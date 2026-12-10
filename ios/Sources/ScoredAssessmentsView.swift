@@ -81,7 +81,9 @@ struct ScoredAssessmentsView: View {
                             let score = scoreText(total: r.totalScore, maxScore: r.maxScore, pct: r.pct,
                                                   lowest: lowestTotal(items: r.itemCount, scaleMin: r.scaleMin, scaleMax: r.scaleMax))
                             Text(r.instrument).font(.body.weight(.semibold))
-                            Text("\(formatDate(r.assessedOn)) · \(score)").font(.caption).foregroundStyle(Color.secondaryText)
+                            // 4.45.0: who gave it, as the Android app and the website show.
+                            let by: String = r.assessor.flatMap { $0.isEmpty ? nil : ", by \($0)" } ?? ""
+                            Text("\(formatDate(r.assessedOn)) · \(score)\(by)").font(.caption).foregroundStyle(Color.secondaryText)
                         }
                     }
                 }
@@ -138,6 +140,9 @@ struct ScoredDetailView: View {
                     LabeledContent("Score", value: scoreText(total: d.assessment.totalScore, maxScore: d.assessment.maxScore,
                                                              pct: d.assessment.pct, lowest: lowest(d)))
                     LabeledContent("Date", value: formatDate(d.assessment.assessedOn))
+                    if let assessor = d.assessment.assessor, !assessor.isEmpty {
+                        LabeledContent("Given by", value: assessor)
+                    }
                 }
                 HeadedSection("Items") {
                     // Enumerate for stable unique ids: two items can share a label, and
@@ -235,7 +240,7 @@ struct AdministerSheet: View {
                 if itemsLoaded && unratedCount > 0 {
                     Text(unratedNotice).font(.callout).foregroundStyle(Color.secondaryText)
                 }
-                Section { TextField("Notes", text: $notes, axis: .vertical).lineLimit(2...5) }
+                Section { ParagraphField("Notes", text: $notes, lines: 2...5) }
             }
             .navigationTitle(instrument.name)
             .navigationBarTitleDisplayMode(.inline)
@@ -245,7 +250,7 @@ struct AdministerSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? "Saving…" : "Save") { reviewSave() }
                         .disabled(busy || items.isEmpty || unratedCount > 0)
-                        .accessibilityHint(unratedCount > 0 ? unratedNotice : "")
+                        .helpInLabel(unratedCount > 0 ? unratedNotice : "", label: busy ? "Saving…" : "Save")
                 }
             }
             // Entered ratings are not thrown away by a swipe down; Cancel and the VoiceOver
@@ -257,11 +262,8 @@ struct AdministerSheet: View {
                 Button("Save assessment") { Task { await save() } }
                 Button("Go back", role: .cancel) {}
             }
-            .confirmationDialog("Discard this assessment? The ratings entered will be lost.",
-                                isPresented: $confirmingDiscard, titleVisibility: .visible) {
-                Button("Discard assessment", role: .destructive) { dismiss() }
-                Button("Keep rating", role: .cancel) {}
-            }
+            .discardQuestion("Discard this assessment? The ratings entered will be lost.", asking: $confirmingDiscard,
+                             discard: "Discard assessment", keep: "Keep rating") { dismiss() }
             .task {
                 do {
                     let r: InstrumentItemsResponse = try await api.call("instrument_items", query: ["id": String(instrument.id)])

@@ -371,8 +371,8 @@ class V437Test {
         assertEquals(KbBlock.Item("•", "A bullet"), b[4])
         assertEquals(KbBlock.Paragraph("End"), b[5])
         assertEquals(KbBlock.Item("3.", "Third"), kbBlocks("3. Third")[0])
-        assertEquals("Braille · updated Jan 5, 2026 · Synthetic Author", kbMeta("Braille", "2026-01-05 10:00:00", "Synthetic Author"))
-        assertEquals("updated Jan 5, 2026", kbMeta(null, "2026-01-05", null))
+        assertEquals("Braille · updated January 5, 2026 · Synthetic Author", kbMeta("Braille", "2026-01-05 10:00:00", "Synthetic Author"))
+        assertEquals("updated January 5, 2026", kbMeta(null, "2026-01-05", null))
         assertEquals("No articles match your search.", kbEmptyText(true)); assertEquals("No articles yet.", kbEmptyText(false))
     }
 

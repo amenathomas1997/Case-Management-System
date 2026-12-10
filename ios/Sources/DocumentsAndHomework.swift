@@ -167,9 +167,13 @@ struct DocumentsSection: View {
     /// The document waiting for "Move … to the trash?" (4.37.0, S16), and one being moved.
     @State private var trashing: ClientDocument?
     @State private var deleting: Int?
+    /// The document being downloaded or shown: its row owns the preview and the progress row
+    /// (round 1, IC-1: written on the Section, every row carried the preview and its own spinner).
+    @State private var opening: Int?
 
     var body: some View {
-        Section(loaded ? "Documents (\(documents.count))" : "Documents") {
+        // A heading on the Mac too (4.45.0, MC11): VO-Command-H skipped Documents.
+        HeadedSection(loaded ? "Documents (\(documents.count))" : "Documents") {
             if let error { ErrorBanner(message: error) }
             if let downloadError = downloader.error { ErrorBanner(message: downloadError) }
             if !loaded && error == nil {
@@ -181,6 +185,8 @@ struct DocumentsSection: View {
             ScopedForEach("document", documents) { document in
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
+                        // One at a time (the downloader says so): the row that asked keeps the preview.
+                        if !downloader.downloading { opening = document.id }
                         downloader.open(document, api: api)
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
@@ -197,45 +203,56 @@ struct DocumentsSection: View {
                     }
                     // Plain, so only this part of the row opens it: the row has a second control.
                     .buttonStyle(.plain)
-                    // Sharing is on the Actions rotor and the long-press menu; double-tap still opens it.
+                    // The preview belongs to the one document that was opened.
+                    .quickLookPreview(Binding(get: { opening == document.id ? downloader.previewURL : nil },
+                                              set: { if $0 == nil && opening == document.id { downloader.previewURL = nil } }))
+                    // Sharing is also on the Actions rotor and the long-press menu; double-tap still opens it.
                     .contextMenu { shareButtons(document) }
                     .accessibilityActions { shareButtons(document) }
                     // A visible way to change who sees it (4.30.0): the long-press menu was the
-                    // only one outside VoiceOver, which has the choices on the Actions rotor.
-                    if sharing {
+                    // only one outside VoiceOver. 4.45.0 (IP1): a stop for VoiceOver too, not
+                    // only the choices on the Actions rotor.
+                    if sharing && api.can("clients") {
+                        // Round 2 (WI2-2): on the iPhone the label is drawn by the app
+                        // (borderedMenuLabel), so its words are 7:1 on its fill by construction.
                         Menu { shareChoices(document) } label: {
-                            Label("Sharing", systemImage: "person.2")
+                            Label("Sharing", systemImage: "person.2").borderedMenuLabel()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .borderedMenu()
+                        .controlSize(.largeTarget)
                         .accessibilityLabel("Sharing: \(document.title)")
                         .accessibilityInputLabels(["Sharing", "Sharing \(document.title)"])
-                        .accessibilityHidden(A11y.hidesRowButtons)
                     }
                     // 4.37.0 (S16): client.php's delete, to the trash, as a visible button.
-                    if document.canDelete {
+                    if document.canDelete && api.can("clients") {
                         Button(role: .destructive) { trashing = document } label: {
                             Label(deleting == document.id ? "Moving to the trash…" : "Move \(document.title) to the trash", systemImage: "trash")
-                        }
-                        .buttonStyle(.bordered).controlSize(.large)
+                        }.destructiveTint()
+                        .buttonStyle(.bordered).controlSize(.largeTarget)
                         .disabled(deleting != nil)
+                        // Asked by the one button that was pressed (never by the Section, which
+                        // hands a dialog to every row: round 1, IC-1).
+                        .confirmationDialog("Move the document \"\(trashing?.title ?? "")\" to the trash?",
+                                            isPresented: Binding(get: { trashing?.id == document.id },
+                                                                 set: { if !$0 && trashing?.id == document.id { trashing = nil } }),
+                                            titleVisibility: .visible) {
+                            Button("Move to trash", role: .destructive) {
+                                if let d = trashing { Task { await moveToTrash(d) } }
+                                trashing = nil
+                            }
+                            Button("Keep it", role: .cancel) { trashing = nil }
+                        } message: {
+                            Text("An administrator can restore it for 30 days.")
+                        }
+                    }
+                    // One progress row, in the row of the document being fetched.
+                    if downloader.downloading && opening == document.id {
+                        ProgressView("Downloading document…")
                     }
                 }
             }
         }
-        .confirmationDialog("Move the document \"\(trashing?.title ?? "")\" to the trash?",
-                            isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
-                            titleVisibility: .visible) {
-            Button("Move to trash", role: .destructive) {
-                if let d = trashing { Task { await moveToTrash(d) } }
-                trashing = nil
-            }
-            Button("Keep it", role: .cancel) { trashing = nil }
-        } message: {
-            Text("An administrator can restore it for 30 days.")
-        }
         .sectionLoad(id: reloadToken) { await load() }
-        .quickLookPreview($downloader.previewURL)
         .onValueChange(of: downloader.previewURL) { url in
             if url == nil { downloader.removePreview() }
         }
@@ -246,12 +263,12 @@ struct DocumentsSection: View {
         .onDisappear {
             if downloader.previewURL == nil { downloader.removePreview() }
         }
-        .overlay { if downloader.downloading { ProgressView().accessibilityLabel("Downloading document") } }
     }
 
     @ViewBuilder
     private func shareButtons(_ document: ClientDocument) -> some View {
-        if sharing {
+        // 4.45.0: sharing and the trash need the clients permission, as on the Android app.
+        if sharing && api.can("clients") {
             shareChoices(document)
         }
     }
@@ -346,10 +363,13 @@ struct HomeworkSection: View {
     /// Changed by the client screen when it refreshes (after a note with homework,
     /// pull-to-refresh), so this section reloads with it.
     var reloadToken = 0
+    /// The client's name, for the practice quizzes listed under the homework (4.45.0).
+    var clientName = ""
     @State private var homework: [HomeworkItem] = []
     @State private var loaded = false
-    @State private var showingAssign = false
-    @State private var editing: HomeworkItem?
+    /// The screen's one sheet (ScreenSheets): the assign and edit sheets open through it, never
+    /// from a modifier on this Section, which every row would carry (round 1, IC-1).
+    @Environment(\.screenSheets) private var sheets
     @State private var confirmingComplete: HomeworkItem?
     @State private var error: String?
     /// The result of the assign or edit sheet, said once the sheet has closed.
@@ -380,14 +400,23 @@ struct HomeworkSection: View {
                         }
                         .font(.caption.weight(.semibold))
                     }
-                    #if os(macOS)
-                    // 4.44.0: on the Mac this line is the item's one item, read in full (the
-                    // lines below are hidden, as it says them), and Edit and Mark completed are
-                    // the next items, not inside a group to interact with.
+                    // This line is the item's one item, read in full (the lines below are
+                    // hidden, as it says them), and Edit and Mark completed are the next items
+                    // (the Mac since 4.44.0; the iPhone since 4.45.0, IP1: there they were only
+                    // on the Actions rotor, which keeps them; Mark completed still asks first).
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(homeworkSpoken(item))
                     .accessibilityFocused($focusedStatus, equals: item.id)
-                    #endif
+                    .onPhoneRow {
+                        $0.accessibilityActions {
+                            if item.status == "Assigned" && !queuedHomework.contains(item.id) {
+                                Button("Mark completed") { confirmingComplete = item }
+                            }
+                            if api.can("clients") {
+                                Button(api.aiHas("draft") ? "Edit or revise with AI" : "Edit") { edit(item) }
+                            }
+                        }
+                    }
                     Group {
                         // In words (as the track page's badge): the status stays Assigned until verified.
                         if let report = item.clientReportText {
@@ -405,22 +434,26 @@ struct HomeworkSection: View {
                     // edit form offers AI drafting.
                     let editText = api.aiHas("draft") ? "Edit or revise with AI" : "Edit"
                     // At least 44 points to touch (4.26.0 audit: the bare text was 28 by 19).
-                    Button { editing = item } label: {
-                        Text(editText).font(.callout)
-                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
+                    // 4.45.0: editing and assigning need the clients permission (the Android
+                    // app's rule); marking it completed stays for everyone who sees the record.
+                    if api.can("clients") {
+                        Button { edit(item) } label: {
+                            Text(editText).font(.callout)
+                                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
                         .accessibilityLabel("\(editText): \(item.title)")
                         .accessibilityInputLabels([editText, "Edit", "Edit \(item.title)"])
+                    }
                     if queuedHomework.contains(item.id) {
                         Text("Completed, waiting to send").font(.callout).foregroundStyle(Color.secondaryText)
                     } else if item.status == "Assigned" {
                         // Completing can't be undone and takes it off the client portal: asked first.
                         Button("Mark completed") { confirmingComplete = item }
                             .font(.callout)
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)   // at least 44 points tall
+                            .borderedButton()
+                            .controlSize(.largeTarget)   // at least 44 points tall
                             .padding(.top, 2)
                             .accessibilityLabel("Mark \(item.title) completed")
                             .accessibilityInputLabels(["Mark completed", "Mark \(item.title) completed"])
@@ -434,45 +467,21 @@ struct HomeworkSection: View {
                     }
                 }
                 .padding(.vertical, 2)
-                #if !os(macOS)
-                // One VoiceOver stop per item: its details read in order, and Edit and Mark
-                // completed in the Actions rotor (the same code as the visible buttons, so
-                // Mark completed still asks first).
-                .accessibilityElement(children: VoiceOverRows.children)
-                .accessibilityLabel(homeworkSpoken(item))
-                .accessibilityFocused($focusedStatus, equals: item.id)
-                .accessibilityActions {
-                    if item.status == "Assigned" {
-                        Button("Mark completed") { confirmingComplete = item }
-                    }
-                    Button(api.aiHas("draft") ? "Edit or revise with AI" : "Edit") { editing = item }
-                }
-                #endif
             }
-            if !tracks.filter({ $0.status == "Active" }).isEmpty {
+            if !tracks.filter({ $0.status == "Active" }).isEmpty && api.can("clients") {
                 Button {
-                    showingAssign = true
+                    assign()
                 } label: {
                     Label("Assign homework", systemImage: "plus")
                 }
             }
         }
         .sectionLoad(id: reloadToken) { await load() }
-        // Reloaded however the edit sheet closes (saved or cancelled), so the next edit starts
-        // from the current version and its edit token — not a stale one the server refuses.
-        // A sheet's result is said once it has closed (closing it cut off a message said inside).
-        .sheet(item: $editing, onDismiss: {
-            announceSheetResult()
-            Task { await load() }
-        }) { item in
-            AssignHomeworkSheet(tracks: tracks, item: item, clientId: clientId) { message in sheetResult = message }
-        }
-        .sheet(isPresented: $showingAssign, onDismiss: announceSheetResult) {
-            AssignHomeworkSheet(tracks: tracks.filter { $0.status == "Active" }) { message in
-                sheetResult = message
-                Task { await load() }
-            }
-        }
+        // 4.45.0: the client's practice quizzes, where their homework is (ClientQuizzes.swift).
+        // A section of its own, shown to staff with client access on a server that has quizzes.
+        PracticeQuizzesSection(clientId: clientId,
+                               tracks: tracks.filter { $0.status == "Active" }.map { QuizTrackChoice(id: $0.id, title: $0.title) },
+                               clientName: clientName, reloadToken: reloadToken)
     }
 
     /// The item as VoiceOver reads it: title, status, the client's report, instructions, track and due date.
@@ -488,6 +497,29 @@ struct HomeworkSection: View {
     private func announceSheetResult() {
         if let message = sheetResult { announceAfterDismiss(message) }
         sheetResult = nil
+    }
+
+    /// The edit sheet, as the screen's sheet. Reloaded however it closes (saved or cancelled),
+    /// so the next edit starts from the current version and its edit token, not a stale one the
+    /// server refuses. A sheet's result is said once it has closed (closing it cut off a
+    /// message said inside).
+    private func edit(_ item: HomeworkItem) {
+        sheets?.open(onDismiss: {
+            announceSheetResult()
+            Task { await load() }
+        }) {
+            AssignHomeworkSheet(tracks: tracks, item: item, clientId: clientId) { message in sheetResult = message }
+        }
+    }
+
+    /// The assign sheet, as the screen's sheet.
+    private func assign() {
+        sheets?.open(onDismiss: announceSheetResult) {
+            AssignHomeworkSheet(tracks: tracks.filter { $0.status == "Active" }) { message in
+                sheetResult = message
+                Task { await load() }
+            }
+        }
     }
 
     private func load() async {
@@ -575,7 +607,7 @@ struct AssignHomeworkSheet: View {
                 if item != nil && clientId > 0 && error?.hasPrefix(Self.changedRefusal) == true {
                     Button("Reload the latest version") { Task { await reloadItem() } }
                         .disabled(busy)
-                        .accessibilityHint("Replaces your changes with the saved version.")
+                        .helpInLabel("Replaces your changes with the saved version.", label: "Reload the latest version")
                 }
                 // The client's report is kept by a due-date change, but cleared by a new title or
                 // new instructions (at_homework_update): said before they are changed.
@@ -583,14 +615,13 @@ struct AssignHomeworkSheet: View {
                     Text("\(clientReport). Changing the title or instructions clears the client's report, so they would have to report it again; changing only the due date keeps it.")
                         .font(.callout)
                 }
-                Picker("Training track (required)", selection: $selectedTrack) {
+                HelpedPicker("Training track (required)", errorName: "Training track", selection: $selectedTrack) {
                     Text("Choose…").tag(nil as Int?)
                     ForEach(tracks) { track in
                         Text(track.title).tag(track.id as Int?)
                     }
                 }
                 .disabled(item != nil)
-                    .errorField("Training track")
                 // Each name stays visible above its field once it holds text (a placeholder alone
                 // disappears); the field carries the same name for VoiceOver, so the caption is hidden.
                 CaptionedField(label: "Assignment title (required)", text: $title, prompt: "Assignment title", errorName: "Assignment title")

@@ -409,10 +409,10 @@ function invoice_owed_text(array $i): ?string {
 
 /** The row's dates, in the page's order: created, submitted, due (Submitted or Paid only) and the last payment. */
 function invoice_date_lines(array $i): array {
-    $out = ['Created ' . fmt_date($i['created_at'] ?? null)];
-    if (!empty($i['submitted_at'])) $out[] = 'Submitted ' . fmt_date($i['submitted_at']);
-    if (!empty($i['due_date']) && in_array($i['status'] ?? '', ['Submitted', 'Paid'], true)) $out[] = 'Due ' . fmt_date($i['due_date']);
-    if (!empty($i['paid_at'])) $out[] = 'Last payment ' . fmt_date($i['paid_at']);
+    $out = ['Created ' . fmt_date_words($i['created_at'] ?? null)];
+    if (!empty($i['submitted_at'])) $out[] = 'Submitted ' . fmt_date_words($i['submitted_at']);
+    if (!empty($i['due_date']) && in_array($i['status'] ?? '', ['Submitted', 'Paid'], true)) $out[] = 'Due ' . fmt_date_words($i['due_date']);
+    if (!empty($i['paid_at'])) $out[] = 'Last payment ' . fmt_date_words($i['paid_at']);
     return $out;
 }
 

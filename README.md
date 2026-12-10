@@ -15,7 +15,7 @@ Pricing, funding agencies, branding, email wording, the referral form, lists and
 ## Run your own
 
 1. **Requirements:**
-   - web hosting with PHP 8.1 or newer, with the pdo_mysql, mbstring, iconv, curl, zip and openssl extensions (gd is optional, for icons in your colours)
+   - web hosting with PHP 8.1 or newer, with the pdo_mysql, mbstring, iconv, curl, zip, openssl and dom extensions (dom is what administration in the phone and Mac apps reads the website's pages with; gd is optional, for icons in your colours)
    - MariaDB 10.4 or newer (MySQL is not supported)
    - HTTPS on your address
    - cron jobs (most hosting control panels have them)

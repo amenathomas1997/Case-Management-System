@@ -104,12 +104,12 @@ page_header('Reset password');
       <input type="email" id="reset_username" name="username" value="<?= h($row['email']) ?>" autocomplete="username" readonly>
     </div>
     <div class="field">
-      <label for="new_password">New password <span class="hint">At least 10 characters</span></label>
+      <label for="new_password">New password <?= required_mark() ?> <span class="hint">At least 10 characters</span></label>
       <input type="password" id="new_password" name="new_password" required minlength="10" autocomplete="new-password" <?= field_aria('new_password') ?>>
       <?= field_error('new_password') ?>
     </div>
     <div class="field">
-      <label for="confirm_password">Confirm new password</label>
+      <label for="confirm_password">Confirm new password <?= required_mark() ?></label>
       <input type="password" id="confirm_password" name="confirm_password" required autocomplete="new-password" <?= field_aria('confirm_password') ?>>
       <?= field_error('confirm_password') ?>
     </div>

@@ -21,9 +21,9 @@ function credentials_for(int $userId): array {
 function credential_state(array $c): array {
     if (empty($c['expires_on'])) return ['current', 'no expiry date'];
     $today = date('Y-m-d');
-    if ($c['expires_on'] < $today) return ['expired', 'expired ' . fmt_date((string)$c['expires_on'])];
-    if ($c['expires_on'] <= date('Y-m-d', strtotime('+' . CREDENTIAL_WARN_DAYS . ' days'))) return ['soon', 'expires ' . fmt_date((string)$c['expires_on'])];
-    return ['current', 'current until ' . fmt_date((string)$c['expires_on'])];
+    if ($c['expires_on'] < $today) return ['expired', 'expired ' . fmt_date_words((string)$c['expires_on'])];
+    if ($c['expires_on'] <= date('Y-m-d', strtotime('+' . CREDENTIAL_WARN_DAYS . ' days'))) return ['soon', 'expires ' . fmt_date_words((string)$c['expires_on'])];
+    return ['current', 'current until ' . fmt_date_words((string)$c['expires_on'])];
 }
 
 /** Every active person's credentials expired or expiring soon, in one query: [user id => [rows]]. */

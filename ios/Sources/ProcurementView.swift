@@ -46,6 +46,30 @@ struct ProcurementView: View {
     @State private var showNew = false
     /// A sheet's success message, announced once the sheet has gone (see announceAfterDismiss).
     @State private var sheetResult: String?
+    /// 4.45.0: the record the sheet created, opened once the sheet has closed (as the Android app).
+    @State private var createdId: Int?
+    @State private var openCreatedId: Int?
+
+    /// 4.45.0: closed requests (trained, denied or cancelled) are listed after the open ones.
+    static let closedStatuses: Set<String> = ["Trained", "Denied", "Cancelled"]
+    private var openRows: [DeviceRow] { rows.filter { !Self.closedStatuses.contains($0.status) } }
+    private var closedRows: [DeviceRow] { rows.filter { Self.closedStatuses.contains($0.status) } }
+    /// "Ordered, authorized $1,250.00": the status with the authorized amount once there is one.
+    static func statusLine(_ r: DeviceRow) -> String {
+        r.status + (r.authorizedAmount.map { ", authorized " + money($0) } ?? "")
+    }
+
+    @ViewBuilder private func requestRows(_ scope: String, _ list: [DeviceRow]) -> some View {
+        ScopedForEach(scope, list) { r in
+            OpenRow(value: DeviceRoute.request(r.id)) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(r.deviceName).font(.body.weight(.semibold))
+                    Text("\(r.clientName)\(r.category != nil ? " · \(r.category!)" : "")").font(.caption).foregroundStyle(Color.secondaryText)
+                    Text(Self.statusLine(r)).font(.caption2.weight(.semibold)).foregroundStyle(Color.brand)
+                }
+            }
+        }
+    }
 
     var body: some View {
         // 4.44.0: on the Mac a request opens on Return or VO-Space, not when arrowed onto.
@@ -56,15 +80,20 @@ struct ProcurementView: View {
             } else if !loaded && error == nil {
                 ProgressView("Loading device requests…")
             }
-            ScopedForEach("request", rows) { r in
-                OpenRow(value: DeviceRoute.request(r.id)) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(r.deviceName).font(.body.weight(.semibold))
-                        Text("\(r.clientName)\(r.category != nil ? " · \(r.category!)" : "")").font(.caption).foregroundStyle(Color.secondaryText)
-                        Text(r.status).font(.caption2.weight(.semibold)).foregroundStyle(Color.brand)
-                    }
+            // 4.45.0: grouped Open and Closed with their counts, each row with its authorized amount.
+            if loaded && !rows.isEmpty {
+                HeadedSection("Open (\(openRows.count))") {
+                    if openRows.isEmpty { Text("No open requests.").foregroundStyle(Color.secondaryText) }
+                    requestRows("request-open", openRows)
+                }
+                HeadedSection("Closed (\(closedRows.count))") {
+                    if closedRows.isEmpty { Text("No closed requests.").foregroundStyle(Color.secondaryText) }
+                    requestRows("request-closed", closedRows)
                 }
             }
+        }
+        .opensCreated($openCreatedId, route: { DeviceRoute.request($0) }) { id in
+            DeviceRequestDetail(id: id, onChanged: { Task { await load() } })
         }
         .routeDestination(for: DeviceRoute.self) { route in
             switch route {
@@ -76,12 +105,23 @@ struct ProcurementView: View {
         .navigationTitle("Procurement")
         .screenRefreshable { await load() }
         .task { await load() }
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add device request") } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add device request").macHelp("Add device request") } }
+        #if os(macOS)
+        // File › Add Device Request (Command-N) while this screen is in front (4.45.0, MC9).
+        .macNewCommand("Add Device Request") { showNew = true }
+        #endif
         .sheet(isPresented: $showNew, onDismiss: announceSheetResult) {
-            DeviceNewSheet { sheetResult = "Request created."; Task { await load() } }
+            DeviceNewSheet(onCreated: { createdId = $0 }) { sheetResult = "Request created."; Task { await load() } }
         }
     }
     private func announceSheetResult() {
+        // 4.45.0: the new record opens once the sheet has gone, and that is said once.
+        if let id = createdId {
+            createdId = nil; sheetResult = nil
+            openCreatedId = id
+            announceAfterDismiss(createdAndOpenText("Request created."))
+            return
+        }
         if let message = sheetResult { announceAfterDismiss(message) }
         sheetResult = nil
     }
@@ -122,7 +162,7 @@ struct DeviceRequestDetail: View {
                     if let a = r.authNumber, !a.isEmpty { LabeledContent("Auth #", value: a) }
                     if let amt = r.authorizedAmount { LabeledContent("Authorized amount", value: money(amt)) }
                     if let d = r.authorizedAt, !d.isEmpty { LabeledContent("Authorized on", value: formatDate(d)) }
-                    if let po = r.poNumber, !po.isEmpty { LabeledContent("PO #", value: po) }
+                    if let po = r.poNumber, !po.isEmpty { LabeledContent("Purchase order number", value: po) }
                     if let d = r.orderedAt, !d.isEmpty { LabeledContent("Ordered on", value: formatDate(d)) }
                     if let d = r.deliveredAt, !d.isEmpty { LabeledContent("Delivered on", value: formatDate(d)) }
                     if let s = r.serial, !s.isEmpty { LabeledContent("Serial", value: s) }
@@ -153,14 +193,22 @@ struct DeviceRequestDetail: View {
                                 Text(q.vendor)
                                 if let n = q.notes, !n.isEmpty { Text(n).font(.caption).foregroundStyle(Color.secondaryText) }
                             }
-                            #if os(macOS)
-                            // 4.44.0: on the Mac the quote's words are one item and Pick is the
-                            // next one, not a group to interact with (the amount and the seal
-                            // are said here, so they are hidden below).
+                            // The quote's words are one item and Pick is the next one (the
+                            // amount and the seal are said here, so they are hidden below): the
+                            // Mac since 4.44.0; the iPhone since 4.45.0, IP1 (there Pick was
+                            // only on the Actions rotor, which keeps it).
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(spoken)
                             .accessibilityFocused($focusedQuote, equals: q.id)
-                            #endif
+                            .onPhoneRow {
+                                $0.accessibilityActions {
+                                    if r.selectedQuoteId != q.id && r.status != "Trained" && r.status != "Denied" && r.status != "Cancelled" {
+                                        Button("Pick") {
+                                            Task { await update(["op": "select_quote", "quote_id": q.id], done: "\(q.vendor) quote recommended.", focusQuote: q.id) }
+                                        }
+                                    }
+                                }
+                            }
                             if !typeSize.isAccessibilitySize { Spacer() }
                             Text(money(q.amount)).font(.callout)
                                 .macAccessibilityHidden()
@@ -173,25 +221,11 @@ struct DeviceRequestDetail: View {
                                 Button("Pick") {
                                     Task { await update(["op": "select_quote", "quote_id": q.id], done: "\(q.vendor) quote recommended.", focusQuote: q.id) }
                                 }
-                                .buttonStyle(.bordered).controlSize(.large)
+                                .borderedButton().controlSize(.largeTarget)
                                 .accessibilityLabel("Pick \(q.vendor) quote")
                                 .accessibilityInputLabels(["Pick", "Pick \(q.vendor) quote"])
                             }
                         }
-                        #if !os(macOS)
-                        // VoiceOver: one stop per quote (vendor, notes, amount, whether it is the
-                        // recommended one); Pick is on the Actions rotor.
-                        .accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel(spoken)
-                        .accessibilityActions {
-                            if r.selectedQuoteId != q.id && r.status != "Trained" && r.status != "Denied" && r.status != "Cancelled" {
-                                Button("Pick") {
-                                    Task { await update(["op": "select_quote", "quote_id": q.id], done: "\(q.vendor) quote recommended.", focusQuote: q.id) }
-                                }
-                            }
-                        }
-                        .accessibilityFocused($focusedQuote, equals: q.id)
-                        #endif
                     }
                     // The server refuses a new quote on a closed request (reopen it first).
                     if r.status != "Trained" && r.status != "Denied" && r.status != "Cancelled" {
@@ -210,8 +244,8 @@ struct DeviceRequestDetail: View {
                         // so each takes a second, deliberate step.
                         Button("Complete training") { pendingClose = .train }
                         // 4.37.0 (S4): denying or cancelling asks for a reason, as procurement.php's form.
-                        Button("Deny", role: .destructive) { closing = .deny }
-                        Button("Cancel request", role: .destructive) { closing = .cancel }
+                        Button("Deny", role: .destructive) { closing = .deny }.destructiveTint()
+                        Button("Cancel request", role: .destructive) { closing = .cancel }.destructiveTint()
                     }
                 } else if r.status == "Denied" || r.status == "Cancelled" {
                     Section {
@@ -369,7 +403,7 @@ struct DeviceActionSheet: View {
                     KeyboardCaptionedField(label: "Authorized amount", text: $amount, keyboard: .decimalPad, errorName: "Authorized amount")
                     TypedDateField("Authorized on", date: $date, entries: typed)
                 case .order:
-                    CaptionedField(label: "PO #", text: $text1)
+                    CaptionedField(label: "Purchase order number", text: $text1)
                     TypedDateField("Ordered on", date: $date, entries: typed)
                 case .deliver:
                     CaptionedField(label: "Serial #", text: $text1)
@@ -445,12 +479,25 @@ struct KeyboardCaptionedField: View {
     var keyboard: UIKeyboardType = .default
     /// The name errors about this field start with (see CaptionedField.errorName).
     var errorName: String? = nil
+    /// Help (round 2, WI2-10 and WI2-4): shown under the box and said in the box's own name
+    /// on every system, never a hint and never a stop of its own. It used to be put on this
+    /// whole view from outside, with no name, which made it a hint before iOS 18 and macOS 15.
+    var hint: String? = nil
+    /// The box's error, when the screen shows it itself under the box: said in the box's name
+    /// after the help ("Error: …").
+    var spokenError: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             // The field itself carries the same name for VoiceOver, so the caption is not repeated.
             Text(label).font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText).accessibilityHidden(true)
-            TextField(label, text: $text).keyboardType(keyboard)
+            TextField(macCaptionedTitle(label), text: $text).macCaptioned().keyboardType(keyboard).accessibilityLabel(label)
+                .helpInLabel([hint, spokenError].compactMap { $0 }.joined(separator: ", "), label: label)
                 .modifier(OptionalErrorField(name: errorName))
+            if let hint {
+                Text(hint).font(.caption).foregroundStyle(Color.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+            }
         }
         .modifier(RowID(id: errorName.map { FormFieldID(name: $0.lowercased()) }))
     }
@@ -490,7 +537,10 @@ struct DeviceQuoteSheet: View {
                         .disabled(busy)
                 }
                 // Left enabled: a missing vendor or amount is explained by the error banner, not a dimmed button.
-                ToolbarItem(placement: .confirmationAction) { Button("Add") { Task { await submit() } }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") { Task { await submit() } }.disabled(busy)
+                        .accessibilityLabel("Add quote").accessibilityInputLabels(["Add", "Add quote"])   // named for the Buttons rotor and Voice Control (4.45.0, IP22)
+                }
             }
             .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this quote?",
                                  asking: $askingDiscard) { dismiss() }
@@ -520,6 +570,8 @@ struct DeviceNewSheet: View {
     @State private var idem = IdemKey()
     @Environment(\.dismiss) private var dismiss
     let onDone: () -> Void
+    /// 4.45.0: handed the new request's id (before onDone), so the list can open it.
+    var onCreated: ((Int) -> Void)? = nil
     @State private var selectedClient: Int?
     @State private var deviceName = ""; @State private var category = deviceCategories.contains("Other") ? "Other" : (deviceCategories.first ?? "Other"); @State private var justification = ""
     @State private var busy = false; @State private var error: String?
@@ -528,8 +580,9 @@ struct DeviceNewSheet: View {
     @State private var drafting = false
     @State private var draftNotice: String?
 
-    init(onDone: @escaping () -> Void) {
+    init(onCreated: ((Int) -> Void)? = nil, onDone: @escaping () -> Void) {
         self.onDone = onDone
+        self.onCreated = onCreated
     }
 
     /// Started from a device recommendation (4.37.0, S6): the client and the justification are
@@ -597,13 +650,25 @@ struct DeviceNewSheet: View {
         var body: [String: Any] = ["client_id": cid, "device_name": deviceName, "category": category, "justification": justification]
         body["idem_key"] = idem.key(for: body)
         var refused: [String: String] = [:]
-        do { let _: OKResponse = try await api.call("add_device_request", body: body, refusal: { refused = refusalFields($0) }); idem.answered(); onDone(); dismiss() }
+        do {
+            let r: CreatedRecordReply = try await api.call("add_device_request", body: body, refusal: { refused = refusalFields($0) })
+            idem.answered()
+            if let id = r.id { onCreated?(id) }
+            onDone(); dismiss()
+        }
         catch APIError.server(let message) {
             idem.answered(); busy = false
             showFormError(message, in: &self.error, field: refusedFieldName(refused, order: ["client_id", "device_name", "justification"],
                                                                             names: ["client_id": "Client", "device_name": "Device / technology", "justification": "Justification of need"]))
         }
         catch { idem.failed(error); busy = false; showFormError(IdemKey.message(for: error, what: "the device request"), in: &self.error) }
+    }
+
+    /// 4.45.0: the "shortened" notice. The draft is kept whole here, so the person shortens it.
+    static func shortenedNotice(count: Int) -> String {
+        count > 4000
+            ? "With the draft, the justification is \(count) characters. The limit is 4,000, so shorten it before creating the request."
+            : "The draft was long: keep the justification to 4,000 characters or fewer."
     }
 
     /// ai_draft type justification (4.37.0, S5). "Drafting…" is said once as it starts and the
@@ -623,6 +688,14 @@ struct DeviceNewSheet: View {
             justification = mergeDraft(justification, r.draft ?? r.text)
             var said = "Justification drafted. Review and edit it before creating the request."
             if r.truncated == true { draftNotice = aiDraftIncomplete; said += " " + aiDraftIncomplete }
+            // 4.45.0: the website and the Android app cut the draft to fit and say "shortened".
+            // Here nothing is cut, so the notice says what is true on this screen: the text is
+            // now too long to create the request with, and by how much.
+            if r.shortened == true || justification.unicodeScalars.count > 4000 {
+                let over = Self.shortenedNotice(count: justification.unicodeScalars.count)
+                draftNotice = [draftNotice, over].compactMap { $0 }.joined(separator: " ")
+                said += " " + over
+            }
             if let left = placeholderNotice(justification) { said += " " + left }
             announce(said)
         } catch APIError.server(let message) {
@@ -663,7 +736,7 @@ struct DeviceCloseSheet: View {
                     Text("It is closed until someone reopens it.")
                 }
                 Section {
-                    Button(busy ? "Saving…" : close.button, role: .destructive) { Task { await submit() } }.disabled(busy)
+                    Button(busy ? "Saving…" : close.button, role: .destructive) { Task { await submit() } }.destructiveTint().disabled(busy)
                     Button("Keep request open") { dismiss() }.disabled(busy)
                 }
             }

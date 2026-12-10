@@ -101,14 +101,21 @@ struct ComplianceResponse: Decodable {
     }
 }
 
-/// Red for small warning text at the enhanced (7:1) level: #8C1D18 in light mode (9.1:1 on a
-/// white row, 8.2:1 on #F2F2F7) and #FF9A90 in dark mode (8.3:1 on a #1C1C1E row). System red
-/// caption text is about 3.5:1. Each warning also says it in words ("Expired", "overdue").
+/// Red for small warning text at the enhanced (7:1) level: #8C1D18 in light mode (9.11:1 on a
+/// white row, 8.17:1 on #F2F2F7) and #FFB0A9 in dark mode (9.75:1 on a #1C1C1E row, 7.99:1 on
+/// a #2C2C2E sheet row; 4.45.0, IP8: it was #FF9A90, 6.82:1 there). System red caption text is
+/// about 3.5:1. Each warning also says it in words ("Expired", "overdue").
+/// 4.45.0 (MC12): on the Mac's window background the dark one was 6.3:1; the Mac uses
+/// Color.alertRed's Mac values (7.9:1 light, 7.4:1 dark).
+#if os(macOS)
+private let complianceAlertRed = Color.alertRed
+#else
 private let complianceAlertRed = Color(UIColor { traits in
     traits.userInterfaceStyle == .dark
-        ? UIColor(red: 255/255, green: 154/255, blue: 144/255, alpha: 1)
+        ? UIColor(red: 255/255, green: 176/255, blue: 169/255, alpha: 1)
         : UIColor(red: 140/255, green: 29/255, blue: 24/255, alpha: 1)
 })
+#endif
 
 /// The website's Compliance page (4.36.0: every section it shows the person, in its order, with
 /// its headings and counts; each row opens its track, item, contract or client).
@@ -292,7 +299,7 @@ struct ComplianceView: View {
                     .accessibilityElement(children: .ignore)
                     #endif
                     .accessibilityLabel(Platform.isMac ? spoken + " " + opens : spoken)
-                    .accessibilityHint(Platform.isMac ? "" : opens)
+                    .helpInLabel(Platform.isMac ? "" : opens, label: Platform.isMac ? spoken + " " + opens : spoken, inputLabels: [f.client, spoken])
                 }
             } else if consentRows != nil && !stale { Text("No consents need attention.") }
             else if stale || consentsFailed { Text("Could not refresh — this list may be out of date.") }
@@ -300,7 +307,7 @@ struct ComplianceView: View {
             heading("Consents to renew\(consentRows.map { " (\($0.count))" } ?? "")")
         } footer: {
             if let days = validityDays {
-                Text("Each open client's latest signed consent when it is within 30 days of its \(days)-day validity, already expired, or withdrawn by the guardian — listed until a new consent is signed, with the date of any renewal request already sent — and, for clients with no signed consent, requests sent over two weeks ago that are still unsigned. Send the renewal from the client's page.")
+                Text("Each open client's latest signed consent when it is within 30 days of its \(days)-day validity, already expired, or withdrawn by the guardian — listed until a new consent is signed, with the date of any renewal request already sent — and, for clients with no signed consent, requests sent over two weeks ago that are still unsigned. Send the renewal from the client's page.").foregroundStyle(Color.secondaryText)
             }
         }
     }

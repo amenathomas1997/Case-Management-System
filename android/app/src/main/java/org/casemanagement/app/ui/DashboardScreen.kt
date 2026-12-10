@@ -31,6 +31,8 @@ fun DashboardScreen(api: Api, nav: NavHostController) {
         Page {
             Heading("Hello, ${api.userName.substringBefore(' ')}", large = true)
             api.updateNotice?.let { NoticeText(it) }
+            // 4.45.0: the voice assistant from the Dashboard, as on the iPhone.
+            if (api.aiHas("voice") && api.can("clients")) SecondaryButton("Voice assistant") { nav.navigate("voice/0/-") }
             if (api.pendingSync > 0) ListRow(listOf("${api.pendingSync} offline ${if (api.pendingSync == 1) "entry" else "entries"} waiting to send"), onClick = { nav.navigate("offline") })
             if (api.accessHold.isNotEmpty()) {
                 NoticeText("Client records open once you finish: " + api.accessHold.joinToString(", ") + ".")
@@ -44,6 +46,8 @@ fun DashboardScreen(api: Api, nav: NavHostController) {
                 ListRow(listOf(b.heading, b.text), action = "open it", onClick = { nav.navigate(b.route) })
             }
             if (unread > 0) ListRow(listOf("$unread unread ${if (unread == 1) "alert" else "alerts"}"), onClick = { nav.navigate("alerts") })
+            // 4.45.0: hours are logged from here too, choosing the track on the form (it needs the clients permission).
+            if (api.can("clients")) SecondaryButton("Log hours") { nav.navigate("hours/0/0") }
 
             // 4.36.0: Today, as the website's dashboard: what is due, each opening its list.
             d.today?.let { items ->

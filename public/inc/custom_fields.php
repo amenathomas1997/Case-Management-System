@@ -176,7 +176,7 @@ function custom_fields_html(array $fields, array $values, bool $public = false):
 
 /** A value as shown on a record. */
 function custom_value_text(array $f, string $v): string {
-    return $f['type'] === 'date' && $v !== '' ? fmt_date($v) : $v;
+    return $f['type'] === 'date' && $v !== '' ? fmt_date_words($v) : $v;
 }
 
 /** A record's answered fields as [label, value] pairs, in order (inactive fields too, where answered). */

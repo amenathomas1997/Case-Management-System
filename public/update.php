@@ -13,16 +13,28 @@ $pending = (string)(setting('update_downloaded') ?? '');
 $pendingZip = $pending !== '' ? updater_dir() . '/cms-update-' . $pending . '.zip' : '';
 
 // An install the server cut off part way: put the previous files back.
+// 4.45.0: never while an install is still running. Its marker is there during every install,
+// for the seconds its files are swapped in, and old files copied back at that moment would
+// leave a mix of old and new. The updater's own lock tells the two apart: a running install
+// holds it, one that was cut off does not. It is held here while the files go back, so an
+// install and a second "put back" are refused meanwhile.
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['restore_previous']) && is_file(updater_marker())) {
-    $mk = (array)json_decode((string)file_get_contents(updater_marker()), true);
+    $restoreLock = updater_lock();
+    $mk = $restoreLock !== null && is_file(updater_marker()) ? (array)json_decode((string)file_get_contents(updater_marker()), true) : null;
     $bk = (string)($mk['backup'] ?? '');
-    if ($bk !== '' && dirname($bk) === updater_dir() && is_file($bk) && updater_restore($bk)) {
+    if ($restoreLock === null) {
+        flash(UPDATER_RESTORE_BUSY_MSG, 'error');
+    } elseif ($mk === null) {
+        // The install finished between the two looks: there is nothing to undo.
+        flash('The update finished in the meantime, so there was nothing to put back.', 'error');
+    } elseif ($bk !== '' && dirname($bk) === updater_dir() && is_file($bk) && updater_restore($bk)) {
         @unlink(updater_marker());
         audit($user['id'], 'update.restore', 'settings', null, 'back to ' . (string)($mk['from'] ?? '?'));
         flash('The previous files were put back. The site runs version ' . (string)($mk['from'] ?? 'it had') . ' again; its database keeps the new changes, which the previous version works with.');
     } else {
         flash('The previous files could not all be put back. Restore them from ' . basename($bk) . ' in the private updates folder, or ask for help.', 'error');
     }
+    updater_unlock($restoreLock);
     redirect('update.php');
 }
 
@@ -30,11 +42,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && updater_enabled() && isset($_POST['
     try {
         $rel = updater_latest();
         if ($rel === null) throw new RuntimeException('GitHub could not be reached, or there is no release yet. Try again later.');
-        if (!version_compare($rel['version'], APP_VERSION, '>')) { flash('This site already runs the newest version (' . APP_VERSION . ').'); redirect('update.php'); }
-        $zip = updater_download($rel);
-        set_setting('update_downloaded', $rel['version']);
-        audit($user['id'], 'update.download', 'settings', null, $rel['version']);
-        flash('Version ' . $rel['version'] . ' was downloaded and its signature checked. Read what it will do below, then install it.');
+        // (Nothing in this try block ends the page: the one redirect() is after it. 4.45.0: run
+        // from the apps, a redirect() in here was caught below and reported as the step failing.)
+        if (!version_compare($rel['version'], APP_VERSION, '>')) {
+            flash('This site already runs the newest version (' . APP_VERSION . ').');
+        } else {
+            $zip = updater_download($rel);
+            set_setting('update_downloaded', $rel['version']);
+            audit($user['id'], 'update.download', 'settings', null, $rel['version']);
+            flash('Version ' . $rel['version'] . ' was downloaded and its signature checked. Read what it will do below, then install it.');
+        }
     } catch (RuntimeException $e) {
         flash($e->getMessage(), 'error');
     }

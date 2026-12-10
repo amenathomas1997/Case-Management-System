@@ -7,6 +7,9 @@ declare(strict_types=1);
 set_exception_handler('api_exception_out');
 require __DIR__ . '/inc/core.php';
 require __DIR__ . '/inc/totp.php';
+// 4.45.0 (WCAG 3.1.4): the sentences made for the apps spell the month and the weekday in full
+// ("October 3, 2026", "Friday, November 20"); what is saved, emailed or printed is unchanged.
+dates_in_full(true);
 
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');
@@ -90,12 +93,25 @@ function api_free_text_sections_check(array $na, array $input): void {
  */
 function api_exception_out(Throwable $e, string $fallback = 'Something went wrong on the server. Nothing was saved.'): never {
     try { if (db()->inTransaction()) db()->rollBack(); } catch (Throwable $ignored) {}
-    $act = is_string($_GET['action'] ?? null) ? substr((string)preg_replace('/[^A-Za-z0-9_]/', '', $_GET['action']), 0, 40) : '';
+    // The action as the request named it (kept when the request began: an administration page
+    // run without a browser has its own $_GET by now).
+    $rawAct = $GLOBALS['API_ACTION'] ?? ($_GET['action'] ?? null);
+    $act = is_string($rawAct) ? substr((string)preg_replace('/[^A-Za-z0-9_]/', '', $rawAct), 0, 40) : '';
+    // 4.45.0: an administration page that threw (inc/api_admin.php, api_admin_run): its page and
+    // the names of its steps that were posted. Names the page itself tests for, never a value,
+    // a secret or the proof id.
+    $page = is_array($GLOBALS['API_PAGE_THREW'] ?? null) ? $GLOBALS['API_PAGE_THREW'] : null;
+    $pageName = $page !== null ? (string)preg_replace('/[^a-z_]/', '', (string)($page['page'] ?? '')) : '';
+    $pageStep = $page !== null ? substr((string)preg_replace('/[^A-Za-z0-9_,]/', '', (string)($page['step'] ?? '')), 0, 200) : '';
+    $where = $pageName !== '' ? ' page=' . $pageName . ($pageStep !== '' ? ' step=' . $pageStep : '') : '';
     $state = $e instanceof PDOException ? (string)($e->errorInfo[0] ?? $e->getCode()) : (string)$e->getCode();
-    error_log('api.php: action=' . $act . ' ' . get_class($e) . ' code=' . $state . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
+    error_log('api.php: action=' . $act . $where . ' ' . get_class($e) . ' code=' . $state . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
     // Bad input is the caller's mistake, not a fault in the system: only real failures are recorded for the watchdog.
-    if (!($e instanceof TypeError || $e instanceof ValueError || $e instanceof JsonException) && function_exists('app_error_record')) app_error_record(get_class($e) . ($act !== '' ? " ($act)" : ''), $e->getFile(), $e->getLine());
+    if (!($e instanceof TypeError || $e instanceof ValueError || $e instanceof JsonException) && function_exists('app_error_record')) app_error_record(get_class($e) . ($act !== '' ? ' (' . $act . ($pageName !== '' ? ' ' . $pageName : '') . ')' : ''), $e->getFile(), $e->getLine());
     if (!headers_sent()) header('Content-Type: application/json; charset=UTF-8');
+    // A page that threw part way through a step may have saved some of it: never "Nothing was
+    // saved", and the same answer whatever kind of error it was (as when PHP itself stops a page).
+    if ($page !== null && is_string($page['answer'] ?? null)) fail($page['answer'], 500);
     if ($e instanceof TypeError || $e instanceof ValueError || $e instanceof JsonException) fail('Invalid input.', 400);
     if ($e instanceof PDOException) {
         if (in_array($state, ['22001', '22003', '22007'], true)) fail('One of the values is too long or out of range.', 422);
@@ -370,7 +386,11 @@ const API_ARRAY_INPUT_KEYS = ['scores', 'levels', 'present', 'homework', 'values
     'client_ids', 'tracks', 'listed', 'attended', 'times', 'task_ids',
     'attachment',   // 4.37.0: a tech assessment's report attachment ({name, data})
     'recording',   // 4.40.0: add_note's session recording ({recorded_at, duration_seconds, consent_confirmed_at, spoken_notice}; 4.42.0 mode, call_source)
-    'invoice_ids', 'plan_days'];   // 4.38.0: several drafts submitted at once; the days of the week of a booking plan   // custom and info: 4.25.0 (custom fields, release requests); orig: 4.28.0 (a stale save's opened values); 4.35.0: a group's clients and tracks, its attendance, the times offered (inc/api_435.php)
+    'invoice_ids', 'plan_days',
+    // 4.45.0: administration in the apps (inc/api_admin.php): a page's query, its posted form and an
+    // uploaded picture; and the record the voice assistant was opened from (voice_command only).
+    'query', 'post', 'files', 'context',
+    'questions'];   // 4.45.0: a practice quiz's questions, each with its own list of answers (save_quiz, inc/api_445.php)   // 4.38.0: several drafts submitted at once; the days of the week of a booking plan   // custom and info: 4.25.0 (custom fields, release requests); orig: 4.28.0 (a stale save's opened values); 4.35.0: a group's clients and tracks, its attendance, the times offered (inc/api_435.php)
 // A decoded JSON body takes many times its own size in memory, so a body larger than
 // this is decoded only once the caller's token has been checked (below): only the
 // app's own uploads (documents, signatures) need more, and an anonymous caller can
@@ -389,11 +409,21 @@ foreach ($_GET as $queryValue) {
     if (is_array($queryValue)) fail('Invalid input.', 400);
 }
 $action = (string)($_GET['action'] ?? '');
+// Kept for the error log (api_exception_out): a page run for administration replaces $_GET with its own query.
+$GLOBALS['API_ACTION'] = $action;
 $rawInput = (string)file_get_contents('php://input');
 $inputDeferred = strlen($rawInput) > API_ANON_BODY_BYTES;
 // Signing in never needs a large body.
 if ($inputDeferred && in_array($action, ['login', 'verify', 'sso_exchange'], true)) fail('That request is too large.', 413);
 $input = $inputDeferred ? [] : api_decode_input($rawInput);
+// context is an object only for the voice assistant (4.45.0); everywhere else it is text.
+if (is_array($input['context'] ?? null) && $action !== 'voice_command') fail('Invalid input.', 400);
+// A page's query, form and files are objects only for administration (inc/api_admin.php).
+$adminOnlyArrays = static function (array $in) use ($action): void {
+    if (str_starts_with($action, 'admin_')) return;
+    foreach (['query', 'post', 'files'] as $k) if (is_array($in[$k] ?? null)) fail('Invalid input.', 400);
+};
+$adminOnlyArrays($input);
 if (!$inputDeferred) $rawInput = '';
 $ip = client_ip();
 
@@ -423,7 +453,7 @@ if ($action === 'login') {
     // second step ('verify:'), password re-checks and counselor-portal codes have limits of
     // their own and do not use up the address's budget.
     $rl = db()->prepare("SELECT COALESCE(SUM(email IN (?, ?) AND ip = ?), 0) AS here, COALESCE(SUM(email IN (?, ?)), 0) AS anywhere,
-        COALESCE(SUM(ip = ? AND email NOT LIKE 'reauth:%' AND email NOT LIKE 'verify:%' AND email NOT LIKE 'vrc-fail-%' AND email NOT LIKE 'sso-code:%' AND email NOT LIKE 'sso-issue:%'), 0) AS by_ip
+        COALESCE(SUM(ip = ? AND email NOT LIKE 'reauth:%' AND email NOT LIKE 'verify:%' AND email NOT LIKE 'admin-proof-code:%' AND email NOT LIKE 'vrc-fail-%' AND email NOT LIKE 'sso-code:%' AND email NOT LIKE 'sso-issue:%'), 0) AS by_ip
         FROM login_attempts WHERE success = 0 AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE) AND (email IN (?, ?) OR ip = ?)");
     $rl->execute([$lkey, $email, $ip, $lkey, $email, $ip, $lkey, $email, $ip]);
     $fails = $rl->fetch();
@@ -726,6 +756,8 @@ $userId = (int)$tok['user_id'];
 $userName = $tok['name'];
 // A large body (an upload) is decoded now that the caller is known.
 if ($inputDeferred) $input = api_decode_input($rawInput);
+if ($inputDeferred && is_array($input['context'] ?? null) && $action !== 'voice_command') fail('Invalid input.', 400);
+if ($inputDeferred) $adminOnlyArrays($input);
 unset($rawInput);
 
 // Group permissions apply to the app exactly as on the website.
@@ -793,8 +825,13 @@ $API_ACTION_PERMS = [
     // 4.36.0 (inc/api_436.php), checked here too so a retry after losing the permission is refused
     // before the retry guard answers it. Its other actions need only a sign-in.
     'privacy_incident_choices' => 'clients', 'report_privacy_incident' => 'clients',
+    // 4.45.0: administration in the apps (inc/api_admin.php). Each page run re-checks its own
+    // permission exactly as the website does; this refuses a non-administrator before anything loads.
+    'admin_sections' => 'admin', 'admin_section' => 'admin', 'admin_save' => 'admin', 'admin_proof' => 'admin', 'admin_proof_status' => 'admin',
+    'admin_update_status' => 'admin', 'admin_update' => 'admin',
 ] + API_437_PERMS   // 4.37.0 (inc/api_437.php), so a retry after losing the permission is refused too
-  + API_438_PERMS;   // and 4.38.0 (inc/api_438.php)
+  + API_438_PERMS   // and 4.38.0 (inc/api_438.php)
+  + API_445_PERMS;   // and 4.45.0's practice quizzes (inc/api_445.php)
 /* Account settings (inc/api_account.php) and the 3.0.22 parity actions (inc/api_parity.php)
    live in their own files; each re-checks what it needs. */
 const API_ACCOUNT_ACTIONS = ['account', 'change_password', 'totp_begin', 'totp_confirm', 'totp_disable', 'cal_feed_show', 'cal_feed_regen', 'remove_passkey', 'logout_all',
@@ -919,7 +956,11 @@ const API_IDEM_ACTIONS = ['send_report', 'schedule_session', 'add_incident', 'up
     // started or the email dismissed (a repeat rebuilds its message, api_438_repeat).
     'submit_invoices', 'read_authorization_email', 'start_authorization_track', 'dismiss_authorization',
     // 4.40.0: everyone's agreement to a session recording, confirmed once (one audit row, the first confirmed_at).
-    'recording_consent'];
+    'recording_consent',
+    // 4.45.0 (inc/api_445.php): a practice quiz drafted by AI, a new quiz saved (save_quiz is guarded only
+    // when it creates), a quiz assigned and a quiz copied (a repeat rebuilds the quiz, api_445_repeat),
+    // and a competency level recorded from a quiz (one history row and one audit row for one decision).
+    'quiz_ai_draft', 'save_quiz', 'assign_quiz', 'copy_quiz', 'quiz_competency'];
 // The retry guard (api_idem_begin / api_idem_end) is opened inside inc/api_parity.php
 // before any action runs, the parity actions included (4.29.0: save_task, save_track and
 // request_consent are parity actions, and before this they ran before the guard).
@@ -929,6 +970,12 @@ if (str_starts_with($action, 'at_')) {
     require __DIR__ . '/inc/at_api.php';
 }
 if (in_array($action, API_ACCOUNT_ACTIONS, true)) require __DIR__ . '/inc/api_account.php';
+// 4.45.0: administration in the apps (every setting an administrator changes on the website).
+if (str_starts_with($action, 'admin_')) {
+    // Checked here for every admin_ name, known or not, before any of that file runs.
+    if (!can('admin')) fail('Your account does not have access to that area. Ask an administrator if you need it.', 403);
+    require __DIR__ . '/inc/api_admin.php';
+}
 
 switch ($action) {
     case 'workflow_actions':
@@ -1693,7 +1740,7 @@ switch ($action) {
             $cq->execute([(int)$sess['track_id'], $sessDate]);
             $loggedRows = $cq->fetchAll();
             if ($loggedRows && !$separate) {
-                $loggedText = 'Hours are already logged on this track for ' . fmt_date($sessDate) . ' ('
+                $loggedText = 'Hours are already logged on this track for ' . fmt_date_words($sessDate) . ' ('
                     . implode(' and ', array_map(fn($w) => fmt_hours((float)$w['hours']), $loggedRows)) . '). ';
                 out(['ok' => false, 'error' => $loggedText . (array_key_exists('outcome', $input)
                         ? 'If those are this session\'s hours, choose Completed, hours already logged; if it was a separate visit, choose Completed, log hours as well. Nothing was changed.'
@@ -1846,7 +1893,7 @@ switch ($action) {
         $date = api_date($input, 'date', 'Work date') ?? date('Y-m-d');
         // As track.php: hours are logged once a session has taken place, never ahead.
         if ($date > date('Y-m-d')) {
-            fail('Work date: ' . fmt_date($date) . ' is in the future. Hours are logged once a session has taken place: enter the session date, today or earlier.', 422);
+            fail('Work date: ' . fmt_date_words($date) . ' is in the future. Hours are logged once a session has taken place: enter the session date, today or earlier.', 422);
         }
         $mileage = $hasHours ? round(api_number($input, 'mileage', 'Mileage') ?? 0.0, 1) : 0.0;
         $hErrs = [];
@@ -2521,7 +2568,7 @@ switch ($action) {
         $expenseDate = api_date($input, 'date', 'Expense date') ?? date('Y-m-d');
         // As track.php: an expense is logged once it has been incurred, never ahead.
         if ($expenseDate > date('Y-m-d')) {
-            fail('Expense date: ' . fmt_date($expenseDate) . ' is in the future. Log an expense once it has been incurred: enter its date, today or earlier.', 422);
+            fail('Expense date: ' . fmt_date_words($expenseDate) . ' is in the future. Log an expense once it has been incurred: enter its date, today or earlier.', 422);
         }
         api_require_track($tid, $userId);
         // As track.php and log_hours: an expense outside the track's authorization (its
@@ -2959,6 +3006,16 @@ switch ($action) {
              // Session recording in the apps (4.40.0, inc/recordings.php): whether staff may record,
              // whether the app speaks the recording notice, and how many days the phone keeps a recording.
              'recording' => recording_app_settings(),
+             // 4.45.0: whether practice quizzes are there for this person: the database has its 4.45.0
+             // upgrade and they have client access (the permission every quiz action needs, inc/api_445.php).
+             'quizzes_enabled' => function_exists('quiz_ready') && quiz_ready() && can('clients'),
+             // 4.45.0: the time limits the apps state, in minutes: how long the app stays signed in
+             // without being used (30 days) and at most from a sign-in (90 days), the website's own
+             // idle limit (Settings, Sign-in), how long a sign-in code lasts, and how long a
+             // confirmation of identity for administration lasts (inc/api_admin.php).
+             'session_limits' => ['app_idle_minutes' => 30 * 1440, 'app_max_minutes' => 90 * 1440,
+                 'website_idle_minutes' => (int)cfg('session_timeout_minutes'), 'sign_in_code_minutes' => ((int)cfg('otp_expiry_minutes') ?: 10),
+                 'admin_proof_minutes' => 10],
              'server_version' => APP_VERSION]);
 
     case 'schedule_session':
@@ -3048,7 +3105,7 @@ switch ($action) {
         // The instructor's calendar (4.20.0), approved like an authorization question, named and
         // dated as schedule.php says it (4.34.0).
         $busyDays = [];
-        foreach ($occurrences as [$s0, $e0]) if (calendar_busy_overlaps($staffId, $s0, $e0)) $busyDays[] = date('D, M j g:i A', $s0);
+        foreach ($occurrences as [$s0, $e0]) if (calendar_busy_overlaps($staffId, $s0, $e0)) $busyDays[] = date_words('D, M j g:i A', $s0);
         if ($busyDays) $warnings[] = $staff['name'] . '\'s calendar shows them busy then (' . implode('; ', array_slice($busyDays, 0, 5)) . (count($busyDays) > 5 ? '; and ' . (count($busyDays) - 5) . ' more' : '') . ').';
         // The approval covers exactly the warnings shown (4.27.0), as on the website
         // (schedule.php schedule_auth_hash): the refusal carries a hash of them, and the
@@ -3099,7 +3156,7 @@ switch ($action) {
             $booked = [];
             foreach ($occurrences as [$s0, $e0]) {
                 $dupQ->execute([$clientId, $staffId, date('Y-m-d H:i:s', $s0)]);
-                if ($dupQ->fetchColumn()) $booked[] = date('D, M j, Y g:i A', $s0);
+                if ($dupQ->fetchColumn()) $booked[] = date_words('D, M j, Y g:i A', $s0);
             }
             if ($booked) {
                 db()->rollBack();
@@ -3381,7 +3438,7 @@ switch ($action) {
         $refShown = 0;
         foreach ($dr->fetchAll() as $d) {
             if (!api_referral_in_scope($d, $userId)) { $hiddenDupes++; continue; }
-            if ($refShown++ < 5) $dupes[] = 'Other referral: ' . $d['client_name'] . ' (' . $d['status'] . ', ' . fmt_date($d['created_at']) . ')';
+            if ($refShown++ < 5) $dupes[] = 'Other referral: ' . $d['client_name'] . ' (' . $d['status'] . ', ' . fmt_date_words($d['created_at']) . ')';
         }
         if ($hiddenDupes) {
             $dupes[] = $hiddenDupes . ' possible match' . ($hiddenDupes === 1 ? '' : 'es') . ' among records you cannot open. Ask an administrator to check before converting, so the person does not end up with two records.';
@@ -3934,7 +3991,7 @@ switch ($action) {
         // A date sent blank is refused, as score_assessment.php (4.34.0); a build that sends none is dated today.
         if (array_key_exists('assessed_on', $input) && (!is_string($input['assessed_on']) || trim($input['assessed_on']) === '')) fail_field('assessed_on', 'Assessment date is required.');
         $assessedOn = api_date($input, 'assessed_on', 'Assessment date', 2000, (int)date('Y', strtotime('+1 day'))) ?? date('Y-m-d');
-        if ($assessedOn > date('Y-m-d', strtotime('+1 day'))) fail('Assessment date: ' . fmt_date($assessedOn) . ' is in the future. Enter the date the assessment took place.', 422);
+        if ($assessedOn > date('Y-m-d', strtotime('+1 day'))) fail('Assessment date: ' . fmt_date_words($assessedOn) . ' is in the future. Enter the date the assessment took place.', 422);
         $scoredNotes = api_text($input, 'notes', API_TEXT_BYTES, 'Notes', true);
         $scale = array_keys(instrument_scale($instrument));
         $minimum = min($scale); $maximum = max($scale);
@@ -4209,14 +4266,14 @@ switch ($action) {
         } elseif ($op === 'order') {
             $ordered = $stepDate('ordered_at', 'Order date') ?? ($r['ordered_at'] ?: date('Y-m-d'));
             if ($r['delivered_at'] && $ordered > $r['delivered_at']) {
-                fail('Order date cannot be after the delivery date (' . fmt_date($r['delivered_at']) . ').', 422);
+                fail('Order date cannot be after the delivery date (' . fmt_date_words($r['delivered_at']) . ').', 422);
             }
             db()->prepare("UPDATE device_requests SET po_number=?, ordered_at=?, status=" . $forward('Ordered') . " WHERE id=?")
                 ->execute([api_text($input, 'po_number', 80, 'PO number') ?: null, $ordered, $id]);
         } elseif ($op === 'deliver') {
             $delivered = $stepDate('delivered_at', 'Delivery date') ?? ($r['delivered_at'] ?: date('Y-m-d'));
             if ($r['ordered_at'] && $delivered < $r['ordered_at']) {
-                fail('Delivery date cannot be before the order date (' . fmt_date($r['ordered_at']) . ').', 422);
+                fail('Delivery date cannot be before the order date (' . fmt_date_words($r['ordered_at']) . ').', 422);
             }
             $serialIn = api_text($input, 'serial', 120, 'Serial number');
             $warranty = api_date($input, 'warranty_until', 'Warranty date', 2000, (int)date('Y') + 25);
@@ -4243,7 +4300,7 @@ switch ($action) {
             }
             $trained = $stepDate('trained_at', 'Training date') ?? date('Y-m-d');
             if ($trained < $r['delivered_at']) {
-                fail('Training date cannot be before the delivery date (' . fmt_date($r['delivered_at']) . ').', 422);
+                fail('Training date cannot be before the delivery date (' . fmt_date_words($r['delivered_at']) . ').', 422);
             }
             db()->prepare("UPDATE device_requests SET trained_at=?, status=" . $forward('Trained') . " WHERE id=?")->execute([$trained, $id]);
         } elseif ($op === 'status') {
@@ -4359,7 +4416,7 @@ switch ($action) {
         // As programs.php: a session is logged once it has taken place (a future date is
         // usually a mistyped year).
         if ($sessionDate > date('Y-m-d')) {
-            fail('Session date: ' . fmt_date($sessionDate) . ' is in the future. Log a session once it has taken place, with today\'s date or an earlier one.', 422);
+            fail('Session date: ' . fmt_date_words($sessionDate) . ' is in the future. Log a session once it has taken place, with today\'s date or an earlier one.', 422);
         }
         $activity = api_choice($input, 'activity', PREETS_ACTIVITIES, 'Activity', null);   // inc/programs.php (4.37.0)
         if ($activity === null) fail('Activity: choose a Pre-ETS activity from the list.', 422);
@@ -4475,7 +4532,7 @@ switch ($action) {
                 ->execute([$id, $spentOn, $spendAmount, api_text($input, 'memo', 255, 'Memo') ?: null, $userId]);
             $newId = (int)db()->lastInsertId();
             audit($userId, 'contract.spend', 'contract', $id, fmt_money($spendAmount) . api_via_suffix());
-            out(['ok' => true, 'id' => $newId, 'message' => 'Spend of ' . fmt_money($spendAmount) . ' recorded for ' . fmt_date($spentOn) . '.']);
+            out(['ok' => true, 'id' => $newId, 'message' => 'Spend of ' . fmt_money($spendAmount) . ' recorded for ' . fmt_date_words($spentOn) . '.']);
         } elseif ($op === 'set_budget') {
             $done(contract_set_budget($id, $input['amount'] ?? '', $userId, api_via_suffix()));
         } elseif ($op === 'set_active') {
@@ -4558,10 +4615,11 @@ switch ($action) {
     /* ========================= Knowledge base ========================= */
     case 'kb_articles': {
         $q = trim((string)($_GET['q'] ?? '')); $where = []; $args = [];
-        foreach (array_slice(preg_split('/\s+/', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [], 0, 6) as $w) { $where[] = "(title LIKE ? ESCAPE '!' OR category LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!')"; $l = api_like($w); array_push($args, $l, $l, $l); }
-        $sql = 'SELECT id, title, category, is_public, updated_at FROM kb_articles';
+        foreach (array_slice(preg_split('/\s+/', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [], 0, 6) as $w) { $where[] = "(a.title LIKE ? ESCAPE '!' OR a.category LIKE ? ESCAPE '!' OR a.body LIKE ? ESCAPE '!')"; $l = api_like($w); array_push($args, $l, $l, $l); }
+        // author (4.45.0): who wrote it, as kb_article gives it (null when the account is gone).
+        $sql = 'SELECT a.id, a.title, a.category, a.is_public, a.updated_at, u.name AS author FROM kb_articles a LEFT JOIN users u ON u.id = a.created_by';
         if ($where) $sql .= ' WHERE ' . implode(' AND ', $where);
-        $sql .= ' ORDER BY category IS NULL, category, title LIMIT 500';
+        $sql .= ' ORDER BY a.category IS NULL, a.category, a.title LIMIT 500';
         $st = db()->prepare($sql); $st->execute($args);
         $articles = $st->fetchAll();
         // The app decodes is_public as a Bool; MySQL hands back 0/1.
@@ -5059,9 +5117,9 @@ switch ($action) {
             if ($shownDue !== null && (string)$fu['due_date'] !== $shownDue) {
                 if ((string)$fu['due_date'] > $shownDue) {
                     out(['ok' => true, 'already' => true, 'due_date' => (string)$fu['due_date'],
-                        'message' => 'This follow-up was already moved to ' . fmt_date((string)$fu['due_date']) . ', so it was not moved again.']);
+                        'message' => 'This follow-up was already moved to ' . fmt_date_words((string)$fu['due_date']) . ', so it was not moved again.']);
                 }
-                fail('This follow-up\'s due date changed since you opened it. It is now due ' . fmt_date((string)$fu['due_date']) . '. Refresh and try again.', 409);
+                fail('This follow-up\'s due date changed since you opened it. It is now due ' . fmt_date_words((string)$fu['due_date']) . '. Refresh and try again.', 409);
             }
             $snooze = db()->prepare("UPDATE equipment_followups SET due_date = DATE_ADD(GREATEST(due_date, CURDATE()), INTERVAL 14 DAY) WHERE id = ? AND status = 'Pending'"
                 . ($shownDue !== null ? ' AND due_date = ?' : ''));
@@ -5071,7 +5129,7 @@ switch ($action) {
                 $nd = db()->prepare("SELECT due_date, status FROM equipment_followups WHERE id = ?"); $nd->execute([$id]); $now = $nd->fetch();
                 if ($now && $now['status'] === 'Pending' && $shownDue !== null && (string)$now['due_date'] > $shownDue) {
                     out(['ok' => true, 'already' => true, 'due_date' => (string)$now['due_date'],
-                        'message' => 'This follow-up was already moved to ' . fmt_date((string)$now['due_date']) . ', so it was not moved again.']);
+                        'message' => 'This follow-up was already moved to ' . fmt_date_words((string)$now['due_date']) . ', so it was not moved again.']);
                 }
                 fail('That follow-up was already recorded.', 409);
             }
@@ -5407,7 +5465,7 @@ switch ($action) {
             && ($runOutTs === null || date('Y-m-d', $runOutTs) > (string)$track['expiration_date']);
         $runOutFar = $runOutDays !== null && !$outlastsExpiry && $runOutDays > 366;
         $runOut = $runOutTs !== null && !$outlastsExpiry && !$runOutFar ? date('F j, Y', $runOutTs) : null;
-        $expDate = $track['expiration_date'] ? fmt_date($track['expiration_date']) : null;
+        $expDate = $track['expiration_date'] ? fmt_date_words($track['expiration_date']) : null;
         $suggestAdd = $weeklyRate > 0 ? max(5, (int)(ceil($weeklyRate * 4 / 5) * 5)) : 10;
         // When funds are the limit: about four more weeks of spending (rounded up to
         // $50), or the value of 10 hours when there is no recent spending.
@@ -5489,6 +5547,37 @@ switch ($action) {
     /* ---------- Voice assistant (v2.44–v2.52 parity; shared with ai_command.php) ---------- */
     case 'voice_command': {
         if (!voice_available()) fail('The voice assistant is turned off.');
+        // 4.45.0: the record the assistant was opened from (context: client_id, track_id) is told to
+        // the interpreter as the person's first words, the way the apps' first history turn says it,
+        // so it is still known after that turn has left the last six. Only ids are read from the
+        // app: the names are the database's, the client must be one this person may open, and the
+        // line is pseudonymized with the rest of the prompt (voice_interpret).
+        $voiceCtx = $input['context'] ?? null;
+        unset($input['context']);
+        if (is_array($voiceCtx) && (string)($input['do'] ?? '') === '' && can('clients')) {
+            $ctxClient = is_int($voiceCtx['client_id'] ?? null) || (is_string($voiceCtx['client_id'] ?? null) && ctype_digit($voiceCtx['client_id'])) ? (int)$voiceCtx['client_id'] : 0;
+            $ctxTrack = is_int($voiceCtx['track_id'] ?? null) || (is_string($voiceCtx['track_id'] ?? null) && ctype_digit($voiceCtx['track_id'])) ? (int)$voiceCtx['track_id'] : 0;
+            $ctxName = '';
+            if ($ctxClient > 0 && api_client_scope_ok($ctxClient, $userId)) {
+                $cq = db()->prepare('SELECT name FROM clients WHERE id = ?');
+                $cq->execute([$ctxClient]);
+                $ctxName = trim((string)$cq->fetchColumn());
+            }
+            if ($ctxName !== '') {
+                $ctxLine = "I'm looking at " . $ctxName . "'s record";
+                if ($ctxTrack > 0) {
+                    $tq = db()->prepare('SELECT title FROM training_tracks WHERE id = ? AND client_id = ?');
+                    $tq->execute([$ctxTrack, $ctxClient]);
+                    $ctxTitle = trim((string)$tq->fetchColumn());
+                    if ($ctxTitle !== '') $ctxLine .= ', on the training track ' . $ctxTitle;
+                }
+                $ctxLine .= '.';
+                $ctxHistory = array_values(array_filter(is_array($input['history'] ?? null) ? $input['history'] : [],
+                    fn($h) => !(is_array($h) && is_scalar($h['text'] ?? null) && str_starts_with(trim((string)$h['text']), "I'm looking at "))));
+                // voice_history_prompt() reads the last six turns: the context line, then the newest five.
+                $input['history'] = array_merge([['role' => 'user', 'text' => $ctxLine]], array_slice($ctxHistory, -5));
+            }
+        }
         // Same shared interpreter/executor the website uses; $user needs only id.
         $reply = voice_handle($input, ['id' => $userId]);
         if (isset($reply['ok']) && $reply['ok'] === false) {
@@ -5503,7 +5592,8 @@ switch ($action) {
             ?? api_435($action, $input, $userId)   // and the 4.35.0 ones (inc/api_435.php)
             ?? api_436($action, $input, $userId)   // and the 4.36.0 ones (inc/api_436.php)
             ?? api_437($action, $input, $userId)   // and the 4.37.0 ones (inc/api_437.php)
-            ?? api_438($action, $input, $userId);   // and the 4.38.0 ones (inc/api_438.php)
+            ?? api_438($action, $input, $userId)   // and the 4.38.0 ones (inc/api_438.php)
+            ?? api_445($action, $input, $userId);   // and 4.45.0's practice quizzes (inc/api_445.php)
         if ($more === null) fail('Unknown action.', 404);
         // A refusal keeps its other fields (4.27.0: fields, signed), without the status.
         if (empty($more['ok'])) { $st = (int)($more['status'] ?? 400); unset($more['status']); out(['ok' => false, 'error' => (string)$more['error']] + $more, $st); }

@@ -18,13 +18,14 @@ import androidx.navigation.NavHostController
 import kotlinx.coroutines.launch
 import org.casemanagement.app.Api
 import org.casemanagement.app.BuildConfig
+import org.casemanagement.app.QueueRules
 import org.casemanagement.app.ServerAddress
 import org.casemanagement.app.str
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.semantics
 import org.json.JSONObject
-import java.text.DateFormat
-import java.util.Date
 
 @Composable
 fun MoreScreen(api: Api, nav: NavHostController) {
@@ -47,7 +48,9 @@ fun MoreScreen(api: Api, nav: NavHostController) {
         ListRow(listOf("Offline entries" + if (waiting > 0) " ($waiting waiting)" else ""), onClick = { nav.navigate("offline") })
 
         Heading("Services")
-        if (api.can("clients")) ListRow(listOf("AT services"), onClick = { nav.navigate("at") })
+        // 4.45.0: as the iPhone app: AT services offers only the parts the account holds a permission for,
+        // so the row shows when any of them is held (not only with the clients permission).
+        if (atServicesShown { api.can(it) }) ListRow(listOf("AT services"), onClick = { nav.navigate("at") })
         if (api.can("equipment")) ListRow(listOf("Equipment"), onClick = { nav.navigate("equipment") })
         if (api.can("clients")) ListRow(listOf("Device follow-ups"), onClick = { nav.navigate("followups") })
         if (api.can("procurement")) ListRow(listOf("Device procurement"), onClick = { nav.navigate("procurement") })
@@ -70,6 +73,8 @@ fun MoreScreen(api: Api, nav: NavHostController) {
         if (api.can("analytics")) ListRow(listOf("Staff utilization"), onClick = { nav.navigate("utilization") })
 
         Heading("Account and administration")
+        if (org.casemanagement.app.AdminRules.entryShown(api.permsLoaded, api.perms)) ListRow(listOfNotNull("Administration", "Settings, users, offices, wording, connections and software update",
+            api.adminUpdateStarted?.let { "An install was started from this phone: open Software update to hear what happened" }), onClick = { nav.navigate("admin") })
         if (api.can("admin")) ListRow(listOf("Counselor portal"), onClick = { nav.navigate("counselors") })
         ListRow(listOf("My agreements"), onClick = { nav.navigate("agreements") })
         ListRow(listOf("My training"), onClick = { nav.navigate("training") })
@@ -79,10 +84,10 @@ fun MoreScreen(api: Api, nav: NavHostController) {
 
         Heading("Help and privacy")
         ListRow(listOf("Help and glossary", "What the terms mean, and the website's help"), onClick = { nav.navigate("help") })
-        ListRow(listOf("User guide", "The staff guide on the website"), action = "open it in the browser", onClick = {
+        ListRow(listOf("User guide", "The staff guide on the website"), action = OPEN_SITE_ACTION, onClick = {
             linkError = if (openSitePage(api, context, "help.php#staff-guide")) null else "No browser on this phone can open the website."
         })
-        ListRow(listOf("Privacy policy"), action = "open it in the browser", onClick = {
+        ListRow(listOf("Privacy policy"), action = OPEN_SITE_ACTION, onClick = {
             linkError = if (openSitePage(api, context, "privacy.php")) null else "No browser on this phone can open the website."
         })
         ErrorText(linkError)
@@ -120,8 +125,21 @@ fun AccountScreen(api: Api, nav: NavHostController) {
         // 4.34.0: the app lock, as the iPhone's My Account says it.
         val context = LocalContext.current
         val canLock = remember { androidx.biometric.BiometricManager.from(context).canAuthenticate(org.casemanagement.app.appLockAuthenticators()) != androidx.biometric.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED }
+        // 4.45.0: reminders on this phone, as the iPhone app's My account.
+        RemindersSection()
+        // 4.45.0: the voice assistant's listening options, here as well as on its own screen, as on the iPhone.
+        if (api.aiHas("voice") && api.can("clients")) VoiceOptionsSection()
         Heading("This phone")
+        // 4.45.0: the session recordings kept on this phone (shown when recording is on, or any are still kept).
+        // Counted off the main thread (each recording's details are opened with the phone's Keystore).
+        val anyRecordings by androidx.compose.runtime.produceState(false, api.userId) {
+            val owner = api.userId; val server = api.base
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { api.recordings.all(owner, server).isNotEmpty() }
+        }
+        if (api.recordingAllowed || anyRecordings) ListRow(listOf(RECORDINGS_TITLE), onClick = { nav.navigate("recordings") })
         ListRow(listOf("App lock: " + if (canLock) "On" else "Not available", appLockWords(canLock)))
+        // 4.45.0 (2.2.6): how long a sign-in lasts, as the server says (me.session_limits).
+        api.sessionLimits?.let { ListRow(listOf("Staying signed in", org.casemanagement.app.sessionLimitsWords(it, admin = org.casemanagement.app.AdminRules.entryShown(api.permsLoaded, api.perms)))) }
         if (api.pendingSync > 0) {
             Text("${api.pendingSync} offline ${if (api.pendingSync == 1) "entry is" else "entries are"} waiting to send. They stay on this phone after signing out and send when you sign in again.")
         }
@@ -143,7 +161,8 @@ fun AccountScreen(api: Api, nav: NavHostController) {
 fun OfflineScreen(api: Api, nav: NavHostController) {
     var version by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var discard by remember { mutableStateOf<JSONObject?>(null) }
+    // 4.45.0 (3.3.4, 3.3.6): Discard asks first, naming the entry: it was never sent and exists only on this phone.
+    var confirmDiscard by remember { mutableStateOf<JSONObject?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -178,41 +197,49 @@ fun OfflineScreen(api: Api, nav: NavHostController) {
                 }
             }
         }
+        // 4.45.0: each entry is shown in full, here (not behind a dialog), as on the iPhone: what it is and
+        // when it was kept, whether the server refused it, and everything it says. One stop reads it all;
+        // Copy and Discard follow it, each naming the entry (Discard still asks first).
+        if (items.isNotEmpty()) Text("Entries stay on this phone until the server accepts them. Only your own entries are listed.")
         items.forEach { item ->
-            val saved = item.optLong("savedAt").takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) } ?: ""
+            val label = item.optString("label")
+            val saved = item.optLong("savedAt").takeIf { it > 0 }?.let { momentWords(it) }
             val err = item.optString("lastError").takeIf { item.has("lastError") }
-            ListRow(listOfNotNull(item.optString("label"), "Kept $saved", err?.let { "Not accepted: $it" }), action = "copy or discard it", onClick = { discard = item })
+            val text = QueueRules.readable(item.optString("action"), item.optString("body"), label)
+            ListRow(offlineEntryLines(label, QueueRules.kind(item.optString("action")), saved, err, text))
+            SecondaryButton(copyEntryLabel(label)) { copyProtected(context, text); notice = "Copied “$label”. Paste it on the website to enter it there." }
+            SecondaryButton(discardEntryLabel(label)) { confirmDiscard = item }
         }
     }
-    discard?.let { item ->
-        val text = readable(item)
-        AlertDialog(
-            onDismissRequest = { discard = null },
-            title = { Text(item.optString("label")) },
-            text = { Text(text) },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    copyProtected(context, text); notice = "Copied. Paste it on the website to enter it there."; discard = null
-                }) { Text("Copy") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    scope.launch {
-                        try { api.discardQueued(item.optString("id")) } catch (e: org.casemanagement.app.ApiException) { notice = e.message; return@launch }
-                        version++; notice = "Entry discarded."
-                    }; discard = null
-                }) { Text("Discard") }
-            },
-        )
+    confirmDiscard?.let { item ->
+        val label = item.optString("label")
+        Confirm(discardEntryTitle(label), DISCARD_ENTRY_TEXT, "Discard", {
+            scope.launch {
+                try { api.discardQueued(item.optString("id")) } catch (e: org.casemanagement.app.ApiException) { notice = e.message; return@launch }
+                version++; notice = "“$label” was discarded."
+            }
+        }, { confirmDiscard = null }, no = "Keep it")
     }
 }
 
-/** What an entry says, as plain text. */
-private fun readable(item: JSONObject): String {
-    val b = try { JSONObject(item.optString("body")) } catch (e: Exception) { return item.optString("label") }
-    val keys = listOf("subject" to "Subject", "body" to "Note", "date" to "Date", "hours" to "Hours", "mileage" to "Miles", "description" to "What was done")
-    return keys.mapNotNull { (k, l) -> b.optString(k).takeIf { it.isNotEmpty() }?.let { "$l: $it" } }.joinToString("\n").ifEmpty { item.optString("label") }
-}
+fun discardEntryTitle(label: String): String = "Discard “$label”?"
+fun copyEntryLabel(label: String): String = "Copy the text of “$label”"
+fun discardEntryLabel(label: String): String = "Discard “$label”"
+
+/** 4.45.0: one offline entry as its row shows and reads it: its name, what it is and when it was kept, its state, and its text in full. */
+fun offlineEntryLines(label: String, kind: String, saved: String?, error: String?, text: String): List<String> = listOfNotNull(
+    label, kind + (saved?.let { ", kept on this phone $it" } ?: ""), error?.let { "Not accepted: $it" } ?: "Waiting to send", text.takeIf { it != label })
+
+/** 4.45.0: AT services shows with any of the permissions its parts need, as the iPhone app. */
+fun atServicesShown(can: (String) -> Boolean): Boolean = listOf("clients", "equipment", "schedule", "admin", "billing").any(can)
+
+/** 4.45.0: the Service profitability report inside AT services, for who the More row and the iPhone app show it to. */
+fun atProfitabilityShown(can: (String) -> Boolean): Boolean = can("admin") || can("billing")
+
+/** 4.45.0: the calendar address as a link a calendar app subscribes to (the same address as webcal://), as the iPhone app's Subscribe in Calendar. */
+fun webcalAddress(address: String): String? = address.trim().takeIf { it.startsWith("https://") }?.let { "webcal://" + it.removePrefix("https://") }
+const val NO_CALENDAR_APP = "No calendar app on this phone opens calendar addresses. Copy the address and add it as a subscribed calendar instead."
+const val DISCARD_ENTRY_TEXT = "It was never sent, so it exists only on this phone. Once discarded it cannot be brought back."
 
 /** Copies text marked sensitive, so the keyboard's clipboard preview does not show it. */
 private fun copyProtected(context: Context, text: String) {
@@ -240,6 +267,9 @@ fun passwordErrorKeys(errors: JSONObject?): Map<String, String> {
 /** 4.34.0: the calendar address button: replacing one that exists, or making the first. */
 fun calendarButtonName(hasFeed: Boolean): String = if (hasFeed) "Make a new calendar address" else "Create my calendar address"
 
+const val TOTP_OFF_TITLE = "Turn off the authenticator app?"
+const val TOTP_OFF_TEXT = "Your sign-in codes will no longer come from it. To use it again you set it up again from the start, with a new key."
+
 /** Password, sign-out everywhere, the calendar address and the authenticator app, as the iPhone app's Account screen. */
 @Composable
 private fun AccountSecurity(api: Api, a: JSONObject, reload: () -> Unit) {
@@ -257,6 +287,7 @@ private fun AccountSecurity(api: Api, a: JSONObject, reload: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var confirmEverywhere by remember { mutableStateOf(false) }
     var confirmReplace by remember { mutableStateOf(false) }
+    var confirmTotpOff by remember { mutableStateOf(false) }
     var pwErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -308,7 +339,11 @@ private fun AccountSecurity(api: Api, a: JSONObject, reload: () -> Unit) {
         }
         "totp" -> if (a.optBoolean("totp_enabled")) {
             Field("Your password", password, { password = it }, password = true, required = true, autofill = Fill.Password)
-            PrimaryButton("Turn off the authenticator app", busy = busy) { act { api.call("totp_disable", body = JSONObject().put("password", password)).optString("message").ifEmpty { "Authenticator app turned off." } } }
+            // 4.45.0 (3.3.6): a security change asks first.
+            PrimaryButton("Turn off the authenticator app", busy = busy) { confirmTotpOff = true }
+            if (confirmTotpOff) Confirm(TOTP_OFF_TITLE, TOTP_OFF_TEXT, "Turn it off",
+                { act { api.call("totp_disable", body = JSONObject().put("password", password)).optString("message").ifEmpty { "Authenticator app turned off." } } },
+                { confirmTotpOff = false }, no = "Keep it on")
         } else {
             val s = setup
             if (s == null) PrimaryButton("Set up an authenticator app", busy = busy) {
@@ -349,6 +384,10 @@ private fun AccountSecurity(api: Api, a: JSONObject, reload: () -> Unit) {
             calAddress?.let { addr ->
                 Text(addr)
                 SecondaryButton("Copy the address") { copyProtected(context, addr); notice = "Address copied. Add it as a subscribed calendar." }
+                // 4.45.0: one tap to subscribe in the phone's calendar app, as on the iPhone.
+                webcalAddress(addr)?.let { link ->
+                    SecondaryButton("Subscribe in Calendar") { error = if (openLink(context, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)))) null else NO_CALENDAR_APP }
+                }
             }
         }
         "everywhere" -> {

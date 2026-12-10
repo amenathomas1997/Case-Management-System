@@ -47,6 +47,9 @@ page_header('Equipment QR labels', $user, 'equipment');
    override these colors through styles.css. Printed labels remain black on white. */
 .label .muted { color: #3d3d56; }
 :root .label a { color: #1e3a8a; }
+/* Under the pointer too (4.45.0): the dark theme's a:hover (pale blue, 0,3,1) beat the rule
+   above (0,2,1) and put #c9dcff on the white label, 1.38:1. Navy on white is 10.4:1. */
+:root .label-sheet .label a:hover { color: #1e3a8a; }
 @media print { .label-sheet { --vision-bg: #fff; --vision-ink: #000; --vision-link: #000; } .no-print { display: none; } .site-header, .site-footer { display: none; } :root .label-sheet .label { border-color: #000; background: #fff !important; }
   :root .label-sheet .label .label-text, :root .label-sheet .label .label-text * { color: #000 !important; background-color: transparent !important; } }
 </style>

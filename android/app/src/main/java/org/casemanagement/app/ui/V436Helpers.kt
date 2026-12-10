@@ -16,13 +16,36 @@ import org.json.JSONObject
  * Nothing here touches Android.
  */
 
-/** "Oct 3, 2026" from "2026-10-03" (or "2026-10-03 14:30:00"); the text as it is when it is not a date. */
+/**
+ * "October 3, 2026" from "2026-10-03" (or "2026-10-03 14:30:00"); the text as it is when it is not a date.
+ * 4.45.0 (3.1.4): the month in full, seen and heard (it was "Oct 3, 2026", which a screen reader reads as "oct").
+ */
 fun shortDate(ymd: String?): String {
     val d = ymd?.trim()?.take(10) ?: return ""
     return try {
-        java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US))
+        java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern(DATE_WORDS, java.util.Locale.US))
     } catch (e: Exception) { d }
 }
+
+/** A date in the app's own words: the month in full. */
+const val DATE_WORDS = "MMMM d, yyyy"
+/** A moment in the app's own words: the day of the week and the month in full ("Monday, October 20, 2026, 2:30 PM"). */
+const val MOMENT_WORDS = "EEEE, MMMM d, yyyy, h:mm a"
+
+/** A moment on this phone's clock (when a copy was kept, until when something can be signed), in full words. */
+fun momentWords(at: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String =
+    java.text.SimpleDateFormat(MOMENT_WORDS, java.util.Locale.US).apply { timeZone = zone }.format(java.util.Date(at))
+
+private val MONTHS_IN_FULL = mapOf("Jan" to "January", "Feb" to "February", "Mar" to "March", "Apr" to "April", "Jun" to "June", "Jul" to "July",
+    "Aug" to "August", "Sep" to "September", "Sept" to "September", "Oct" to "October", "Nov" to "November", "Dec" to "December")
+private val SHORT_MONTH = Regex("\\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\\b\\.?(?= \\d{1,2}\\b)|(?<=\\b\\d{1,2} )(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\\b\\.?")
+
+/**
+ * A short month beside its day written in full: "Session on Oct 20" is "Session on October 20",
+ * "20 Oct" is "20 October". Only a month standing next to a day number is changed, so a name such
+ * as "Jan Example" or the word "Mar" in a sentence is left alone.
+ */
+fun fullMonths(text: String): String = SHORT_MONTH.replace(text) { m -> MONTHS_IN_FULL[m.value.trimEnd('.')] ?: m.value }
 
 /** A refusal's field errors (`errors` in the reply), by the server's keys; empty when none. */
 fun replyErrors(reply: JSONObject?): Map<String, String> {
@@ -389,7 +412,7 @@ fun alertRoute(link: String?, can: (String) -> Boolean): String? {
 /** An alert's link as a path on the website (a leading "/" is the site's own root, as the website's links are relative). */
 fun alertSitePath(link: String): String = link.trim().trimStart('/')
 
-fun undoLabel(n: Int): String = "Undo: mark the $n ${if (n == 1) "alert" else "alerts"} just marked read as unread again"
+fun undoLabel(n: Int): String = "Undo, for 15 minutes: mark the $n ${if (n == 1) "alert" else "alerts"} just marked read as unread again"
 
 /** The undo is offered for 15 minutes after marking read, as the website's. */
 fun undoStillOffered(madeAtMillis: Long, nowMillis: Long): Boolean = madeAtMillis > 0 && nowMillis - madeAtMillis in 0 until 15 * 60 * 1000L

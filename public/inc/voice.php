@@ -398,7 +398,7 @@ function voice_answer(string $type, string $clientName, array $user): array {
             $q = db()->prepare("SELECT h.title, h.due_date FROM homework h JOIN training_tracks t ON t.id = h.track_id WHERE t.client_id = ? AND h.status = 'Assigned' ORDER BY h.due_date LIMIT 8");
             $q->execute([(int)$client['id']]); $rows = $q->fetchAll();
             if (!$rows) return ['speak' => $client['name'] . ' has no open homework.'] + $record;
-            $parts = array_map(fn($hw) => trim((string)$hw['title']) . ($hw['due_date'] ? ', due ' . date('M j', strtotime((string)$hw['due_date'])) : ''), $rows);
+            $parts = array_map(fn($hw) => trim((string)$hw['title']) . ($hw['due_date'] ? ', due ' . date('F j', strtotime((string)$hw['due_date'])) : ''), $rows);
             return ['speak' => $client['name'] . ' has ' . count($rows) . ' open homework item' . (count($rows) === 1 ? '' : 's') . ': ' . implode('. ', $parts) . '.'] + $record;
     }
     return ['speak' => "I can tell you your next appointment, today's schedule, how many appointments you have this week, tasks due, your caseload size, or device follow-ups due. "
@@ -575,7 +575,7 @@ function voice_execute(string $do, array $in, array $user): array {
                 $dupQ->execute([$cid, $uid, date('Y-m-d H:i:s', $start)]);
                 if ($dupQ->fetchColumn()) {
                     db()->rollBack();
-                    return ['ok' => false, 'error' => 'That session is already on the schedule (' . voice_client_name($cid) . ' with ' . $staff['name'] . ', ' . date('D, M j, Y g:i A', $start) . '), so it was not added again.'];
+                    return ['ok' => false, 'error' => 'That session is already on the schedule (' . voice_client_name($cid) . ' with ' . $staff['name'] . ', ' . date('l, F j, Y g:i A', $start) . '), so it was not added again.'];
                 }
                 $overlaps = session_instructor_overlaps($uid, (string)$staff['name'], [[$start, $end]], [$cid]);
                 if ($overlaps) {
@@ -623,7 +623,7 @@ function voice_execute(string $do, array $in, array $user): array {
                     $inviteSent = false;
                 }
             }
-            return ['ok' => true, 'speak' => 'Session scheduled for ' . date('l M j \a\t g:i A', $start) . '.' . ($isRemote ? ' It is a remote session.' : '') . $meetSay
+            return ['ok' => true, 'speak' => 'Session scheduled for ' . date('l F j \a\t g:i A', $start) . '.' . ($isRemote ? ' It is a remote session.' : '') . $meetSay
                 . ($inviteSent ? ' A calendar invite was emailed to you.' : ' The calendar invite email could not be sent.'), 'url' => 'schedule.php', 'url_label' => 'Go to the schedule'];
         case 'log_hours':
             if ($cid <= 0) return ['ok' => false, 'error' => 'Missing client.'];
@@ -1133,7 +1133,7 @@ function voice_interpret(array $in, array $user): array {
                         ? ' It is linked to ' . $trk['title'] . ', which still needs its authorization number, authorized hours and hourly rate entered on the website before the session can be completed and its hours logged.'
                         // Completion logs the length to the nearest quarter hour; that is the figure said.
                         : ' Completing it logs ' . voice_say_hours(round($dur / 60 * 4) / 4) . ' hours to ' . $trk['title'] . '.');
-                return ['ok' => true, 'action' => 'confirm', 'do' => 'schedule_session', 'params' => $sp, 'speak' => 'Schedule a ' . voice_say_minutes($dur) . ' session with ' . $client['name'] . ' on ' . date('l M j \a\t g:i A', $ts) . ', until ' . date('g:i A', $ts + $dur * 60) . '?'
+                return ['ok' => true, 'action' => 'confirm', 'do' => 'schedule_session', 'params' => $sp, 'speak' => 'Schedule a ' . voice_say_minutes($dur) . ' session with ' . $client['name'] . ' on ' . date('l F j \a\t g:i A', $ts) . ', until ' . date('g:i A', $ts + $dur * 60) . '?'
                     . $remoteSay . $logs . ' Say yes to confirm.'];
             case 'hours':
                 // Rounded as it will be stored, so the confirmation says exactly what is saved.
@@ -1262,7 +1262,7 @@ function voice_interpret(array $in, array $user): array {
                         'schedule.php#s-' . (int)$sess['id'], 'Go to ' . $client['name'] . "'s session on the schedule");
                     $logs = $hrs > 0 ? ' This logs ' . voice_say_hours((float)$hrs) . ' hours' . ($trk ? ' to ' . $trk['title'] : '') . '.' : ' It is too short to log any hours.';
                 }
-                return ['ok' => true, 'action' => 'confirm', 'do' => 'complete_session', 'params' => ['session_id' => (int)$sess['id']], 'speak' => "Mark " . $client['name'] . "'s session on " . date('l M j \a\t g:i A', strtotime((string)$sess['start_at'])) . ' complete?' . $logs . ' Say yes to confirm.'];
+                return ['ok' => true, 'action' => 'confirm', 'do' => 'complete_session', 'params' => ['session_id' => (int)$sess['id']], 'speak' => "Mark " . $client['name'] . "'s session on " . date('l F j \a\t g:i A', strtotime((string)$sess['start_at'])) . ' complete?' . $logs . ' Say yes to confirm.'];
             case 'add_homework':
                 $title = trim((string)($cmd['title'] ?? $cmd['text'] ?? '')); if ($title === '') return ['ok' => true, 'action' => 'answer', 'speak' => "What's the homework?"];
                 if ($long = voice_too_long('homework title', $title, 190)) return ['ok' => true, 'action' => 'answer', 'speak' => $long];

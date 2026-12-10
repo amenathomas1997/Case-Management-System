@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,7 +78,8 @@ fun FormDialog(title: String, saveLabel: String, busy: Boolean, enabled: Boolean
     // Each Save press: the dialog's error takes focus again even when its words are the same (4.30.0).
     var presses by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     AlertDialog(
-        onDismissRequest = { if (!busy) onCancel() },
+        // 4.45.0: a tap outside or Back with something typed asks before discarding it (LockAware.kt).
+        onDismissRequest = { if (!busy) onCancel() }, discardWhat = "what you typed in “$title”", busy = busy,
         title = { Text(title, modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -172,6 +172,7 @@ fun CohortScreen(api: Api, id: Int) {
     val scope = rememberCoroutineScope()
     fun run(block: suspend () -> String) { error = null; scope.launch { try { notice = block(); state.reload() } catch (e: ApiException) { error = e.message } } }
     Show(state, "the cohort") { r ->
+        ScreenTitle(r.optJSONObject("cohort")?.str("name")?.let { "Cohort: $it" })
         val c = r.optJSONObject("cohort") ?: JSONObject()
         val members = r.optJSONArray("members").objects()
         Page {
@@ -370,6 +371,7 @@ fun ContractScreen(api: Api, id: Int) {
     Show(state, "the contract") { r ->
         val c = r.optJSONObject("contract") ?: JSONObject()
         val active = c.optString("status", "Active") == "Active"
+        ScreenTitle(c.str("name")?.let { "Contract: $it" })
         Page {
             Heading(c.optString("name"), large = true)
             NoticeText(notice)

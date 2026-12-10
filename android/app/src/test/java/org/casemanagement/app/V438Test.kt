@@ -67,7 +67,7 @@ class V438Test {
     @Test fun invoiceRowFromA437ServerBuildsTheDates() {
         val old = invoice("""{"id":1,"invoice_number":"INV-1","status":"Paid","client_name":"C","track_title":"T","auth_number":"X","hours":2,
             "total_amount":1250.005,"balance":0,"created_at":"2026-10-01","submitted_at":"2026-10-02","due_date":"2026-11-01","paid_at":"2026-10-20"}""")
-        assertEquals("Created Oct 1, 2026, Submitted Oct 2, 2026, Due Nov 1, 2026, Last payment Oct 20, 2026", invoiceRowLines(old)[4])
+        assertEquals("Created October 1, 2026, Submitted October 2, 2026, Due November 1, 2026, Last payment October 20, 2026", invoiceRowLines(old)[4])
         assertEquals("Paid", invoiceRowLines(old)[3])
     }
 
@@ -154,8 +154,8 @@ class V438Test {
         assertEquals("[3,5,9]", b.getJSONArray("invoice_ids").toString())
         assertEquals("2026-11-18", b.getString("submitted_on"))
         assertEquals("", bulkSubmitBody(listOf(1), "").getString("submitted_on"))
-        assertEquals("Mark 3 invoices submitted as sent on Nov 18, 2026?", bulkConfirmTitle(3, "2026-11-18"))
-        assertEquals("Mark 1 invoice submitted as sent on Nov 18, 2026?", bulkConfirmTitle(1, "2026-11-18"))
+        assertEquals("Mark 3 invoices submitted as sent on November 18, 2026?", bulkConfirmTitle(3, "2026-11-18"))
+        assertEquals("Mark 1 invoice submitted as sent on November 18, 2026?", bulkConfirmTitle(1, "2026-11-18"))
         assertEquals("This starts the aging clock on each and cannot be undone.", BULK_CONFIRM_TEXT)
     }
 
@@ -258,9 +258,9 @@ class V438Test {
             "expires_at":"2027-01-01 00:00:00","last_used_at":null,"status_lines":["Expires Jan 1, 2027","Never opened"]}""")
         assertEquals(listOf("Portal active, Synthetic VR, 1 client", "Expires Jan 1, 2027", "Never opened"), counselorLines(active))
         val old = JSONObject("""{"email":"x@example.org","name":"X","agency":null,"clients":3,"portal_active":true,"expires_at":null,"last_used_at":"2026-11-02 10:00:00"}""")
-        assertEquals(listOf("Portal active, 3 clients", "Does not expire", "Last used Nov 2, 2026"), counselorLines(old))
+        assertEquals(listOf("Portal active, 3 clients", "Does not expire", "Last used November 2, 2026"), counselorLines(old))
         val expired = JSONObject("""{"email":"y@example.org","clients":0,"portal_active":false,"portal_expired":true,"expires_at":"2026-10-01 00:00:00"}""")
-        assertEquals(listOf("Portal expired, 0 clients", "Expired Oct 1, 2026; the counselor needs a new link"), counselorLines(expired))
+        assertEquals(listOf("Portal expired, 0 clients", "Expired October 1, 2026; the counselor needs a new link"), counselorLines(expired))
         assertEquals(listOf("Not invited, 2 clients"), counselorLines(JSONObject("""{"clients":2,"status_lines":[]}""")))
     }
 
@@ -280,7 +280,7 @@ class V438Test {
             "start_date":"2026-01-01","end_date":"2026-12-31","status":"Active","notes":"Quarterly report due"},"spent":2900,"pct":29,"remaining":7100,
             "over_budget":false,"days_text":"42 days to end","deliverables":[],"spend":[]}""")
         assertEquals(listOf("Spent $2,900.00 of $10,000.00 (29%)", "Remaining $7,100.00", "Funder: Synthetic Funder", "Contract number: C-9",
-            "Starts Jan 1, 2026", "Ends Dec 31, 2026, 42 days to end", "Notes: Quarterly report due"), contractDetailLines(r))
+            "Starts January 1, 2026", "Ends December 31, 2026, 42 days to end", "Notes: Quarterly report due"), contractDetailLines(r))
         val over = JSONObject("""{"contract":{"amount":0},"spent":12.5,"pct":null,"remaining":-12.5,"over_budget":true}""")
         assertEquals(listOf("Spent $12.50 of $0.00 (no budget set)", "Remaining $-12.50 (over budget)"), contractDetailLines(over))
         // A 4.37.0 server: the percent is worked in cents, as the website's, and no remaining line.
@@ -290,13 +290,13 @@ class V438Test {
     @Test fun deliverableAndSpendRows() {
         assertEquals(listOf("Pending", "Submitted", "Accepted"), deliverableStatusChoices("In Progress"))
         assertEquals(DELIVERABLE_STATUSES, deliverableStatusChoices("Unknown"))
-        assertEquals(listOf("Q3 report", "Pending, due Oct 1, 2026, overdue", "Send to the funder"),
+        assertEquals(listOf("Q3 report", "Pending, due October 1, 2026, overdue", "Send to the funder"),
             deliverableLines(JSONObject("""{"id":1,"title":"Q3 report","status":"Pending","due_date":"2026-10-01","notes":"Send to the funder","overdue":true}""")))
-        assertEquals("Nov 2, 2026, $1,250.01, Laptops, by Synthetic Billing",
+        assertEquals("November 2, 2026, $1,250.01, Laptops, by Synthetic Billing",
             spendLine(JSONObject("""{"id":4,"spent_on":"2026-11-02","amount":1250.01,"memo":"Laptops","by":"Synthetic Billing"}""")))
-        assertEquals("Nov 2, 2026, $5.00", spendLine(JSONObject("""{"spent_on":"2026-11-02","amount":5,"memo":null,"by":null}""")))
+        assertEquals("November 2, 2026, $5.00", spendLine(JSONObject("""{"spent_on":"2026-11-02","amount":5,"memo":null,"by":null}""")))
         assertEquals("date", contractFieldFor("spent_on")); assertEquals("amount", contractFieldFor("amount")); assertEquals("end", contractFieldFor("end_date"))
-        assertEquals(listOf("Synthetic Grant", "$2,900.00 of $10,000.00 (29%), Synthetic Funder", "Ends Dec 31, 2026 — ending soon", "2 open deliverables"),
+        assertEquals(listOf("Synthetic Grant", "$2,900.00 of $10,000.00 (29%), Synthetic Funder", "Ends December 31, 2026 — ending soon", "2 open deliverables"),
             contractRowLines(JSONObject("""{"id":1,"name":"Synthetic Grant","funder":"Synthetic Funder","amount":10000,"spent":2900,"end_date":"2026-12-31","pct":29,"open_deliverables":2,"ends_text":"— ending soon"}""")))
     }
 
@@ -308,7 +308,7 @@ class V438Test {
         assertJson("""{"contract_id":3,"op":"delete_deliverable","deliverable_id":8}""", contractOpBody("delete_deliverable", 3, 8))
         assertJson("""{"contract_id":3,"op":"delete_spend","spend_id":11}""", contractOpBody("delete_spend", 3, 11))
         assertEquals("Remove the deliverable Q3 report?", removeConfirmTitle("deliverable", "Q3 report", null, null))
-        assertEquals("Remove the spend entry $1,250.01 on Nov 2, 2026?", removeConfirmTitle("spend", null, 1250.01, "2026-11-02"))
+        assertEquals("Remove the spend entry $1,250.01 on November 2, 2026?", removeConfirmTitle("spend", null, 1250.01, "2026-11-02"))
         assertEquals(listOf("active" to "Active contracts", "closed" to "Closed contracts"), contractShowChoices())
         // Money typed as the website takes it (10 digits for contracts), and refused as it refuses it.
         assertEquals("12500000.00", moneyText("$12,500,000.00", CONTRACT_DIGITS))

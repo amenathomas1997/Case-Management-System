@@ -99,7 +99,7 @@ function dashboard_task_line(array $row, array $user, bool $team): string {
         . match (true) {
             $dl !== null && $dl < 0 => ' ' . abs($dl) . ' day' . (abs($dl) === 1 ? '' : 's') . ' overdue',
             $dl === 0 => ' (due today)',
-            $dl !== null => ' (due ' . fmt_date($row['due_date']) . ')',
+            $dl !== null => ' (due ' . fmt_date_words($row['due_date']) . ')',
             default => '',
         };
 }

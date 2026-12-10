@@ -255,6 +255,7 @@ fun ClientAiScreen(api: Api, nav: NavHostController, clientId: Int) {
     var goals by rememberSaveable { mutableStateOf("") }
     var limits by rememberSaveable { mutableStateOf("") }
     var tried by rememberSaveable { mutableStateOf("") }
+    var workContext by rememberSaveable { mutableStateOf("") }
     var resultText by rememberSaveable { mutableStateOf<String?>(null) }
     val result = resultText?.let { JSONObject(it) }
     var draft by rememberSaveable { mutableStateOf("") }
@@ -288,12 +289,14 @@ fun ClientAiScreen(api: Api, nav: NavHostController, clientId: Int) {
             Field("Goals", goals, { goals = it }, hint = "what the person wants to do", singleLine = false)
             Field("Limitations", limits, { limits = it }, hint = "optional", singleLine = false)
             Field("What they have tried", tried, { tried = it }, hint = "optional", singleLine = false)
+            // 4.45.0: as the iPhone app and the website ask it.
+            Field("Work or education context", workContext, { workContext = it }, hint = "optional: job, school or daily setting", singleLine = false)
         }
         // 4.35.0: the one summary (the assessment date refusal too), taking focus on each Save press.
         ErrorText(error, focusKey = assessPresses)
         // 4.29.0: asking has its own busy state, so Back is never held while the AI works.
         PrimaryButton("Ask the AI", busy = asking || busy, busyText = if (asking) AI_WORKING else "Please wait…", announceBusy = asking,
-            missing = if (tool == "intake" && listOf(goals, limits, tried).all { it.isBlank() }) "Still needed: Goals, Limitations or What they have tried."
+            missing = if (tool == "intake" && listOf(goals, limits, tried, workContext).all { it.isBlank() }) "Still needed: Goals, Limitations, What they have tried or Work or education context."
                 else if (tool == "remediate" && remContent.isBlank()) stillNeeded(listOf("Content")) else null) {
             if (asking) return@PrimaryButton
             error = null; resultText = null; saved = false
@@ -304,7 +307,7 @@ fun ClientAiScreen(api: Api, nav: NavHostController, clientId: Int) {
                         "recommend" -> api.call("ai_recommend", body = JSONObject().put("client_id", clientId))
                         "progress" -> api.call("ai_progress", body = JSONObject().put("client_id", clientId))
                         "remediate" -> api.call("ai_remediate", body = remediateBody(remMode, remContent, clientId))
-                        "intake" -> api.call("ai_intake", body = JSONObject().put("client_id", clientId).put("goals", goals.trim()).put("limitations", limits.trim()).put("tried", tried.trim()).put("context", ""))
+                        "intake" -> api.call("ai_intake", body = JSONObject().put("client_id", clientId).put("goals", goals.trim()).put("limitations", limits.trim()).put("tried", tried.trim()).put("context", workContext.trim()))
                         else -> api.call("ai_draft", body = JSONObject().put("type", "case").put("client_id", clientId))
                     }
                     resultText = r.toString()

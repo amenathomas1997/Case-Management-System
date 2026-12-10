@@ -31,6 +31,7 @@ if (!function_exists('staff_guide_topics')) {
             ]],
             'guide-training' => ['How do I set up assessments, tracks, goals and homework?', [
                 'guide-homework-draft' => 'How do I draft homework from a session note?',
+                'guide-quizzes' => 'How do I give a client a practice quiz?',
             ]],
             'guide-sessions' => ['How do I schedule and log a session?', [
                 'guide-log-session' => 'How do I record a session (hours and note)?',
@@ -215,7 +216,7 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
       <li>Administration (administrators only): team, permissions, sign-in, forms, email, data retention and AI settings.</li>
     </ul></li>
 </ul>
-<p>After the six groups come three more items: Notifications (with the number unread), the Site search box and the Sign out button. Save your work before you sign out.</p>
+<p>After the six groups come three more items: Alerts (with the number unread), the Site search box and the Sign out button. Save your work before you sign out.</p>
 
 <?= $sgH(4, 'guide-breadcrumbs') ?>
 <p>The breadcrumbs are a short list at the start of Main content. Their landmark is called Breadcrumb. They show where the page sits, starting from Dashboard.</p>
@@ -244,7 +245,7 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
   <li>Services: 5 Session schedule · G Group programs · H Assistive technology services · O Goal &amp; assessment templates</li>
   <li>Equipment: 7 Equipment &amp; loans · B Device purchases · V Device follow-ups</li>
   <li>Billing, compliance &amp; reports: 8 Invoices · K Grants &amp; contracts · P Authorizations &amp; compliance · J Incident reports · Y Business analytics</li>
-  <li>Help &amp; account: W Staff knowledge base · X AI tools · U User guide · A My Account · Z Administration · 9 Notifications</li>
+  <li>Help &amp; account: W Staff knowledge base · X AI tools · U User guide · A My Account · Z Administration · 9 Alerts</li>
   <li>Getting around: 0 Go to main menu · M Skip to main content · S Site search</li>
   <li>N opens the page's add form: Add a task, Schedule a session, Add a note, Loan an item out, Report an incident, New contract, New device request, or the Add form in a template library.</li>
   <li>T, on a training track, moves to the Record a session form; N there moves to its session note.</li>
@@ -299,7 +300,7 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
   <li>Press H to move through the groups: Overdue, Due today, This week, Later and No date.</li>
   <li>Follow an item's link to do the work. Items include tasks, referral follow-ups, session outcomes, documentation flags, expiring authorizations, homework and AT service deadlines.</li>
   <li>Open Session schedule. Check Ended sessions awaiting an outcome first.</li>
-  <li>Check Notifications, Client &amp; counselor messages and Client portal requests.</li>
+  <li>Check Alerts, Client &amp; counselor messages and Client portal requests.</li>
 </ol>
 <p>On My account, under How alerts reach you, Email me about alerts can be: Urgent ones at once, and daily (a client's request, message or call for help is emailed straight away); Once a day (a count of unread alerts); or Never, which is where everyone starts. The email never names the client. Session schedule, Tasks, Invoices and Client portal requests each have a form listing items with checkboxes, to act on several at once.</p>
 <p>Reading an alert does not finish the work. Update the record, then mark the task done.</p>
@@ -400,7 +401,7 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
   <li>As the client makes progress, use the goal's progress controls and choose Record. Open History to see earlier entries.</li>
   <li>Under Homework, fill in Assign homework and choose Assign.</li>
 </ol>
-<p>A track page starts with On this page links: Service authorization, Log a session, Case notes, SMART goals, Homework and Billable expenses. Billing and statements is collapsed near the top. It holds the billing exports and statements.</p>
+<p>A track page starts with On this page links: Service authorization, Log a session, Case notes, SMART goals, Homework, Practice quizzes and Billable expenses. Billing and statements is collapsed near the top. It holds the billing exports and statements.</p>
 <p>Homework support (in Daily work &amp; review) shows a client's practice updates. If AI is turned on, Draft homework adaptations for review suggests changes. Nothing changes until you save the assignment yourself. A practice update is evidence to review. It does not complete a goal.</p>
 
 <?= $sgH(4, 'guide-homework-draft') ?>
@@ -410,6 +411,19 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
   <li>The page reloads with the Assign homework form filled in and a message that starts “Draft from the note”. Read the title, instructions and due date, and change anything that is wrong or missing.</li>
   <li>Choose Assign. Nothing is saved until you do.</li>
 </ol>
+
+<?= $sgH(4, 'guide-quizzes') ?>
+<p>A practice quiz is a short set of multiple-choice or true or false questions. The client answers it in their portal, as many times as they like, with no time limit. You see every attempt.</p>
+<ol>
+  <li>On the track page, go to Practice quizzes. Choose Write a practice quiz. If AI is turned on, you can choose Draft a practice quiz with AI instead, and say what the quiz is about: a topic you type, a curriculum skill, or the track's last 3 session notes.</li>
+  <li>The quiz opens as a draft. The client cannot see a draft. Read each question, check the right answer, and change anything that is wrong. An AI draft can be wrong. To change the order, use Move question up or Move question down on a question.</li>
+  <li>Tick “I reviewed this question” on every question. A quiz cannot be assigned until every question is ticked.</li>
+  <li>Choose Save and assign. The client gets an email with their portal link. If they agreed to texts, they also get a text. It goes out with the next round of text reminders, in the morning or the evening, as a homework text does. The quiz itself is never in the email or the text.</li>
+  <li>To see how the client did, open the quiz from the track page and go to Results. Each attempt shows the client's answer to every question.</li>
+</ol>
+<p>An assigned quiz cannot be changed. To change it, choose Copy as a draft, edit the copy, and assign it. Close a quiz when the client should stop answering it. They can still read their results.</p>
+<p>What is sent to the AI service: the topic or skill, the technology and the track title. Session notes are sent only with the client's name and contact details replaced by placeholders, and only while identifier redaction is turned on in AI assistant settings.</p>
+<p>If the quiz was drafted from a curriculum skill, its results page has Record competency. The quiz score does not set the level. You choose it.</p>
 
 <?= $sgH(3, 'guide-sessions') ?>
 <p>Scheduling a session is a plan. Logging hours records the work you did. A case note records what happened. Completed work needs hours and a note, and both forms let you write the note in the same place as the hours: they are saved together.</p>
@@ -598,7 +612,7 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
 <p>Open Incident reports and choose Privacy incidents, then Report a privacy incident. Choose the kind (for example a misdirected email or report, or a lost device), the date it was discovered, the client affected and what happened. An administrator is told at once. The notice deadline is 60 days from discovery. On the incident, an administrator records the risk assessment (what information, who received it, whether it was viewed, how the risk was reduced), adds everyone affected, records each notice sent, and closes it. A task appears two weeks before the deadline. Each affected client has a link to their access history in the audit log.</p>
 
 <?= $sgH(4, 'guide-records-request') ?>
-<p>A client can ask in their portal for a copy of their records or a correction. It appears in Client requests with a due date 30 days ahead, and as a task. For a copy, choose Publish a copy to the portal: an accessible page with their details, training, sessions, case notes, assessments, loans, consents and releases (no billing) is added under Resources in their portal. Then set the request to Done and type the outcome the client sees, for example Published to your portal. For a correction, fix the record (a locked note gets an addendum), then set it to Done with what was corrected, or to Declined with the reason.</p>
+<p>A client can ask in their portal for a copy of their records or a correction. It appears in Client portal requests with a due date 30 days ahead, and as a task. For a copy, choose Publish a copy to the portal: an accessible page with their details, training, sessions, case notes, assessments, loans, consents and releases (no billing) is added under Resources in their portal. Then set the request to Done and type the outcome the client sees, for example Published to your portal. For a correction, fix the record (a locked note gets an addendum), then set it to Done with what was corrected, or to Declined with the reason.</p>
 
 <?= $sgH(4, 'guide-lost-phone') ?>
 <p>Open My Account and find Phones and Macs signed in to the app (a Mac is listed with "(Mac app)" after its name). Choose Report lost and wipe next to that phone or Mac. The next time it connects, the app removes its drafts, any entries waiting to be sent and its saved lists, and signs out; entries not yet sent are lost. Then change your password, and report a privacy incident if client information may have been seen. An administrator can do the same for anyone on the Users page. Sign out signs one phone or Mac out without wiping it. The app keeps nothing between uses on an iPhone without a passcode, so set one.</p>
@@ -675,7 +689,16 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
 <?= $sgH(4, 'guide-report-utilization') ?>
 <p>Each staff member's billable hours and value for a period, compared with their expected capacity.</p>
 <?= $sgH(4, 'guide-report-capacity') ?>
-<p>Booked session hours compared with each instructor's available hours. It also shows authorized hours not yet scheduled. The last section, Authorized hours versus hours left, lists for each instructor and the chosen period the hours authorized on their clients' active tracks, the hours logged, the hours remaining, the sessions still ahead and the hours available (weekly hours times the weeks in the period), with one sentence per instructor saying how many hours are free or by how many hours they are over capacity. Also linked from Session schedule.</p>
+<p>Booked session hours compared with each instructor's available hours. It also shows authorized hours not yet scheduled. Also linked from Session schedule.</p>
+<p>The last section is Authorized hours versus hours left. For each instructor and the period you chose, it lists:</p>
+<ul>
+  <li>the hours authorized on their clients' active tracks;</li>
+  <li>the hours logged;</li>
+  <li>the hours remaining;</li>
+  <li>the sessions still ahead;</li>
+  <li>the hours available. This is their weekly hours times the weeks in the period.</li>
+</ul>
+<p>One sentence for each instructor says how many hours are free, or by how many hours they are over capacity.</p>
 <?= $sgH(4, 'guide-report-scheduled') ?>
 <p>An administrator can have the outcome report and the funder outcome report emailed automatically once a month, as plain text, under Scheduled reports on the Administration page: choose the reports, the recipients, the day of the month (1 to 28) and whether each report covers the previous month or the previous quarter. Each send is recorded in the audit log as report.scheduled. The figures are the same as on the report pages.</p>
 <?= $sgH(4, 'guide-report-risk') ?>
@@ -758,12 +781,12 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
 <p>With no connection, notes, hours, check-ins, device follow-ups, expenses, goal progress, completed tasks and completed homework are kept on the phone. They are sent when the connection comes back, each only once. Do not enter them again. Check later that they appear on the website.</p>
 
 <?= $sgH(4, 'iphone-limits') ?>
+<p>Administrators can do their work in the app too: Administration, under More, has Settings, User management, Software update and the rest of the website's administration pages. Before a change to who can sign in, to where mail goes or to what the system runs, the app asks for your password and a code again. Connecting QuickBooks and downloading the app kit are done on the website.</p>
 <p>Some work is only on the website:</p>
 <ul>
   <li>Billing all unbilled work, and other invoice changes.</li>
   <li>Editing templates.</li>
   <li>Analytics charts and funder reports.</li>
-  <li>User administration.</li>
   <li>Equipment import and QR labels.</li>
   <li>Merging and exporting client records.</li>
 </ul>

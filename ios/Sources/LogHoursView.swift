@@ -47,6 +47,19 @@ struct LogHoursView: View {
     @State private var authorizationAck = false
     /// The date box's unreadable text, which Log hours refuses (4.43.0).
     @State private var typed = TypedEntries()
+    /// 4.45.0: the client's acknowledgement of the visit, as the Android app's Log hours takes
+    /// it: a typed name (log_hours signed_name) and a drawn signature (signature_b64, a PNG in
+    /// base64 from HoursSignatureSheet). Both are optional and sent with the entry; neither is
+    /// kept in the draft on the device (a signature is not left behind for a later entry).
+    @State private var signedName = ""
+    @State private var signature: String?
+    @State private var showingSignature = false
+
+    private var trimmedSignedName: String { signedName.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// What closing the form would throw away: the typed entry, a typed name or a signature.
+    private var hasUnsaved: Bool { hasEntry || signature != nil || !trimmedSignedName.isEmpty }
+    /// The client of the chosen track, for the signature sheet's words.
+    private var signerName: String { tracks.first(where: { $0.id == selectedTrack })?.client ?? "" }
 
     /// The description as it is sent: spaces or blank lines alone are no description.
     private var trimmedDescription: String { descriptionText.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -93,6 +106,14 @@ struct LogHoursView: View {
                     // an empty form picks up the new track's draft, if there is one. "Choose…"
                     // keeps the draft where it is, under the last track.
                     let oldTrack = draftTrackId
+                    // A signature or typed name was the other client's: removed, and said.
+                    if let oldTrack, let newValue, oldTrack != newValue,
+                       signature != nil || !trimmedSignedName.isEmpty,
+                       tracks.first(where: { $0.id == oldTrack })?.client != track?.client {
+                        signature = nil
+                        signedName = ""
+                        announce("The client signature and typed name were removed: they were for another client.")
+                    }
                     if let newValue { draftTrackId = newValue }
                     if hasEntry {
                         if let oldTrack, let newValue, oldTrack != newValue { clearDraft(oldTrack) }
@@ -102,23 +123,23 @@ struct LogHoursView: View {
                     }
                     if let tid = newValue { Task { await loadGoals(tid) } }
                 }
-                Picker("Service this visit", selection: $serviceType) {
+                HelpedPicker("Service this visit", errorName: "Service this visit", selection: $serviceType) {
                     ForEach(serviceTypes, id: \.self) { Text($0) }
                 }
                 // The RSA category delivered this visit — offered when the
                 // track's program (bundle) covers more than one category.
                 if visitCategories.count > 1 {
-                    Picker("Rehabilitation Services Administration (RSA) category this visit", selection: $rsaCategory) {
+                    HelpedPicker("Rehabilitation Services Administration (RSA) category this visit", errorName: "RSA category this visit", selection: $rsaCategory) {
                         ForEach(visitCategories, id: \.self) { Text($0) }
                     }
                 } else if let only = visitCategories.first {
                     LabeledContent("Rehabilitation Services Administration (RSA) category", value: only)
                 }
                 if !openGoals.isEmpty {
-                    Picker("Goal this session advanced", selection: $selectedGoal) {
+                    HelpedPicker("Goal this session advanced", errorName: "Goal this session advanced", selection: $selectedGoal) {
                         Text("None").tag(nil as Int?)
                         ForEach(openGoals) { g in
-                            Text(g.specificGoal).lineLimit(2).tag(g.id as Int?)
+                            Text(g.specificGoal).tag(g.id as Int?)   // whole, never cut to two lines (4.45.0, IP20)
                         }
                     }
                 }
@@ -136,7 +157,28 @@ struct LogHoursView: View {
                                prompt: "What did you work on?", lines: 3...8, errorName: "Description")
                 // The session's case note, saved with the hours in one step (as on the website).
                 CaptionedField(label: "Session note (optional)", text: $sessionNote,
-                               prompt: "Progress, concerns, plan for next time", lines: 3...12)
+                               prompt: "Progress, concerns, plan for next time", lines: 3...12, errorName: "Session note")
+                // 4.45.0: the client's acknowledgement, as the Android app's form has it.
+                CaptionedField(label: ClientParity.hoursSignedNameLabel, text: $signedName, errorName: "Client's typed name")
+                if signature == nil {
+                    Button { showingSignature = true } label: {
+                        Label("Add client signature (optional)", systemImage: "signature")
+                    }
+                    .disabled(busy)
+                    .helpInLabel(Platform.onDevice("Hand the phone to the client to sign. The app locks when they finish; this form stays as it is."), label: "Add client signature (optional)")
+                    .errorField("Client signature")
+                } else {
+                    Text("Client signature drawn. It is sent with these hours.")
+                        .errorField("Client signature")
+                    Button(role: .destructive) {
+                        signature = nil
+                        announce("Client signature removed.")
+                    } label: {
+                        Label("Remove client signature", systemImage: "trash")
+                    }
+                    .destructiveTint()
+                    .disabled(busy)
+                }
                 Button {
                     Task { await submit() }
                 } label: {
@@ -150,7 +192,7 @@ struct LogHoursView: View {
                 .disabled(busy || selectedTrack == nil)
                 .accessibilityLabel("Log hours")
                 .accessibilityValue(busy ? "Saving hours" : "")
-                .accessibilityHint(selectedTrack == nil ? "Available once a training track is chosen." : "")
+                .helpInLabel(selectedTrack == nil ? "Available once a training track is chosen." : "", label: "Log hours")
             }
             .navigationTitle("Log hours")
             .toolbar {
@@ -158,7 +200,7 @@ struct LogHoursView: View {
                 // while an entry is being logged (a refusal would land on a closed sheet), and it
                 // asks first when an entry has been typed but not logged.
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { if hasEntry { askingDiscard = true } else { dismiss() } }
+                    Button("Done") { if hasUnsaved { askingDiscard = true } else { dismiss() } }
                         .disabled(busy)
                 }
                 // The same Log hours as the button at the end of the form, where the other forms
@@ -171,7 +213,7 @@ struct LogHoursView: View {
                         .accessibilityInputLabels(["Log", "Log hours"])
                 }
             }
-            .discardChangesGuard(hasChanges: hasEntry, busy: busy, question: "Discard the hours entry you have not logged?",
+            .discardChangesGuard(hasChanges: hasUnsaved, busy: busy, question: "Discard the hours entry you have not logged?",
                                  asking: $askingDiscard) {
                 if let tid = draftTrackId ?? selectedTrack { clearDraft(tid) }
                 dismiss()
@@ -190,6 +232,9 @@ struct LogHoursView: View {
             .onValueChange(of: selectedGoal) { _ in saveDraft() }
             .task { await loadTracks() }
             .screenRefreshable { await loadTracks() }
+            .sheet(isPresented: $showingSignature) {
+                HoursSignatureSheet(clientName: signerName) { png in signature = png }
+            }
         }
     }
 
@@ -398,6 +443,9 @@ struct LogHoursView: View {
         if withNote { body["session_note"] = trimmedNote }
         // Only once the person turned it on, in answer to the server's authorization problem.
         if authorizationIssue != nil && authorizationAck { body["authorization_ack"] = true }
+        // 4.45.0: the client's signature and typed name (the server keeps 120 characters).
+        if let signature { body["signature_b64"] = signature }
+        if !trimmedSignedName.isEmpty { body["signed_name"] = String(trimmedSignedName.prefix(ClientParity.signedNameLimit)) }
         var refusedFields: [String: String] = [:]
         do {
             let result: LogHoursResult = try await api.call("log_hours", body: body, refusal: { refusedFields = ($0["errors"] as? [String: String]) ?? [:] })
@@ -419,6 +467,8 @@ struct LogHoursView: View {
             descriptionText = ""
             mileage = ""
             sessionNote = ""
+            signature = nil
+            signedName = ""
             idemKey = UUID().uuidString     // the next entry is a new one
             clearAuthorizationIssue()
         } catch APIError.network {
@@ -431,6 +481,8 @@ struct LogHoursView: View {
                 descriptionText = ""
                 mileage = ""
                 sessionNote = ""
+                signature = nil
+                signedName = ""
                 idemKey = UUID().uuidString
                 clearAuthorizationIssue()
             } catch {
@@ -442,12 +494,15 @@ struct LogHoursView: View {
             let problem = message.dropLast(Self.authorizationConfirmSuffix.count).trimmingCharacters(in: .whitespaces)
             authorizationIssue = problem
             authorizationAck = false
-            showFormError(problem + " To log these hours anyway (the authorization is being renewed or amended), turn on “Log it anyway” just below this message, then tap Log hours again.", in: &self.error)
+            showFormError(problem + Platform.pointerWords(" To log these hours anyway (the authorization is being renewed or amended), turn on “Log it anyway” just below this message, then tap Log hours again."), in: &self.error)
         } catch {
             // Tied to the field the server names (4.34.0: errors.hours, errors.description).
             // The server's whole text in the summary; the first field it names (in form order) is tied.
+            // 4.45.0: every field of the form, and the refusals that name theirs only in their
+            // words ("Work date …", "Goal this session advanced …"), as the Android app.
             let field = [("hours", "Hours"), ("mileage", "Mileage"), ("description", "Description")]
                 .first(where: { refusedFields[$0.0] != nil })?.1
+                ?? ClientParity.logHoursField(errors: refusedFields, message: error.localizedDescription)
             showFormError(error.localizedDescription, in: &self.error, field: field)
         }
         busy = false

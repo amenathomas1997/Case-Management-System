@@ -105,9 +105,9 @@ $stmt = db()->prepare($sql);
 $stmt->execute($params);
 $clients = $stmt->fetchAll();
 
-page_header($showArchived ? 'Archived clients' : 'Clients', $user, 'clients');
+page_header($showArchived ? 'Archived clients' : 'Client records', $user, 'clients');
 ?>
-<h1><?= $showArchived ? 'Archived clients' : 'Clients' ?></h1>
+<h1><?= $showArchived ? 'Archived clients' : 'Client records' ?></h1>
 <div class="page-actions">
   <a class="btn btn-primary" href="client_edit.php">Add client</a>
   <?php if (can('admin')): ?>

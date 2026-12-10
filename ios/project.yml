@@ -16,7 +16,9 @@ options:
 #                       Mac app uses the same set, which needs its Mac sizes too (AppIcon has them)
 #   CMS_MAC_BUNDLE_ID   the Mac app's own ID (4.41.0): CMS_BUNDLE_ID with ".mac" added, lower
 #                       case only (the Microsoft sign-in hands back to the Mac app through a link
-#                       named after it, and the website knows the Mac app by the ".mac" ending)
+#                       named after it, and the website knows the Mac app by the ".mac" ending);
+#                       its widget (4.45.0) is <that id>.widget, and the container the two share
+#                       is named after your team by the signing itself (nothing to set)
 #   CMS_MAC_DOWNLOAD_URL where staff download a newer Mac app (the Download button in the Mac
 #                       app's sidebar); leave it empty to hide that button
 # A build of your own can instead keep these in ios/Private.xcconfig (git-ignored; read through
@@ -68,6 +70,16 @@ schemes:
       config: Debug
       targets:
         - CaseManagementUITests
+# The Mac app's version and build, once, for the Mac app and its widget (4.45.0 round 2, IOS2-2):
+# both targets take this group, so both have real MARKETING_VERSION / CURRENT_PROJECT_VERSION
+# build settings and Xcode writes them into each Info.plist on every build, clean or not. (A
+# script used to copy the numbers into the built widget; on any build after the first, Xcode
+# wrote the widget's Info.plist again after the script and the widget went out as version 0.)
+# The version is still written in three places: the iPhone app, its widget, and here.
+settingGroups:
+  macVersion:
+    MARKETING_VERSION: "4.45.0"
+    CURRENT_PROJECT_VERSION: "77"
 targets:
   CaseManagement:
     type: application
@@ -87,8 +99,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID)
-        MARKETING_VERSION: "4.44.1"
-        CURRENT_PROJECT_VERSION: "76"
+        MARKETING_VERSION: "4.45.0"
+        CURRENT_PROJECT_VERSION: "77"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
@@ -126,8 +138,10 @@ targets:
         ITSAppUsesNonExemptEncryption: false
   # 4.41.0: the Mac app. The iPhone app's Sources are shared (Sources/PlatformCompat.swift lets
   # them build for macOS); Mac/ holds what only the Mac has (its window, sidebar and menus, and
-  # from 4.42.0 recording a call's sound: Mac/MacCallCapture.swift). Not on the Mac: the widget,
-  # Siri shortcuts, the voice assistant and the UI tests.
+  # from 4.42.0 recording a call's sound: Mac/MacCallCapture.swift). From 4.45.0 the Mac has the
+  # voice assistant, the Siri and Shortcuts intents (Sources/AppIntents.swift) and the "Today's
+  # sessions" widget (target CaseManagementMacWidget, below, embedded here). Not on the Mac: the
+  # UI tests.
   # Direct download, signed with Developer ID and notarized (not the Mac App Store).
   CaseManagementMac:
     type: application
@@ -138,14 +152,18 @@ targets:
     deploymentTarget: "14.2"
     sources:
       - path: Sources
-        excludes:
-          - AppIntents.swift
-          - WidgetShared.swift
       - Mac
+    dependencies:
+      - target: CaseManagementMacWidget
     entitlements:
       path: Mac/CaseManagementMac.entitlements
       properties:
         com.apple.security.app-sandbox: true
+        # 4.45.0: the container the app shares with its widget (Sources/WidgetShared.swift). On
+        # macOS a group named after the signing team (its ID, a dot, then the Mac app's ID)
+        # needs no provisioning profile, so it works for a Developer ID build. The team's ID
+        # comes from the signing itself and is never written here.
+        com.apple.security.application-groups: [$(TeamIdentifierPrefix)$(CMS_MAC_BUNDLE_ID)]
         com.apple.security.network.client: true
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.files.downloads.read-write: true
@@ -154,14 +172,14 @@ targets:
         com.apple.security.device.audio-input: true
         keychain-access-groups: [$(AppIdentifierPrefix)$(CMS_MAC_BUNDLE_ID)]
     settings:
+      # The version and build: the macVersion group above, shared with the widget.
+      groups: [macVersion]
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_MAC_BUNDLE_ID)
         # The scheme names the product CaseManagementMac.app; mac-release.sh gives the app its
         # display name before zipping, and the menu bar and Dock use CFBundleName below.
         PRODUCT_NAME: CaseManagementMac
         PRODUCT_MODULE_NAME: CaseManagementMac
-        MARKETING_VERSION: "4.44.1"
-        CURRENT_PROJECT_VERSION: "76"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
         ENABLE_HARDENED_RUNTIME: YES
@@ -185,8 +203,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.business
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
-        NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record. Recordings stay on this Mac.
-        NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this Mac; recordings never leave it.
+        NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record and for the hands-free voice assistant. Recordings stay on this Mac.
+        NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this Mac; recordings never leave it. Spoken commands for the voice assistant are recognized on this Mac when it supports that; otherwise they are sent to Apple to be recognized.
         # 4.42.0: a call's sound, through a Core Audio process tap (Screen & System Audio Recording).
         NSAudioCaptureUsageDescription: Sound from the call app you choose (for example Zoom, FaceTime, Teams or Remote Incident Manager), or all sound on this Mac if you choose that, is recorded with your microphone when you record a session. Recordings stay on this Mac.
         ITSAppUsesNonExemptEncryption: false
@@ -208,8 +226,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID).widget
-        MARKETING_VERSION: "4.44.1"
-        CURRENT_PROJECT_VERSION: "76"
+        MARKETING_VERSION: "4.45.0"
+        CURRENT_PROJECT_VERSION: "77"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
@@ -220,6 +238,51 @@ targets:
         CFBundleDisplayName: $(CMS_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  # 4.45.0: the Mac's widget (desktop and Notification Centre): the same lines as the iPhone's,
+  # from the same source (Widget/CaseManagementWidget.swift), never a client's name. Embedded in
+  # the Mac app (Contents/PlugIns); sandboxed with hardened runtime, as macOS requires of a
+  # widget, and no other entitlement than the container it shares with the app. Xcode signs it
+  # inside the app when ios/mac-release.sh archives and exports (Developer ID), and it is
+  # notarized with the app. Its version and build are the Mac app's: both take the macVersion
+  # setting group (above `targets:`), so they are written in three places only (the iPhone app,
+  # its widget and that group), and ios/mac-release.sh refuses an app whose widget differs.
+  CaseManagementMacWidget:
+    type: app-extension
+    configFiles:
+      Debug: Overrides.xcconfig
+      Release: Overrides.xcconfig
+    platform: macOS
+    deploymentTarget: "14.2"
+    sources:
+      - path: Widget/CaseManagementWidget.swift
+      - path: Widget/PrivacyInfo.xcprivacy
+      - path: Sources/WidgetShared.swift
+    entitlements:
+      path: MacWidget/CaseManagementMacWidget.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [$(TeamIdentifierPrefix)$(CMS_MAC_BUNDLE_ID)]
+    settings:
+      groups: [macVersion]
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CMS_MAC_BUNDLE_ID).widget
+        PRODUCT_NAME: CaseManagementMacWidget
+        PRODUCT_MODULE_NAME: CaseManagementMacWidget
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: $(CMS_TEAM)
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: YES
+        SKIP_INSTALL: YES
+    info:
+      path: MacWidget/Info.plist
+      properties:
+        CFBundleDisplayName: $(CMS_DISPLAY_NAME)
+        # From the macVersion group, as the Mac app's are.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   # Accessibility audits of the app's screens (XCUITest performAccessibilityAudit, iOS 17+), with

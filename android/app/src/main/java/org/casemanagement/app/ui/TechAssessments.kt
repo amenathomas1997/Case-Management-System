@@ -54,10 +54,11 @@ fun TechAssessmentsScreen(api: Api, clientId: Int, nav: androidx.navigation.NavH
                 val id = a.optInt("id")
                 val expanded = id in open
                 val head = assessmentRowText(a.str("assessment_date"), a.str("primary_tech"))
+                // 4.45.0: the summary is in the row itself (shortened until it is opened), as the iPhone app's list.
                 val more = if (expanded) listOfNotNull(
                     a.str("primary_disability"), a.str("author")?.let { "Recorded by $it" },
                     a.str("hardware_details")?.let { "Hardware: $it" }, a.str("software_version")?.let { "Software: $it" }, a.str("summary"),
-                ) else emptyList()
+                ) else listOfNotNull(summaryPreview(a.str("summary")))
                 ListRow(listOf(head) + more, action = if (expanded) "close it" else "read it", state = if (expanded) "expanded" else "collapsed",
                     onClick = { open = if (expanded) open - id else open + id })
                 // 4.37.0: each assessment's own buttons, outside its row (S7, S9, S11).

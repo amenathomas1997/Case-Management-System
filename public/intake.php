@@ -17,8 +17,8 @@ if (!$client) { flash('Client not found.', 'error'); redirect('clients.php'); }
 scope_check_client($client, $user);
 
 if (!ai_feature_enabled('intake')) {
-    page_header('Guided intake', $user, 'clients');
-    echo '<div class="card"><h1>Guided intake</h1><p class="muted">AI-guided assessment intake is turned off. An administrator can enable it under AI assistant settings.</p><p><a href="client.php?id=' . $cid . '"><span aria-hidden="true">&larr; </span>Back to ' . h($client['name']) . '</a></p></div>';
+    page_header('AI-guided assessment intake: ' . $client['name'], $user, 'clients', [['client.php?id=' . $cid, (string)$client['name']]]);
+    echo '<div class="card"><h1>AI-guided assessment intake: ' . h($client['name']) . '</h1><p class="muted">AI-guided assessment intake is turned off. An administrator can enable it under AI assistant settings.</p><p><a href="client.php?id=' . $cid . '"><span aria-hidden="true">&larr; </span>Back to ' . h($client['name']) . '</a></p></div>';
     page_footer();
     exit;
 }
@@ -167,10 +167,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
     } else { flash($res['error'], 'error'); }
 }
 
-page_header('Guided intake', $user, 'clients');
+page_header('AI-guided assessment intake: ' . $client['name'], $user, 'clients', [['client.php?id=' . $cid, (string)$client['name']]]);
 ?>
 <p><a href="client.php?id=<?= $cid ?>"><span aria-hidden="true">&larr; </span>Back to <?= h($client['name']) ?></a></p>
-<h1>AI-guided assessment intake</h1>
+<h1>AI-guided assessment intake: <?= h($client['name']) ?></h1>
 <p class="muted">Answer the prompts; the AI drafts a structured assessment you review and save. Nothing is saved until you press Save.</p>
 
 <form method="post" action="intake.php?client=<?= $cid ?>" class="stacked" id="intake-form"><?= csrf_field() ?>

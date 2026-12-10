@@ -1,6 +1,10 @@
 import Foundation
+#if os(macOS)
+import Security
+#endif
 
-/// What the home-screen widget (and the "Today's sessions" Siri shortcut) may know about the
+/// What the widget (the iPhone's home screen; from 4.45.0 the Mac's desktop and Notification
+/// Centre too) and the "Today's sessions" Siri shortcut may know about the
 /// day: how many sessions there are, when each starts and ends, and whether it is checked in.
 /// Never a client name, location or note — the home screen is not a signed-in screen (PHI).
 /// Written by the app whenever the schedule loads from the server (ScheduleView.load), read
@@ -17,12 +21,26 @@ struct TodaySnapshot: Codable {
     let sessions: [Entry]
     let savedAt: Date
 
+    #if os(macOS)
+    /// The Mac (4.45.0): the shared container this build was signed for, read from its own
+    /// signature (the app group in its entitlements: the team's ID, a dot, the Mac app's ID),
+    /// the same from the app and its widget. Nil for a build that was not signed with one (a
+    /// test build): the app then keeps the summary in its own folder, for the "Today's
+    /// sessions" shortcut, and there is no widget to read it.
+    static let groupId: String? = {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String]
+        else { return nil }
+        return groups.first { !$0.isEmpty && !$0.hasPrefix(".") }
+    }()
+    #else
     /// group.<the app's ID> (4.6.0: from CMS_BUNDLE_ID), the same from the app and its widget.
-    static let groupId: String = {
+    static let groupId: String? = {
         var id = Bundle.main.bundleIdentifier ?? "cms"
         if id.hasSuffix(".widget") { id = String(id.dropLast(".widget".count)) }
         return "group." + id
     }()
+    #endif
     static let widgetKind = "CaseManagementWidget"
     private static let fileName = "today.json"
 
@@ -45,8 +63,20 @@ struct TodaySnapshot: Codable {
     }
 
     private static var fileURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupId)?
-            .appendingPathComponent(fileName)
+        if let groupId {
+            return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupId)?
+                .appendingPathComponent(fileName)
+        }
+        #if os(macOS)
+        // No shared container in this build: the app's own folder (never from the widget).
+        guard let id = Bundle.main.bundleIdentifier, !id.hasSuffix(".widget"),
+              let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let folder = support.appendingPathComponent(id, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(fileName)
+        #else
+        return nil
+        #endif
     }
 
     private static var encoder: JSONEncoder {

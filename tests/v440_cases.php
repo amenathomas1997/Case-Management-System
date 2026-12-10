@@ -102,7 +102,7 @@ $setting440('recording_enabled', null); $setting440('recording_spoken_notice', n
 check($st === 200 && ($d['recording'] ?? null) === ['enabled' => false, 'spoken_notice' => true, 'keep_days' => 30, 'calls' => true] && RECORDING_KEEP_DAYS === 30,
     'S1/S2: recording is off by default; me sends recording {enabled false, spoken_notice true, keep_days 30; 4.42.0: calls true once the database can keep a call}');
 [$code, $out] = $page440('ai', []);
-$recLabel440 = 'Let staff record sessions in the iPhone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member\'s microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)';   // 4.42.0: the Mac too
+$recLabel440 = 'Let staff record sessions in the phone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member\'s microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)';   // 4.42.0: the Mac too
 $noticeLabel440 = 'Say \'This session is being recorded for case notes.\' when a recording starts';
 check(str_contains($out, '<legend>Session recording in the apps</legend>')
     && str_contains($out, '<label><input type="checkbox" name="recording_enabled" value="1" > ' . $recLabel440 . '</label>')
@@ -343,9 +343,11 @@ $summary440 = 'Drafted from a session recording made in the iPhone app on ' . fm
     . $adminName440 . ' at ' . date('g:i A', strtotime($consentAt440)) . '). The recording stayed on that phone.';
 [$st, $d] = $req440('GET', 'client', [], ['id' => $cA440]);
 $byId = array_column($d['notes'], null, 'id');
-$expect440 = ['recorded_at' => $recAt440, 'duration_seconds' => 3900, 'consent_confirmed_at' => $consentAt440, 'spoken_notice' => true, 'app' => 'iPhone app', 'recorded_by_name' => $adminName440, 'summary' => $summary440,
+// 4.45.0 (WCAG 3.1.4): the apps are sent the line with the month in full; the website's pages keep $summary440.
+$summaryApp440 = str_replace(' on ' . fmt_date($recAt440) . ' (', ' on ' . date('F j, Y', strtotime($recAt440)) . ' (', $summary440);
+$expect440 = ['recorded_at' => $recAt440, 'duration_seconds' => 3900, 'consent_confirmed_at' => $consentAt440, 'spoken_notice' => true, 'app' => 'iPhone app', 'recorded_by_name' => $adminName440, 'summary' => $summaryApp440,
     'mode' => 'room', 'call_source' => null];   // 4.42.0: an iPhone recording (no mode sent) is the room
-check($st === 200 && ($byId[$recNote440]['recording'] ?? null) === $expect440 && array_key_exists('recording', $byId[$parent440]) && $byId[$parent440]['recording'] === null,
+check($st === 200 && ($byId[$recNote440]['recording'] ?? null) === $expect440 && str_contains($summaryApp440, ' on ' . date('F j, Y', strtotime($recAt440)) . ' (1 hour 5 minutes)') && array_key_exists('recording', $byId[$parent440]) && $byId[$parent440]['recording'] === null,
     'S7: the client action sends each note\'s recording (with its summary line), null for a note without one');
 [$st, $d] = $req440('GET', 'track_notes', [], ['track_id' => $tA440]);
 $byId = array_column($d['notes'], null, 'id');

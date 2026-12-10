@@ -187,8 +187,8 @@ class V436Test {
     /* R4, R5 */
 
     @Test fun passkeyWords() {
-        assertEquals("added Oct 3, 2026, last used Oct 9, 2026", passkeyDates("2026-10-03 09:00:00", "2026-10-09 12:00:00"))
-        assertEquals("added Oct 3, 2026", passkeyDates("2026-10-03 09:00:00", null))
+        assertEquals("added October 3, 2026, last used October 9, 2026", passkeyDates("2026-10-03 09:00:00", "2026-10-09 12:00:00"))
+        assertEquals("added October 3, 2026", passkeyDates("2026-10-03 09:00:00", null))
         assertEquals("Unnamed passkey", passkeyName("")); assertEquals("Work phone", passkeyName("Work phone"))
     }
 
@@ -317,8 +317,8 @@ class V436Test {
     }
 
     @Test fun bulkAndDelete() {
-        assertEquals("Call the employer, Synthetic Client, due Oct 3, 2026", bulkLabel(task()))
-        assertEquals("Call the employer, due Oct 3, 2026", bulkLabel(task(clientId = null)))
+        assertEquals("Call the employer, Synthetic Client, due October 3, 2026", bulkLabel(task()))
+        assertEquals("Call the employer, due October 3, 2026", bulkLabel(task(clientId = null)))
         assertEquals("[3,5]", bulkBody(listOf(5, 3, 5, 0)).getJSONArray("task_ids").toString())
         assertEquals("Complete the chosen tasks (2)", bulkButton(2))
         assertEquals("Nothing was completed: choose at least one open task.", BULK_NONE)
@@ -353,8 +353,8 @@ class V436Test {
     }
 
     @Test fun undoIsOfferedFifteenMinutes() {
-        assertEquals("Undo: mark the 2 alerts just marked read as unread again", undoLabel(2))
-        assertEquals("Undo: mark the 1 alert just marked read as unread again", undoLabel(1))
+        assertEquals("Undo, for 15 minutes: mark the 2 alerts just marked read as unread again", undoLabel(2))
+        assertEquals("Undo, for 15 minutes: mark the 1 alert just marked read as unread again", undoLabel(1))
         assertTrue(undoStillOffered(1_000_000L, 1_000_000L + 14 * 60_000L))
         assertFalse(undoStillOffered(1_000_000L, 1_000_000L + 15 * 60_000L))
         assertFalse(undoStillOffered(0L, 5L))
@@ -439,8 +439,8 @@ class V436Test {
         assertEquals(listOf("auth_risk", "reports_due", "equipment_due"), old.map { it.key })
         assertEquals("Synthetic Client: Keyboarding", old[0].rows[0].lines[0])
         assertNull(followupsCutText(5, 5))
-        assertEquals("expires Oct 3, 2026", releaseKindWords("Expiring", "2026-10-03"))
-        assertEquals("signed by a guardian; the client turned 18 on Oct 3, 2026", releaseKindWords("Adult", "2026-10-03"))
+        assertEquals("expires October 3, 2026", releaseKindWords("Expiring", "2026-10-03"))
+        assertEquals("signed by a guardian; the client turned 18 on October 3, 2026", releaseKindWords("Adult", "2026-10-03"))
         assertTrue(consentsIntro(365).endsWith("Send the renewal from the client's page."))
     }
 

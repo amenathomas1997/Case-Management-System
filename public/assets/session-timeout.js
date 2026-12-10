@@ -166,11 +166,14 @@
   document.addEventListener('focusin', function (event) {
     if (!dialog.hidden && !dialog.contains(event.target)) dismissButton.focus();
   });
-  ['input', 'keydown', 'pointerdown', 'focusin'].forEach(function (name) {
+  // Reading counts as being here (4.45.0): scrolling with the wheel, a finger, a switch or a
+  // screen reader's browse mode sends no key or pointer press, so a person reading a long
+  // record was treated as away. The same throttle limits the pings; the limit itself is unchanged.
+  ['input', 'keydown', 'pointerdown', 'focusin', 'scroll', 'wheel', 'touchmove'].forEach(function (name) {
     document.addEventListener(name, function () {
       if (!dialog.hidden || Date.now() - lastPing < activityInterval) return;
       keepalive();
-    }, true);
+    }, name === 'scroll' || name === 'wheel' || name === 'touchmove' ? { capture: true, passive: true } : true);
   });
   // A request that already reached the server signed in (the voice assistant, an
   // AI draft) kept the session alive there: re-arm the warning without a ping.

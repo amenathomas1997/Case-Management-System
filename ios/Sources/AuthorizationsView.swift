@@ -139,6 +139,8 @@ struct AuthorizationsView: View {
     @State private var opened: OpenedEmail?
 
     struct OpenedEmail: Identifiable, Hashable { let id: Int }
+    /// An authorization email opened from the list, on the Mac (4.45.0).
+    enum AuthorizationRoute: Hashable { case review(Int) }
 
     var body: some View {
         ErrorFocusForm(inNavigationStack: true, error: error) {
@@ -150,7 +152,12 @@ struct AuthorizationsView: View {
                 if let list {
                     if list.rows.isEmpty { Text("No authorization emails are waiting.").foregroundStyle(Color.secondaryText) }
                     ScopedForEach("email", list.rows) { row in
+                        #if os(macOS)
+                        // A route on the Mac (4.45.0, MC8), so Go › Back leaves the email.
+                        OpenButton(value: AuthorizationRoute.review(row.id)) { Text(row.text) }
+                        #else
                         NavigationLink { AuthorizationReviewView(emailId: row.id, onDismissed: dismissedHere) } label: { Text(row.text) }
+                        #endif
                     }
                 } else if error == nil {
                     ProgressView("Loading authorization emails…")
@@ -168,6 +175,11 @@ struct AuthorizationsView: View {
             }
         }
         .navigationTitle("Incoming authorizations")
+        .macRouteDestination(for: AuthorizationRoute.self) { route in
+            switch route {
+            case .review(let id): AuthorizationReviewView(emailId: id, onDismissed: dismissedHere)
+            }
+        }
         .pushedDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let e = opened { AuthorizationReviewView(emailId: e.id, onDismissed: dismissedHere) }
         }
@@ -265,19 +277,17 @@ struct AuthorizationReviewView: View {
                 }
                 if r.status == "New" {
                     Section {
-                        Picker("Which client is this for? (required)", selection: $choice) {
+                        HelpedPicker("Which client is this for? (required)", errorName: "Which client is this for?", selection: $choice) {
                             ForEach(authClientChoices(r.matches), id: \.tag) { c in Text(c.label).tag(c.tag) }
                         }
-                        .errorField("Which client is this for?")
                         if r.matches.isEmpty {
                             Text(authNoMatchText(clientNameInEmail(r))).font(.callout)
                         }
                         if choice == 0 {
-                            Picker("Another client", selection: $other) {
+                            HelpedPicker("Another client", errorName: "Another client", selection: $other) {
                                 Text("None").tag(0)
                                 ForEach(r.otherClients, id: \.id) { o in Text(o.name).tag(o.id) }
                             }
-                            .errorField("Another client")
                         }
                         if let c = r.counselor {
                             Toggle(authCounselorLabel(c), isOn: $setCounselor)
@@ -286,13 +296,16 @@ struct AuthorizationReviewView: View {
                     Section {
                         Button(busy ? "Starting…" : "Start the track from this authorization") { Task { await start(r) } }
                             .disabled(busy).frame(minHeight: 44)
-                        Button("Dismiss", role: .destructive) { askingDismiss = true }
+                        Button("Dismiss", role: .destructive) { askingDismiss = true }.destructiveTint()
                             .disabled(busy).frame(minHeight: 44)
                     }
                 }
                 Section {
-                    DisclosureGroup("The email as received") {
+                    // A button on the Mac (FoldedRows; round 1, MR2).
+                    FoldedRows(show: "Show the email as received", hide: "Hide the email as received") {
                         Text(r.emailText).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    } label: {
+                        Text("The email as received")
                     }
                 }
             } else if error == nil {

@@ -106,7 +106,11 @@ class SecureStore(context: Context) {
     fun string(key: String): String = fileFor(key).getString(key, "") ?: ""
     fun int(key: String): Int = fileFor(key).getInt(key, 0)
     fun bool(key: String): Boolean = fileFor(key).getBoolean(key, false)
-    fun put(key: String, value: String) = fileFor(key).edit { putString(key, value) }
+    /** A kept key ("cache.<account>.…") is written only for the account signed in now (4.45.0, [putKept]); any other key as before. */
+    fun put(key: String, value: String) {
+        if (key.startsWith(CACHE_PREFIX)) { putKept(KeptWrites.ownerOf(key), key, value); return }
+        fileFor(key).edit { putString(key, value) }
+    }
     fun put(key: String, value: Int) = fileFor(key).edit { putInt(key, value) }
     fun put(key: String, value: Boolean) = fileFor(key).edit { putBoolean(key, value) }
     /**
@@ -124,6 +128,24 @@ class SecureStore(context: Context) {
     @Volatile var cacheGeneration = 0L
         private set
 
+    /**
+     * 4.45.0: the account that may have anything written under "cache.<account>." now (set by Api: the
+     * one signed in; 0 for nobody). Asked at each write, under [cacheLock].
+     */
+    @Volatile var keptAccount: () -> Int = { 0 }
+
+    /**
+     * Writes a kept value (a form's draft, its retry key) for [owner], only while [owner] is the account
+     * signed in ([KeptWrites.allowed]): a save that answers after sign-out, another account's sign-in, a
+     * wipe or an ended session writes nothing back. Under [cacheLock], as [removePrefix] is, so a write
+     * and a sign-out cannot cross: whichever comes second finds the other done. False when refused.
+     */
+    fun putKept(owner: Int, key: String, value: String): Boolean = synchronized(cacheLock) {
+        if (!KeptWrites.allowed(key, owner, keptAccount())) return@synchronized false
+        fileFor(key).edit { putString(key, value) }
+        true
+    }
+
     /** Removes every key starting with [prefix] (an account's saved lists). */
     fun removePrefix(prefix: String) = synchronized(cacheLock) {
         cacheGeneration++
@@ -132,6 +154,12 @@ class SecureStore(context: Context) {
             if (ks.isNotEmpty()) file.edit { ks.forEach { remove(it) } }
         }
     }
+
+    /** 4.45.0: how many unsaved drafts (any account's) are kept on this phone: signing in to another server removes them. */
+    fun draftCount(): Int = try {
+        // One that holds only a retry key (nothing typed) is not a draft the person would lose.
+        listOf(main, cache).flatMap { it.all.entries }.filter { DRAFT_KEY.matches(it.key) && KeptWrites.draftHasText(it.value as? String ?: "") }.map { it.key }.distinct().size
+    } catch (e: Exception) { 0 }
 
     /** Written at once (the offline queue must not be lost if the app is closed straight after). */
     fun putNow(key: String, value: String): Boolean = fileFor(key).edit().putString(key, value).commit()
@@ -165,6 +193,8 @@ class SecureStore(context: Context) {
         try {
             synchronized(cacheLock) {
                 if (generation != cacheGeneration) return@withContext
+                // 4.45.0: and only for the account signed in now.
+                if (!KeptWrites.allowed(key, KeptWrites.ownerOf(key), keptAccount())) return@withContext
                 cache.edit { putString(key, value) }
             }
             if (CachePolicy.isClientRecord(key)) pruneCache(System.currentTimeMillis(), checkAge = false)
@@ -194,6 +224,8 @@ class SecureStore(context: Context) {
         const val SERVER_KEY = "serverAddress"
         const val FILE = "cms_secure"
         const val CACHE_PREFIX = "cache."
+        /** A form's unsaved draft (ui/Drafts.kt): "cache.<account>.draft.<form>". */
+        val DRAFT_KEY = Regex("""^cache\.\d+\.draft\..+""")
         /** The main file first; then the offline queue, the signing copies and the kept lists (4.27.0). */
         val FILES = listOf(FILE, "cms_queue", "cms_signing", "cms_cache")
     }

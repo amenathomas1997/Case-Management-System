@@ -1,7 +1,8 @@
 import SwiftUI
 import WidgetKit
 
-// The home-screen widget: how many sessions there are today, when the next one starts, and
+// The home-screen widget (from 4.45.0 also the Mac's, on the desktop and in Notification Centre;
+// target CaseManagementMacWidget): how many sessions there are today, when the next one starts, and
 // whether it is checked in. It reads the day summary the app saves when the schedule loads
 // (TodaySnapshot, in the shared App Group container) and never a client's name: the home
 // screen is seen by anyone holding the phone (PHI stays behind sign-in and the app lock).
@@ -93,11 +94,17 @@ struct TodayWidgetView: View {
 
     @ViewBuilder
     private var content: some View {
+        #if os(macOS)
+        // The Mac's widget (4.45.0): the same lines on white, or near black in the dark
+        // appearance, so the colours below keep their 7:1 there too.
+        layout.containerBackground(Color(nsColor: .textBackgroundColor), for: .widget)
+        #else
         if #available(iOS 17.0, *) {
             layout.containerBackground(Color(.systemBackground), for: .widget)
         } else {
             layout.padding().background(Color(.systemBackground))
         }
+        #endif
     }
 
     /// Large text in the small widget (4.30.0): four lines did not fit and the last one, the
@@ -146,6 +153,17 @@ struct TodayWidgetView: View {
 /// .secondary and green are about 3.4:1 and 2.2:1 on white. Secondary #45454F (9.5:1 on white)
 /// and #D1D1D6 (13.8:1 on black); checked in #116329 (7.4:1 on white) and #7EE787 (13.7:1 on black).
 enum WidgetColors {
+    #if os(macOS)
+    /// The same pairs on the Mac (4.45.0), chosen by the widget's light or dark appearance.
+    private static func pair(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: 1)
+        })
+    }
+    static let secondaryText = pair(light: (69, 69, 79), dark: (209, 209, 214))
+    static let checkedIn = pair(light: (17, 99, 41), dark: (126, 231, 135))
+    #else
     static let secondaryText = Color(UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 209/255, green: 209/255, blue: 214/255, alpha: 1)
@@ -156,6 +174,7 @@ enum WidgetColors {
             ? UIColor(red: 126/255, green: 231/255, blue: 135/255, alpha: 1)
             : UIColor(red: 17/255, green: 99/255, blue: 41/255, alpha: 1)
     })
+    #endif
 }
 
 @main

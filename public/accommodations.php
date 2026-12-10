@@ -221,13 +221,13 @@ if (isset($_GET['id'])) {
     $r = wa_load((int)$_GET['id'], $user);
     if (!$r) { flash('Assessment not found.', 'error'); redirect('accommodations.php'); }
     $id = (int)$r['id'];
-    page_header('Worksite assessment', $user, 'accommodations');
+    page_header('Worksite assessment: ' . $r['client_name'], $user, 'accommodations', [['client.php?id=' . (int)$r['client_id'], (string)$r['client_name']]]);
     // After a refused save, show what was typed rather than the stored values.
     $old = old_in('save_assessment') !== '' && old_in('id') === (string)$id;
     $v = fn(string $k): string => $old ? old_in($k) : (string)($r[$k] ?? '');
     ?>
     <p><a href="accommodations.php"><span aria-hidden="true">&larr; </span>All assessments</a></p>
-    <h1>Worksite assessment <?= wa_badge($r['status']) ?></h1>
+    <h1>Worksite assessment: <?= h($r['client_name']) ?> <?= wa_badge($r['status']) ?></h1>
     <p class="muted">For <a href="client.php?id=<?= (int)$r['client_id'] ?>"><?= h($r['client_name']) ?></a>
       <?= $r['employer'] ? ' · ' . h($r['employer']) : '' ?><?= $r['job_title'] ? ' · ' . h($r['job_title']) : '' ?></p>
     <div class="page-actions"><a class="btn btn-secondary btn-sm" href="accommodations.php?report=<?= $id ?>">Download recommendation report</a></div>
@@ -307,9 +307,9 @@ $cq = db()->prepare("SELECT id, name FROM clients WHERE status NOT LIKE 'Closed%
 $cq->execute($scoped ? [(int)$user['id']] : []);
 $clients = $cq->fetchAll();
 
-page_header('Accommodations', $user, 'accommodations');
+page_header('Accommodation assessments', $user, 'accommodations');
 ?>
-<h1>Job accommodation &amp; worksite assessments</h1>
+<h1>Accommodation assessments</h1>
 <p class="muted">On-site job assessments, the barriers found, and recommended accommodations — from scheduling through follow-up<?= $scoped ? ' (your caseload)' : '' ?>.</p>
 
 <div class="grid grid-4">

@@ -438,7 +438,7 @@ function api_437(string $action, array $input, int $userId): ?array {
             }, client_timeline($cid, $userId));
             return ['ok' => true,
                 'status_days' => array_map(fn($s, $d) => ['status' => (string)$s, 'days' => (int)$d, 'text' => $s . ': ' . $d . ' day' . ((int)$d === 1 ? '' : 's')], array_keys($sd['days']), $sd['days']),
-                'status_summary' => $sd['days'] ? $sd['total'] . ' day' . ($sd['total'] === 1 ? '' : 's') . ' since the record was created on ' . fmt_date($sd['since']) . '; now ' . $st->fetchColumn() . '.' : 'No status history.',
+                'status_summary' => $sd['days'] ? $sd['total'] . ' day' . ($sd['total'] === 1 ? '' : 's') . ' since the record was created on ' . fmt_date_words($sd['since']) . '; now ' . $st->fetchColumn() . '.' : 'No status history.',
                 'events' => $events, 'total' => count($events)];
         }
 

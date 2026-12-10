@@ -369,10 +369,14 @@ struct InvoicesView: View {
                         Text(choice.label).tag(choice.tag)
                     }
                 }
-                TextField("Invoice month (year and month it was created, as YYYY-MM)", text: $month)
-                    .keyboardType(.numbersAndPunctuation)
+                // 4.45.0 (IP4): each field's name stays above it, and the month's format under
+                // it. The placeholder was the only name: faint (1.73:1), cut off on one line
+                // ("Invoice month (year and month it was created, as YYYY-MM)") and gone once
+                // anything was typed.
+                CaptionedField(label: "Invoice month", text: $month, prompt: "YYYY-MM", keyboard: .numbersAndPunctuation,
+                               hint: "The year and month it was created, as YYYY-MM.")
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Invoice number or client", text: $q)
+                CaptionedField(label: "Invoice number or client", text: $q)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onSubmit { applyFilters() }
             }
@@ -459,8 +463,8 @@ struct InvoicesView: View {
             Button { pendingSubmit = inv } label: {
                 Label("Mark submitted", systemImage: "paperplane").frame(minHeight: 44)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            .borderedButton()
+            .controlSize(.largeTarget)
             .accessibilityLabel("Mark invoice \(inv.invoiceNumber) submitted")
             .accessibilityInputLabels(["Mark submitted", "Mark invoice \(inv.invoiceNumber) submitted"])
         }
@@ -603,7 +607,9 @@ private struct DraftSubmitActions: ViewModifier {
     func body(content: Content) -> some View {
         if isDraft {
             content
-                .swipeActions { Button("Mark submitted", action: action).tint(.brandTeal) }
+                // White words on a fill that stays dark teal: 10.14:1 in both appearances
+                // (4.45.0, IP3: the dark appearance's light teal left them at 1.48:1).
+                .swipeActions { Button("Mark submitted", action: action).tint(Color.tealFill) }
                 .accessibilityAction(named: "Mark submitted", action)
         } else {
             content

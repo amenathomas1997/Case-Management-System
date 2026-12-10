@@ -7,9 +7,10 @@ declare(strict_types=1);
 const BOOKING_STATUSES = ['Requested', 'Confirmed', 'Completed', 'Cancelled'];
 const BOOKING_COST_HINT = 'Enter the estimated cost in dollars and cents, for example 125.50 (no more than 99,999,999.99), or leave it blank.';
 
-/** When a booking is needed, as spoken in labels and messages. */
+/** When a booking is needed, as spoken in labels and messages: "Fri Nov 20, 2026 2:00 PM" on the
+ *  website, "Friday, November 20, 2026, 2:00 PM" in the apps (4.45.0, dates_in_full()). */
 function booking_when(?string $neededAt): string {
-    return $neededAt ? date('D M j, Y g:i A', strtotime($neededAt)) : 'no date set';
+    return $neededAt ? date(dates_in_full() ? 'l, F j, Y, g:i A' : 'D M j, Y g:i A', strtotime($neededAt)) : 'no date set';
 }
 
 /** The estimated cost as typed: a dollar sign, spaces and thousands commas are dropped (the apps

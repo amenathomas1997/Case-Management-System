@@ -7,7 +7,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -173,6 +172,8 @@ private fun EvalReportForm(api: Api, nav: NavHostController, assessmentId: Int, 
     val scope = rememberCoroutineScope()
     val signer = r.optString("signer")
     val a = r.optJSONObject("assessment") ?: JSONObject()
+    // 4.45.0: an AI draft counts as something to lose, so Back asks before discarding it.
+    val edits = LocalFormEdits.current
     HoldBackWhileSaving(sending)
     Page {
         Heading(evalButtonLabel(shortDate(a.str("date"))), large = true)
@@ -181,7 +182,7 @@ private fun EvalReportForm(api: Api, nav: NavHostController, assessmentId: Int, 
         NoticeText(notice)
         ErrorText(error, focusKey = presses)
         EVAL_SECTIONS.forEach { (k, label) ->
-            Field(label, sections[k] ?: "", { v -> sections = sections + (k to v); errors = errors - k }, singleLine = false, minLines = 4, error = errors[k], enabled = !drafting)
+            Field(label, sections[k] ?: "", { v -> sections = sections + (k to v); errors = errors - k }, singleLine = false, minLines = 4, error = errors[k], readOnly = drafting)
         }
         if (flag(r, "ai", true) && api.aiHas("draft")) {
             Heading("Draft with AI")
@@ -194,7 +195,7 @@ private fun EvalReportForm(api: Api, nav: NavHostController, assessmentId: Int, 
                     try {
                         val d = api.call("ai_eval_draft", body = JSONObject().put("assessment_id", assessmentId).put("sections", evalSectionsBody(sent)))
                         val got = evalSections(d)
-                        if (got.isNotEmpty()) sections = mergeSections(sent, sections, got)
+                        if (got.isNotEmpty()) { sections = mergeSections(sent, sections, got); edits?.dirty = true }
                         notice = listOfNotNull(d.str("message"), if (flag(d, "truncated")) AI_INCOMPLETE else null,
                             placeholderNote(got.values.joinToString("\n"))).joinToString(" ")
                     } catch (e: ApiException) { presses++; error = e.message } finally { drafting = false }
@@ -330,7 +331,7 @@ private fun AmendmentBody(api: Api, nav: NavHostController, clientId: Int, track
         amendmentBurnDown(d).forEach { ListRow(listOf(it)) }
         Heading("Amendment request letter")
         d.str("ai_note")?.let { Text(it) }
-        Field("Letter", letter, { letter = it }, singleLine = false, minLines = 8, enabled = !aiBusy)
+        Field("Letter", letter, { letter = it }, singleLine = false, minLines = 8, readOnly = aiBusy)
         if (api.aiHas("draft")) SecondaryButton(if (aiBusy) "Drafting…" else "Draft with AI") {
             if (replaceDraftAsk(letter != serverLetter, separate)) askReplace = true else draft()
         }
@@ -520,7 +521,7 @@ fun LettersScreen(api: Api, nav: NavHostController, clientId: Int) {
             presses++; busy = true; error = null; notice = null; errors = emptyMap()
             scope.launch {
                 try {
-                    val res = api.callOnce("save_letter", letterBody(clientId, how, title, body, lang, toPortal), idem, { idem = it }, "the letter")
+                    val res = api.callOnce("save_letter", letterBody(clientId, how, title, body, lang, toPortal, shownKey), idem, { idem = it }, "the letter")
                     // Saved: the screen closes, so it cannot be saved twice.
                     Flash.pending = closeAfterSend(res, if (how == "note") "The letter was kept as a case note." else "The letter was saved to the client's documents.")
                     openedBody = body; openedTitle = title
@@ -539,9 +540,9 @@ fun LettersScreen(api: Api, nav: NavHostController, clientId: Int) {
                 if (switchLetterAsk(edited, letters.firstOrNull { it.first == k }?.second ?: "letter") != null) askSwitch = k else { notice = null; key = k }
             }
             Text(LETTER_FILLED_IN)
-            Field(LETTER_TITLE_LABEL, title, { title = it }, error = errors["title"], enabled = !aiBusy)
+            Field(LETTER_TITLE_LABEL, title, { title = it }, error = errors["title"], readOnly = aiBusy)
             Choice(letterLangLabel(flag(r, "prefers_spanish")), lang, listOf("en" to "English", "es" to "Spanish"), error = errors["lang"]) { lang = it }
-            Field("Letter", body, { body = it }, singleLine = false, minLines = 10, required = true, error = errors["body"], lang = if (lang == "es") "es" else null, enabled = !aiBusy)
+            Field("Letter", body, { body = it }, singleLine = false, minLines = 10, required = true, error = errors["body"], valueLang = if (lang == "es") "es" else null, readOnly = aiBusy)
             aiDraft?.let { draftText ->
                 Heading("AI draft")
                 Text(AI_SEPARATE_NOTE)
@@ -557,6 +558,8 @@ fun LettersScreen(api: Api, nav: NavHostController, clientId: Int) {
                 val shownTitle = title.trim().ifEmpty { name }
                 scope.launch { presses++; error = shareHtml(api, context, letterHtml(shownTitle, body, lang), "letter-$clientId", "$shownTitle.html", "Share the letter", files) }
             }
+            // 4.45.0: copied as the iPhone app's Copy letter (marked sensitive, cleared after ten minutes and at sign-out).
+            SecondaryButton(COPY_LETTER_LABEL, enabled = !busy && body.isNotEmpty()) { copyText(context, body); notice = null; notice = LETTER_COPIED }
             if (flag(r, "ai", true) && api.aiHas("draft")) SecondaryButton(if (aiBusy) "Drafting…" else "Draft the letter with AI") {
                 if (aiBusy) return@SecondaryButton
                 aiBusy = true; error = null; notice = null
@@ -600,7 +603,8 @@ fun ClientTimelineScreen(api: Api, clientId: Int) {
             if (events.isEmpty()) Text("None.")
             timelineGroups(events).forEach { (month, list) ->
                 Heading(month)
-                list.forEach { ListRow(listOf(it.text)) }
+                // 4.45.0: each event with its day, as the iPhone app.
+                list.forEach { ListRow(listOf(timelineLine(it.date, it.text))) }
             }
         }
     }

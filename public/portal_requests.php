@@ -169,19 +169,19 @@ $nc = db()->prepare("SELECT COUNT(*) FROM portal_requests pr JOIN clients c ON c
 $nc->execute($scopeArg);
 $newCount = (int)$nc->fetchColumn();
 
-page_header('Client requests', $user, 'portal_requests');
+page_header('Client portal requests', $user, 'portal_requests');
 ?>
-<h1>Client self-service requests</h1>
+<h1>Client portal requests</h1>
 <p class="muted">What clients have asked for from their portal<?= $scoped ? ' (your caseload)' : '' ?>. <?= $newCount ?> new.
   <?= $showDone ? ($truncated ? 'Showing the 300 most recent requests (new ones first), including done and declined ones; older requests are not listed.' : 'Showing all requests, including done and declined ones.')
       : ($truncated ? 'Showing 300 open requests (new and in progress, new ones first); more open requests are not listed. Done and declined requests are hidden.' : 'Showing open requests (new and in progress); done and declined requests are hidden.') ?></p>
 <?php // The link text says what the list will show, read alone in a links list. ?>
 <div class="page-actions"><a class="btn btn-secondary btn-sm" href="portal_requests.php<?= $showDone ? '' : '?all=1' ?>"><?= $showDone ? 'Show open requests only' : 'Show all requests, including done and declined' ?></a></div>
 
-<div class="table-scroll" tabindex="0" role="region" aria-label="Client requests">
+<div class="table-scroll" tabindex="0" role="region" aria-label="Client portal requests">
 <table>
-  <caption class="visually-hidden"><?= $showDone ? ($truncated ? 'Client self-service requests: the 300 most recent' : 'All client self-service requests')
-      : 'Open client self-service requests (new and in progress)' . ($truncated ? ': the first 300' : '') ?></caption>
+  <caption class="visually-hidden"><?= $showDone ? ($truncated ? 'Client portal requests: the 300 most recent' : 'All client portal requests')
+      : 'Open client portal requests (new and in progress)' . ($truncated ? ': the first 300' : '') ?></caption>
   <thead><tr><th scope="col">Client</th><th scope="col">Type</th><th scope="col">Details</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
   <tbody>
   <?php if (!$rows): ?><tr><td colspan="5" class="muted">No <?= $showDone ? '' : 'open ' ?>requests.</td></tr><?php endif; ?>
@@ -263,7 +263,10 @@ page_header('Client requests', $user, 'portal_requests');
 </div>
 <?php $bulkReq = array_values(array_filter($rows, fn($r) => in_array($r['status'], ['New', 'In Progress'], true) && !isset(RECORDS_REQUEST_TYPES[$r['type']]))); if (count($bulkReq) > 1): ?>
 <?php $bulkKept = old_in_list('bulk_ids'); ?>
-<details<?= has_field_error('bulk_ids') ? ' open' : '' ?>><summary id="bulk-h">Close several requests at once</summary>
+<?php // The heading stands before the disclosure, not inside its summary: a summary is a button, and a heading
+// inside one is not reliably listed as a heading by screen readers (4.45.0). ?>
+<h2 class="legend-h">Close several requests at once</h2>
+<details<?= has_field_error('bulk_ids') ? ' open' : '' ?>><summary id="bulk-h">Choose the requests to close</summary>
   <form method="post" action="portal_requests.php" class="stacked" novalidate><?= csrf_field() ?>
     <?= form_error_summary(['bulk_ids' => 'Open requests'], ['bulk_ids' => 'bulk-' . (int)$bulkReq[0]['id']]) ?>
     <fieldset <?= field_aria('bulk_ids') ?>><legend>Open requests</legend>

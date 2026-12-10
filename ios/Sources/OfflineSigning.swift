@@ -26,7 +26,9 @@ struct PreparedSignature: Codable, Identifiable, Equatable {
     /// The last moment it can be signed: two days after the server started it, less a minute.
     var expiresAt: Date { SigningWindow.signBy(startedAt: startedAt ?? preparedAt) }
 
-    init(document: SigningDocument, clientId: Int, clientName: String, preparedAt: Date = Date()) {
+    /// `started`: the server's start time when the document itself does not carry it (one already
+    /// waiting to be signed here, kept on the device from its row: 4.45.0).
+    init(document: SigningDocument, clientId: Int, clientName: String, preparedAt: Date = Date(), started: String? = nil) {
         id = document.id
         self.clientId = clientId
         self.clientName = clientName
@@ -37,8 +39,11 @@ struct PreparedSignature: Codable, Identifiable, Equatable {
         signerRole = document.signerRole
         org = document.org
         self.preparedAt = preparedAt
-        startedAt = SigningWindow.serverTime(document.sentAt)
+        startedAt = SigningWindow.serverTime(document.sentAt) ?? SigningWindow.serverTime(started)
     }
+
+    /// Past its two days: it can no longer be signed here, and is listed with the reason.
+    var isExpired: Bool { expiresAt <= Date() }
 
     private enum CodingKeys: String, CodingKey { case id, clientId, clientName, title, body, lang, signerName, signerRole, org, preparedAt, startedAt }
     init(from d: Decoder) throws {
@@ -103,14 +108,29 @@ enum PreparedSignatures {
         }
     }
 
-    /// Every prepared document still in time to sign (an expired one is removed).
-    static func all(owner: Int) -> [PreparedSignature] {
+    /// How long an expired document stays listed with its reason before it is dropped.
+    static let expiredKept: TimeInterval = 30 * 24 * 3600
+
+    /// Everything kept, the expired too. 4.45.0: an expired document is no longer removed
+    /// without a word; it stays listed with why it cannot be signed (as the Android app), until
+    /// staff remove it, the server no longer shows it waiting (reconcile), or 30 days pass.
+    private static func stored(owner: Int) -> [PreparedSignature] {
         guard owner > 0, let saved = OfflineCache.load(key: key, owner: owner),
               let stored = try? JSONDecoder().decode(Stored.self, from: saved.data) else { return [] }
-        let now = Date()
-        let current = stored.items.filter { $0.expiresAt > now }
-        if current.count != stored.items.count { write(current, owner: owner) }
-        return current
+        let cutoff = Date().addingTimeInterval(-expiredKept)
+        let kept = stored.items.filter { $0.expiresAt > cutoff }
+        if kept.count != stored.items.count { write(kept, owner: owner) }
+        return kept
+    }
+
+    /// Every prepared document still in time to sign.
+    static func all(owner: Int) -> [PreparedSignature] {
+        stored(owner: owner).filter { !$0.isExpired }
+    }
+
+    /// A client's prepared documents that ran out of time, newest first.
+    static func expired(clientId: Int, owner: Int) -> [PreparedSignature] {
+        stored(owner: owner).filter { $0.clientId == clientId && $0.isExpired }.sorted { $0.preparedAt > $1.preparedAt }
     }
 
     /// How many are kept on this phone, of every account (4.27.0: said before a server change
@@ -127,14 +147,14 @@ enum PreparedSignatures {
     @discardableResult
     static func add(_ item: PreparedSignature, owner: Int) -> Bool {
         guard owner > 0, API.phoneCanKeepClientData else { return false }
-        var list = all(owner: owner).filter { $0.id != item.id }
+        var list = stored(owner: owner).filter { $0.id != item.id }
         list.append(item)
         write(list, owner: owner)
-        return all(owner: owner).contains { $0.id == item.id }
+        return stored(owner: owner).contains { $0.id == item.id }
     }
 
     static func remove(id: Int, owner: Int) {
-        let list = all(owner: owner)
+        let list = stored(owner: owner)
         guard list.contains(where: { $0.id == id }) else { return }
         write(list.filter { $0.id != id }, owner: owner)
     }
@@ -142,7 +162,7 @@ enum PreparedSignatures {
     /// The server's list for a client says which prepared documents can still be signed here:
     /// one it no longer shows as waiting (signed, withdrawn, or gone) is removed from the phone.
     static func reconcile(clientId: Int, rows: [SignatureRow], owner: Int) {
-        let list = all(owner: owner)
+        let list = stored(owner: owner)
         let waiting = Set(rows.filter { $0.status == "Waiting to be signed here" }.map(\.id))
         let kept = list.filter { $0.clientId != clientId || waiting.contains($0.id) }
         if kept.count != list.count { write(kept, owner: owner) }

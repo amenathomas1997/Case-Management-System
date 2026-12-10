@@ -33,7 +33,7 @@ function amendment_history(int $trackId): array {
 /** "Amendment requested on <date>, awaiting reply" for a track, or ''. */
 function amendment_waiting_text(int $trackId): string {
     $a = amendment_open($trackId);
-    return $a ? 'Amendment requested on ' . fmt_date($a['requested_on']) . ', awaiting reply' : '';
+    return $a ? 'Amendment requested on ' . fmt_date_words($a['requested_on']) . ', awaiting reply' : '';
 }
 
 /**
@@ -103,16 +103,16 @@ function amendment_reply(int $id, int $trackId, string $status, string $on, stri
  *  asked for, who it was sent to, the reply, and whether the approved change is on the track. */
 function amendment_row_body(array $a): string {
     $asked = implode(', ', array_filter([$a['hours_requested'] !== null ? fmt_hours((float)$a['hours_requested']) . ' more' : '',
-        $a['amount_requested'] !== null ? fmt_money((float)$a['amount_requested']) . ' more' : '', $a['new_end_date'] ? 'end date ' . fmt_date($a['new_end_date']) : '']));
+        $a['amount_requested'] !== null ? fmt_money((float)$a['amount_requested']) . ' more' : '', $a['new_end_date'] ? 'end date ' . fmt_date_words($a['new_end_date']) : '']));
     return $asked . ($a['sent_to'] ? ', sent to ' . $a['sent_to'] : '') . '.'
-        . ($a['replied_on'] ? ' Reply ' . fmt_date($a['replied_on']) . ($a['reply_note'] ? ': ' . $a['reply_note'] : '') . '.' : '')
+        . ($a['replied_on'] ? ' Reply ' . fmt_date_words($a['replied_on']) . ($a['reply_note'] ? ': ' . $a['reply_note'] : '') . '.' : '')
         . ($a['amendment_id'] ? ' The approved change is recorded on the track.' : '');
 }
 
 /** One request as one line: "Requested <date>: <status>. <what was asked and answered>"; without the
  *  heading part when the page shows it as a heading of its own. */
 function amendment_row_text(array $a, bool $withHeading = true): string {
-    return ($withHeading ? 'Requested ' . fmt_date($a['requested_on']) . ': ' . $a['status'] . '. ' : '') . amendment_row_body($a);
+    return ($withHeading ? 'Requested ' . fmt_date_words($a['requested_on']) . ': ' . $a['status'] . '. ' : '') . amendment_row_body($a);
 }
 
 /** Whether an approved (or partly approved) request still needs its change entered on the track. */

@@ -115,8 +115,10 @@ check($row($draft)['balance'] == 0 && $row($draft)['owed_text'] === null && $row
 check($row($sub)['owed_text'] === invoice_owed_text($subRow) && $row($sub)['owed_text'] === fmt_money(invoice_balance($subRow)) . ' owed (part-paid), 3 days past due'
     && $pageOwed !== null && $row($sub)['owed_text'] === $pageOwed && $row($sub)['days_overdue'] === 3 && $row($sub)['short_paid'] === true && $row($sub)['balance'] == invoice_balance($subRow),
     'T1: a part-paid, written-off, past-due invoice says "' . $row($sub)['owed_text'] . '", the same sentence invoices.php shows for it');
-check(in_array('Due ' . fmt_date('2026-11-05'), $row($paid)['date_lines'], true) && $row($paid)['date_lines'][0] === 'Created ' . fmt_date('2026-10-06') && end($row($paid)['date_lines']) === 'Last payment ' . fmt_date('2026-10-20'),
-    'T1: a Paid invoice\'s date lines include Due, in the page\'s order');
+// 4.45.0 (WCAG 3.1.4): the apps are sent the month in full; invoices.php keeps "Oct 6, 2026".
+check(in_array('Due November 5, 2026', $row($paid)['date_lines'], true) && $row($paid)['date_lines'][0] === 'Created October 6, 2026' && end($row($paid)['date_lines']) === 'Last payment October 20, 2026'
+    && invoice_date_lines(['created_at' => '2026-10-06 09:00:00', 'status' => 'Draft'])[0] === 'Created ' . fmt_date('2026-10-06') && fmt_date('2026-10-06') === 'Oct 6, 2026',
+    'T1: a Paid invoice\'s date lines include Due, in the page\'s order, with the month in full for the apps');
 check($row($zeroPaid)['short_paid'] === false && !str_contains((string)$row($zeroPaid)['owed_text'], 'part-paid') && array_key_exists('days_outstanding', $row($zeroPaid)),
     'T1: paid_amount 0.00 stored is not part-paid (the page shows no "(part-paid)"); days_outstanding is still sent for 4.37.0 iPhones');
 [, $pageAll] = $page438('invoices', ['q' => 'V438-INV-']);
@@ -277,8 +279,8 @@ $aid = $p1['id'];
 $list = $get438('incoming_authorizations');
 $mine = array_values(array_filter($list['rows'], fn($x) => $x['id'] === $aid))[0] ?? null;
 [, $authPage] = $page438('authorizations', []);
-check($mine !== null && $mine['matched'] === true && str_contains($authPage, h(substr($mine['text'], strlen('V438-AU-0001: ')))) && $mine['text'] === 'V438-AU-0001: Zebedee V438auth, ' . fmt_money(1250.00) . ', received ' . fmt_date(date('Y-m-d')),
-    'T6: the waiting row is the page\'s line');
+check($mine !== null && $mine['matched'] === true && str_contains($authPage, h('Zebedee V438auth, ' . fmt_money(1250.00) . ', received ' . fmt_date(date('Y-m-d')))) && $mine['text'] === 'V438-AU-0001: Zebedee V438auth, ' . fmt_money(1250.00) . ', received ' . date('F j, Y'),
+    'T6: the waiting row is the page\'s line (4.45.0: with the month in full for the apps)');
 $rv = $get438('incoming_authorization', ['id' => (string)$aid]);
 check($rv['auth_number'] === 'V438-AU-0001' && $rv['status'] === 'New' && $rv['not_approved'] === false && $rv['already'] === [] && $rv['preset_client_id'] === $cAuth
     && $rv['details'][2] === ['label' => 'Amount', 'value' => fmt_money(1250.00)] && $rv['matches'][0]['id'] === $cAuth && str_starts_with($rv['matches'][0]['text'], 'Zebedee V438auth (Active Training')
@@ -519,8 +521,8 @@ check($list['v438-portal@example.invalid']['status_lines'] === ['Does not expire
 $db->exec("UPDATE vrc_tokens SET expires_at='2030-01-02 00:00:00', last_used_at='2026-11-01 10:00:00' WHERE counselor_email='v438-portal@example.invalid'");
 $db->exec("UPDATE clients SET counselor_email='v438-expired@example.invalid', counselor_name='V438 Expired', counselor_verified=1 WHERE id=$cV");
 $list = array_column($get438('counselors')['counselors'], null, 'email');
-check(($list['v438-portal@example.invalid']['status_lines'] ?? null) === ['Expires ' . fmt_date('2030-01-02'), 'Last used ' . fmt_date('2026-11-01')]
-    && $list['v438-expired@example.invalid']['status_lines'] === ['Expired ' . fmt_date(date('Y-m-d', strtotime('-2 days'))) . '; the counselor needs a new link'], 'T9: status lines for an expiring, used link and an expired one');
+check(($list['v438-portal@example.invalid']['status_lines'] ?? null) === ['Expires January 2, 2030', 'Last used November 1, 2026']
+    && $list['v438-expired@example.invalid']['status_lines'] === ['Expired ' . date('F j, Y', strtotime('-2 days')) . '; the counselor needs a new link'], 'T9: status lines for an expiring, used link and an expired one (4.45.0: the month in full for the apps)');
 $r = $post438('revoke_vrc_portal', ['email' => 'v438-expired@example.invalid']);
 [$st, $d] = $req438('POST', 'revoke_vrc_portal', ['email' => 'v438-expired@example.invalid']);
 check($r['message'] === 'Portal link turned off for v438-expired@example.invalid. It no longer opens, even in a portal session that is already open; send a new link when they need access again.'
@@ -558,7 +560,7 @@ $sp = $post438('contract_update', ['contract_id' => $c10, 'op' => 'add_spend', '
 $det = $get438('contract', ['id' => (string)$c10]);
 [, $cp] = $page438('contracts', ['id' => (string)$c10]);
 check($det['pct'] === 29 && $det['pct'] === contract_pct(2900, 10000) && str_contains($cp, 'Spent (29%)') && $det['remaining'] == 7100 && str_contains($cp, fmt_money($det['remaining']))
-    && $det['over_budget'] === false && $det['days_text'] === 'Ended 3 days ago' && str_contains($cp, '3 days ago') && $sp['message'] === 'Spend of ' . fmt_money(2900) . ' recorded for ' . fmt_date('2026-11-02') . '.'
+    && $det['over_budget'] === false && $det['days_text'] === 'Ended 3 days ago' && str_contains($cp, '3 days ago') && $sp['message'] === 'Spend of ' . fmt_money(2900) . ' recorded for November 2, 2026.'
     && $det['spend'][0]['by'] === $adminName438, 'T10: 2,900 of 10,000 is 29% (not 28), remaining and the end-date phrase as the page; spend says who');
 $c3 = $post438('add_contract', ['name' => 'V438 Third Grant', 'amount' => '3', 'idem_key' => $key438()])['id'];
 $post438('contract_update', ['contract_id' => $c3, 'op' => 'add_spend', 'amount' => '1', 'idem_key' => $key438()]);
@@ -629,7 +631,8 @@ check((string)$one438("SELECT cost FROM access_bookings WHERE id={$bk['id']}") =
     && str_starts_with($bk['message'], 'CART (real-time captioning) booking created for V438 Synthetic Client: ') && $st === 422 && $d['errors']['cost'] === BOOKING_COST_HINT,
     'T12: "$12,345,678.90" is accepted; 9 digits are refused with the website\'s sentence; the audit and the label');
 $rows = array_column($get438('bookings')['bookings'], null, 'id');
-check($rows[$bk['id']]['type_label'] === 'CART (real-time captioning)' && $rows[$bk['id']]['when_text'] === booking_when($one438("SELECT needed_at FROM access_bookings WHERE id={$bk['id']}")), 'T12: rows carry the label and the when text');
+check($rows[$bk['id']]['type_label'] === 'CART (real-time captioning)' && $rows[$bk['id']]['when_text'] === date('l, F j, Y, g:i A', strtotime((string)$one438("SELECT needed_at FROM access_bookings WHERE id={$bk['id']}")))
+    && booking_when('2026-11-20 14:00:00') === 'Fri Nov 20, 2026 2:00 PM', 'T12: rows carry the label and the when text, with the weekday and month in full for the apps (4.45.0); the page keeps its own');
 $cn = $post438('booking_status', ['booking_id' => $bk['id'], 'to' => 'Cancelled']);
 $cancelled = array_column($get438('bookings', ['view' => 'cancelled'])['bookings'], 'id');
 $upcoming = array_column($get438('bookings')['bookings'], 'id');

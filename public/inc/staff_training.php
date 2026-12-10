@@ -78,7 +78,7 @@ function training_status(int $userId, ?array $latest = null): array {
             elseif ($renew < date('Y-m-d')) $row['why'] = 'A year has passed since you passed it';
             else {
                 $row['state'] = $renew <= date('Y-m-d', strtotime('+30 days')) ? 'due' : 'done';
-                $row['why'] = $row['state'] === 'due' ? 'Take it again by ' . fmt_date($renew) : 'Passed ' . fmt_date((string)$c['completed_at']);
+                $row['why'] = $row['state'] === 'due' ? 'Take it again by ' . fmt_date_words($renew) : 'Passed ' . fmt_date_words((string)$c['completed_at']);
             }
         }
         $out[] = $row;

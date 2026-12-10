@@ -59,15 +59,26 @@ struct IncidentsView: View {
                                 Spacer()
                                 Text(inc.status).font(.caption).foregroundStyle(Color.secondaryText)
                             }
-                            #if os(macOS)
-                            // 4.44.0: on the Mac this line is the incident's one item, read with
-                            // the whole description (the lines below are hidden, as it says them),
-                            // and the buttons and the Status menu are the next items, not inside
-                            // a group to interact with.
+                            // This line is the incident's one item, read with the whole
+                            // description (the lines below are hidden, as it says them), and the
+                            // buttons and the Status menu are the next items (the Mac since
+                            // 4.44.0; the iPhone since 4.45.0, IP1: there the status was changed
+                            // only on the Actions rotor, which keeps each status as a shortcut;
+                            // closing still asks first).
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(incidentSpoken(inc))
                             .accessibilityFocused($focusedIncident, equals: inc.id)
-                            #endif
+                            .onPhoneRow {
+                                $0.accessibilityActions {
+                                    if inc.canEdit {
+                                        ForEach(d.statuses.filter { $0 != inc.status }, id: \.self) { s in
+                                            Button("Mark \(s)") {
+                                                if s == "Closed" && !showClosed { pendingClose = inc } else { Task { await setStatus(inc, s) } }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             Text("\(formatDate(inc.incidentDate))\(inc.clientName != nil ? " · \(inc.clientName!)" : "")\(inc.location != nil && !inc.location!.isEmpty ? " · \(inc.location!)" : "")\(reportedBy(inc))")
                                 .font(.caption).foregroundStyle(Color.secondaryText)
                                 .macAccessibilityHidden()
@@ -113,27 +124,11 @@ struct IncidentsView: View {
                                 // can tell one row's status from another's; "Status" stays speakable.
                                 .accessibilityLabel("Status for \(inc.type) on \(formatDate(inc.incidentDate))\(inc.clientName.map { " for \($0)" } ?? "")")
                                 .accessibilityValue(inc.status)
-                                .accessibilityHint("Opens a menu to change the status.")
+                                .helpInLabel("Opens a menu to change the status.", label: "Status for \(inc.type) on \(formatDate(inc.incidentDate))\(inc.clientName.map { " for \($0)" } ?? "")",
+                                             inputLabels: ["Status", "Status for \(inc.type)"])
                                 .accessibilityInputLabels(["Status", "Status for \(inc.type)"])
                             }
                         }.padding(.vertical, 2)
-                        // One VoiceOver stop per incident, with the whole description (never cut
-                        // short), and each status change in the Actions rotor (the same code as the
-                        // status menu, so closing still asks first).
-                        #if !os(macOS)
-                        .accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel(incidentSpoken(inc))
-                        .accessibilityFocused($focusedIncident, equals: inc.id)
-                        .accessibilityActions {
-                            if inc.canEdit {
-                                ForEach(d.statuses.filter { $0 != inc.status }, id: \.self) { s in
-                                    Button("Mark \(s)") {
-                                        if s == "Closed" && !showClosed { pendingClose = inc } else { Task { await setStatus(inc, s) } }
-                                    }
-                                }
-                            }
-                        }
-                        #endif
                     }
                 } else if error == nil { ProgressView() }
             }
@@ -167,12 +162,22 @@ struct IncidentsView: View {
                 // Offered once the incident list has loaded: the Type and Severity choices come
                 // with it, and without them a report would be saved as Other / Low.
                 Button { adding = true } label: { Label("Report", systemImage: "plus") }
+                    .macHelp("Report an incident")
                     .disabled(data == nil)
             }
             ToolbarItem(placement: .secondaryAction) {
                 Button(showClosed ? "Hide closed" : "Show closed") { showClosed.toggle(); Task { await load(announceView: true) } }
             }
         }
+        #if os(macOS)
+        // File › Report an Incident (Command-N) and the Actions menu (4.45.0, MC9).
+        .macNewCommand("Report an Incident", enabled: data != nil) { adding = true }
+        #endif
+        .macCommands([
+            MacCommand(showClosed ? "Hide Closed" : "Show Closed") {
+                showClosed.toggle(); Task { await load(announceView: true) }
+            },
+        ])
         .sheet(isPresented: $adding, onDismiss: announceSheetResult) {
             AddIncidentSheet(types: data?.types ?? [], severities: data?.severities ?? []) { sheetResult = "Incident saved."; Task { await load() } }
         }
@@ -303,13 +308,13 @@ struct AddIncidentSheet: View {
                 }
                 // Required in words, not marked with an unexplained asterisk.
                 HeadedSection("What happened (required)") {
-                    TextField("Description", text: $description, axis: .vertical).lineLimit(3...10)
+                    ParagraphField("Description", text: $description, lines: 3...10, caption: false)
                         .accessibilityLabel("What happened, required")
                         .accessibilityInputLabels(["Description", "What happened"])
                         .errorField("What happened")
                 }
                 HeadedSection("Action taken") {
-                    TextField("Action taken", text: $actionTaken, axis: .vertical).lineLimit(1...6)
+                    ParagraphField("Action taken", text: $actionTaken, lines: 1...6, caption: false)
                 }
             }
             .navigationTitle("Report incident")
@@ -328,11 +333,8 @@ struct AddIncidentSheet: View {
             // Cancel and the VoiceOver escape gesture ask first.
             .interactiveDismissDisabled(busy || hasTypedText)
             .accessibilityAction(.escape) { requestClose() }
-            .confirmationDialog("Discard this incident report? What you typed will be lost.",
-                                isPresented: $confirmingDiscard, titleVisibility: .visible) {
-                Button("Discard report", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            }
+            .discardQuestion("Discard this incident report? What you typed will be lost.",
+                             asking: $confirmingDiscard, discard: "Discard report") { dismiss() }
         }
     }
 
@@ -378,12 +380,26 @@ struct PrivacyIncidentPrefill: Identifiable {
 struct PrivacyIncidentChoices: Decodable {
     let kinds: [String]
     let clients: [PrivacyIncidentClient]
-    private enum CodingKeys: String, CodingKey { case kinds, clients }
+    /// 4.45.0: the server's own "today" (its time zone), the latest day either date may be:
+    /// near midnight, or in another time zone, the phone's today can be a day the server
+    /// refuses as in the future. nil from a server that does not say (the phone's day is used).
+    let todayText: String?
+    /// The server's sentences for a date after its today (privacy_incident_report), said here
+    /// first, on the field, when the phone's own day is ahead of the server's.
+    static let discoveredAfterToday = "Enter the date it was discovered (today or earlier)."
+    static let occurredAfterToday = "Enter the date it happened (today or earlier), or leave it blank."
+    private enum CodingKeys: String, CodingKey { case kinds, clients, todayText = "today" }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         kinds = try c.decode([String].self, forKey: .kinds)
         clients = (try? c.decode([PrivacyIncidentClient].self, forKey: .clients)) ?? []
+        todayText = (try? c.decodeIfPresent(String.self, forKey: .todayText)) ?? nil
     }
+}
+
+/// Outside the struct, so tests/ios_models.py can build the Decodable by itself (without APIDate).
+extension PrivacyIncidentChoices {
+    var today: Date? { todayText.flatMap { APIDate.strictDay($0) } }
 }
 
 struct PrivacyIncidentClient: Decodable {
@@ -432,11 +448,10 @@ struct PrivacyIncidentSheet: View {
                 }
                 if let choices {
                     Section {
-                        Picker("Kind (required)", selection: $kind) {
+                        HelpedPicker("Kind (required)", errorName: "Kind", selection: $kind) {
                             Text("Choose a kind").tag("")
                             ForEach(choices.kinds, id: \.self) { Text($0).tag($0) }
                         }
-                        .errorField("Kind")
                         TypedDateField("Date discovered", date: $discovered, entries: typed, required: true, latest: Date())
                         // One typed box (4.43.0); empty is not known.
                         TypedDateField("Date it happened", day: .typedDay(on: $knowsOccurred, $occurred), entries: typed,
@@ -465,11 +480,8 @@ struct PrivacyIncidentSheet: View {
             }
             .interactiveDismissDisabled(busy || hasTypedText)
             .accessibilityAction(.escape) { requestClose() }
-            .confirmationDialog("Discard this privacy incident report? What you typed will be lost.",
-                                isPresented: $confirmingDiscard, titleVisibility: .visible) {
-                Button("Discard report", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            }
+            .discardQuestion("Discard this privacy incident report? What you typed will be lost.",
+                             asking: $confirmingDiscard, discard: "Discard report") { dismiss() }
             .task {
                 guard !started else { return }
                 started = true
@@ -489,6 +501,12 @@ struct PrivacyIncidentSheet: View {
     private func load() async {
         do {
             let r: PrivacyIncidentChoices = try await api.call("privacy_incident_choices")
+            // 4.45.0: the form opens on the server's today (before the date box is shown, so
+            // nothing typed is replaced): the phone's day can be one the server calls tomorrow.
+            if choices == nil, let today = r.today, APIDate.day(discovered) != APIDate.day(today) {
+                discovered = today
+                if !knowsOccurred { occurred = today }
+            }
             choices = r
             if !prefill.kind.isEmpty, r.kinds.contains(prefill.kind) { kind = prefill.kind }
         } catch APIError.server(let message) where message == "Unknown action." {
@@ -507,6 +525,15 @@ struct PrivacyIncidentSheet: View {
         if description.isEmpty { showFormError("Describe what happened.", in: &error, field: "What happened"); return }
         if description.count > 5000 { showFormError("What happened is too long (5,000 characters maximum).", in: &error, field: "What happened"); return }
         if involved.count > 500 { showFormError("Keep the information involved to 500 characters or fewer.", in: &error, field: "Information involved"); return }
+        // 4.45.0: checked against the server's today, not only the phone's (the date boxes' limit).
+        if let today = choices?.today.map(APIDate.day) {
+            if APIDate.day(discovered) > today {
+                showFormError(PrivacyIncidentChoices.discoveredAfterToday + " The server's date is \(formatDate(today)).", in: &error, field: "Date discovered"); return
+            }
+            if knowsOccurred, APIDate.day(occurred) > today {
+                showFormError(PrivacyIncidentChoices.occurredAfterToday + " The server's date is \(formatDate(today)).", in: &error, field: "Date it happened"); return
+            }
+        }
         busy = true
         error = nil
         defer { busy = false }

@@ -308,9 +308,9 @@ $stmt->execute($params);
 $referrals = $stmt->fetchAll();
 
 // An open referral is named in the title, so tabs opened from notifications differ.
-page_header($view ? 'Referral #' . (int)$view['id'] . ': ' . $view['client_name'] . ' — Referrals' : 'Referrals', $user, 'referrals');
+page_header($view ? 'Referral #' . (int)$view['id'] . ': ' . $view['client_name'] . ' — Incoming referrals' : 'Incoming referrals', $user, 'referrals');
 ?>
-<h1>Referrals</h1>
+<h1>Incoming referrals</h1>
 <p class="muted">Submitted through the <a href="community_referral.php">public referral form</a>. · <a class="tap" href="counselors.php">Manage counselor portal access</a></p>
 
 <?php if ($view): ?>

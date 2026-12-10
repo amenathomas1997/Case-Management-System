@@ -46,7 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($d !== '' && !valid_date($d, (int)date('Y'), (int)date('Y') + 3)) { keep_input(); keep_field_errors(['graph_expires' => 'Enter the expiry date as a date within the next three years, or leave it empty.']); redirect('system_health.php#email-h'); }
         set_setting('graph_credential_expires', $d);
         audit($user['id'], 'settings.graph_expiry', 'settings', null, $d ?: 'cleared');
-        flash($d === '' ? 'The secret expiry date was cleared.' : 'Saved. Administrators are reminded 30, 14 and 7 days before ' . fmt_date($d) . '.');
+        flash($d === '' ? 'The secret expiry date was cleared.' : 'Saved. Administrators are reminded 30, 14 and 7 days before ' . fmt_date_words($d) . '.');
         redirect('system_health.php#email-h');
     }
 }
@@ -133,13 +133,15 @@ if ($dbOk) {
 $keyProblem = $dbOk && function_exists('meeting_key_problem') ? meeting_key_problem() : null;
 $keyCounts = in_array($keyProblem, ['missing', 'damaged', 'mismatch'], true) ? meeting_unreadable_counts() : null;
 $forgetWay = ' If the old key file cannot be found, use "Forget stored connections and keys" below.';
+// 4.45.0: administration in the phone and Mac apps describes pages with PHP's DOM extension.
+if (!extension_loaded('dom')) $problems[] = ['db-h', 'This server\'s PHP has no DOM extension, so administration in the phone and Mac apps does not work (the website is not affected). Turn dom on in your hosting panel\'s PHP settings.'];
 if ($keyProblem === 'missing') $problems[] = ['security-h', 'The key file meeting_tokens.key is missing from the private directory, but authenticator apps, meeting accounts or QuickBooks need it: those people cannot sign in with their app. Copy the old key file back (readable only by its owner), or reset two-step verification for them.' . $forgetWay];
 elseif ($keyProblem === 'mismatch') $problems[] = ['security-h', 'The key file meeting_tokens.key does not match the stored authenticator apps or connections (it was replaced, perhaps after a restore), so those cannot be used. Copy the original key file back, or reset two-step verification for them.' . $forgetWay];
 elseif ($keyProblem === 'damaged' && meeting_key_dependents() > 0) $problems[] = ['security-h', 'The key file meeting_tokens.key in the private directory cannot be read (damaged), so authenticator apps, meeting accounts and QuickBooks cannot be used.' . $forgetWay];
 elseif ($keyProblem === 'access') $problems[] = ['security-h', 'The website cannot open the key file meeting_tokens.key in the private directory (it belongs to another user, perhaps copied back as root, or its mode does not let the site read it), so authenticator apps, meeting accounts and QuickBooks cannot be used. It may still be the right key: make it owned by the user the website runs as, readable only by that user (chmod 600). Do not forget anything until that is done.'];
 elseif ($keyProblem === 'permissions') $problems[] = ['security-h', 'The key file meeting_tokens.key in the private directory can be read by others: make it readable only by its owner (chmod 600). Until then authenticator apps, meeting accounts and QuickBooks cannot be used.'];
 // 4.29.0: Microsoft sent no auth_time after a hand-over, so Microsoft sign-in cannot work on that browser.
-if ($dbOk && entra_cfg() && (string)(setting('sso_auth_time_missing') ?? '') !== '') $problems[] = ['security-h', 'Microsoft sign-in did not send the optional claim auth_time (last on ' . fmt_date((string)setting('sso_auth_time_missing')) . '), so after a device is handed over for signing nobody can sign in with Microsoft on it. Add auth_time under Token configuration in the app registration (Federation explains).'];
+if ($dbOk && entra_cfg() && (string)(setting('sso_auth_time_missing') ?? '') !== '') $problems[] = ['security-h', 'Microsoft sign-in did not send the optional claim auth_time (last on ' . fmt_date_words((string)setting('sso_auth_time_missing')) . '), so after a device is handed over for signing nobody can sign in with Microsoft on it. Add auth_time under Token configuration in the app registration (Federation explains).'];
 if ($failed24 >= 50) $problems[] = ['security-h', "$failed24 failed sign-ins in the last 24 hours, from $failedIps address" . ($failedIps === 1 ? '' : 'es') . '.'];
 
 /* ---- AI assistant ---- */
@@ -246,7 +248,7 @@ page_header((form_errors() ? 'Error — ' : '') . 'System health', $user, 'admin
     <dt>Sending through</dt><dd><?= $mailDisabled ? 'Nothing: email is turned off on this copy (staging); messages are kept in mail_sink' : ($graphOn ? 'Microsoft Graph' : 'The server\'s own mail (Microsoft Graph is not configured)') ?></dd>
     <dt>Last email sent</dt><dd><?= $mailSent ? h($when($mailSent)) . ' (' . h($ago($mailSent)) . ')' : 'none recorded since this check was added' ?></dd>
     <dt>Last email that failed</dt><dd><?= $mailFailed ? h($when($mailFailed)) . ' (' . h($ago($mailFailed)) . ')' : 'none recorded' ?></dd>
-    <dt>Microsoft Graph secret expires</dt><dd><?= $graphDays === null ? 'not recorded' : h(fmt_date((string)setting('graph_credential_expires'))) . ($graphDays > 0 ? " (in $graphDays days)" : ' (expired)') ?></dd>
+    <dt>Microsoft Graph secret expires</dt><dd><?= $graphDays === null ? 'not recorded' : h(fmt_date_words((string)setting('graph_credential_expires'))) . ($graphDays > 0 ? " (in $graphDays days)" : ' (expired)') ?></dd>
   </dl>
   <form method="post" action="system_health.php" class="inline-form"><?= csrf_field() ?>
     <button type="submit" name="test_email" value="1" class="btn btn-secondary btn-sm">Send a test email to me</button>

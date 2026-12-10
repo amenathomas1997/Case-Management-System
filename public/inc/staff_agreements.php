@@ -61,7 +61,7 @@ function staff_agreement_status(int $userId, ?array $latest = null): array {
             elseif ($renew < date('Y-m-d')) $row['why'] = 'A year has passed since you signed it';
             else {
                 $row['state'] = $renew <= date('Y-m-d', strtotime('+30 days')) ? 'due' : 'signed';
-                $row['why'] = $row['state'] === 'due' ? 'Renew by ' . fmt_date($renew) : 'Signed ' . fmt_date((string)$s['signed_at']);
+                $row['why'] = $row['state'] === 'due' ? 'Renew by ' . fmt_date_words($renew) : 'Signed ' . fmt_date_words((string)$s['signed_at']);
             }
         }
         $out[] = $row;
@@ -142,7 +142,7 @@ function staff_agreement_small_change(string $old, string $new): bool {
 function staff_agreement_corrections_text(array $copy): string {
     $fixes = staff_agreement_corrections_after((int)$copy['agreement_id'], (int)$copy['version'], (string)$copy['signed_at']);
     if (!$fixes) return '';
-    return 'Small corrections were made to the current text after you signed: ' . implode('; ', array_map(fn($f) => fmt_datetime($f['changed_at']) . ($f['name'] ? ' by ' . $f['name'] : ''), $fixes)) . '. Your copy above is unchanged.';
+    return 'Small corrections were made to the current text after you signed: ' . implode('; ', array_map(fn($f) => fmt_datetime_words($f['changed_at']) . ($f['name'] ? ' by ' . $f['name'] : ''), $fixes)) . '. Your copy above is unchanged.';
 }
 
 /** Small corrections made to an agreement's text after a given time, for a signed copy. */

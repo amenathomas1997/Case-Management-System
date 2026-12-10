@@ -67,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['resend'])) {
         db()->prepare("UPDATE login_otps SET consumed = 1 WHERE user_id = ? AND channel = 'web' AND consumed = 0")->execute([$user['id']]);
         db()->prepare("INSERT INTO login_otps (user_id, code_hash, expires_at, channel) VALUES (?,?, DATE_ADD(NOW(), INTERVAL ? MINUTE), 'web')")
             ->execute([$user['id'], password_hash($code, PASSWORD_DEFAULT), ((int)cfg('otp_expiry_minutes') ?: 10)]);
-        [$subj, $body] = email_template('otp', ['name' => $user['name'], 'code' => $code, 'minutes' => (string)((int)cfg('otp_expiry_minutes') ?: 10)]);
+        [$subj, $body] = email_template('otp', ['name' => $user['name'], 'code' => $code, 'minutes' => (string)min(15, (int)cfg('otp_expiry_minutes') ?: 10)]); // the code step itself lasts 15 minutes
         $sent = send_app_mail($user['email'], $subj, $body);
         // Requesting a new code extends the sign-in window (WCAG 2.2.1) —
         // the resend cap above still bounds the total attempts.
@@ -208,12 +208,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $totpUnreadable) {
 // again inside the field's own label, so JAWS hears it without aria-describedby.
 if ($error) set_form_errors(['code' => $error]);
 page_header(($error ? 'Error — ' : '') . 'Enter verification code');
-$codeExpiry = (int)cfg('otp_expiry_minutes') ?: 10;
+// What the page promises is what happens (4.45.0): the code's own life, but never more than
+// the 15 minutes this step lasts (the check at the top), so a setting above 15 no longer
+// promises time the step does not give. The limits themselves are unchanged.
+$codeExpiry = min(15, (int)cfg('otp_expiry_minutes') ?: 10);
 ?>
 <div class="card auth-card">
   <h1>Enter your verification code</h1>
   <?php if ($totpOnly): ?>
-  <p>Enter the 6-digit code your authenticator app shows now. No code is emailed to an account with an authenticator app. Lost the app? Ask an administrator to reset your two-step verification.</p>
+  <p>Enter the 6-digit code your authenticator app shows now. No code is emailed to an account with an authenticator app. To sign in without typing a code, add a passkey under My Account after you sign in. Lost the app? Ask an administrator to reset your two-step verification.</p>
   <?php else: ?>
   <p>We emailed a 6-digit code to your registered address. Enter it below — or, if you've set up an authenticator app, you can enter the current code from the app instead.</p>
   <?php endif; ?>
@@ -222,9 +225,9 @@ $codeExpiry = (int)cfg('otp_expiry_minutes') ?: 10;
     <?= csrf_field() ?>
     <div class="field">
       <?php // 10 minutes is the installer's default (dist/install.php) when the setting is missing. ?>
-      <label for="code">6-digit code <span class="hint"><?= $totpOnly
-          ? 'From your authenticator app. This sign-in expires ' . $codeExpiry . ' minutes after you entered your password.'
-          : 'From the newest email, or your authenticator app. The code expires ' . $codeExpiry . ' minutes after it was sent.' ?></span><?php
+      <label for="code">6-digit code <?= required_mark() ?> <span class="hint"><?= $totpOnly
+          ? 'From your authenticator app. This sign-in expires ' . $codeExpiry . ' minutes after you entered your password. After that, sign in again with your password.'
+          : 'From the newest email, or your authenticator app. The code expires ' . $codeExpiry . ' minutes after it was sent. Send a new code gives you a new code and a new time limit. After 15 minutes with no new code, you start again with your password.' ?></span><?php
           if ($error): ?> <span class="field-error" id="err-code" style="display:block"><?= h($error) ?></span><?php endif; ?></label>
       <input type="text" id="code" name="code" class="otp-input" inputmode="numeric"
              maxlength="20" required autocomplete="one-time-code"<?= $error ? ' aria-invalid="true"' : ' autofocus' ?>>

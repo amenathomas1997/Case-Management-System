@@ -117,7 +117,10 @@ class AppLock(private val store: SecureStore, startSignedIn: Boolean) {
     var noLockWarning by mutableStateOf<String?>(null)
     private var prompt: BiometricPrompt? = null
 
-    private fun sync() { locked = state.locked; if (!locked) problem = null }
+    // 4.45.0: what the app says by itself waits while the lock is up (AppFront.here).
+    init { AppFront.locked = startSignedIn }
+
+    private fun sync() { locked = state.locked; AppFront.locked = locked; if (!locked) problem = null }
 
     fun signedIn() { state.signedIn(); sync() }
     fun signedOut() { state.signedOut(); sync() }

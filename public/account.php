@@ -511,7 +511,7 @@ page_header('My Account', $user, 'account');
     <?php if ($calStatus['sync_on']): ?>
     <p><?= h($calStatus['sync_text']) ?><?= $calStatus['error'] !== null ? ' <strong>Problem: ' . h($calStatus['error']) . '</strong>' : '' ?></p>
     <form method="post" action="account.php" class="inline-form"><?= csrf_field() ?>
-      <button type="submit" name="calendar_sync" value="off" class="btn btn-secondary btn-sm">Turn off and remove the session events</button>
+      <button type="submit" name="calendar_sync" value="off" class="btn btn-secondary btn-sm" onclick="<?= js_confirm('Turn off calendar sync and remove the session events it added to your calendar? Your sessions stay on the Session schedule.') ?>">Turn off and remove the session events</button>
     </form>
     <?php else: ?>
     <form method="post" action="account.php" class="inline-form"><?= csrf_field() ?>
@@ -596,7 +596,7 @@ page_header('My Account', $user, 'account');
         <form method="post" action="account.php" class="inline-form"><?= csrf_field() ?>
           <input type="hidden" name="passkey_id" value="<?= (int)$pk['id'] ?>">
           <button type="submit" name="remove_passkey" value="1" class="btn btn-danger btn-sm"
-            onclick="return confirm('Remove this passkey? You can still sign in with your password.');">Remove<span class="visually-hidden"> passkey <?= h($pk['name']) ?></span></button>
+            onclick="<?= js_confirm('Remove the passkey ' . $pk['name'] . '? You can still sign in with your password.') ?>">Remove<span class="visually-hidden"> passkey <?= h($pk['name']) ?></span></button>
         </form>
       </li>
       <?php endforeach; ?>

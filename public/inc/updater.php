@@ -73,6 +73,26 @@ function updater_marker(): string {
     return updater_dir() . '/in-progress.json';
 }
 
+/** What "Put the previous files back" answers while an install is still running (4.45.0). The
+ *  apps' API (inc/api_admin.php) knows the refusal by this sentence and answers it with 409. */
+const UPDATER_RESTORE_BUSY_MSG = 'An update is being installed right now. Wait for it to finish; nothing was put back.';
+
+/** The updater's lock: an install holds it for all of its run, and "Put the previous files
+ *  back" while it copies them, so the two can never work on the site's files at once. Returns
+ *  the open handle, or null when another request holds the lock (or it cannot be opened). It
+ *  is never waited for. updater_unlock() gives it back; so does the end of the request. */
+function updater_lock() {
+    $lock = @fopen(updater_dir() . '/lock', 'c');
+    if (!$lock) return null;
+    if (!flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return null; }
+    return $lock;
+}
+function updater_unlock($lock): void {
+    if (!is_resource($lock)) return;
+    flock($lock, LOCK_UN);
+    fclose($lock);
+}
+
 /**
  * GET a URL (following GitHub's redirect to its file store). With $saveTo the body goes to that
  * file. Returns [HTTP status, body or '']. Tests: CMS_TEST_UPDATES (JSON url => local file) answers instead.
@@ -234,15 +254,14 @@ function updater_apply(string $zipPath, array $plan, int $userId): array {
     if (($behind = updater_db_behind()) !== null) throw new RuntimeException('The update was not started: ' . $behind);
     if (is_file(updater_marker())) throw new RuntimeException('An earlier update did not finish. Put its files back on Software update first.');
     // One install at a time; and once started it runs to the end even if the browser goes away.
-    $lock = fopen(updater_dir() . '/lock', 'c');
-    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) throw new RuntimeException('Another update is being installed right now.');
+    $lock = updater_lock();
+    if ($lock === null) throw new RuntimeException('Another update is being installed right now.');
     ignore_user_abort(true);
     @set_time_limit(900);
     try {
         return updater_install($zipPath, $plan, $userId);
     } finally {
-        flock($lock, LOCK_UN);
-        fclose($lock);
+        updater_unlock($lock);
     }
 }
 
@@ -340,7 +359,9 @@ function updater_prune(): void {
     }
 }
 
-/** Put back the files saved by an install (and remove those it added). Returns whether every one went back. */
+/** Put back the files saved by an install (and remove those it added). Returns whether every one went back.
+ *  The caller holds the updater's lock (updater_lock()): the install that is undoing itself, or
+ *  update.php's "Put the previous files back", which is refused while an install is running. */
 function updater_restore(string $backupPath): bool {
     $root = updater_docroot();
     $cron = updater_cron_dir();

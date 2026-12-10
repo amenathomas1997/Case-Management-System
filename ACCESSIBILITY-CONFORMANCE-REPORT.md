@@ -117,6 +117,14 @@ Not covered:
 | 3.3.8 Accessible Authentication (Minimum) | Supports | Passwords can be pasted and filled by password managers. Sign-in codes can be pasted. Passkeys and Microsoft single sign-on are offered. No cognitive tests. |
 | 4.1.3 Status Messages | Supports | Saved and error messages use status or alert roles, or take focus. |
 
+## WCAG 2.2 Level AAA (not claimed)
+
+This report does not claim Level AAA. One AAA criterion is listed because time limits matter to people who use a screen reader.
+
+| Criterion | Conformance | Remarks |
+|---|---|---|
+| 2.2.3 No Timing | Partially Supports | Two steps have a fixed time limit for security, and it cannot be extended. The website's sign-in code step ends after at most 15 minutes. A password reset link ends after 30 minutes. The page or the email says so, and a new code or a new link can be asked for. The signed-in session warns before it ends and can be extended. Nothing else is timed. Practice quizzes have no time limit. |
+
 ## Phone apps (summary, not evaluated against this table)
 
 The iPhone and Android apps use native controls with VoiceOver and TalkBack labels, Dynamic Type and large text, and a typed alternative to drawn signatures. The apps are designed and tested with VoiceOver and TalkBack. They have not been evaluated item by item against WCAG or EN 301 549.

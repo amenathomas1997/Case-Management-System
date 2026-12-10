@@ -102,15 +102,31 @@ struct CompetencyView: View {
         .navigationBarTitleDisplayMode(.inline)
         // With unsaved levels, Back (and the VoiceOver escape gesture) asks first.
         .navigationBarBackButtonHidden(unsavedCount > 0)
+        // On the Mac, Go › Back (Command-[) asks the same question, and another section, Search
+        // or the sidebar ask before discarding (4.45.0, MC4).
+        .macUnsavedChanges(unsavedCount > 0, what: "\(unsavedCount) skill level\(unsavedCount == 1 ? "" : "s")",
+                           askBack: { pendingLeave = .back })
         .toolbar {
             if unsavedCount > 0 {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button { pendingLeave = .back } label: { Label("Back", systemImage: "chevron.backward").labelStyle(.titleAndIcon) }
-                        .accessibilityHint("Asks what to do with your unsaved levels first.")
+                        .helpInLabel("Asks what to do with your unsaved levels first.", label: "Back")
                 }
             }
         }
         .accessibilityAction(.escape) { if unsavedCount > 0 { pendingLeave = .back } else { dismiss() } }
+        // The Mac: the app's one alert for such questions (round 2, WM2-2: Return and Escape keep
+        // editing, Command-S saves, Command-D discards). What is being left (Back, or another
+        // curriculum) is read when the answer comes; it is cleared only after it. The iPhone
+        // keeps its own dialog, which is handed what is being left.
+        #if os(macOS)
+        .discardQuestion("\(unsavedCount) skill level\(unsavedCount == 1 ? " is" : "s are") not saved yet.",
+                         asking: Binding(get: { pendingLeave != nil }, set: { if !$0 { pendingLeave = nil } }),
+                         save: "Save, then continue", discard: "Discard changes",
+                         onSave: { if let leave = pendingLeave { Task { if await save() { proceed(leave) } } } }) {
+            if let leave = pendingLeave { proceed(leave) }
+        }
+        #else
         .confirmationDialog(
             "\(unsavedCount) skill level\(unsavedCount == 1 ? " is" : "s are") not saved yet.",
             isPresented: Binding(get: { pendingLeave != nil }, set: { if !$0 { pendingLeave = nil } }),
@@ -121,6 +137,7 @@ struct CompetencyView: View {
             Button("Discard changes", role: .destructive) { proceed(leave) }
             Button("Keep editing", role: .cancel) { }
         }
+        #endif
         .task { await loadCurricula() }
     }
 

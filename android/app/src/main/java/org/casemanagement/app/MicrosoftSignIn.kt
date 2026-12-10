@@ -22,7 +22,11 @@ import java.util.Base64
  */
 object MicrosoftSignIn {
     /** One sign-in started from the Sign in screen; [server] is the address typed then ("" with a built-in or kept one). */
-    data class Pending(val verifier: String, val state: String, val server: String)
+    /**
+     * [proof] (4.45.0): this sign-in confirms identity for an administration change (admin_proof), for the
+     * account already signed in: its code is handed to the dialog that asked, and never signs anyone in.
+     */
+    data class Pending(val verifier: String, val state: String, val server: String, val proof: Boolean = false)
 
     @Volatile var pending: Pending? = null
     /** Set once the app went to the browser, so coming back without a callback is a cancel. */
@@ -35,6 +39,14 @@ object MicrosoftSignIn {
     var announceStart by mutableStateOf(false)
     /** Why the exchange did not sign in, for the Sign in screen's error summary (taken once). */
     var failure by mutableStateOf<String?>(null)
+
+    /**
+     * 4.45.0: the answer to a sign-in made as proof of identity: the one-time code and its verifier, in
+     * memory only, taken once by the administration dialog that started it.
+     */
+    var proofAnswer by mutableStateOf<Pair<String, String>?>(null)
+    /** The browser was closed without an answer while confirming identity (said nothing of; the dialog stays). */
+    var proofCancelled by mutableStateOf(false)
 
     private const val VERIFIER_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
     private const val SAVED_KEY = "cms.microsoftSignIn"
@@ -81,8 +93,10 @@ object MicrosoftSignIn {
 
     /** The app came back from the browser with no answer: a cancel, said nothing of. */
     fun cameBackWithoutAnswer() {
-        if (pending == null || !leftApp) return
-        clear(); focusButton = true
+        val p = pending
+        if (p == null || !leftApp) return
+        clear()
+        if (p.proof) proofCancelled = true else focusButton = true
     }
 
     /**
@@ -93,6 +107,8 @@ object MicrosoftSignIn {
         val p = pending
         val code = callbackCode(url, BuildConfig.SSO_SCHEME, p) ?: return
         clear()
+        // 4.45.0: a sign-in made as proof of identity is not a sign-in to the app: no session is asked for.
+        if (p != null && p.proof) { proofAnswer = code to p.verifier; return }
         if (p != null) exchange(api, p, code)
     }
 
@@ -122,7 +138,8 @@ object MicrosoftSignIn {
 
     /** Kept across the app being stopped while the browser is open (the system keeps it, not backups). */
     fun save(out: Bundle) {
-        pending?.let { out.putStringArray(SAVED_KEY, arrayOf(it.verifier, it.state, it.server)) }
+        // 4.45.0: a proof of identity's verifier is in memory only (never in saved state): if the app is stopped, it is asked again.
+        pending?.takeIf { !it.proof }?.let { out.putStringArray(SAVED_KEY, arrayOf(it.verifier, it.state, it.server)) }
     }
 
     fun restore(saved: Bundle?) {

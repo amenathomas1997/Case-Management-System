@@ -48,6 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['app_confirm'])) {
             flash(SSO_APP_ACCESS_CHANGED_MSG, 'error');
             redirect('login.php');
         }
+        $pendApp['fresh'] = !empty($pend['fresh']);   // 4.45.0: Microsoft said the password was just entered
         sso_finish_app($pendApp, ['id' => (int)$pend['user_id']], null, $pend['oid'], 303);
     }
     sso_finish_app($pendApp, null, SSO_APP_CANCELLED_MSG, null, 303);
@@ -220,6 +221,9 @@ if ($freshNeeded && ($freshAt === 0 || !sso_fresh_auth_ok($claims, $freshAt))) {
 /* 4.39.0: an app sign-in counts only when Microsoft asked for the password after it started
    (auth_time). Without the auth_time claim it is allowed (Microsoft was still told prompt=login),
    and Federation and System health say the claim is missing, as for a hand-over. */
+// 4.45.0: whether Microsoft said so is kept with the app's code, because a proof of identity
+// for administration in the apps needs it said (the sign-in itself is still allowed without).
+$ssoAppFresh = $ssoApp !== null && isset($claims['auth_time']) && sso_fresh_auth_ok($claims, (int)$ssoApp['at']);
 if ($ssoApp !== null) {
     if (!isset($claims['auth_time'])) {
         set_setting('sso_auth_time_missing', date('Y-m-d'));
@@ -337,7 +341,7 @@ if ($ssoApp !== null) {
     sso_app_clear();
     $confirmNonce = bin2hex(random_bytes(16));
     $_SESSION['sso_app_confirm'] = ['user_id' => (int)$user['id'], 'oid' => $oid, 'scheme' => $ssoApp['scheme'], 'challenge' => $ssoApp['challenge'],
-        'state' => $ssoApp['state'], 'at' => time(), 'nonce' => $confirmNonce];
+        'state' => $ssoApp['state'], 'at' => time(), 'nonce' => $confirmNonce, 'fresh' => $ssoAppFresh];
     // The form's redirect goes to the app, so this page alone lets form-action reach its own scheme.
     header('Content-Security-Policy: ' . csp_policy($ssoApp['scheme'] . ':'));
     require_once __DIR__ . '/inc/layout.php';

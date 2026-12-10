@@ -71,7 +71,11 @@ fun ScoredAssessmentScreen(api: Api, id: Int) {
 
 /** Give an assessment: every item rated before it can be saved; a saved one cannot be changed. */
 @Composable
-fun ScoredNewScreen(api: Api, nav: NavHostController, clientId: Int) {
+fun ScoredNewScreen(api: Api, nav: NavHostController, clientId: Int) = FormScreen("this assessment") { ScoredNewScreenForm(api, nav, clientId) }
+
+/** 4.45.0: inside FormScreen (above), so Back with something typed or chosen asks before discarding it. */
+@Composable
+private fun ScoredNewScreenForm(api: Api, nav: NavHostController, clientId: Int) {
     val instruments = rememberLoaded(clientId) { api.call("instruments").optJSONArray("instruments").objects() }
     var chosen by rememberSaveable { mutableStateOf("") }
     val items = rememberLoaded(chosen) { if (chosen.isEmpty()) null else api.call("instrument_items", mapOf("id" to chosen)) }
@@ -126,7 +130,11 @@ fun ScoredNewScreen(api: Api, nav: NavHostController, clientId: Int) {
 
 /** A client's level on each skill of a curriculum; only the levels changed here are saved. */
 @Composable
-fun CompetencyScreen(api: Api, clientId: Int) {
+fun CompetencyScreen(api: Api, clientId: Int) = FormScreen("the skill levels you changed") { CompetencyScreenForm(api, clientId) }
+
+/** 4.45.0: inside FormScreen (above), so Back with something typed or chosen asks before discarding it. */
+@Composable
+private fun CompetencyScreenForm(api: Api, clientId: Int) {
     val curricula = rememberLoaded(clientId) { api.call("curricula").optJSONArray("curricula").objects() }
     var curriculum by rememberSaveable { mutableStateOf("") }
     val skills = rememberLoaded(curriculum) { if (curriculum.isEmpty()) emptyList() else api.call("client_competency", mapOf("client" to clientId.toString(), "curriculum" to curriculum)).optJSONArray("skills").objects() }
@@ -138,17 +146,28 @@ fun CompetencyScreen(api: Api, clientId: Int) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val levels = api.formList("competency_levels", LEVEL_FALLBACK).let { if (it.size == 5) it else LEVEL_FALLBACK }
+    // 4.45.0: changed levels are never dropped silently. Back asks while any is unsaved (and not once they are
+    // saved, or for only having chosen a curriculum), and so does choosing another curriculum.
+    val edits = LocalFormEdits.current
+    androidx.compose.runtime.LaunchedEffect(changesText, curriculum) { edits?.dirty = changes.isNotEmpty() }
+    var pendingCurriculum by rememberSaveable { mutableStateOf<String?>(null) }
     Page {
         Show(curricula, "curricula") { list ->
-            Choice("Curriculum", curriculum, listOf("" to "Choose a curriculum") + list.map { it.optInt("id").toString() to (it.optString("name") + (it.str("tech")?.let { t -> ", $t" } ?: "")) }) { curriculum = it }
+            Choice("Curriculum", curriculum, listOf("" to "Choose a curriculum") + list.map { it.optInt("id").toString() to (it.optString("name") + (it.str("tech")?.let { t -> ", $t" } ?: "")) }) {
+                if (changes.isNotEmpty() && it != curriculum) pendingCurriculum = it else curriculum = it
+            }
+        }
+        pendingCurriculum?.let { next ->
+            Confirm(unsavedLevelsTitle(changes.size), "", "Discard changes", { curriculum = next }, { pendingCurriculum = null }, no = DISCARD_NO)
         }
         NoticeText(notice)
         if (curriculum.isNotEmpty()) Show(skills, "skills") { list ->
-            Heading("Skills (${list.size})")
+            // 4.45.0: how many are mastered, and when each was last rated (in its label), as the iPhone app.
+            Heading(masteredHeading(list.count { s -> (changes[s.optInt("id")] ?: (if (s.isNull("level")) 0 else s.optInt("level"))) == 4 }, list.size))
             list.forEach { s ->
                 val id = s.optInt("id")
                 val current = changes[id] ?: (if (s.isNull("level")) 0 else s.optInt("level"))
-                Choice(s.optString("skill") + (if (id in changes) ", changed" else ""), current.toString(), levels.mapIndexed { i, l -> i.toString() to l }) { v ->
+                Choice(skillLabel(s.optString("skill"), s.str("assessed_at"), id in changes), current.toString(), levels.mapIndexed { i, l -> i.toString() to l }) { v ->
                     val stored = if (s.isNull("level")) 0 else s.optInt("level")
                     changesText = ratingsToText(if (v.toInt() == stored) changes - id else changes + (id to v.toInt()))
                 }

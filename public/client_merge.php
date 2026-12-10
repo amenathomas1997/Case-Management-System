@@ -240,7 +240,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && (isset($_GET['keep']) || isset($_GET
     if (!$dupe) $pickErrs['merge'] = 'Choose the duplicate to merge in.';
     if ($pickErrs) set_form_errors(form_errors() + $pickErrs);
 }
-page_header('Merge clients', $user, 'clients');
+page_header('Merge duplicate client records', $user, 'clients');
 ?>
 <h1>Merge duplicate client records</h1>
 <p class="muted">Everything on the duplicate — notes, training tracks, assessments, documents, sessions, history, referrals — moves onto the record you keep. You choose which blank profile fields on the kept record are filled from the duplicate; blank access-needs fields are filled, and both records' access notes are kept. The duplicate record is then removed, and a note documents the merge.</p>

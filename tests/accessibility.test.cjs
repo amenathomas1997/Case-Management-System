@@ -477,4 +477,21 @@ const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resol
   assert.equal(signIn.href, '/login.php');
   assert.equal(v.location.href, '');
   console.log('PASS: A 401 reply offers "Sign in again (opens in a new tab)" and does not leave the page');
+
+  // 4.45.0 (2.2.3): a reply that was followed by the page changing is kept in the assistant
+  // on the page that opens, to read with no time limit; the panel stays closed and nothing
+  // is focused. The owner is the hash voice.js makes of the account and its token.
+  const ownerOf = (uid, csrf) => { const s = uid + '|' + csrf; let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); };
+  const leftHist = JSON.stringify({o: ownerOf(7, 'synthetic-csrf'), h: [{role: 'user', text: 'Open Rosalind Thistlewood'}, {role: 'assistant', text: 'Opening the record of Rosalind Thistlewood.'}]});
+  v = voiceFixture({storage: new Map([['cms_convo_hist', leftHist], ['cms_voice_left', ownerOf(7, 'synthetic-csrf')]]), uid: 7});
+  assert.equal(v.el('.vfab-log').children.length, 1);
+  assert.equal(v.el('.vfab-status').textContent, 'Before this page opened, the assistant said: Opening the record of Rosalind Thistlewood.');
+  assert.equal(v.el('.vfab-panel').hidden, true); assert.equal(v.focus(), null); assert.equal(v.mic(), 0);
+  assert.equal(v.storage.has('cms_voice_left'), false);
+  console.log('PASS: The reply given just before a page opened is kept in the assistant on the new page, with the panel closed and nothing focused');
+  v = voiceFixture({storage: new Map([['cms_convo_hist', leftHist]]), uid: 7});
+  assert.equal(v.el('.vfab-log').children.length, 0); assert.equal(v.el('.vfab-status').textContent, '');
+  v = voiceFixture({storage: new Map([['cms_convo_hist', leftHist], ['cms_voice_left', ownerOf(7, 'synthetic-csrf')]]), uid: 8});
+  assert.equal(v.el('.vfab-log').children.length, 0); assert.equal(v.storage.has('cms_voice_left'), false); assert.equal(v.storage.has('cms_convo_hist'), false);
+  console.log("PASS: Without that mark nothing is repeated, and another account never sees the earlier reply");
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -708,6 +708,7 @@ page_header((form_errors() ? 'Error — ' : '') . $track['title'] . ' — ' . $t
     <li><a href="#notes">Case notes</a></li>
     <li><a href="#goals"><abbr title="Specific, Measurable, Attainable, Relevant, Time-bound">SMART</abbr> goals</a></li>
     <li><a href="#homework">Homework</a></li>
+    <?php if (quiz_ready()): ?><li><a href="#quizzes">Practice quizzes</a></li><?php endif; ?>
     <li><a href="#expenses">Billable expenses</a></li>
   </ul>
 </nav>
@@ -935,7 +936,7 @@ page_header((form_errors() ? 'Error — ' : '') . $track['title'] . ' — ' . $t
   <form method="post" action="track.php?id=<?= $id ?>" class="inline-form">
     <?= csrf_field() ?>
     <button type="submit" name="mark_billed" value="1" class="btn btn-secondary btn-sm"
-      onclick="return confirm('Create an invoice from all unbilled entries and expenses on this track dated today or earlier?');">
+      onclick="<?= js_confirm('Create an invoice from all unbilled entries and expenses dated today or earlier on the track ' . $track['title'] . ' for ' . $track['client_name'] . '?') ?>">
       Generate invoice for <?= fmt_money($billableTotal) ?> unbilled (<?= fmt_hours($r['billable_hours']) ?><?= $r['billable_expenses'] > 0 ? ' and ' . fmt_money($r['billable_expenses']) . ' of expenses' : '' ?>)</button>
   </form>
   <?php endif; ?>
@@ -1271,7 +1272,7 @@ $expenses->execute([$id]); $expenses = $expenses->fetchAll();
           <form method="post" action="track.php?id=<?= $id ?>" class="inline-form"><?= csrf_field() ?>
             <input type="hidden" name="hw_id" value="<?= (int)$h_['id'] ?>">
             <button type="submit" name="hw_done" value="1" class="btn btn-secondary btn-sm"
-              onclick="return confirm('Mark this homework completed? It disappears from the client portal.');">Mark completed<span class="visually-hidden"> — <?= h($h_['title']) ?></span></button>
+              onclick="<?= js_confirm('Mark the homework ' . $h_['title'] . ' completed? It disappears from the client portal.') ?>">Mark completed<span class="visually-hidden"> — <?= h($h_['title']) ?></span></button>
           </form>
           <?php endif; ?>
         </td>
@@ -1298,6 +1299,9 @@ $expenses->execute([$id]); $expenses = $expenses->fetchAll();
     <button type="submit" name="add_homework" value="1" class="btn btn-primary">Assign</button>
   </form>
 </section>
+
+<?php // Practice quizzes the client takes in their portal (4.45.0, inc/client_quizzes.php).
+quiz_track_section($track); ?>
 
 <section id="expenses" class="card" aria-labelledby="exp-h">
   <h2 id="exp-h">Billable expenses (<?= count($expenses) ?>)</h2>

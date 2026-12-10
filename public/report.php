@@ -214,10 +214,11 @@ $sendTokens = is_array($_SESSION['report_send_tokens'] ?? null) ? $_SESSION['rep
 $sendTokens[$sendToken] = $trackId;
 $_SESSION['report_send_tokens'] = array_slice($sendTokens, -20, null, true);
 
-page_header('Training report', $user, 'clients');
+// 4.45.0: the title and breadcrumb name the client and the track (two tabs for two clients read differently).
+page_header('Training progress report: ' . ($t['client_name'] ?? ''), $user, 'clients', [['client.php?id=' . (int)$t['cid'], (string)($t['client_name'] ?? '')], ['track.php?id=' . $trackId, (string)$t['title']]]);
 ?>
 <p class="page-actions"><a href="track.php?id=<?= $trackId ?>"><span aria-hidden="true">&larr; </span>Back to <?= h($t['title']) ?></a></p>
-<h1>Training progress report</h1>
+<h1>Training progress report: <?= h($t['client_name'] ?? '') ?></h1>
 
 <section class="card" aria-labelledby="send-h">
   <h2 id="send-h">Email this report</h2>

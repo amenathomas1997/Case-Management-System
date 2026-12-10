@@ -147,6 +147,15 @@ jobs:
       - name: tests/ios_api_regression.py (API queue logic compiled with swiftc)
         run: python3 tests/ios_api_regression.py
 
+      # The Mac app's Tab-into-a-list-row keys (ios/Mac/MacRowKeys.swift), run for real where
+      # VoiceOver is off: this runner has a window server and no VoiceOver, which is the one case
+      # those keys are for and the one that cannot be tried on a Mac whose VoiceOver is always on.
+      # The first line of each run says "VoiceOver: off" here; every check prints PASS or FAIL.
+      # Runs whatever the steps above did (it needs only swiftc).
+      - name: tests/mac_rowkeys_probe (Tab into a list row's controls, VoiceOver off)
+        if: ${{ !cancelled() }}
+        run: bash tests/mac_rowkeys_probe/run.sh
+
   android:
     name: Android app build, unit tests and lint
     runs-on: ubuntu-latest

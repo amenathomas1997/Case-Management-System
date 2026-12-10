@@ -2,7 +2,9 @@ import SwiftUI
 
 struct KBArticleRow: Decodable, Identifiable {
     let id: Int; let title: String; let category: String?; let isPublic: Bool; let updatedAt: String
-    private enum CodingKeys: String, CodingKey { case id, title, category, isPublic, updatedAt }
+    /// 4.45.0: who wrote it, on the list's row when the server's list sends it.
+    let author: String?
+    private enum CodingKeys: String, CodingKey { case id, title, category, isPublic, updatedAt, author }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)
@@ -12,6 +14,7 @@ struct KBArticleRow: Decodable, Identifiable {
         isPublic = (try? c.decode(Bool.self, forKey: .isPublic))
             ?? (try? c.decode(Int.self, forKey: .isPublic)).map { $0 != 0 } ?? false
         updatedAt = (try? c.decode(String.self, forKey: .updatedAt)) ?? ""
+        author = (try? c.decodeIfPresent(String.self, forKey: .author)) ?? nil
     }
 }
 struct KBArticlesResponse: Decodable { let articles: [KBArticleRow] }
@@ -68,10 +71,10 @@ struct KnowledgeView: View {
                 OpenRow(value: KnowledgeRoute.article(a.id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.title).font(.body.weight(.semibold))
-                        HStack(spacing: 6) {
-                            if let c = a.category, !c.isEmpty { Text(c).font(.caption).foregroundStyle(Color.secondaryText) }
-                            if a.isPublic { Text("Shared with clients").font(.caption2.bold()).foregroundStyle(Color.brandTeal) }
-                        }
+                        // 4.45.0: kb.php's line on the row too: "<category> · updated <date> · <author>".
+                        let meta = kbMeta(category: a.category, updated: a.updatedAt, author: a.author)
+                        if !meta.isEmpty { Text(meta).font(.caption).foregroundStyle(Color.secondaryText) }
+                        if a.isPublic { Text("Shared with clients").font(.caption2.bold()).foregroundStyle(Color.brandTeal) }
                     }
                 }
             }
@@ -93,9 +96,13 @@ struct KnowledgeView: View {
         .task { await load() }
         .toolbar {
             if api.can("templates") {
-                ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add article") }
+                ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add article").macHelp("Add article") }
             }
         }
+        #if os(macOS)
+        // File › Add Article (Command-N) while the list is in front (4.45.0, MC9).
+        .macNewCommand("Add Article", enabled: api.can("templates")) { showNew = true }
+        #endif
         .sheet(isPresented: $showNew, onDismiss: announceSheetResult) {
             KBEditSheet(article: nil) { _ in sheetResult = "Article saved."; Task { await load() } }
         }
@@ -179,14 +186,19 @@ struct KBDetailView: View {
                 } else if error == nil {
                     ProgressView("Loading article…")
                 }
-            }.padding()
+            }
+            .readingText()   // 4.45.0 (IP16)
+            .padding()
         }
         .navigationTitle(article?.title ?? "Article")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .toolbar {
             if api.can("templates"), article != nil {
-                ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Edit") { editing = true }
+                        .accessibilityLabel("Edit article").accessibilityInputLabels(["Edit", "Edit article"])   // named for the Buttons rotor and Voice Control (4.45.0, IP22)
+                }
             }
         }
         // After a delete there is nothing left to show (re-fetching the id only answers
@@ -249,10 +261,10 @@ struct KBEditSheet: View {
                 Section {
                     LongTextBox(Self.bodyLabel, text: $body_, minHeight: 220).accessibilityLabel(Self.bodyLabel)
                 } header: {
-                    Text(Self.bodyLabel).textCase(nil).accessibilityHidden(true)
+                    Text(Self.bodyLabel).macSectionHeading().textCase(nil).accessibilityHidden(true)
                 }
                 if article != nil {
-                    Button("Delete permanently", role: .destructive) { confirmingDelete = true }.disabled(busy)
+                    Button("Delete permanently", role: .destructive) { confirmingDelete = true }.destructiveTint().disabled(busy)
                 }
             }
             // Deleting cannot be undone, so it takes a second, deliberate step (kb.php's words).
@@ -280,11 +292,7 @@ struct KBEditSheet: View {
             // escape gesture ask first.
             .interactiveDismissDisabled(busy || hasChanges)
             .accessibilityAction(.escape) { requestClose() }
-            .confirmationDialog("Discard your changes to this article?",
-                                isPresented: $confirmingDiscard, titleVisibility: .visible) {
-                Button("Discard changes", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            }
+            .discardQuestion("Discard your changes to this article?", asking: $confirmingDiscard, discard: "Discard changes") { dismiss() }
             .onAppear {
                 // Once only, so a second appearance never resets what has been typed.
                 guard !filled else { return }
@@ -386,17 +394,25 @@ func kbBlocks(_ body: String) -> [KBBlock] {
 /// Article or agreement text as headings, list items and paragraphs, one VoiceOver element each.
 struct KBBlocksView: View {
     let text: String
+    /// The rows' ids are "<scope>-<position>". A screen that shows two texts gives each its own
+    /// (round 2, WI2-5: Software update shows the notes of the version offered and of the one
+    /// downloaded, and scrolls back to the paragraph the person was reading after a lock).
+    var scope = "block"
     var body: some View {
-        ScopedIndexedForEach("block", kbBlocks(text)) { _, b in
-            switch b {
-            case .heading(let t):
-                Text(t).font(.headline).padding(.top, 4).accessibilityAddTraits(.isHeader)
-            case .item(let marker, let t):
-                HStack(alignment: .firstTextBaseline, spacing: 6) { Text(marker).font(.body); Text(t).font(.body) }
-                    .accessibilityElement(children: .combine)
-            case .paragraph(let t):
-                Text(t).font(.body)
+        ScopedIndexedForEach(scope, kbBlocks(text)) { index, b in
+            Group {
+                switch b {
+                case .heading(let t):
+                    Text(t).font(.headline).padding(.top, 4).accessibilityAddTraits(.isHeader)
+                case .item(let marker, let t):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) { Text(marker).font(.body); Text(t).font(.body) }
+                        .accessibilityElement(children: .combine)
+                case .paragraph(let t):
+                    Text(t).font(.body)
+                }
             }
+            .readingText()   // 4.45.0 (IP16): an agreement or a training text is read at length
+            .adminPlaced("\(scope)-\(index)")   // nothing outside an administration screen
         }
     }
 }

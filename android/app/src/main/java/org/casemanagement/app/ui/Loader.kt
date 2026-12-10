@@ -39,10 +39,47 @@ fun <T> rememberLoaded(vararg keys: Any?, fetch: suspend () -> T): Loaded<T> {
     return state
 }
 
+const val SLOW_LOAD_MS = 2000L
+
+/** When a wait is said, apart from Compose so the unit tests run it. */
+object LoadWords {
+    /**
+     * 4.45.0: "Finished loading …" is said only after a first read ([firstLoad]: nothing was shown
+     * yet) that took long enough for its wait to have been said ([waitSaid]) and ended with
+     * something to show ([ok]). A read again after an action (close a quiz, Try again that works at
+     * once) says only that action's own result: one result, said once.
+     */
+    fun saysFinished(firstLoad: Boolean, waitSaid: Boolean, ok: Boolean): Boolean = firstLoad && waitSaid && ok
+
+    fun wait(what: String): String = "Loading $what…"
+    fun finished(what: String): String = "Finished loading $what."
+}
+
 /** The usual frame around loaded data: loading, the error with Try again, or the content. */
 @Composable
 fun <T> Show(state: Loaded<T>, what: String, content: @Composable (T) -> Unit) {
     val data = state.data
+    // 4.45.0 (4.1.3): a load that took a while says when it is done, so a TalkBack user who heard the
+    // title and then nothing knows the screen is ready. A quick load stays quiet.
+    // 4.45.0 (AN7): only a first read counts (nothing was shown yet), its wait is said once it has gone on
+    // for two seconds ("Loading clients…"), and only a wait that was said is followed by "Finished loading".
+    val first = remember { booleanArrayOf(false) }
+    val waitSaid = remember { booleanArrayOf(false) }
+    var slowLoads by remember { mutableIntStateOf(0) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(state.loading) {
+        if (state.loading) {
+            first[0] = state.data == null
+            waitSaid[0] = false
+            if (first[0]) { kotlinx.coroutines.delay(SLOW_LOAD_MS); waitSaid[0] = true; announce(view, LoadWords.wait(what)) }
+        } else {
+            // 4.45.0 (W2-4): the wait leaves the status line when the load is over (its result, or its error, is what is there now).
+            if (waitSaid[0]) Spoken.over(LoadWords.wait(what))
+            if (LoadWords.saysFinished(first[0], waitSaid[0], state.data != null && state.error == null)) slowLoads++
+            first[0] = false; waitSaid[0] = false
+        }
+    }
+    Announce(if (slowLoads > 0) "Finished loading $what." else null, key = slowLoads)
     when {
         data != null -> {
             // A reload that failed: say so, above what was read before.

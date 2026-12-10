@@ -123,9 +123,18 @@ struct MessagesView: View {
             MessageThreadView(clientId: route.clientId, clientName: route.clientName, startChannel: route.startChannel, drafts: $drafts)
         }
         .navigationTitle("Messages")
+        // 4.45.0 (MC4): a message being written (kept while moving between conversations) is
+        // asked about before the Mac leaves Messages for another section.
+        .macUnsavedChanges(drafts.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                           what: "the message you were writing")
         .toolbar {
             Button { picking = true } label: { Label("New message", systemImage: "square.and.pencil") }
+                .macHelp("New message")
         }
+        #if os(macOS)
+        // File › New Message (Command-N) while the list is in front (4.45.0, MC9).
+        .macNewCommand("New Message") { picking = true }
+        #endif
         // The picker opens threads itself; reload when it closes so a conversation started
         // there (and any messages read there) show up in this list.
         .sheet(isPresented: $picking, onDismiss: { Task { await load() } }) {
@@ -254,6 +263,10 @@ struct MessageThreadView: View {
     @State private var textEnabled = false
     @State private var textBlocked: String?
     @State private var byText = false
+    /// 4.45.0: a text message cannot be unsent, so sending one too asks first, naming the client.
+    @State private var askingText = false
+    static func textTooTitle(_ name: String) -> String { "Send this as a text message to \(name) too?" }
+    static let textTooText = "The message goes to the client portal and to their phone as a text. A text cannot be taken back once it is sent."
     /// A file sent with the reply (4.25.0): one of the client's documents, or a new file.
     @State private var attachment: MessageAttachment?
     @State private var choosingDocument = false
@@ -394,7 +407,11 @@ struct MessageThreadView: View {
                 TextField(channel == "counselor" ? "Message to counselor…" : "Message to client…", text: draft, axis: .vertical).lineLimit(1...4)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel(Platform.isMac ? "Message to \(recipient), Command-Return sends" : "Message to \(recipient)")
-                Button { Task { await send() } } label: {
+                Button {
+                    // 4.45.0: with "Also send it as a text message" on, asked about first.
+                    if channel == "client" && byText && textEnabled && textBlocked == nil { askingText = true }
+                    else { Task { await send() } }
+                } label: {
                     // A 44-point target around the icon, not just the glyph.
                     Image(systemName: "arrow.up.circle.fill").font(.title2)
                         .frame(minWidth: 44, minHeight: 44)
@@ -413,6 +430,12 @@ struct MessageThreadView: View {
         }
         .navigationTitle(clientName)
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(Self.textTooTitle(clientName), isPresented: $askingText, titleVisibility: .visible) {
+            Button("Send both") { Task { await send() } }
+            Button("Do not send yet", role: .cancel) { }
+        } message: {
+            Text(Self.textTooText)
+        }
         .quickLookPreview($downloader.previewURL)
         .onValueChange(of: downloader.previewURL) { url in
             if url == nil { downloader.removePreview() }

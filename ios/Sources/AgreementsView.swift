@@ -24,7 +24,7 @@ struct AgreementsView: View {
                 OpenRow(value: AgreementRoute.agreement(id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a["title"] as? String ?? "Agreement").font(.body.weight(.semibold))
-                        Text(needs ? "Needs your signature: " + (a["why"] as? String ?? "").lowercased() : (a["why"] as? String ?? ""))
+                        Text(needs ? "Needs your signature: " + SpokenLabel.continuing(a["why"] as? String ?? "") : (a["why"] as? String ?? ""))
                             .font(.subheadline).foregroundStyle(Color.secondaryText)
                     }
                     .accessibilityElement(children: .combine)
@@ -91,7 +91,7 @@ struct AgreementDetailView: View {
                         // Both are needed to sign: said in their labels (4.30.0), and a Sign tap
                         // with either missing says which, on that field, rather than a dimmed button.
                         Toggle("I have read this agreement and agree to it (required)", isOn: $agree)
-                            .errorField("Agree")
+                            .errorField("Agree", spokenLabel: "I have read this agreement and agree to it (required)")
                         CaptionedField(label: "Type your full name to sign (required), as it is on your account: \(api.userName)", text: $name,
                                        errorName: "Name")
                             .textContentType(.name)

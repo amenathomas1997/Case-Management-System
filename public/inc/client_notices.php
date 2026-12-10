@@ -339,8 +339,8 @@ function portal_link_state(int $clientId): array {
     if (!$row) return ['state' => 'none', 'until' => null, 'text' => 'No portal link has been sent, or the last one was turned off.'];
     $exp = $row['expires_at'] !== null ? (string)$row['expires_at'] : null;
     if ($row['archived_at'] !== null) return ['state' => 'archived', 'until' => $exp, 'text' => 'The record is archived, so the portal link does not open.'];
-    if ($exp && $exp < date('Y-m-d H:i:s')) return ['state' => 'expired', 'until' => $exp, 'text' => 'The portal link expired on ' . fmt_date($exp) . '.'];
-    return ['state' => 'active', 'until' => $exp, 'text' => 'A portal link is active' . ($exp ? ' until ' . fmt_date($exp) : '') . '.'];
+    if ($exp && $exp < date('Y-m-d H:i:s')) return ['state' => 'expired', 'until' => $exp, 'text' => 'The portal link expired on ' . fmt_date_words($exp) . '.'];
+    return ['state' => 'active', 'until' => $exp, 'text' => 'A portal link is active' . ($exp ? ' until ' . fmt_date_words($exp) : '') . '.'];
 }
 
 /** Turn off the client's portal link: every link already sent stops working (4.37.0: moved from

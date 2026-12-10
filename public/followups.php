@@ -169,11 +169,13 @@ function fu_when(array $r): string {
       <p class="fu-when muted"><?= fu_when($r) ?></p>
       <fieldset class="fu-fields">
         <legend class="visually-hidden">Record the <?= (int)$r['interval_days'] ?>-day follow-up for <?= h($fuName) ?></legend>
-        <fieldset class="fu-use"><legend>Still in use? <?= required_mark() ?></legend>
-          <label><input type="radio" id="fu-<?= $fid ?>" name="in_use" value="yes" required <?= field_aria($useKey) ?>> Yes</label>
-          <label><input type="radio" name="in_use" value="no" <?= field_aria($useKey) ?>> No</label>
-          <label><input type="radio" name="in_use" value="unknown" <?= field_aria($useKey) ?>> Unknown</label>
+        <?php // 4.45.0: the group carries the error (marked invalid, described by the message right after the legend), as
+        // every radio group on the site does. On each choice it was read again at every arrow press. ?>
+        <fieldset class="fu-use" role="radiogroup" aria-required="true" <?= field_aria($useKey) ?>><legend>Still in use? <?= required_mark() ?></legend>
           <?= field_error($useKey) ?>
+          <label><input type="radio" id="fu-<?= $fid ?>" name="in_use" value="yes" required> Yes</label>
+          <label><input type="radio" name="in_use" value="no"> No</label>
+          <label><input type="radio" name="in_use" value="unknown"> Unknown</label>
         </fieldset>
         <label class="fu-sat">Satisfaction
           <select name="satisfaction">

@@ -27,6 +27,27 @@ SCHEME="CaseManagementMac"
 
 stop() { printf '%s\n' "$1" >&2; exit 1; }
 
+# 4.45.0 round 2: the widget inside an app ($1) must carry that app's own version and build.
+# macOS chooses between copies of a widget by version, so a widget that says another version
+# (or 0) can lose to an older copy still on the Mac. Neither the signature nor notarization
+# looks at this, so it is checked here: after the build, before anything is signed for release,
+# and again on the signed app before it is sent to Apple. $2 says which app is being checked.
+plist_value() { [ -f "$1" ] || return 0; /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true; }
+check_widget_version() {
+  local app="$1" what="$2" widget="$1/Contents/PlugIns/CaseManagementMacWidget.appex"
+  [ -d "$widget" ] || stop "The $what has no widget inside it (Contents/PlugIns/CaseManagementMacWidget.appex). Check the CaseManagementMacWidget target in ios/project.yml, then run this again."
+  local app_version app_build widget_version widget_build
+  app_version="$(plist_value "$app/Contents/Info.plist" CFBundleShortVersionString)"
+  app_build="$(plist_value "$app/Contents/Info.plist" CFBundleVersion)"
+  widget_version="$(plist_value "$widget/Contents/Info.plist" CFBundleShortVersionString)"
+  widget_build="$(plist_value "$widget/Contents/Info.plist" CFBundleVersion)"
+  [ -n "$app_version" ] && [ -n "$app_build" ] \
+    || stop "The version and build of the $what could not be read from its Info.plist. Nothing was sent to Apple."
+  if [ "$widget_version" != "$app_version" ] || [ "$widget_build" != "$app_build" ]; then
+    stop "The widget inside the $what says version ${widget_version:-none} (build ${widget_build:-none}), but the app is version $app_version (build $app_build). They must be the same. Nothing was sent to Apple. In ios/project.yml the Mac app and CaseManagementMacWidget must both take the macVersion setting group, and the widget's Info.plist must use \$(MARKETING_VERSION) and \$(CURRENT_PROJECT_VERSION). Fix that, then run this again."
+  fi
+}
+
 # Asks a yes/no question when someone is at the keyboard; answers no when run unattended.
 ask() { [ -t 0 ] || return 1; local a; read -r -p "$1 [y/N] " a; [ "$a" = y ] || [ "$a" = Y ] || [ "$a" = yes ]; }
 
@@ -83,6 +104,10 @@ SIGNIN_HINT="If the messages above mention an account, a team or a provisioning 
 xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
   -destination 'generic/platform=macOS' -archivePath "$WORK/$SCHEME.xcarchive" -allowProvisioningUpdates archive \
   || stop "The Mac app could not be built. $SIGNIN_HINT"
+# The widget's version, before the app is signed with the Developer ID.
+ARCHIVED="$(find "$WORK/$SCHEME.xcarchive/Products" -maxdepth 3 -name '*.app' -print -quit 2>/dev/null || true)"
+[ -n "$ARCHIVED" ] || stop "The build made no app in its archive. Read the messages above for why."
+check_widget_version "$ARCHIVED" "built app"
 xcodebuild -exportArchive -archivePath "$WORK/$SCHEME.xcarchive" -exportOptionsPlist ios/MacExportOptions.plist \
   -exportPath "$WORK/export" -allowProvisioningUpdates \
   || stop "The Mac app could not be signed with your Developer ID. $SIGNIN_HINT"
@@ -101,6 +126,25 @@ fi
 SIGNATURE="$(codesign -dvv "$APP" 2>&1 || true)"
 printf '%s\n' "$SIGNATURE" | grep "^Authority=Developer ID Application" >/dev/null \
   || stop "The app is not signed with a Developer ID Application certificate. Check the team in Xcode, Settings, Accounts."
+
+# 4.45.0: the "Today's sessions" widget inside the app (Contents/PlugIns). Xcode signs it with
+# the app when it exports; Apple notarizes only an app whose every part is signed with the
+# Developer ID and the hardened runtime, and macOS loads only a sandboxed widget. Checked here,
+# so a problem is said in a sentence before anything is sent to Apple.
+WIDGET="$APP/Contents/PlugIns/CaseManagementMacWidget.appex"
+[ -d "$WIDGET" ] || stop "The app has no widget inside it (Contents/PlugIns/CaseManagementMacWidget.appex). Check the CaseManagementMacWidget target in ios/project.yml, then run this again."
+# Its version and build are the app's (checked again here, on the app that is about to be sent).
+check_widget_version "$APP" "signed app"
+WIDGET_SIGNATURE="$(codesign -dvv "$WIDGET" 2>&1 || true)"
+printf '%s\n' "$WIDGET_SIGNATURE" | grep "^Authority=Developer ID Application" >/dev/null \
+  || stop "The widget inside the app is not signed with a Developer ID Application certificate. Check the team in Xcode, Settings, Accounts."
+printf '%s\n' "$WIDGET_SIGNATURE" | grep "flags=.*runtime" >/dev/null \
+  || stop "The widget inside the app is not signed with the hardened runtime (ENABLE_HARDENED_RUNTIME in ios/project.yml)."
+WIDGET_ENTITLEMENTS="$(codesign -d --entitlements - --xml "$WIDGET" 2>/dev/null || true)"
+printf '%s\n' "$WIDGET_ENTITLEMENTS" | grep "com.apple.security.app-sandbox" >/dev/null \
+  || stop "The widget inside the app is not sandboxed (its entitlements in ios/project.yml)."
+codesign --verify --deep --strict "$APP" 2>/dev/null \
+  || stop "The signed app does not verify. Run: codesign --verify --deep --strict -vv \"$APP\" to see why."
 
 echo "Sending it to Apple to be notarized (this usually takes a few minutes)…"
 ditto -c -k --keepParent "$APP" "$WORK/notarize.zip"

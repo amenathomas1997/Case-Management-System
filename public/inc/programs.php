@@ -56,13 +56,13 @@ function cohort_coordinator_choices(): array {
 
 /** One logged session as a line: "<activity>, <date>, <N> minutes[, topic <topic>]; <n> present". */
 function cohort_session_text(array $s): string {
-    return $s['activity'] . ', ' . fmt_date($s['session_date']) . ', ' . (int)$s['duration_min'] . ' minutes'
+    return $s['activity'] . ', ' . fmt_date_words($s['session_date']) . ', ' . (int)$s['duration_min'] . ' minutes'
         . (trim((string)($s['topic'] ?? '')) !== '' ? ', topic ' . $s['topic'] : '') . '; ' . (int)($s['present_n'] ?? 0) . ' present.';
 }
 
 /** The confirmation once a session is logged. */
 function cohort_session_logged_message(string $activity, string $date, int $minutes): string {
-    return 'Session logged with attendance: ' . $activity . ', ' . fmt_date($date) . ', ' . $minutes . ' minutes. If anything is wrong, delete it under Recent sessions and log it again.';
+    return 'Session logged with attendance: ' . $activity . ', ' . fmt_date_words($date) . ', ' . $minutes . ' minutes. If anything is wrong, delete it under Recent sessions and log it again.';
 }
 
 /**
@@ -92,7 +92,7 @@ function cohort_session_delete(int $cohortId, int $sid, int $actor, string $chan
     if (!$sess) return ['ok' => true, 'changed' => false, 'message' => 'That session was already deleted, so nothing changed.'];
     audit($actor, 'cohort.session_delete', 'cohort', $cohortId, 'session #' . $sid . ': ' . $sess['activity'] . ' ' . $sess['session_date'] . ', '
         . (int)$sess['duration_min'] . ' min; present: ' . ($presentIds ? 'client #' . implode(', #', $presentIds) : 'nobody') . ($channel === 'mobile' ? api_via_suffix() : ''));
-    return ['ok' => true, 'changed' => true, 'message' => 'Session deleted: ' . $sess['activity'] . ', ' . fmt_date($sess['session_date']) . '. Its hours are no longer in the report. Log it again below if it took place.'];
+    return ['ok' => true, 'changed' => true, 'message' => 'Session deleted: ' . $sess['activity'] . ', ' . fmt_date_words($sess['session_date']) . '. Its hours are no longer in the report. Log it again below if it took place.'];
 }
 
 /**

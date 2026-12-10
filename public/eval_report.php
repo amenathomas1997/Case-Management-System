@@ -66,10 +66,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['email_report'])) {
 $sigPosted = trim(is_string($_POST['signature'] ?? null) ? $_POST['signature'] : '');
 $sigKeep = $sigPosted !== '' && mb_check_encoding($sigPosted, 'UTF-8') && person_name_key($sigPosted) === person_name_key((string)$user['name']) ? $sigPosted : '';
 
-page_header('Evaluation report', $user, 'clients');
+page_header('Assistive technology evaluation report: ' . $a['client_name'], $user, 'clients', [['client.php?id=' . (int)$a['cid'], (string)$a['client_name']], ['client.php?id=' . (int)$a['cid'] . '&tab=assessments', 'Assessments']]);
 ?>
 <p><a href="client.php?id=<?= (int)$a['cid'] ?>&amp;tab=assessments"><span aria-hidden="true">&larr; </span>Back to <?= h($a['client_name']) ?></a></p>
-<h1>AT evaluation report — <?= h($a['client_name']) ?></h1>
+<h1>Assistive technology evaluation report: <?= h($a['client_name']) ?></h1>
 <p class="muted">Prefilled from the <?= fmt_date($a['assessment_date']) ?> assessment. Edit each section, then download the PDF or email it signed to the counselor.</p>
 
 <?php if ($relWarn = release_warning((int)$a['cid'], 'VR counselor and agency', (string)($a['counselor_email'] ?? ''))): ?>

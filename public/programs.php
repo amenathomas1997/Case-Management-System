@@ -266,7 +266,7 @@ if (isset($_GET['id'])) {
         <li><a href="client.php?id=<?= (int)$m['id'] ?>"><?= h($m['name']) ?></a>
           <form method="post" action="programs.php" class="inline-form"><?= csrf_field() ?>
             <input type="hidden" name="cohort_id" value="<?= $cid ?>"><input type="hidden" name="client_id" value="<?= (int)$m['id'] ?>">
-            <button type="submit" name="remove_member" value="1" class="btn-link" onclick="return confirm('Remove this student from the cohort?');">remove<span class="visually-hidden"> <?= h($m['name']) ?></span></button>
+            <button type="submit" name="remove_member" value="1" class="btn-link" onclick="<?= js_confirm('Remove ' . $m['name'] . ' from the cohort ' . $co['name'] . '?') ?>">remove<span class="visually-hidden"> <?= h($m['name']) ?></span></button>
           </form></li>
         <?php endforeach; ?>
       </ul>
@@ -357,7 +357,7 @@ if (isset($_GET['id'])) {
             <input type="hidden" name="cohort_id" value="<?= $cid ?>"><input type="hidden" name="session_id" value="<?= (int)$s['id'] ?>">
             <?php if ($allSessions): ?><input type="hidden" name="all_sessions" value="1"><?php endif; ?>
             <button type="submit" name="delete_session" value="1" class="btn-link"
-              onclick="return confirm('Delete this session and its attendance? Its hours come out of the report. Choose OK to delete it, or Cancel to keep it.');">Delete session<span class="visually-hidden"> — <?= $sessWhich ?></span></button>
+              onclick="<?= js_confirm('Delete the session ' . plain_from_html($sessWhich) . ', and its attendance? Its hours come out of the report. Choose OK to delete it, or Cancel to keep it.') ?>">Delete session<span class="visually-hidden"> — <?= $sessWhich ?></span></button>
           </form></li>
         <?php endforeach; ?>
       </ul>
@@ -377,9 +377,9 @@ $cohorts = db()->query("SELECT co.*, u.name AS coordinator,
     WHERE co.active = " . ($showArchived ? '0' : '1') . cohort_access_sql((int)$user['id']) . " ORDER BY co.start_date IS NULL, co.start_date DESC, co.name")->fetchAll();
 
 // The title, and a heading over the list, say which cohorts are shown.
-page_header((form_errors() ? 'Error — ' : '') . ($showArchived ? 'Programs (archived cohorts)' : 'Programs'), $user, 'programs');
+page_header((form_errors() ? 'Error — ' : '') . ($showArchived ? 'Group programs (archived cohorts)' : 'Group programs'), $user, 'programs');
 ?>
-<h1>Pre-ETS &amp; group programs</h1>
+<h1>Group programs</h1>
 <p class="muted">Manage cohorts of Pre-ETS students, log group sessions against the five required activities, and report each student's hours by activity.</p>
 
 <section class="card" aria-labelledby="new-h">

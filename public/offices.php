@@ -33,6 +33,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_office'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['set_active'])) {
     $id = (int)$_POST['set_active'];
     $on = ($_POST['active'] ?? '') === '1' ? 1 : 0;
+    // An office that is not there (4.45.0: the apps send the number themselves) is said as that, not as closed.
+    $there = db()->prepare('SELECT 1 FROM offices WHERE id = ?');
+    $there->execute([$id]);
+    if (!$there->fetchColumn()) { flash('That office was not found. Nothing was changed.', 'error'); redirect('offices.php'); }
     db()->prepare('UPDATE offices SET is_active = ? WHERE id = ?')->execute([$on, $id]);
     audit((int)$user['id'], $on ? 'office.reopen' : 'office.close', 'settings', null, '#' . $id);
     flash($on ? 'The office is open again.' : 'The office is closed. Its staff and clients keep it on their records until they are moved.');

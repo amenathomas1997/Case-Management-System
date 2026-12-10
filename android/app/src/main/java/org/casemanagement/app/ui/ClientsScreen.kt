@@ -2,7 +2,10 @@ package org.casemanagement.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,7 +70,9 @@ fun ClientsScreen(api: Api, nav: NavHostController) {
         ErrorText(filterError)
         Show(state, "clients") { (list, total, savedAt) ->
             OfflineCopyNotice(savedAt)
-            Announce(if (search.isNotEmpty()) (if (total > list.size) "First ${list.size} of $total clients found" else "${list.size} ${if (list.size == 1) "client" else "clients"} found") else null)
+            Announce(if (search.isNotEmpty()) (if (total > list.size) "First ${list.size} of $total clients found" else "${list.size} ${if (list.size == 1) "client" else "clients"} found") else null,
+                // 4.45.0 (W2-4): the count is on the status line while it is the count of what is searched for, not after.
+                whileTrue = true)
             // 4.35.0: the count is said once after the filters are applied.
             if (applied > 0 && search.isEmpty()) Announce("$total ${if (total == 1) "client matches" else "clients match"} the filters.", key = "$applied:$total")
             Heading(clientsHeading(list.size, total, on > 0, search))
@@ -136,6 +141,21 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
     var portalKey by rememberSaveable { mutableStateOf("") }
     var consentAsk by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // 4.45.0: the guardian consent as it is now, on the record itself (as the iPhone app). A refusal
+    // (no permission, a server without it) leaves the section out; a read that got no answer says so
+    // in the section, with Try again, so the way to ask for consent does not silently go.
+    var consentUnread by remember(id) { mutableStateOf(false) }
+    var consentRetried by remember(id) { mutableStateOf(false) }
+    val consentState = rememberLoaded(id) {
+        try { api.call("request_consent", mapOf("client_id" to id.toString())).also { consentUnread = false } }
+        catch (e: ApiException) { if (e.status == 401) throw e; consentUnread = consentReadFailed(e.status, e.network); null }
+    }
+    var consentWithdraw by rememberSaveable { mutableStateOf(false) }
+    var consentBusy by remember { mutableStateOf(false) }
+    // 4.45.0: opened from Documentation review, the flagged note is shown open and takes focus.
+    val flaggedNote = rememberSaveable(id) { NoteFocus.take(id) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    var flaggedSaid by rememberSaveable { mutableStateOf(false) }
     // 4.35.0: older notes loaded under the newest 50 (kept while the screen is open; a reload of the
     // record drops them, and says so once). Not kept across process death: a page of notes is too
     // large for the saved state.
@@ -161,6 +181,7 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
         val c = detail.raw
         Page {
             Heading(detail.name, large = true)
+            ScreenTitle(detail.name)
             OfflineCopyNotice(savedAt)
             // 4.35.0: as the website, the On Hold reason and return date come first.
             if (detail.status == "On Hold") onHoldLine(c.str("on_hold_reason"), c.str("on_hold_until"))?.let { ListRow(listOf(it)) }
@@ -180,15 +201,36 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
             }) }
             NoticeText(notice)
             ErrorText(linkError)
-            c.str("address")?.let { ListRow(listOf("Address: $it")) }
+            // 4.45.0: the address opens directions, and the counselor's and guardian's phone and email are links, as on the iPhone.
+            c.str("address")?.let { a ->
+                val maps = mapsLink(a)
+                if (maps == null) ListRow(listOf("Address: $a"))
+                else ListRow(listOf("Address, directions: $a"), action = "get directions", onClick = {
+                    if (!openLink(context, Intent(Intent.ACTION_VIEW, Uri.parse(maps)))) linkError = "No maps app on this phone can show directions."
+                })
+            }
             c.str("state")?.let { code -> ListRow(listOf("State: " + (US_STATES.firstOrNull { it.first == code }?.second ?: code))) }
             zoneWords(c.str("time_zone"))?.let { ListRow(listOf("Time zone: $it")) }
             c.str("office")?.let { ListRow(listOf("Office: $it")) }
             c.str("school")?.let { ListRow(listOf("School: $it")) }
             c.str("vr_case_number")?.let { ListRow(listOf("VR case number: $it")) }
             c.str("ipe_goal")?.let { ListRow(listOf("IPE goal: $it")) }
-            c.str("guardian_name")?.let { g -> ListRow(listOf("Guardian: $g", c.str("guardian_phone") ?: "", c.str("guardian_email") ?: "")) }
-            c.str("counselor_name")?.let { n -> ListRow(listOf("Counselor: $n", c.str("counselor_agency") ?: "", c.str("counselor_email") ?: "", c.str("counselor_phone") ?: "")) }
+            val callRow: @Composable (String, String) -> Unit = { label, p ->
+                val tel = telLink(p)
+                if (tel == null) ListRow(listOf("$label: $p"))
+                else ListRow(listOf("$label: $p"), action = "call", onClick = { if (!openLink(context, Intent(Intent.ACTION_DIAL, Uri.parse(tel)))) linkError = "This phone has no app for calls." })
+            }
+            val mailRow: @Composable (String, String) -> Unit = { label, e ->
+                ListRow(listOf("$label: $e"), action = "write an email", onClick = {
+                    if (!openLink(context, Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(e))))) linkError = "This phone has no email app."
+                })
+            }
+            c.str("guardian_name")?.let { g -> ListRow(listOf("Guardian: $g")) }
+            c.str("guardian_phone")?.let { callRow("Guardian phone", it) }
+            c.str("guardian_email")?.let { mailRow("Guardian email", it) }
+            c.str("counselor_name")?.let { n -> ListRow(listOf("Vocational rehabilitation (VR) counselor: $n", c.str("counselor_agency") ?: "")) }
+            c.str("counselor_phone")?.let { callRow("Counselor phone", it) }
+            c.str("counselor_email")?.let { mailRow("Counselor email", it) }
             val a11y = listOfNotNull(c.str("a11y_format")?.let { "Prefers $it" }, c.str("a11y_primary_tech"), c.str("a11y_contact")?.let { "Contact by $it" })
             if (a11y.isNotEmpty()) ListRow(listOf("Accessibility: " + a11y.joinToString(", ")))
             if (c.optBoolean("a11y_screen_reader")) ListRow(listOf("Uses a screen reader"))
@@ -201,6 +243,8 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
             }
 
             PrimaryButton("Add a case note") { nav.navigate("note/$id") }
+            // 4.45.0: hours from the record, on whichever of the client's tracks is chosen there (as the iPhone app).
+            if (api.can("clients")) SecondaryButton("Log hours") { nav.navigate("hours/$id/0") }
             SecondaryButton("Documents and homework") { nav.navigate("docs/$id") }
             SecondaryButton("Edit client details") { nav.navigate("clientEdit/$id") }
             SecondaryButton("Message") { nav.navigate("thread/$id") }
@@ -213,7 +257,6 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
             if (detail.email != null) SecondaryButton("Email a new portal link") { portalAsk = true }
             // 4.37.0 (S14, S18): letters from the record, and its timeline (from a server that has them).
             if (api.can("clients") && (c.has("portal_link") || r.has("portal_link"))) SecondaryButton("Write a letter") { nav.navigate("letters/$id") }
-            SecondaryButton("Request guardian consent") { consentAsk = true }
             SecondaryButton("Status history") { nav.navigate("history/$id") }
             if (c.has("portal_link") || r.has("portal_link")) ListRow(listOf("Timeline"), action = "open it", onClick = { nav.navigate("timeline/$id") })
             if (listOf("recommend", "progress", "intake", "draft", "remediate").any { api.aiHas(it) }) SecondaryButton("AI help for this client") { nav.navigate("clientAi/$id") }
@@ -248,9 +291,53 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
                 if (afterClosureShown(a)) AfterClosureSection(api, id, detail.name, a, onChanged = { m -> notice = m; state.reload() })
             }
 
+            // 4.45.0: the guardian consent as it stands (signed and until when, expired, withdrawn, requested), with
+            // the request offered only when the server allows one, as the iPhone app's record.
+            if (consentUnread && consentState.data == null) {
+                Heading("Guardian consent")
+                if (consentState.loading) Text("Loading the guardian consent…")
+                else {
+                    Text(CONSENT_NOT_LOADED)
+                    SecondaryButton("Try again: guardian consent") { consentRetried = true; consentState.reload() }
+                }
+            }
+            // The result of Try again, said once (the button that was pressed goes when the section is read).
+            androidx.compose.runtime.LaunchedEffect(consentState.data, consentState.loading) {
+                if (consentRetried && !consentState.loading) {
+                    consentRetried = false
+                    announce(null, if (consentState.data != null) "Guardian consent loaded." else CONSENT_NOT_LOADED)
+                }
+            }
+            consentState.data?.let { cr ->
+                val consent = cr.optJSONObject("consent")
+                if (consent != null) {
+                    Heading("Guardian consent")
+                    Text(consentSummary(consent))
+                    if (consentCanRequest(consent)) SecondaryButton(consentRequestLabel(consent)) { notice = null; consentAsk = true }
+                    // 4.37.0 (S15): the signed consent shown can be recorded as withdrawn (only that one).
+                    val signedId = listOf(cr, consent).firstNotNullOfOrNull { o -> if (o.has("signed_id") && !o.isNull("signed_id")) o.optInt("signed_id").takeIf { it > 0 } else null }
+                    if (consent.optString("state") == "Signed" && signedId != null) {
+                        SecondaryButton(if (consentBusy) "Recording…" else "Record consent withdrawn") { if (!consentBusy) consentWithdraw = true }
+                        if (consentWithdraw) Confirm(consentWithdrawTitle(consent.str("signed_name") ?: "the guardian", shortDate(consent.str("signed_at"))), CONSENT_WITHDRAW_TEXT, "Record consent withdrawn", {
+                            consentBusy = true; notice = null; linkError = null
+                            scope.launch {
+                                try {
+                                    notice = api.call("withdraw_consent", body = org.json.JSONObject().put("client_id", id).put("consent_id", signedId)).optString("message")
+                                        .ifEmpty { "Guardian consent recorded as withdrawn. Request a new consent when the guardian agrees again." }
+                                } catch (e: ApiException) { linkError = e.message } finally { consentBusy = false; consentState.reload(); state.reload() }
+                            }
+                        }, { consentWithdraw = false })
+                    }
+                }
+            }
+
             val notes = mergeNotePages(detail.notes, olderNotes)
             Heading(org.casemanagement.app.notesHeading(notes.size, detail.notesTotal))
-            notes.forEach { n -> NoteRow(n, onEdit = { nav.navigate("note/$id/edit/${n.id}") }, onAddendum = { nav.navigate("note/$id/addendum/${n.id}") }) }
+            notes.forEach { n -> NoteRow(n, onEdit = { nav.navigate("note/$id/edit/${n.id}") }, onAddendum = { nav.navigate("note/$id/addendum/${n.id}") }, flagged = flaggedNote > 0 && n.id == flaggedNote) }
+            // The flagged note is not among the notes shown: said once, with where to find it.
+            androidx.compose.runtime.LaunchedEffect(flaggedNote, detail.id) {
+                if (flaggedNote > 0 && !flaggedSaid && detail.notes.none { it.id == flaggedNote }) { flaggedSaid = true; kotlinx.coroutines.delay(600); announce(view, FLAGGED_NOTE_OLDER) }
+            }
             // 4.35.0: the older notes, a page at a time, as the iPhone app.
             if (detail.notesTotal > notes.size && savedAt == null) {
                 SecondaryButton(if (olderBusy) "Loading older notes…" else olderNotesLabel(detail.notesTotal, notes.size)) {
@@ -277,79 +364,91 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
                 catch (e: ApiException) { linkError = e.message }
             }
         }, { portalAsk = false })
-        if (consentAsk) ConsentDialog(api, id, onDone = { m -> consentAsk = false; notice = m; state.reload() }, onCancel = { consentAsk = false })
+        if (consentAsk) consentState.data?.let { cr ->
+            ConsentDialog(api, id, cr, onDone = { m -> consentAsk = false; notice = m; consentState.reload(); state.reload() }, onCancel = { consentAsk = false })
+        }
     }
 }
 
-/** Guardian consent (client.php's request form): its state now, and a request emailed to the guardian. */
+/**
+ * Guardian consent (client.php's request form): its state now, and a request emailed to the guardian.
+ * 4.45.0, as the iPhone app: it asks before sending (naming the address), and the guardian details
+ * typed are kept on this phone until the request is sent or discarded.
+ */
 @Composable
-private fun ConsentDialog(api: Api, clientId: Int, onDone: (String) -> Unit, onCancel: () -> Unit) {
-    val loaded = rememberLoaded(clientId) { api.call("request_consent", mapOf("client_id" to clientId.toString())) }
-    var name by remember { mutableStateOf<String?>(null) }
-    var email by remember { mutableStateOf<String?>(null) }
+private fun ConsentDialog(api: Api, clientId: Int, status: org.json.JSONObject, onDone: (String) -> Unit, onCancel: () -> Unit) {
+    // The consent as reloaded after a colleague's request arrived meanwhile (4.34.0).
+    var reloaded by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    val r = reloaded ?: status
+    val consent = r.optJSONObject("consent")
+    val loadedName = status.optString("guardian_name")
+    val loadedEmail = status.optString("guardian_email")
+    val draft = rememberDraft(api, consentDraftKey(clientId))
+    // 4.45.0: put back against the guardian details as they are now (Drafts.kt, mergeDraft), so a newer change made
+    // elsewhere is not undone unsaid: a box not changed here shows the newer value, and a clash is said.
+    val merged = remember(draft) { mergeDraft(draft.initial, mapOf("name" to loadedName, "email" to loadedEmail)) }
+    var name by rememberSaveable { mutableStateOf(if (draft.initial.isEmpty()) loadedName else merged.fields["name"] ?: loadedName) }
+    var email by rememberSaveable { mutableStateOf(if (draft.initial.isEmpty()) loadedEmail else merged.fields["email"] ?: loadedEmail) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     // 4.34.0: each refusal on its field (guardian_name, guardian_email).
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var idem by rememberSaveable { mutableStateOf("") }
-    var withdrawing by rememberSaveable { mutableStateOf(false) }
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    var needsReload by rememberSaveable { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val r = loaded.data
-    val consent = r?.optJSONObject("consent")
-    val canRequest = consent?.optBoolean("can_request", true) ?: false
-    androidx.compose.runtime.LaunchedEffect(r) {
-        if (r != null) { if (name == null) name = r.optString("guardian_name"); if (email == null) email = r.optString("guardian_email") }
-    }
-    FormDialog("Guardian consent", consent?.str("request_label")?.let { if (it.contains("Resend")) "Resend" else "Send" } ?: "Send", busy,
-        enabled = r != null && canRequest, missing = stillNeeded(missingNames("Guardian name" to name.isNullOrBlank(), "Guardian email" to email.isNullOrBlank())), onSave = {
-            fieldErrors = emptyMap()
-            scope.launchSave({ busy = it }, { error = it }) {
-                // 4.28.0: the consent form is emailed once even when a reply was lost (see sendOnce).
-                // 4.34.0: consent_seen names the request this form showed, so a colleague's newer one is not replaced.
-                val b = org.json.JSONObject().put("client_id", clientId).put("guardian_name", name!!.trim()).put("guardian_email", email!!.trim())
-                // Only from a server that sends pending_id (an older one would refuse every resend).
-                if (consent?.has("pending_id") == true) b.put("consent_seen", consent.optInt("pending_id"))
-                val res = try { api.callOnce("request_consent", b, idem, { idem = it }, "the consent request") } catch (e: ApiException) {
-                    if (e.status == 409) loaded.reload()
-                    if (e.status == 422) fieldErrors = serverFieldErrors(e.reply) ?: emptyMap()
-                    throw e
-                }
-                onDone(res.optString("message").ifEmpty { "Consent form emailed." })
-            }
-        }, onCancel = onCancel) {
-        if (loaded.loading && r == null) Text("Loading the consent…")
-        ErrorText(loaded.error, takeFocus = false)
-        if (r != null) {
-            val st = consent?.optString("state") ?: "None"
-            Text(when (st) {
-                "Signed" -> "Consent signed" + (consent?.str("signed_name")?.let { " by $it" } ?: "") + (consent?.str("expires")?.let { ", current until " + dayText(it) } ?: "") + "."
-                "Requested" -> "Consent requested " + whenText(consent?.str("pending_sent_at")) + ", not signed yet."
-                "Expired" -> "The signed consent has expired."
-                "Withdrawn" -> "The consent was withdrawn."
-                else -> "No consent on record."
-            })
-            // 4.37.0 (S15): the signed consent shown can be recorded as withdrawn (only that one).
-            val signedId = if (r.has("signed_id") && !r.isNull("signed_id")) r.optInt("signed_id") else consent?.let { if (it.has("signed_id") && !it.isNull("signed_id")) it.optInt("signed_id") else null }
-            if (st == "Signed" && signedId != null && signedId > 0) SecondaryButton("Record consent withdrawn") { withdrawing = true }
-            if (withdrawing && signedId != null) {
-                val who = consent?.str("signed_name") ?: "the guardian"
-                val on = shortDate(consent?.str("signed_at"))
-                Confirm(consentWithdrawTitle(who, on), CONSENT_WITHDRAW_TEXT, "Record consent withdrawn", {
-                    scope.launch {
-                        try { onDone(api.call("withdraw_consent", body = org.json.JSONObject().put("client_id", clientId).put("consent_id", signedId)).optString("message")
-                            .ifEmpty { "Guardian consent recorded as withdrawn. Request a new consent below when the guardian agrees again." }) }
-                        catch (e: ApiException) { error = e.message; loaded.reload() }
-                    }
-                }, { withdrawing = false })
-            }
-            if (!canRequest) Text("A new request is offered 30 days before the consent ends.")
-            else {
-                Field("Guardian name", name ?: "", { name = it }, required = true, error = fieldErrors["guardian_name"])
-                Field("Guardian email", email ?: "", { email = it }, keyboard = KeyboardType.Email, required = true, error = fieldErrors["guardian_email"])
-            }
+    val canRequest = consentCanRequest(consent)
+    draft.Keep(mapOf("name" to name, "email" to email) + merged.base, changed = name != loadedName || email != loadedEmail)
+    FormDialog(consentFormTitle(consent), CONSENT_SEND_LABEL, busy,
+        enabled = canRequest && !needsReload, onSave = {
+            val bad = consentFormCheck(name, email)
+            fieldErrors = bad?.let { mapOf(it) } ?: emptyMap()
+            error = bad?.second
+            if (bad == null) confirming = true
+        }, onCancel = { draft.discard(); onCancel() }) {
+        DraftRestoredNotice(draft, CONSENT_RESTORED + if (merged.conflict) CHANGED_ELSEWHERE else "")
+        Text(consentSummary(consent))
+        if (!canRequest) Text("A new request is offered 30 days before the consent ends.")
+        else {
+            Text(CONSENT_REPLACES_TEXT)
+            Field("Guardian name", name, { name = it }, required = true, error = fieldErrors["guardian_name"])
+            Field("Guardian email", email, { email = it }, keyboard = KeyboardType.Email, required = true, autoCorrect = false, error = fieldErrors["guardian_email"])
         }
         ErrorText(error)
+        if (needsReload) SecondaryButton("Reload the consent as it is now") {
+            scope.launch {
+                try { reloaded = api.call("request_consent", mapOf("client_id" to clientId.toString())); needsReload = false; error = null }
+                catch (e: ApiException) { error = "The consent could still not be reloaded. Check your connection and try again." }
+            }
+        }
     }
+    // As the website asks before sending.
+    if (confirming) Confirm(consentSendQuestion(email), "", CONSENT_SEND_LABEL, {
+        fieldErrors = emptyMap()
+        scope.launchSave({ busy = it }, { error = it }) {
+            // 4.28.0: the consent form is emailed once even when a reply was lost (see sendOnce).
+            // 4.34.0: consent_seen names the request this form showed, so a colleague's newer one is not replaced.
+            val b = org.json.JSONObject().put("client_id", clientId).put("guardian_name", name.trim()).put("guardian_email", email.trim())
+            // Only from a server that sends pending_id (an older one would refuse every resend).
+            if (consent?.has("pending_id") == true && !consent.isNull("pending_id")) b.put("consent_seen", consent.optInt("pending_id"))
+            // 4.45.0: sent, and its draft removed, in the scope that outlives this screen (Saving.kt, finishTogether); the
+            // retry key is kept with the draft, so the same request sent again after the screen was left is emailed once.
+            val res = try {
+                api.writeAndSettle("Consent request to " + email.trim(), said = { it.optString("message").ifEmpty { "Consent form emailed." } }, settled = { draft.clear() }) {
+                    api.callOnce("request_consent", b, idem.ifEmpty { draft.retryKey }, { idem = it; draft.keepRetryKey(it) }, "the consent request")
+                }
+            } catch (e: ApiException) {
+                // Someone sent a request meanwhile: the form shows it now, and Send stays off until it has.
+                if (e.status == 409) {
+                    needsReload = true
+                    try { reloaded = api.call("request_consent", mapOf("client_id" to clientId.toString())); needsReload = false } catch (x: ApiException) { }
+                }
+                if (e.status == 422) fieldErrors = serverFieldErrors(e.reply) ?: emptyMap()
+                throw e
+            }
+            onDone(res.optString("message").ifEmpty { "Consent form emailed." })
+        }
+    }, { confirming = false })
 }
 
 /** A client's status changes, newest first (client.php's history tab). */
@@ -368,9 +467,23 @@ fun StatusHistoryScreen(api: Api, clientId: Int) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun NoteRow(n: NoteItem, onEdit: () -> Unit = {}, onAddendum: () -> Unit = {}) {
-    var open by remember { mutableStateOf(false) }
+private fun NoteRow(n: NoteItem, onEdit: () -> Unit = {}, onAddendum: () -> Unit = {}, flagged: Boolean = false) {
+    // 4.45.0: the note flagged in Documentation review opens by itself, is marked, scrolls into view, and (with
+    // TalkBack on) takes focus, as the iPhone app moves VoiceOver to it.
+    var open by remember { mutableStateOf(flagged) }
+    if (flagged) {
+        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+        val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        val reader = rememberScreenReaderOn()
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(600)
+            try { bring.bringIntoView(); if (reader) { focus.requestFocus(); ScreenFocus.claim() } } catch (e: IllegalStateException) { /* not placed yet */ }
+        }
+        Text(FLAGGED_NOTE_LABEL + ": " + n.subject, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            modifier = androidx.compose.ui.Modifier.bringIntoViewRequester(bring).focusRequester(focus).focusRing().focusable(reader))
+    }
     // 4.35.0: the format, the track and who edited it, as the website's note rows.
     val head = noteRowLines(n)
     ListRow(head, action = if (open) "close the note" else "read the note", state = if (open) "expanded" else "collapsed", onClick = { open = !open })
@@ -418,16 +531,36 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                   editNoteId: Int = 0, addendumTo: Int = 0) {
     // 4.38.0 (T16): the website's built-in list (with Phone Call) when the server sent none.
     val baseTypes = api.formList("note_types", noteTypeFallback())
-    var type by rememberSaveable { mutableStateOf(if (addendumTo > 0) "Addendum" else baseTypes.first()) }
-    var format by rememberSaveable { mutableStateOf("free") }
+    // 4.45.0: a new note's (or an addendum's) unsaved text is kept on this phone as it is typed, as the iPhone
+    // app does, and put back when the same note is opened again. An edit of a saved note keeps none.
+    val draft = rememberDraft(api, noteDraftKey(clientId, sessionId, editNoteId, addendumTo), use = editNoteId == 0)
+    val kept = draft.initial.takeIf { noteDraftTyped(it) } ?: emptyMap()
+    var type by rememberSaveable { mutableStateOf(if (addendumTo > 0) "Addendum" else kept["note_type"]?.takeIf { it in baseTypes } ?: baseTypes.first()) }
+    var format by rememberSaveable { mutableStateOf(kept["note_format"]?.takeIf { it == "free" || it in NOTE_LABELS } ?: "free") }
     // 4.31.0: a session's note starts with its subject ("Session on Oct 20") and is linked to the session.
-    var subject by rememberSaveable { mutableStateOf(presetSubject) }
+    var subject by rememberSaveable { mutableStateOf(kept["subject"]?.takeIf { it.isNotBlank() } ?: presetSubject) }
     val forSession = sessionId > 0
-    var body by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf(kept["body"].orEmpty()) }
     var original by rememberSaveable { mutableStateOf<String?>(null) }
-    var sections by rememberSaveable { mutableStateOf(listOf("", "", "", "")) }
+    var sections by rememberSaveable { mutableStateOf(List(4) { kept["sec${it + 1}"].orEmpty() }) }
     var sectionsBefore by rememberSaveable { mutableStateOf<List<String>?>(null) }
-    var rough by rememberSaveable { mutableStateOf("") }
+    // 4.45.0: the session recording this note is written from (Recording.kt), if any. Its transcript
+    // goes into the rough notes box; a long one is kept with the recording, not in the saved screen state.
+    var recordingId by rememberSaveable { mutableStateOf(if (editNoteId == 0 && addendumTo == 0) RecordingHandoff.take() else null) }
+    // 4.45.0: or the recording the kept draft was being written from, while it is still on this phone and has no note.
+    // Looked up off the main thread (the recording's details are opened with the phone's Keystore), once.
+    var draftRecordingAsked by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (draftRecordingAsked) return@LaunchedEffect
+        draftRecordingAsked = true
+        val id = draft.initial["recording_id"]?.takeIf { it.isNotEmpty() && recordingId == null && editNoteId == 0 && addendumTo == 0 } ?: return@LaunchedEffect
+        val usable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { try { api.recordings.load(id)?.let { !it.noteSaved } == true } catch (e: Exception) { false } }
+        if (usable && recordingId == null) recordingId = id
+    }
+    var rough by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<String, String>(
+        // Written at once, where the system asks for the screen's state (it may end the app right after): not moved off the main thread.
+        save = { t -> val id = recordingId; if (t.length > ROUGH_STATE_LIMIT && id != null && api.recordings.update(id) { it.copy(boxText = t) } != null) ROUGH_KEPT_WITH_RECORDING else t },
+        restore = { s -> if (s == ROUGH_KEPT_WITH_RECORDING) recordingId?.let { api.recordings.load(it)?.boxText } ?: "" else s })) { mutableStateOf("") }
     var roughError by remember { mutableStateOf<String?>(null) }
     // 4.35.0: the generated questions, homework items (with their edits) and ticks are kept across
     // rotation and process death, as the rest of the note.
@@ -465,7 +598,9 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
             if (format == "free") body = n.body else sections = List(4) { n.sections.getOrNull(it) ?: "" }
             noteTrack = n.trackId ?: 0; noteVersion = n.noteVersion ?: ""
         } else {
-            subject = org.casemanagement.app.addendumSubject(n.subject); type = "Addendum"
+            // 4.45.0: a subject put back from the kept draft stays.
+            if (subject.isBlank()) subject = org.casemanagement.app.addendumSubject(n.subject)
+            type = "Addendum"
             // 4.35.0: an addendum is filed on its note's track unless it was opened from another.
             if (noteTrack == 0) noteTrack = n.trackId ?: 0
         }
@@ -473,6 +608,8 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     val types = if (type.isNotEmpty() && type !in baseTypes) baseTypes + type else baseTypes
     val tracks = rememberLoaded(clientId) { if (api.can("clients")) api.call("tracks").optJSONArray("tracks").objects().filter { it.optInt("client_id") == clientId } else emptyList() }
     val idem = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    // 4.45.0: the key the note last went with and the fingerprint of what it went with (FormDraft.idemFor), kept with the form too.
+    var lastTry by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var aiBusy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -484,6 +621,12 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     val structured = format != "free"
     // 4.29.0: Back waits while the note is saving (it is sent or kept on the phone either way).
     HoldBackWhileSaving(busy)
+    if (editNoteId == 0) {
+        val autoSubject = if (addendumTo > 0) org.casemanagement.app.addendumSubject(parentSubject) else presetSubject
+        draft.Keep(noteDraftFields(subject, autoSubject, body, sections, type, format, recordingId), changed = mode != "edit")
+        // Back with a note typed asks first; Discard removes the kept draft too.
+        DiscardDraftOnBack(draft, if (addendumTo > 0) "this addendum" else "this case note", busy)
+    }
     if ((editNoteId > 0 || addendumTo > 0) && !prefilled) {
         Show(existing, "the note") { }
         return
@@ -508,6 +651,7 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
         // Oct 20") is followed by the first thing to write; the type, format and the subject already
         // filled in come after it. Otherwise as before: type, format and subject first.
         if (!forSession) about()
+        if (kept.isNotEmpty()) DraftRestoredNotice(draft, NOTE_RESTORED)
         NoticeText(notice)
         // 4.34.0: the summary (an edit that became an addendum says so here) takes focus.
         ErrorText(error, focusKey = presses)
@@ -581,6 +725,10 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
         }
         // 4.35.0: Generate structured note, in every format, from the rough box or else from what was typed
         // (a free-text note becomes BIRP, its text kept as the narrative), as the website and the iPhone app.
+        // 4.45.0: record the session and have this phone turn it into text for the rough notes box (a new note only).
+        if (mode == "new" && (api.recordingAllowed || recordingId != null)) {
+            RecordingSection(api, clientId, noteTrack, sessionId, recordingId, { recordingId = it }, { rough }, { rough = it; roughError = null }, { error = it; if (it != null) presses++ }, { notice = it })
+        }
         if (api.aiHas("draft") && mode != "edit") {
             Field("Rough notes", rough, { rough = it; roughError = null }, hint = "optional; leave empty to use what you typed in the note", singleLine = false, minLines = 3, error = roughError)
             SecondaryButton(if (aiBusy) "Generating… this can take up to a minute" else "Generate structured note") {
@@ -592,10 +740,17 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                 val before = sections
                 val wasFree = !structured
                 val fmt = generateFormat(format)
+                // 4.45.0: rough notes that came from a recording are sent as its transcript (source "recording"),
+                // a long one condensed in parts first, as the iPhone app. Only text is sent, never the sound.
+                val roughFrom = recordingId?.takeIf { rough.isNotBlank() }
                 scope.launch {
                     aiBusy = true; error = null
                     try {
-                        val r = api.call("ai_generate_note", body = org.json.JSONObject().put("client_id", clientId).put("note_format", fmt).put("text", source))
+                        val fromRecording = roughFrom?.takeIf { id -> !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { api.recordings.load(id) }?.transcript.isNullOrBlank() }
+                        val sent = if (fromRecording != null) condensedForNote(api, clientId, fromRecording, source) { notice = it } else source
+                        val request = org.json.JSONObject().put("client_id", clientId).put("note_format", fmt).put("text", sent)
+                        if (fromRecording != null) request.put("source", "recording")
+                        val r = api.call("ai_generate_note", body = request)
                         if (sections != before) { error = "The $fmt sections changed while the draft was being generated, so it was not applied. Choose Generate structured note again to replace them."; return@launch }
                         val a = r.optJSONArray("sections")
                         if (before.any { it.isNotBlank() }) sectionsBefore = before
@@ -648,6 +803,8 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
         PrimaryButton(when (mode) { "edit" -> "Save changes"; "addendum" -> "Save addendum"; else -> "Save note" }, busy = busy, missing = missing) {
             presses++
             if (busy) return@PrimaryButton
+            // 4.45.0: a recording still being made is stopped first, so the note carries its real length.
+            if (recordingId != null && org.casemanagement.app.SessionRecorder.meta?.id == recordingId) { error = RECORDING_STILL_ON; return@PrimaryButton }
             // 4.34.0: the website refuses a free-text note whose sections still hold text (client.php:461).
             if (org.casemanagement.app.sectionsLost(format, sections)) {
                 bodyError = org.casemanagement.app.FREE_TEXT_SECTIONS_LOST; error = org.casemanagement.app.FREE_TEXT_SECTIONS_LOST; return@PrimaryButton
@@ -676,7 +833,10 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                     payload.put("id", parentId).put("track_id", noteTrack)
                     if (noteVersion.isNotEmpty()) payload.put("note_version", noteVersion)
                     try {
-                        val r = api.call("update_note", body = payload)
+                        // 4.45.0: finished in the scope that outlives this screen, so "Leave" while it saves does not drop its answer.
+                        val r = api.writeAndSettle("Case note: " + subject.trim().take(40),
+                            said = { if (it.optBoolean("unchanged")) "Nothing changed, so the note was not saved again." else it.optString("message").ifEmpty { "Case note saved." } },
+                            settled = { }) { api.call("update_note", body = payload) }
                         Flash.pending = if (r.optBoolean("unchanged")) "Nothing changed, so the note was not saved again." else r.optString("message").ifEmpty { "Case note saved." }
                         nav.popBackStack()
                     } catch (e: ApiException) {
@@ -694,13 +854,16 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                     }
                     return@launchSave
                 }
-                payload.put("client_id", clientId).put("idem_key", idem)
+                payload.put("client_id", clientId)
                 if (mode == "addendum") payload.put("addendum_to", parentId)
                 // Written from a training track (4.26.0): the note is filed on that track.
                 if (noteTrack > 0) payload.put("track_id", noteTrack)
                 // 4.31.0: the session it is the note for (kept with it when saved offline); the server
                 // marks the session's note written and completes its reminder task.
                 if (forSession) payload.put("session_id", sessionId)
+                // 4.45.0: a note written from a recording says so (when, how long, consent confirmed), as the iPhone app.
+                val recorded = if (mode == "new") recordingId?.let { id -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { api.recordings.load(id) } }?.takeIf { it.finished } else null
+                if (recorded != null) payload.put("recording", recorded.notePayload())
                 var sentRows = emptyList<Int>()
                 if (structured && mode == "new") {
                     // 4.34.0: which homework rows were sent, in order: the server numbers them among those sent.
@@ -711,8 +874,22 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                     }
                 }
                 val savedWords = if (mode == "addendum") "Addendum saved." else "Case note saved."
-                val saved = try { saveOrQueue(api, "add_note", payload, (if (mode == "addendum") "Addendum: " else "Case note: ") + subject.trim().take(40), savedWords) }
-                    catch (e: ApiException) { homeworkErrors = org.casemanagement.app.homeworkRowErrors(e.reply, sentRows); throw e }
+                // 4.45.0: the retry key is this form's own for the first try. This very note sent again (the same text: pressed
+                // again, or restored from the draft kept on this phone after the form was left or the app closed mid-save) goes
+                // with the key it went with, so the server saves it once. A note changed since an earlier try gets a new key
+                // (never the form's own again: the server would answer "already saved" and drop the change). The key is kept
+                // with the draft before the request goes.
+                payload.put("idem_key", draft.idemFor("add_note" + payload.toString(), idem, lastTry) { lastTry = it })
+                val saved = try {
+                    saveOrQueue(api, "add_note", payload, (if (mode == "addendum") "Addendum: " else "Case note: ") + subject.trim().take(40), savedWords, settled = { s ->
+                        // Saved, or kept to send later: the draft is no longer needed. Done with the save itself, in the scope
+                        // that outlives this screen, so a form left while saving leaves no draft to save a second time.
+                        draft.clear()
+                        if (recorded != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            api.recordings.update(recorded.id) { it.copy(noteSaved = true, noteId = s.reply?.optInt("id")?.takeIf { n -> n > 0 }, boxText = null) }
+                        }
+                    })
+                } catch (e: ApiException) { homeworkErrors = org.casemanagement.app.homeworkRowErrors(e.reply, sentRows); throw e }
                 // 4.34.0: the homework added and the session warning, as the website says them.
                 val said = org.casemanagement.app.noteSavedMessage(saved.reply, savedWords) ?: saved.message
                 // 4.35.0: a group's notes are written in turn: saving one opens the next (as the website).
@@ -771,15 +948,32 @@ val LOG_HOURS_ERROR_FIELDS = listOf("Goal this session advanced" to "goal_id", "
 val SERVICE_TYPES_FALLBACK = listOf("Assistive Technology", "Rehab Teaching", "Counseling", "Pre-ETS", "Other")
 
 /**
+ * The track whose kept entry is removed when the Log hours form moves to track [now] with an entry
+ * typed: the track chosen [before], or, when that was "Choose…" (0), the [last] one really chosen.
+ * 0 when there is none to remove (no earlier track, or the same one).
+ */
+fun hoursDraftMovesFrom(before: Int, last: Int, now: Int): Int = (if (before > 0) before else last).takeIf { it > 0 && it != now } ?: 0
+
+/**
  * Hours on a training track, with mileage; with no signal they are kept and sent later.
  * 4.35.0: as the website's Record a session and the iPhone app: the service this visit, the RSA
  * category, the goal advanced, and a session note saved with the hours (or on its own, hours blank).
+ * 4.45.0, as the iPhone app's Log hours: it opens from anywhere (the Dashboard, the Schedule, a
+ * client's record) with the training track chosen on the form ([trackId] 0; [clientId] > 0 offers
+ * only that client's tracks); it stays open after an entry is logged, ready for the next one; the
+ * entry typed is kept on this phone per track until it is logged or discarded; and a server that
+ * names an authorization problem it lets staff answer gets "Log it anyway".
  */
 @Composable
 fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
-    val tracks = rememberLoaded(trackId) { parseTracks(api.call("tracks")) }
-    val goals = rememberLoaded(trackId) {
-        try { org.casemanagement.app.parseGoals(api.call("goals", mapOf("track_id" to trackId.toString()))).filter { it.status != "Achieved" } } catch (e: ApiException) { emptyList() }
+    // With no signal the tracks kept on this phone are offered, so hours can still be logged and sent later.
+    val tracks = rememberLoaded(api.userId) { api.callCached("tracks", emptyMap(), "tracks").let { (r, at) -> parseTracks(r) to at } }
+    var selected by rememberSaveable { mutableStateOf(trackId) }
+    // 4.45.0: the last track really chosen ("Choose…" is none): the entry typed is kept under it until another track takes it.
+    var lastTrack by rememberSaveable { mutableStateOf(trackId) }
+    val goals = rememberLoaded(selected) {
+        if (selected <= 0) emptyList()
+        else try { org.casemanagement.app.parseGoals(api.call("goals", mapOf("track_id" to selected.toString()))).filter { it.status != "Achieved" } } catch (e: ApiException) { emptyList() }
     }
     var date by rememberSaveable { mutableStateOf(today()) }
     var hours by rememberSaveable { mutableStateOf("") }
@@ -794,39 +988,131 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
     val signature = rememberSignatureState()
     var signedName by rememberSaveable { mutableStateOf("") }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
-    val idem = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    // One key per entry, kept across retries; a new one once the entry is logged, or another track is chosen.
+    var idem by rememberSaveable { mutableStateOf(java.util.UUID.randomUUID().toString()) }
+    // 4.45.0: the key this entry last went with and the fingerprint of what it went with (FormDraft.idemFor).
+    var lastTry by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by rememberSaveable { mutableStateOf<String?>(null) }
     // 4.28.0: each problem on its own field as well as in the summary.
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var presses by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // The server's authorization problem with this entry, with the tick that logs it anyway: offered only
+    // after the server named it, and withdrawn when the track or the date changes.
+    var authIssue by rememberSaveable { mutableStateOf<String?>(null) }
+    var authAck by rememberSaveable { mutableStateOf(false) }
+    // A goal from a restored draft, chosen once the track's goals have loaded.
+    var restoredGoal by rememberSaveable { mutableStateOf(0) }
+    var checkedInitial by rememberSaveable { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val view = androidx.compose.ui.platform.LocalView.current
+    val edits = LocalFormEdits.current
+    val draft = rememberDraft(api, if (selected > 0) hoursDraftKey(selected) else "")
+    val hasEntry = description.isNotBlank() || miles.isNotEmpty() || sessionNote.isNotBlank()
+    fun clearAuthIssue() {
+        if (authIssue != null && error?.startsWith(authIssue!!) == true) error = null
+        authIssue = null; authAck = false
+    }
+    fun draftFields() = hoursDraftFields(description, miles, sessionNote, hours, date, serviceType.orEmpty(), category, goal)
+    val back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     HoldBackWhileSaving(busy)
+    DiscardDraftOnBack(draft, HOURS_DISCARD_WHAT, busy)
+    androidx.compose.runtime.key(draft) { draft.Keep(draftFields()) }
+    val all = tracks.data?.first
+    val offered = all?.let { shownTracks(it, clientId) { t -> t.clientId } } ?: emptyList()
+    val t = all?.firstOrNull { it.id == selected }
+    val services = api.formList("service_types", SERVICE_TYPES_FALLBACK)
+    val cats = t?.visitCategories ?: emptyList()
+    // The track the form opened with is chosen once, on the first load; one that cannot take hours is said.
+    androidx.compose.runtime.LaunchedEffect(all) {
+        if (all == null || checkedInitial) return@LaunchedEffect
+        checkedInitial = true
+        if (trackId > 0 && offered.none { it.id == trackId } && selected == trackId) { selected = 0; notice = HOURS_TRACK_UNAVAILABLE }
+    }
+    // An empty form picks up the chosen track's kept entry, each part checked against what can be chosen now.
+    androidx.compose.runtime.LaunchedEffect(draft) {
+        val d = draft.initial
+        if (hasEntry || !hoursDraftUsable(d)) return@LaunchedEffect
+        description = d["description"].orEmpty(); miles = d["mileage"].orEmpty(); sessionNote = d["session_note"].orEmpty()
+        d["hours"]?.let { hours = it }
+        val checks = mutableListOf<String>()
+        restoredHoursDate(d["date"])?.let { date = it } ?: checks.add(HOURS_DATE_NOT_RESTORED)
+        d["service_type"]?.takeIf { it in services }?.let { serviceType = it }
+        d["rsa_category"]?.takeIf { it.isNotEmpty() }?.let { c ->
+            val now = tracks.data?.first?.firstOrNull { it.id == selected }?.visitCategories ?: emptyList()
+            if (now.isEmpty() || c in now) category = c else checks.add(HOURS_CATEGORY_NOT_RESTORED)
+        }
+        restoredGoal = d["goal_id"]?.toIntOrNull() ?: 0
+        edits?.dirty = true
+        notice = (listOf(HOURS_RESTORED) + checks).joinToString(" ")
+    }
+    androidx.compose.runtime.LaunchedEffect(goals.data, restoredGoal) {
+        val open = goals.data ?: return@LaunchedEffect
+        if (restoredGoal <= 0 || goals.loading) return@LaunchedEffect
+        val id = restoredGoal
+        restoredGoal = 0
+        if (open.any { it.id == id }) goal = id.toString() else announce(view, HOURS_GOAL_NOT_RESTORED)
+    }
     Page {
-        val t = tracks.data?.firstOrNull { it.id == trackId }
-        Heading(t?.let { it.client + ": " + it.title } ?: "Training track")
-        val services = api.formList("service_types", SERVICE_TYPES_FALLBACK)
+        Heading(t?.let { it.client + ": " + it.title } ?: "Log hours")
+        if (tracks.data?.second != null) NoticeText(HOURS_TRACKS_OFFLINE)
+        if (tracks.loading && all == null) Loading("the training tracks")
+        // The tracks could not be read and none are kept here: said, and hours on the track the form opened with can still be kept to send later.
+        if (all == null && !tracks.loading) {
+            ErrorText((tracks.error ?: "The training tracks could not be loaded.") + if (trackId > 0) "" else " No training tracks are saved on this phone yet: open Log hours while connected to keep them here.", takeFocus = false)
+            SecondaryButton("Try again") { tracks.reload() }
+        }
+        NoticeText(notice)
+        ErrorText(error, focusKey = presses)
+        // Just after the error (the next thing TalkBack reaches from it), with the problem it answers beside it.
+        authIssue?.let { issue ->
+            Text(issue)
+            Tick(LOG_ANYWAY_LABEL, authAck) { authAck = it }
+        }
+        if (all != null) {
+            val options = listOf("0" to "Choose…") + offered.map { it.id.toString() to it.client + ": " + it.title } +
+                listOfNotNull((selected.toString() to "Track $selected").takeIf { selected > 0 && offered.none { o -> o.id == selected } })
+            Choice("Training track", selected.toString(), options, required = true, error = fieldErrors["track"]) { v ->
+                val now = v.toIntOrNull() ?: 0
+                val before = selected
+                if (now == before) return@Choice
+                selected = now
+                // Another track is another entry: its own service, categories and goals.
+                serviceType = null; category = ""; goal = "0"; restoredGoal = 0
+                idem = java.util.UUID.randomUUID().toString(); lastTry = ""
+                clearAuthIssue(); fieldErrors = fieldErrors - "track"
+                // Typed text moves with the form to the new track (and its draft with it); "Choose…" keeps it under the last track,
+                // and the track chosen after "Choose…" takes it from there (4.45.0: the last track's copy no longer stays behind).
+                val from = hoursDraftMovesFrom(before, lastTrack, now)
+                if (hasEntry && now > 0) {
+                    if (from > 0) DraftStore.clear(api, hoursDraftKey(from))
+                    DraftStore.save(api, hoursDraftKey(now), draftFields())
+                }
+                if (now > 0) lastTrack = now
+            }
+        }
         val svc = serviceType ?: t?.serviceType ?: services.first()
         Choice("Service this visit", svc, (services + listOfNotNull(svc.takeIf { it !in services })).map { it to it }, error = fieldErrors["service_type"]) { serviceType = it }
-        val cats = t?.visitCategories ?: emptyList()
-        if (cats.size > 1) Choice("Rehabilitation Services Administration (RSA) category this visit", category.ifEmpty { cats.first() }, cats.map { it to it }, error = fieldErrors["rsa_category"]) { category = it }
+        if (cats.size > 1) Choice("Rehabilitation Services Administration (RSA) category this visit", category.takeIf { it in cats } ?: cats.first(), cats.map { it to it }, error = fieldErrors["rsa_category"]) { category = it }
         else if (cats.size == 1) ListRow(listOf("Rehabilitation Services Administration (RSA) category: " + cats.first()))
         val open = goals.data ?: emptyList()
         if (open.isNotEmpty()) Choice("Goal this session advanced", goal, listOf("0" to "None") + open.map { it.id.toString() to it.specificGoal }, error = fieldErrors["goal_id"]) { goal = it }
-        DateField("Date", date, { date = it }, required = true, range = DateRange.notFuture(from = "2000-01-01"), error = fieldErrors["date"])
+        // The authorization problem was for the date it was sent with.
+        DateField("Date", date, { if (it != date) clearAuthIssue(); date = it }, required = true, range = DateRange.notFuture(from = "2000-01-01"), error = fieldErrors["date"])
         Field("Hours", hours, { hours = it }, hint = "0 with miles for travel only; blank to save only the session note", keyboard = KeyboardType.Decimal, error = fieldErrors["hours"])
         Field("Miles driven", miles, { miles = it }, hint = "0 if none", keyboard = KeyboardType.Decimal, error = fieldErrors["miles"])
         Field("What did you work on?", description, { description = it }, hint = "required with hours", singleLine = false, minLines = 4, error = fieldErrors["description"])
         Field("Session note", sessionNote, { sessionNote = it }, hint = "optional", singleLine = false, minLines = 4, error = fieldErrors["session_note"])
         SignaturePad(signature)
         Field("Client's typed name", signedName, { signedName = it }, hint = "optional; counts as their acknowledgement")
-        ErrorText(error, focusKey = presses)
         PrimaryButton("Log hours", busy = busy) {
             presses++
             val noteOnly = hours.isBlank()
             val h = if (noteOnly) 0.0 else number(hours)
             val m = number(miles.ifBlank { "0" })
             fieldErrors = listOfNotNull(
+                if (selected <= 0) "track" to LOG_HOURS_CHOOSE_TRACK else null,
                 // 4.35.0: a real date, not in the future (the server's words).
                 if (!realDate(date)) "date" to "Date: enter a date such as ${showDate(today())}."
                 else if (date.trim() > today()) "date" to "Work date: ${dayText(date.trim())} is in the future. Hours are logged once a session has taken place: enter the session date, today or earlier."
@@ -838,22 +1124,50 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
             when {
                 busy -> {}
                 h == null || m == null || fieldErrors.isNotEmpty() -> error = errorSummary(fieldErrors.values)
-                else -> scope.launchSave({ busy = it }, { error = it }) {
-                    val payload = logHoursPayload(trackId, hours, date, m, description, serviceType ?: "",
-                        if (cats.size > 1) category.ifEmpty { cats.first() } else "", goal.toIntOrNull() ?: 0, sessionNote, idem)
-                    signature.png(density)?.let { payload.put("signature_b64", it) }
-                    if (signedName.isNotBlank()) payload.put("signed_name", signedName.trim().take(120))
-                    val who = t?.client ?: "track $trackId"
-                    val saved = try { saveOrQueue(api, "log_hours", payload, if (noteOnly) "Session note: $who" else "Hours: ${hoursText(h)} on $who", "Hours logged.") }
-                    catch (e: ApiException) { fieldErrors = logHoursFieldErrors(e.reply, e.message); throw e }
-                    val r = saved.reply
-                    val said = if (r == null || r.optBoolean("deduplicated")) saved.message
-                        else logHoursMessage(h, sessionNote.isNotBlank(), noteOnly || (r.optBoolean("note_saved") && r.has("hours_logged") && !r.optBoolean("hours_logged")))
-                    // 4.34.0: the website's reminder when the track has no homework.
-                    Flash.pending = listOfNotNull(said, r?.str("reminder")).joinToString(" ")
-                    nav.popBackStack()
+                else -> {
+                    val track = selected
+                    notice = null
+                    scope.launchSave({ busy = it }, { error = it }) {
+                        val payload = logHoursPayload(track, hours, date, m, description, serviceType ?: "",
+                            if (cats.size > 1) category.takeIf { it in cats } ?: cats.first() else "", goal.toIntOrNull() ?: 0, sessionNote, idem)
+                        signature.png(density)?.let { payload.put("signature_b64", it) }
+                        if (signedName.isNotBlank()) payload.put("signed_name", signedName.trim().take(120))
+                        // Only once the person ticked it, in answer to the server's authorization problem.
+                        withAuthorizationAck(payload, authIssue, authAck)
+                        val who = t?.client ?: "track $track"
+                        // 4.45.0: this entry's own key, unless this very entry (restored from the draft kept on this phone) was
+                        // already on its way when the form was left or the app closed: then that try's key goes again.
+                        val entry = draft
+                        // The same entry sent again keeps its key; one changed since an earlier try gets a new key (FormDraft.idemFor).
+                        payload.put("idem_key", entry.idemFor("log_hours" + org.json.JSONObject(payload.toString()).also { it.remove("idem_key") }.toString(), idem, lastTry) { lastTry = it })
+                        // The draft is removed with the save itself, in the scope that outlives this screen (Saving.kt, finishTogether).
+                        val saved = try { saveOrQueue(api, "log_hours", payload, if (noteOnly) "Session note: $who" else "Hours: ${hoursText(h)} on $who", "Hours logged.", settled = { entry.clear() }) }
+                        catch (e: ApiException) {
+                            // Outside the authorization, from a server that lets staff confirm: the problem is named, and the
+                            // hours are logged only once the person says to.
+                            val problem = authorizationIssue(e.message)
+                            if (problem != null) {
+                                authIssue = problem; authAck = false
+                                throw ApiException(logAnywayHelp(problem, "these hours", "Log hours"), e.status, e.network, e.reply)
+                            }
+                            fieldErrors = logHoursFieldErrors(e.reply, e.message); throw e
+                        }
+                        val r = saved.reply
+                        val said = if (r == null || r.optBoolean("deduplicated")) saved.message
+                            else logHoursMessage(h, sessionNote.isNotBlank(), noteOnly || (r.optBoolean("note_saved") && r.has("hours_logged") && !r.optBoolean("hours_logged")))
+                        // 4.34.0: the website's reminder when the track has no homework.
+                        // 4.45.0: the form stays open for the next entry, with what was logged said above it.
+                        notice = listOfNotNull(said, r?.str("reminder")).joinToString(" ")
+                        entry.reopen()
+                        description = ""; miles = ""; sessionNote = ""; signature.clear(); signedName = ""
+                        idem = java.util.UUID.randomUUID().toString(); lastTry = ""
+                        authIssue = null; authAck = false; fieldErrors = emptyMap()
+                        edits?.dirty = false
+                    }
                 }
             }
         }
+        // A named way out beside the system's Back; it asks first when an entry was typed and not logged.
+        SecondaryButton("Done") { if (!busy) { if (back != null) back.onBackPressed() else nav.popBackStack() } }
     }
 }

@@ -9,7 +9,7 @@ try {
     if($r['kind']!=='trial')throw new DomainException('Choose a device comparison.');
     $client=at_client((int)$r['client_id'],(int)$user['id']);
     $detail=at_detail((int)$r['id'],(int)$user['id']);
-    $doc=new AccessibleDocument('AT device comparison — '.$r['title']);
+    $doc=new AccessibleDocument('Assistive technology device comparison — '.$r['title']);
     $doc->paragraph(brand('org'));
     $doc->properties(['Client'=>$client['name'],'Status'=>$r['status'],'Prepared by'=>$user['name'],'Generated'=>date('Y-m-d')]);
     foreach(['goals'=>'Goals and success measures','context'=>'Tasks, environment and baseline'] as $key=>$label){$doc->heading($label);$doc->paragraph($r['details'][$key]??'');}

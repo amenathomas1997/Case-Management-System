@@ -143,10 +143,10 @@ if ($recorded && !in_array((int)$recorded['gid'], array_map(fn($g) => (int)$g['i
     $recorded = null;
 }
 
-page_header('Progress review: ' . $client['name'], $user, 'clients');
+page_header('AI progress review: ' . $client['name'], $user, 'clients', [['client.php?id=' . $cid, (string)$client['name']]]);
 ?>
 <p><a href="client.php?id=<?= $cid ?>"><span aria-hidden="true">&larr; </span><?= h($client['name']) ?></a></p>
-<h1>AI progress review for <?= h($client['name']) ?></h1>
+<h1>AI progress review: <?= h($client['name']) ?></h1>
 <p class="muted">The AI reviews recent notes and sessions against each active goal. Staff decide what to record.</p>
 
 <?php if (ai_feature_enabled('progress')): ?>

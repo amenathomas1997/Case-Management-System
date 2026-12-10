@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.core.content.FileProvider
@@ -31,14 +31,17 @@ import org.casemanagement.app.sharedWords
 import org.casemanagement.app.str
 import org.json.JSONObject
 
-/** A client's documents (opened in another app) and homework (complete it, or assign new). */
+/**
+ * A client's documents (opened in another app) and homework (complete it, or assign new).
+ * 4.45.0: and the client's practice quizzes, after the homework ([nav] opens one).
+ */
 @Composable
-fun DocumentsScreen(api: Api, clientId: Int) {
+fun DocumentsScreen(api: Api, clientId: Int, nav: androidx.navigation.NavHostController? = null) {
     val context = LocalContext.current
     val state = rememberLoaded(clientId) {
         api.learn425(clientId)
         val docs = parseDocuments(api.call("documents", mapOf("client_id" to clientId.toString())))
-        val hw = parseHomework(api.call("homework", mapOf("client_id" to clientId.toString())))
+        val hw = parseHomework(api.call("homework", mapOf("client_id" to clientId.toString())).also { HomeworkTracks.note(it) })
         docs to hw
     }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -97,11 +100,20 @@ fun DocumentsScreen(api: Api, clientId: Int) {
             hw.forEach { h ->
                 val waiting = h.id in queued
                 val status = if (waiting) "Completed, waiting to send" else h.status
-                ListRow(listOf(h.title, listOfNotNull(status, h.dueDate?.let { "due " + dayText(it) }, h.trackTitle).joinToString(", "), h.instructions ?: ""),
-                    action = if (api.can("clients")) "complete it or edit it" else "mark it completed",
-                    onClick = if (h.status == "Assigned" && !waiting) ({ if (api.can("clients")) hwChosen = h else completing = h }) else null)
+                // 4.45.0: the day the client reported it done (it stays Assigned until staff verify), and a
+                // completed item can still be edited, as in the iPhone app.
+                val open = h.status == "Assigned" && !waiting
+                ListRow(listOf(h.title, listOfNotNull(status, clientReportText(h.status, h.clientReportedAt), h.dueDate?.let { "due " + dayText(it) }, h.trackTitle).joinToString(", "), h.instructions ?: ""),
+                    action = homeworkRowAction(api.can("clients"), open),
+                    onClick = when {
+                        open -> ({ if (api.can("clients")) hwChosen = h else completing = h })
+                        api.can("clients") && !waiting -> ({ editingId = h.id })
+                        else -> null
+                    })
             }
             if (api.can("clients")) SecondaryButton("Assign homework") { assigning = true }
+            // 4.45.0: practice quizzes on every track of the client, where the homework is (ClientQuizzes.kt).
+            if (nav != null) PracticeQuizzesSection(api, nav, clientId)
         }
     }
     completing?.let { h ->
@@ -208,6 +220,8 @@ private fun AssignHomeworkDialog(api: Api, clientId: Int, onDone: (String) -> Un
                 if (list.isNotEmpty()) Choice("Training track", track, listOf("" to "Choose a track") + list.map { it.id.toString() to it.title }, error = trackError, required = true) { track = it }
                 Field("Title", title, { title = it }, required = true, error = titleError)
                 Field("Instructions", instructions, { instructions = it }, hint = "optional", singleLine = false, minLines = 3)
+                // 4.45.0: the AI draft the iPhone app and the website offer here (at_ai_draft, kind homework); staff edit it before assigning.
+                HomeworkAiDraft(api, track, title, instructions, 0, busy) { key, text -> if (key == "title") title = text else instructions = text }
                 DateField("Due date", due, { due = it }, extra = EMPTY_FOR_NONE, range = DateRange.years(2000, currentYear() + 5), error = dueError)
                 ErrorText(error, focusKey = presses)
             }
@@ -271,6 +285,7 @@ private fun EditHomeworkDialog(api: Api, clientId: Int, h: HomeworkItem, onDone:
         if (reported) Text("The client reported this done. Changing the title or instructions clears that report; changing only the due date keeps it.")
         Field("Title", title, { title = it }, required = true, error = titleError)
         Field("Instructions", instructions, { instructions = it }, hint = "optional", singleLine = false, minLines = 3)
+        HomeworkAiDraft(api, HomeworkTracks.of(h.id), title, instructions, h.id, busy) { key, text -> if (key == "title") title = text else instructions = text }
         DateField("Due date", due, { due = it }, extra = EMPTY_FOR_NONE, range = DateRange.years(2000, currentYear() + 5), error = dueError)
         ErrorText(error, focusKey = presses)
         if (stale) SecondaryButton(if (busy) "Reloading…" else "Reload") {
@@ -309,4 +324,66 @@ private fun EditHomeworkDialog(api: Api, clientId: Int, h: HomeworkItem, onDone:
             }
         }
     }, { asking = false })
+}
+
+/**
+ * 4.45.0: "Work on this with AI" on assigning and editing homework, as the iPhone app's panel:
+ * the field to draft (instructions or title), what the AI should do, the draft to review and
+ * edit, then "Use this draft" and a way back to the person's own text. Nothing is saved or sent
+ * to the client by drafting. Shown only where the server offers AI drafts.
+ */
+@Composable
+private fun HomeworkAiDraft(api: Api, trackId: String, title: String, instructions: String, recordId: Int, formBusy: Boolean, apply: (String, String) -> Unit) {
+    if (!api.aiHas("draft")) return
+    var field by rememberSaveable { mutableStateOf("instructions") }
+    var instruction by rememberSaveable { mutableStateOf("") }
+    var draft by rememberSaveable { mutableStateOf("") }
+    var draftField by rememberSaveable { mutableStateOf("") }
+    var incomplete by rememberSaveable { mutableStateOf(false) }
+    // Each field's own text from before a draft went in, and the draft last placed in it (see homeworkDraftKeeps).
+    var previous by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var applied by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    val edits = LocalFormEdits.current
+    val scope = rememberCoroutineScope()
+    fun current(key: String) = if (key == "title") title else instructions
+    Heading(HOMEWORK_AI_HEADING)
+    Text(HOMEWORK_AI_HELP)
+    Choice("Field to draft", field, HOMEWORK_AI_TARGETS) { field = it }
+    Field("What should AI help with?", instruction, { instruction = it }, hint = "optional", singleLine = false)
+    Announce(if (busy) AI_DRAFTING_WAIT else null, key = busy)
+    SecondaryButton(if (busy) AI_DRAFTING_WAIT else "Draft with AI") {
+        if (busy || formBusy) return@SecondaryButton
+        val selected = field
+        scope.launch {
+            busy = true; error = null
+            try {
+                val res = api.call("at_ai_draft", body = homeworkDraftBody(selected, trackId, title, instructions, instruction, recordId))
+                draft = res.optString("text"); draftField = selected; incomplete = flag(res, "truncated")
+                announce(view, if (incomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY)
+            } catch (e: ApiException) { error = e.message } finally { busy = false }
+        }
+    }
+    ErrorText(error)
+    if (draftField.isNotEmpty()) {
+        val target = homeworkDraftTarget(draftField)
+        if (incomplete) Text(AT_DRAFT_INCOMPLETE, modifier = Modifier.clearAndSetSemantics { })
+        Field("AI draft for $target${if (incomplete) " (incomplete)" else ""}: review and edit", draft, { draft = it }, singleLine = false, minLines = 4)
+        SecondaryButton("Use this draft for $target") {
+            if (busy || formBusy) return@SecondaryButton
+            val now = current(draftField)
+            if (homeworkDraftKeeps(previous[draftField], applied[draftField], now)) previous = previous + (draftField to now)
+            apply(draftField, draft); applied = applied + (draftField to draft); edits?.dirty = true
+            announce(view, "Draft placed in $target.")
+        }
+        previous[draftField]?.let { original ->
+            SecondaryButton("Restore previous $target text") {
+                if (busy || formBusy) return@SecondaryButton
+                apply(draftField, original); previous = previous - draftField; applied = applied - draftField
+                announce(view, "Previous $target text restored.")
+            }
+        }
+    }
 }

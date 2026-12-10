@@ -1,14 +1,16 @@
 package org.casemanagement.app.ui
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,10 +43,16 @@ import org.casemanagement.app.retryKeyId
 import org.casemanagement.app.signingStart
 import org.casemanagement.app.stillSignable
 import org.casemanagement.app.signatureBlocks
+import org.casemanagement.app.objects
 import org.casemanagement.app.str
 import org.json.JSONArray
 import org.json.JSONObject
 import org.casemanagement.app.stillProcessing
+
+fun removePreparedTitle(title: String): String = "Remove “$title” from this phone?"
+const val REMOVE_PREPARED_TEXT = "It can then no longer be signed on this phone. It stays on the website, still waiting to be signed here, until it is withdrawn."
+fun removeKeptTitle(title: String): String = "Remove the signature on “$title” from this phone?"
+const val REMOVE_KEPT_TEXT = "The server did not accept this signature, and this phone holds the only copy. Once removed it cannot be brought back; the document would have to be signed again."
 
 /**
  * A client's documents to sign (4.25.0): what was sent and its state, a new one emailed for
@@ -53,13 +61,20 @@ import org.casemanagement.app.stillProcessing
  * prepared copies and the signatures waiting to send are listed first, and show with no signal.
  */
 @Composable
-fun SignaturesScreen(api: Api, clientId: Int) {
+fun SignaturesScreen(api: Api, clientId: Int) = FormScreen("the document you were writing to sign") { SignaturesScreenForm(api, clientId) }
+
+/** 4.45.0: inside FormScreen (above), so Back with a document's title or text typed and not yet sent asks before discarding it. */
+@Composable
+private fun SignaturesScreenForm(api: Api, clientId: Int) {
     val state = rememberLoaded(clientId) {
-        val r = parseSignatures(api.call("signatures", mapOf("client_id" to clientId.toString())))
+        val reply = api.call("signatures", mapOf("client_id" to clientId.toString()))
+        val r = parseSignatures(reply)
         val c = try { api.call("client", mapOf("id" to clientId.toString())).optJSONObject("client") } catch (e: ApiException) { null }
         // Kept copies the server no longer has waiting (withdrawn, or signed elsewhere) are dropped.
         api.prunePrepared(clientId, r.items.filter { it.signedHere }.map { it.id }.toSet())
-        r to (c ?: JSONObject())
+        // 4.45.0: each signer's email, for the row (as the iPhone app), kept beside the client under a key of the app's own.
+        val emails = JSONObject().also { m -> reply.optJSONArray("signatures").objects().forEach { x -> x.str("signer_email")?.let { e -> m.put(x.optInt("id").toString(), e) } } }
+        r to (c ?: JSONObject()).put(SIGNER_EMAILS_KEY, emails)
     }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -70,6 +85,8 @@ fun SignaturesScreen(api: Api, clientId: Int) {
     var chosen by remember { mutableStateOf<SignatureItem?>(null) }
     var chosenPrepared by remember { mutableStateOf<JSONObject?>(null) }
     var chosenKept by remember { mutableStateOf<JSONObject?>(null) }
+    var removingPrepared by remember { mutableStateOf<JSONObject?>(null) }
+    var removingKept by remember { mutableStateOf<JSONObject?>(null) }
     var withdrawing by remember { mutableStateOf<SignatureItem?>(null) }
     var kind by rememberSaveable { mutableStateOf("services") }
     var role by rememberSaveable { mutableStateOf("Client") }
@@ -84,6 +101,9 @@ fun SignaturesScreen(api: Api, clientId: Int) {
     var startKey by rememberSaveable { mutableStateOf("") }
     var sendKey by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    // Only a document's own title and text count as typed here: once it is sent (the form is cleared) Back no longer asks.
+    val edits = LocalFormEdits.current
+    androidx.compose.runtime.LaunchedEffect(title, body, signerName, signerEmail, kind, role, loan) { edits?.dirty = title.isNotBlank() || body.isNotBlank() }
     val prepared = api.preparedSignatures.filter { it.optInt("client_id") == clientId }
     val kept = api.keptSignatures.filter { it.optInt("client_id") == clientId }
 
@@ -122,7 +142,7 @@ fun SignaturesScreen(api: Api, clientId: Int) {
             prepared.forEach { p ->
                 val at = p.optLong("prepared_at")
                 ListRow(listOf(p.optString("title"), "For " + p.optString("signer_name"),
-                    if (stillSignable(at, now)) "Can be signed until " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(at + SIGN_WINDOW_MS))
+                    if (stillSignable(at, now)) signableUntilWords(at)
                     else "Prepared more than two days ago, so it can no longer be signed. Prepare it again."),
                     action = "see what you can do", onClick = { chosenPrepared = p })
             }
@@ -154,6 +174,9 @@ fun SignaturesScreen(api: Api, clientId: Int) {
                 return b
             }
             fun clearForm() { title = ""; body = ""; loan = "" }
+            var askSend by remember { mutableStateOf(false) }
+            /** What is being sent, for the question asked first: its title, or the kind of document chosen. */
+            fun sendWhat(): String = "the document “" + (if (kind == "document") title.trim() else r.kinds.firstOrNull { it.first == kind }?.second ?: kind) + "”"
             /** Sends with the retry key for exactly this request; a new key once the server has answered either way (a lost reply keeps it). */
             suspend fun sendKeyed(action: String, b: JSONObject, saved: String, keep: (String) -> Unit): JSONObject {
                 val k = retryKey(saved, action + b.toString())
@@ -170,10 +193,11 @@ fun SignaturesScreen(api: Api, clientId: Int) {
             if (list.isEmpty()) Text("Nothing has been sent to sign yet.")
             list.forEach { s ->
                 val waitingHere = kept.any { it.optInt("id") == s.id }
+                // 4.45.0: the signer with their email, then when it was sent and when it was signed (both, as the iPhone app).
                 ListRow(listOf(s.title,
-                    listOfNotNull(if (waitingHere) "Signed here, waiting to send" else s.status, s.method.ifEmpty { null }, s.signerName?.let { "for $it" }).joinToString(", "),
-                    s.signedAt?.let { "Signed " + whenText(it) + (s.signedName?.let { n -> " as $n" } ?: "") + (if (s.hasDrawnSignature) ", with a drawn signature" else "") }
-                        ?: s.sentAt?.let { "Sent " + whenText(it) } ?: ""),
+                    listOfNotNull(if (waitingHere) "Signed here, waiting to send" else s.status, s.method.ifEmpty { null }).joinToString(", "),
+                    signerLine(s.signerName, c.optJSONObject(SIGNER_EMAILS_KEY)?.str(s.id.toString()), s.sentAt, s.signedAt, s.signedName) +
+                        (if (s.signedAt != null && s.hasDrawnSignature) ", with a drawn signature" else "")),
                     action = "see what you can do", onClick = if (s.open && !waitingHere) ({ chosen = s }) else null)
             }
 
@@ -216,7 +240,12 @@ fun SignaturesScreen(api: Api, clientId: Int) {
             SecondaryButton("Send by email") {
                 if (busy) return@SecondaryButton
                 if (email.isBlank()) { formError = "Enter their email address to send it by email, or choose Sign here now."; formPresses++; return@SecondaryButton }
-                val b = request() ?: return@SecondaryButton
+                request() ?: return@SecondaryButton
+                // 4.45.0 (3.3.6): an email cannot be unsent, so it asks first, naming the document, who signs and the address.
+                askSend = true
+            }
+            if (askSend) Confirm(sendToSignTitle(sendWhat(), name.trim(), email.trim()), SEND_TO_SIGN_TEXT, "Send by email", {
+                val b = request() ?: return@Confirm
                 scope.launchSave({ busy = it }, { formError = it; formPresses++ }) {
                     notice = null
                     sendKeyed("send_signature", b, sendKey) { sendKey = it }
@@ -224,7 +253,7 @@ fun SignaturesScreen(api: Api, clientId: Int) {
                     notice = "Sent to ${email.trim()} to sign. It is listed above as Awaiting signature."
                     state.reload()
                 }
-            }
+            }, { askSend = false }, no = "Do not send yet")
         }
     }
 
@@ -282,13 +311,8 @@ fun SignaturesScreen(api: Api, clientId: Int) {
                         chosenPrepared = null; error = null; notice = null
                         api.beginInPerson(clientId, JSONObject(p.toString()).apply { remove("owner"); remove("prepared_at"); remove("client_name") }, prepared = true, startedAt = p.optLong("prepared_at"))
                     }) { Text("Sign here now") }
-                    TextButton(onClick = {
-                        chosenPrepared = null
-                        scope.launch {
-                            try { api.removePrepared(id) } catch (e: ApiException) { error = e.message; return@launch }
-                            notice = "Removed from this phone. It is still waiting to be signed here on the website; withdraw it there or below if it is not needed."
-                        }
-                    }) { Text("Remove from this phone") }
+                    // 4.45.0 (3.3.4): removing asks first, naming the document.
+                    TextButton(onClick = { chosenPrepared = null; removingPrepared = p }) { Text("Remove from this phone") }
                 }
             },
             confirmButton = { TextButton(onClick = { chosenPrepared = null }) { Text("Close") } },
@@ -303,17 +327,28 @@ fun SignaturesScreen(api: Api, clientId: Int) {
                 Column {
                     Text(refused?.let { "The server did not accept this signature: $it" }
                         ?: "Signed with no signal and kept on this phone, encrypted. It is sent automatically when there is a connection.")
-                    if (refused != null) TextButton(onClick = {
-                        chosenKept = null
-                        scope.launch {
-                            try { api.discardKeptSignature(k.optInt("id")) } catch (e: ApiException) { error = e.message; return@launch }
-                            notice = "The kept signature was removed from this phone."
-                        }
-                    }) { Text("Remove it from this phone") }
+                    // 4.45.0 (3.3.4): the only copy of a signature is not removed by one press.
+                    if (refused != null) TextButton(onClick = { chosenKept = null; removingKept = k }) { Text("Remove it from this phone") }
                 }
             },
             confirmButton = { TextButton(onClick = { chosenKept = null }) { Text("Close") } },
         )
+    }
+    removingPrepared?.let { p ->
+        Confirm(removePreparedTitle(p.optString("title")), REMOVE_PREPARED_TEXT, "Remove", {
+            scope.launch {
+                try { api.removePrepared(p.optInt("id")) } catch (e: ApiException) { error = e.message; return@launch }
+                notice = "“${p.optString("title")}” was removed from this phone. It is still waiting to be signed here on the website; withdraw it there or below if it is not needed."
+            }
+        }, { removingPrepared = null }, no = "Keep it")
+    }
+    removingKept?.let { k ->
+        Confirm(removeKeptTitle(k.optString("title")), REMOVE_KEPT_TEXT, "Remove", {
+            scope.launch {
+                try { api.discardKeptSignature(k.optInt("id")) } catch (e: ApiException) { error = e.message; return@launch }
+                notice = "The kept signature on “${k.optString("title")}” was removed from this phone."
+            }
+        }, { removingKept = null }, no = "Keep it")
     }
     withdrawing?.let { s ->
         Confirm("Withdraw “${s.title}”?", "It can no longer be signed. A link already emailed stops working.", "Withdraw", {
@@ -330,14 +365,27 @@ fun SignaturesScreen(api: Api, clientId: Int) {
     androidx.compose.runtime.LaunchedEffect(api.inPersonSigning == null) { if (api.inPersonSigning == null && state.data != null) state.reload() }
 }
 
+/**
+ * 4.45.0 (2.2.6, 3.1.4): how long a document prepared on this phone can still be signed, said with
+ * the document wherever it is listed (it was said only once, when it was prepared): two days from
+ * when it was prepared, with the day and time in full words.
+ */
+fun signableUntilWords(preparedAt: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String =
+    "Can be signed for two days after it was prepared: until " + momentWords(preparedAt + SIGN_WINDOW_MS, zone)
+
+/** 4.45.0: the question asked before a document is emailed for signing: what, who signs, and the address it goes to. */
+fun sendToSignTitle(what: String, signer: String, email: String): String =
+    "Email " + what.ifBlank { "this document" } + " to " + listOf(signer, email).filter { it.isNotBlank() }.joinToString(" at ") + " to sign?"
+const val SEND_TO_SIGN_TEXT = "The email cannot be unsent. Until it is signed, the request can be withdrawn here, and the link in the email then stops working."
+
 /** A time kept as ISO 8601 (2026-10-18T14:05:00-05:00), as people say it. */
 private fun isoWhen(iso: String): String = try {
     val d = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).parse(iso)
-    if (d == null) iso else java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(d)
+    if (d == null) iso else momentWords(d.time)
 } catch (e: Exception) { iso }
 
 /** The signing view's words, in English or Spanish as the document is. */
-private class SignWords(es: Boolean, org: String, name: String) {
+private class SignWords(private val es: Boolean, org: String, name: String) {
     val we = if (es) "En este documento, “nosotros” significa $org y “usted” significa la persona que firma." else "In this document, “we” means $org and “you” means the person who signs."
     val nameIs = if (es) "El nombre en este documento es $name." else "The name on this document is $name."
     val agree = if (es) "Al firmar, usted acepta lo siguiente:" else "When you sign, you agree to the following:"
@@ -359,6 +407,10 @@ private class SignWords(es: Boolean, org: String, name: String) {
     val done = if (es) "Listo" else "Done"
     val handBack = if (es) "Devolver sin firmar" else "Hand back without signing"
     val wait = if (es) "Espere, por favor…" else "Please wait…"
+    /** 4.45.0: asked before leaving unsigned, in the signer's language (the iPhone app's words). */
+    fun stopQuestion(prepared: Boolean) = stopSigningQuestion(es, prepared)
+    val stop = if (es) STOP_SIGNING_ES else STOP_SIGNING
+    val keep = if (es) KEEP_SIGNING_ES else KEEP_SIGNING
 }
 
 /**
@@ -399,15 +451,17 @@ fun InPersonSigningHost(api: Api) {
         // A Sign was sent and its answer is not known (the app was closed meanwhile): the server is asked first.
         val unsure = now?.optBoolean("_sent") == true
         val title = d.optString("title")
+        // 4.45.0 (W2-3): how the signing ended is said to staff once they have the phone back, together with anything
+        // the app had to say to them meanwhile (a save that ended while the client held the phone): one message, said once.
+        Flash.message = null
         if (!wasSigned && !prepared) {
             // What happened is said once the server has answered, so a failed withdrawal is never called withdrawn.
-            Flash.message = null
-            api.scope.launch { Flash.message = api.withdrawUnsigned(clientId, d.optInt("id"), title, checkFirst = unsure) }
-        } else Flash.message = title + when {
+            api.scope.launch { Flash.say(api.withdrawUnsigned(clientId, d.optInt("id"), title, checkFirst = unsure)) }
+        } else Flash.hold(title + when {
             wasSigned && offline -> " was signed in person with no signal. The signature is kept on this phone, encrypted, and sent automatically when there is a connection."
             wasSigned -> " was signed in person."
             else -> " was not signed. It stays ready to sign on this phone."
-        }
+        })
         api.endInPerson()
     }
     val credential = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { res ->
@@ -432,12 +486,22 @@ fun InPersonSigningHost(api: Api) {
         if (intent != null) credential.launch(intent) else noLock = true
     }
     fun leave() { if (!busy) { locked = true; unlock() } }
+    // 4.45.0: leaving unsigned asks first, in the signer's language ("Stop without signing?"), as the iPhone app.
+    var askingStop by rememberSaveable(d.optInt("id")) { mutableStateOf(false) }
+    fun leaveOrAsk() { if (busy) return; if (signed) leave() else askingStop = true }
 
     Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        androidx.activity.compose.BackHandler { if (!locked) leave() }
+        androidx.activity.compose.BackHandler { if (!locked) { if (askingStop) askingStop = false else leaveOrAsk() } }
         // 4.34.0: shows nothing while the app lock is up.
         Surface(Modifier.fillMaxSize().hiddenWhileLocked(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp)) {
+            // 4.45.0 (AN20, W2-1 to W2-3): this window's status line is at the foot of the window, under the part that scrolls
+            // (so nothing moves when it speaks), is no stop for a screen reader while it has nothing to say, and shows only
+            // what this screen itself says (the wait after Sign, the unlock prompt): what the app says to staff waits until
+            // staff have unlocked the phone, so no client's name is ever on the screen a different person is holding.
+            val statusLine = remember { Any() }
+            SpokenWindow(statusLine, own = true)
+            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp)) {
                 if (noLock) {
                     Heading("Hand the phone back to staff", large = true)
                     NoticeText("Staff: this phone has no screen lock, so the app cannot check it is you. Sign out to leave the signing screen; then sign in again.")
@@ -458,6 +522,17 @@ fun InPersonSigningHost(api: Api) {
                     Text("Use this phone's lock (fingerprint, face, PIN, pattern or password) to return to the app.")
                     ErrorText(lockError)
                     PrimaryButton("Unlock") { unlock() }
+                    return@Column
+                }
+                if (askingStop && !signed) {
+                    // On the signing screen itself, not in a dialog, so the question and its buttons carry the document's language (3.1.2).
+                    val ask = remember { androidx.compose.ui.focus.FocusRequester() }
+                    val reader = rememberScreenReaderOn()
+                    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(150); try { if (reader) ask.requestFocus() } catch (e: IllegalStateException) { } }
+                    Text(inLanguage(w.stopQuestion(prepared), lang), style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.focusRequester(ask).focusRing().focusable(reader).semantics { heading() })
+                    PrimaryButton(w.keep, lang = lang) { askingStop = false }
+                    SecondaryButton(w.stop, lang = lang, modifier = Modifier.fillMaxWidth()) { askingStop = false; leave() }
                     return@Column
                 }
                 Text(inLanguage(d.optString("title"), lang), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
@@ -489,7 +564,10 @@ fun InPersonSigningHost(api: Api) {
                     error = null
                     api.signInPerson(typed.trim(), pad.png(density), w.mismatch)
                 }
-                SecondaryButton(w.handBack, lang = lang) { leave() }
+                SecondaryButton(w.handBack, lang = lang) { leaveOrAsk() }
+            }
+            SpokenLine(Modifier.padding(horizontal = 16.dp), statusLine, own = true)
+            SpokenVoice(statusLine, Modifier.align(androidx.compose.ui.Alignment.End))
             }
         }
     }
@@ -504,7 +582,11 @@ internal tailrec fun android.content.Context.findActivity(): android.app.Activit
 
 /** A release of information request (4.25.0), emailed to the client or guardian to sign. */
 @Composable
-fun ReleaseRequestScreen(api: Api, nav: NavHostController, clientId: Int) {
+fun ReleaseRequestScreen(api: Api, nav: NavHostController, clientId: Int) = FormScreen("this release request") { ReleaseRequestScreenForm(api, nav, clientId) }
+
+/** 4.45.0: inside FormScreen (above), so Back with something typed or chosen asks before discarding it. */
+@Composable
+private fun ReleaseRequestScreenForm(api: Api, nav: NavHostController, clientId: Int) {
     val state = rememberLoaded(clientId) {
         val choices = parseReleaseChoices(api.call("release_choices"))
         val c = try { api.call("client", mapOf("id" to clientId.toString())).optJSONObject("client") } catch (e: ApiException) { null }
@@ -530,6 +612,8 @@ fun ReleaseRequestScreen(api: Api, nav: NavHostController, clientId: Int) {
     // 4.30.0: each problem on its own field, and all of them in the summary.
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val scope = rememberCoroutineScope()
+    // 4.45.0: asked before the release is emailed, naming the address, as the iPhone app.
+    var confirming by rememberSaveable { mutableStateOf(false) }
     Show(state, "the release form") { (ch, c) ->
         val name = signerName ?: ((if (role == "Guardian") c.str("guardian_name") else c.str("name")) ?: "")
         val email = signerEmail ?: ((if (role == "Guardian") c.str("guardian_email") else c.str("email")) ?: "")
@@ -553,6 +637,30 @@ fun ReleaseRequestScreen(api: Api, nav: NavHostController, clientId: Int) {
             Field("Other information", other, { other = it }, hint = "optional", error = fieldErrors["info"])
             Field("Why it is shared", purpose, { purpose = it }, required = true, error = fieldErrors["purpose"])
             ErrorText(error)
+            fun sendRelease() {
+            scope.launchSave({ busy = it }, { error = it }) {
+                val base = JSONObject().put("client_id", clientId).put("signer_role", role).put("signer_name", name.trim()).put("signer_email", email.trim())
+                    .put("recipient_type", recipientType).put("recipient_name", recipientName.trim()).put("purpose", purpose.trim()).put("info", JSONArray(info))
+                // An emailed release is sent as before (no method), so a 4.36.0 server takes it unchanged.
+                val b = if (paper) releaseBody(method, signedOn, base) else base
+                if (recipientEmail.isNotBlank()) b.put("recipient_email", recipientEmail.trim())
+                if (other.isNotBlank()) b.put("info_other", other.trim())
+                // The same key only while every field is unchanged (retryKey).
+                requestKey = retryKey(requestKey, b.toString())
+                b.put("idem_key", retryKeyId(requestKey))
+                val r = try { api.call("request_release", body = b).also { requestKey = "" } } catch (e: ApiException) {
+                    if (!e.network && !stillProcessing(e)) requestKey = ""
+                    // The server's field errors (signed_on for a paper release) go on their fields.
+                    replyErrors(e.reply).takeIf { it.isNotEmpty() }?.let { m -> fieldErrors = m.mapKeys { (k, _) -> releaseFieldFor(k) }; throw ApiException(errorSummary(fieldErrors.values) ?: e.message ?: "", e.status, reply = e.reply) }
+                    throw e
+                }
+                if (paper) { Flash.pending = r.str("message") ?: "Paper release recorded for ${recipientName.trim()}."; nav.popBackStack(); return@launchSave }
+                // 4.27.0: the email's outcome not known; the server says what to do.
+                Flash.pending = if (r.optBoolean("unknown")) r.str("message") ?: "The release request was kept, but it is not known whether the email was sent. Check with the client before sending it again."
+                    else "Release emailed to ${email.trim()} to sign."
+                nav.popBackStack()
+            }
+            }
             PrimaryButton(if (paper) "Record paper release" else "Email the release to sign", busy = busy) {
                 if (busy) return@PrimaryButton
                 fieldErrors = listOfNotNull(
@@ -565,29 +673,9 @@ fun ReleaseRequestScreen(api: Api, nav: NavHostController, clientId: Int) {
                     if (purpose.isBlank()) "purpose" to "Say why the information is shared." else null,
                 ).toMap()
                 if (fieldErrors.isNotEmpty()) { error = errorSummary(fieldErrors.values); return@PrimaryButton }
-                scope.launchSave({ busy = it }, { error = it }) {
-                    val base = JSONObject().put("client_id", clientId).put("signer_role", role).put("signer_name", name.trim()).put("signer_email", email.trim())
-                        .put("recipient_type", recipientType).put("recipient_name", recipientName.trim()).put("purpose", purpose.trim()).put("info", JSONArray(info))
-                    // An emailed release is sent as before (no method), so a 4.36.0 server takes it unchanged.
-                    val b = if (paper) releaseBody(method, signedOn, base) else base
-                    if (recipientEmail.isNotBlank()) b.put("recipient_email", recipientEmail.trim())
-                    if (other.isNotBlank()) b.put("info_other", other.trim())
-                    // The same key only while every field is unchanged (retryKey).
-                    requestKey = retryKey(requestKey, b.toString())
-                    b.put("idem_key", retryKeyId(requestKey))
-                    val r = try { api.call("request_release", body = b).also { requestKey = "" } } catch (e: ApiException) {
-                        if (!e.network && !stillProcessing(e)) requestKey = ""
-                        // The server's field errors (signed_on for a paper release) go on their fields.
-                        replyErrors(e.reply).takeIf { it.isNotEmpty() }?.let { m -> fieldErrors = m.mapKeys { (k, _) -> releaseFieldFor(k) }; throw ApiException(errorSummary(fieldErrors.values) ?: e.message ?: "", e.status, reply = e.reply) }
-                        throw e
-                    }
-                    if (paper) { Flash.pending = r.str("message") ?: "Paper release recorded for ${recipientName.trim()}."; nav.popBackStack(); return@launchSave }
-                    // 4.27.0: the email's outcome not known; the server says what to do.
-                    Flash.pending = if (r.optBoolean("unknown")) r.str("message") ?: "The release request was kept, but it is not known whether the email was sent. Check with the client before sending it again."
-                        else "Release emailed to ${email.trim()} to sign."
-                    nav.popBackStack()
-                }
+                if (paper) sendRelease() else confirming = true
             }
+            if (confirming) Confirm(releaseEmailQuestion(email), "", "Email release", { if (!busy) sendRelease() }, { confirming = false })
         }
     }
 }

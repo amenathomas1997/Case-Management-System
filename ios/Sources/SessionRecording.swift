@@ -75,6 +75,20 @@ struct TimedText: Equatable {
 enum RecordingRules {
     /// The longest recording (6 hours); add_note refuses longer.
     static let maxSeconds = 6 * 3600
+    /// 4.45.0 (IP11): the limit is said before it is reached, not only after the recording has
+    /// stopped: in the consent question, and from 10 minutes before the end on the panel (and
+    /// once to VoiceOver).
+    static let limitWarningSeconds = maxSeconds - 600
+    /// The Android app's sentence ("One recording can be up to 6 hours long."), then what
+    /// happens at the limit (round 1: the three apps state the limit the same way).
+    static let limitInConsent = "One recording can be up to 6 hours long; it stops by itself then and is kept."
+    static let limitWarning = "10 minutes of recording left. It stops by itself at 6 hours and is kept."
+    /// The panel's line in the last 10 minutes; nil before then.
+    static func limitNotice(_ seconds: Int) -> String? {
+        guard seconds >= limitWarningSeconds else { return nil }
+        let left = max(1, Int((Double(maxSeconds - seconds) / 60).rounded(.up)))
+        return "The recording stops by itself at 6 hours: \(left) minute\(left == 1 ? "" : "s") left. It is kept."
+    }
     /// Each part handed to SFSpeechRecognizer (iOS 16-25) is at most this long…
     static let partSeconds = 50.0
     /// …cut at the quietest moment in its last 3 seconds, measured in blocks of a tenth of a second.
@@ -1029,6 +1043,8 @@ extension AVAudioRecorder: SessionAudioSource {}
     private var pausedSaid = false
     /// The last whole minute whose length was saved (F8).
     private var lastSavedMinute = 0
+    /// The 10-minute warning has been said for this recording (4.45.0, IP11).
+    private var saidLimitWarning = false
     /// Wall-clock time spent recording (I-b), so a recorder that loses time does not shorten it.
     private var wallBefore: TimeInterval = 0
     private var segmentStart: Date?
@@ -1111,6 +1127,7 @@ extension AVAudioRecorder: SessionAudioSource {}
         asleep = false
         #endif
         lastSavedMinute = 0
+        saidLimitWarning = false
         wallBefore = 0
         segmentStart = nil
         SessionRecorder.current = self
@@ -1452,6 +1469,11 @@ extension AVAudioRecorder: SessionAudioSource {}
         let now = seconds
         if clock.seconds != now { clock.seconds = now }
         if now >= RecordingRules.maxSeconds { finish(.limit); return }
+        if now >= RecordingRules.limitWarningSeconds, !saidLimitWarning {
+            // Once, after whatever VoiceOver is saying; the panel shows the same from now on.
+            saidLimitWarning = true
+            announceQueued(RecordingRules.limitWarning)
+        }
         if now / 60 > lastSavedMinute {
             // Each new minute (F8: never missed when a second is skipped): the length saved, and
             // the free space checked (I-b).
@@ -2077,6 +2099,10 @@ struct RecordingPanel: View {
             Text("\(paused ? "Paused" : "Recording") \(RecordingRules.clock(clock.seconds))")
                 .font(.title3.monospacedDigit())
                 .accessibilityLabel(RecordingRules.elapsedLabel(clock.seconds, paused: paused))
+            // 4.45.0 (IP11): the 6-hour limit, shown for the last 10 minutes (said once then).
+            if let notice = RecordingRules.limitNotice(clock.seconds) {
+                Label(notice, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
+            }
             Button {
                 if paused { recorder.resume() } else { recorder.pause() }
             } label: {
@@ -2255,7 +2281,7 @@ struct RecordingsView: View {
                     }
                     Button(role: .destructive) { deleting = meta } label: {
                         Label("Delete", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
+                    }.destructiveTint()
                     .accessibilityLabel("Delete, \(meta.clientName), \(formatDateTime(meta.recordedAt))")
                 }
             }
@@ -2360,6 +2386,8 @@ struct RecordingPlayerView: View {
     @State private var playingNow = false
     @State private var error: String?
     private let tick = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
+    /// The recording's text is shown (4.45.0, IP14).
+    @State private var showingText = false
 
     private var length: Double { player?.duration ?? Double(meta.durationSeconds) }
 
@@ -2383,6 +2411,11 @@ struct RecordingPlayerView: View {
                     Button { skip(15) } label: {
                         Label("Forward 15 seconds", systemImage: "goforward.15").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
+                    // 4.45.0 (IP14): the position in words above the slider, which had no visible
+                    // name or time. Hidden from VoiceOver: the slider says the same as its value.
+                    Text("Position: \(spoken(position)) of \(spoken(length))")
+                        .font(.callout.monospacedDigit())
+                        .accessibilityHidden(true)
                     Slider(value: Binding(get: { position }, set: { seek($0) }), in: 0...max(1, length))
                         .accessibilityLabel("Position")
                         .accessibilityValue("\(spoken(position)) of \(spoken(length))")
@@ -2393,6 +2426,25 @@ struct RecordingPlayerView: View {
                             @unknown default: break
                             }
                         }
+                }
+                // 4.45.0 (IP14): the text the app already holds, beside the sound, for anyone who
+                // cannot hear the recording. It was reachable only through "Write the note".
+                // Not selectable: a system Copy would have no expiry (it may name the client).
+                if let transcript = meta.transcript?.trimmingCharacters(in: .whitespacesAndNewlines), !transcript.isEmpty {
+                    Section {
+                        // A button on the Mac, where a folded group in a form cannot be opened
+                        // from the keyboard or by VoiceOver (FoldedRows; round 1, MR2).
+                        FoldedRows(show: "Show the text of the recording", hide: "Hide the text of the recording", isExpanded: $showingText) {
+                            Text(transcript).font(.callout).readingText()
+                        } label: {
+                            Text("Text of the recording").frame(minHeight: 44, alignment: .leading)
+                        }
+                    } footer: {
+                        Text(meta.transcriptComplete == false
+                             ? "Turned into text on this device. The text is not complete yet."
+                             : "Turned into text on this device; it may contain mistakes.")
+                            .foregroundStyle(Color.secondaryText)
+                    }
                 }
             }
             .navigationTitle("Recording")

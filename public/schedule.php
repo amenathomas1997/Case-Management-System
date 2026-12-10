@@ -608,7 +608,7 @@ if (sessnote_ready()) {
     usort($recent, fn($a, $b) => [$b['start_at'], (int)$b['id']] <=> [$a['start_at'], (int)$a['id']]);
 }
 
-page_header('Schedule', $user, 'schedule');
+page_header('Session schedule', $user, 'schedule');
 
 function session_row(array $s, string $csrf): void {
     // Hidden text for the row's controls: a client can have several sessions
@@ -729,8 +729,8 @@ function session_row(array $s, string $csrf): void {
           </form>
           <?php if (!empty($s['series_uid']) || !empty($s['group_uid'])): ?>
           <form method="post" action="schedule.php" class="inline-form"><?= csrf_field() ?><input type="hidden" name="session_id" value="<?= $sidM ?>">
-            <?php if (!empty($s['series_uid'])): ?><button type="submit" name="cancel_series" value="1" class="btn btn-secondary btn-sm" onclick="return confirm('Cancel this session and every later session in its weekly series? The client is sent a calendar cancellation.');">Cancel this and later sessions in the series<span class="visually-hidden"> (<?= $which ?>)</span></button><?php endif; ?>
-            <?php if (!empty($s['group_uid'])): ?><button type="submit" name="cancel_group" value="1" class="btn btn-secondary btn-sm" onclick="return confirm('Cancel this group session for every client in it? Each client is sent a calendar cancellation.');">Cancel the whole group<span class="visually-hidden"> (<?= $which ?>)</span></button><?php endif; ?>
+            <?php if (!empty($s['series_uid'])): ?><button type="submit" name="cancel_series" value="1" class="btn btn-secondary btn-sm" onclick="<?= js_confirm('Cancel the ' . plain_from_html($which) . ', and every later session in its weekly series? The client is sent a calendar cancellation.') ?>">Cancel this and later sessions in the series<span class="visually-hidden"> (<?= $which ?>)</span></button><?php endif; ?>
+            <?php if (!empty($s['group_uid'])): ?><button type="submit" name="cancel_group" value="1" class="btn btn-secondary btn-sm" onclick="<?= js_confirm('Cancel the group ' . plain_from_html($which) . ', for every client in it? Each client is sent a calendar cancellation.') ?>">Cancel the whole group<span class="visually-hidden"> (<?= $which ?>)</span></button><?php endif; ?>
           </form>
           <?php endif; ?>
         </details>

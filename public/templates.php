@@ -515,7 +515,7 @@ page_header($libs[$lib] . ' — Goal & assessment templates', $user, 'templates'
           <?php if ((int)$ins['used'] === 0): ?>
           <form method="post" action="templates.php" class="inline-form"><?= csrf_field() ?>
             <input type="hidden" name="id" value="<?= (int)$ins['id'] ?>">
-            <button type="submit" name="del_instrument" value="1" class="btn btn-danger btn-sm" onclick="return confirm('Delete this instrument and its items?');">Delete<span class="visually-hidden"> — <?= h($ins['name']) ?></span></button>
+            <button type="submit" name="del_instrument" value="1" class="btn btn-danger btn-sm" onclick="<?= js_confirm('Delete the instrument ' . $ins['name'] . ' and its items?') ?>">Delete<span class="visually-hidden"> — <?= h($ins['name']) ?></span></button>
           </form>
           <?php endif; ?>
         </td>
@@ -543,12 +543,13 @@ page_header($libs[$lib] . ' — Goal & assessment templates', $user, 'templates'
     </div>
     <div class="field"><label for="scale_labels">Rating labels <span class="hint">optional; one per level as <code>value=label</code> separated by semicolons, e.g. <code>0=0 Not at all;4=4 Fully</code>. Levels without a label show the number.</span></label>
       <input type="text" id="scale_labels" name="scale_labels" maxlength="600" value="<?= h(old_in('scale_labels')) ?>" <?= field_aria('scale_labels') ?>><?= field_error('scale_labels') ?></div>
-    <?php // Required, with no default: the funder report counts a gain in this direction. ?>
-    <fieldset role="radiogroup" aria-required="true" <?= has_field_error('higher_is_better') ? 'aria-invalid="true" aria-describedby="err-higher_is_better"' : '' ?>>
+    <?php // Required, with no default: the funder report counts a gain in this direction. The group carries the
+    // error (4.45.0: no longer each choice as well, where "invalid" was said again at every arrow press). ?>
+    <fieldset role="radiogroup" aria-required="true" <?= field_aria('higher_is_better') ?>>
       <legend>Higher ratings mean <?= required_mark() ?></legend>
       <?= field_error('higher_is_better') ?>
       <?php foreach (['1' => 'Better (for example, more independent or more satisfied)', '0' => 'Worse (for example, more difficulty or more help needed)'] as $hv => $hl): ?>
-      <div class="field"><label><input type="radio" id="hib-<?= $hv ?>" name="higher_is_better" value="<?= $hv ?>"<?= old_in('higher_is_better') === (string)$hv ? ' checked' : '' ?><?= has_field_error('higher_is_better') ? ' aria-invalid="true"' : '' ?>> <?= h($hl) ?></label></div>
+      <div class="field"><label><input type="radio" id="hib-<?= $hv ?>" name="higher_is_better" value="<?= $hv ?>"<?= old_in('higher_is_better') === (string)$hv ? ' checked' : '' ?>> <?= h($hl) ?></label></div>
       <?php endforeach; ?>
     </fieldset>
     <div class="field"><label for="instrument_items">Items <?= required_mark() ?> <span class="hint">one item per line, up to 255 characters each; each is rated on the scale above when administered</span></label>

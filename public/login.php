@@ -47,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $fieldErrs) {
     db()->prepare('INSERT INTO login_attempts (ip, email, success) VALUES (?,?,0)')->execute([$ip, $lkey]);
     $attemptRow = (int)db()->lastInsertId();
     $rl = db()->prepare("SELECT COALESCE(SUM(email IN (?, ?) AND ip = ?), 0) AS here, COALESCE(SUM(email IN (?, ?)), 0) AS anywhere,
-        COALESCE(SUM(ip = ? AND email NOT LIKE 'reauth:%' AND email NOT LIKE 'verify:%' AND email NOT LIKE 'vrc-fail-%' AND email NOT LIKE 'sso-code:%' AND email NOT LIKE 'sso-issue:%'), 0) AS by_ip
+        COALESCE(SUM(ip = ? AND email NOT LIKE 'reauth:%' AND email NOT LIKE 'verify:%' AND email NOT LIKE 'admin-proof-code:%' AND email NOT LIKE 'vrc-fail-%' AND email NOT LIKE 'sso-code:%' AND email NOT LIKE 'sso-issue:%'), 0) AS by_ip
         FROM login_attempts WHERE success = 0 AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE) AND (email IN (?, ?) OR ip = ?)");
     $rl->execute([$lkey, $email, $ip, $lkey, $email, $ip, $lkey, $email, $ip]);
     $fails = $rl->fetch();
@@ -118,7 +118,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $fieldErrs) {
 
             $sent = true;
             if (!$totpOnly) {
-                [$subj, $body] = email_template('otp', ['name' => $user['name'], 'code' => $code, 'minutes' => (string)((int)cfg('otp_expiry_minutes') ?: 10)]);
+                [$subj, $body] = email_template('otp', ['name' => $user['name'], 'code' => $code, 'minutes' => (string)min(15, (int)cfg('otp_expiry_minutes') ?: 10)]); // the code step itself lasts 15 minutes (verify.php)
                 $sent = send_app_mail($user['email'], $subj, $body);
             }
 
@@ -148,6 +148,7 @@ $typedEmail = $email ?? '';
 <div class="card auth-card">
   <h1>Sign in</h1>
   <p class="muted">Two-step verification: after entering your password, a 6-digit code will be emailed to you, or, if you have set up an authenticator app, you enter the code it shows.
+     A code works for <?= min(15, (int)cfg('otp_expiry_minutes') ?: 10) ?> minutes.
      Need more time? Choose "Send a new code" to get a new code with a full time limit.</p>
   <p class="muted">For privacy, you are signed out after <?= (int)cfg('session_timeout_minutes') ?> minutes without activity —
      a warning appears first. Keep your form open, sign in again in a new tab, then return to submit it. File uploads may need to be selected again.</p>
@@ -160,13 +161,13 @@ $typedEmail = $email ?? '';
     <?php // A refused sign-in describes both fields but marks neither invalid: it
           // never says which one was wrong. A blank field is marked on its own. ?>
     <div class="field">
-      <label for="email">Email address</label>
+      <label for="email">Email address <?= required_mark() ?></label>
       <input type="email" id="email" name="email" required autocomplete="username" value="<?= h($typedEmail) ?>"
              <?= $error ? 'aria-describedby="login-error"' : field_aria('email') ?>>
       <?= field_error('email') ?>
     </div>
     <div class="field">
-      <label for="password">Password</label>
+      <label for="password">Password <?= required_mark() ?></label>
       <input type="password" id="password" name="password" required autocomplete="current-password"
              <?= $error ? 'aria-describedby="login-error"' : field_aria('password') ?>>
       <?= field_error('password') ?>

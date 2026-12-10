@@ -370,7 +370,7 @@ page_header(($errors ? 'Error — ' : '') . ($track ? 'Edit ' . $track['title'] 
   <?php endif; ?>
   <?php if (!$track && (int)($_POST['incoming_auth'] ?? 0) > 0): ?><input type="hidden" name="incoming_auth" value="<?= (int)$_POST['incoming_auth'] ?>"><?php endif; ?>
   <fieldset>
-    <legend>Track</legend>
+    <legend><h2 class="legend-h">Track</h2></legend>
     <div class="field">
       <label for="title">Track title <?= required_mark() ?> <span class="hint">e.g., “Screen Reader Training — JAWS”, “Independent Living Skills — Kitchen &amp; Home”, or “Braille Literacy”</span></label>
       <input type="text" id="title" name="title" required maxlength="190" value="<?= $v('title') ?>" <?= field_aria('title') ?>>
@@ -455,7 +455,7 @@ page_header(($errors ? 'Error — ' : '') . ($track ? 'Edit ' . $track['title'] 
   </fieldset>
 
   <fieldset>
-    <legend>Service authorization</legend>
+    <legend><h2 class="legend-h">Service authorization</h2></legend>
     <div class="field">
       <label for="billing_mode">Who pays for this training <span class="hint">VR or agency: needs the authorization below, and work over its dates, hours or dollars is refused until it is amended. Private pay: invoiced to the client. No charge: hours are logged at $0 and never invoiced.</span></label>
       <select id="billing_mode" name="billing_mode" <?= field_aria('billing_mode') ?>>

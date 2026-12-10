@@ -79,7 +79,7 @@ if (can('billing')) {
 
 page_header('Dashboard', $user, 'dashboard');
 ?>
-<h1>Caseload Dashboard</h1>
+<h1>Dashboard</h1>
 <?php if (!empty($GLOBALS['ACCESS_HOLD'])): // 4.16.0 ?>
 <section class="card alert-info" aria-labelledby="hold-heading">
   <h2 id="hold-heading">Client records open once you finish</h2>

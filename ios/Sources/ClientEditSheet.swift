@@ -69,6 +69,9 @@ struct ClientEditSheet: View {
     /// The stored client email is unconfirmed (it came from the public referral form):
     /// clients.email_verified is false. Nothing is emailed to it until staff confirm it.
     private let emailUnconfirmed: Bool
+    /// 4.45.0: the record's counselor_verified (false while a counselor address from the public
+    /// referral form waits for staff to confirm it; nil from a server that does not report it).
+    private let counselorVerified: Bool?
     /// The saved client's id and the result to tell the user. The presenter shows it and
     /// announces it once the sheet has gone: closing the sheet moves VoiceOver focus, which
     /// would cut off an announcement made from here.
@@ -152,6 +155,12 @@ struct ClientEditSheet: View {
     @State private var a11yNotes = ""
     /// Staff confirmed the unconfirmed client email with the client (sent as email_verified).
     @State private var confirmEmail = false
+    /// 4.45.0, as the Android app: "I confirmed this email address with the counselor" (sent as
+    /// counselor_verified), what "Other" as the closing reason means (closure_note), and the
+    /// signed-in person a new client starts assigned to.
+    @State private var confirmCounselor = false
+    @State private var closureSayWhy = ""
+    @State private var selfAssigned = 0
     /// Texts (4.17.0): the agreement as the record has it, and how it was given.
     private let texting: ClientTexting?
     @State private var smsConsent = false
@@ -159,6 +168,7 @@ struct ClientEditSheet: View {
     private static let smsSources = ["In person", "By phone", "In writing", "Referral form", "Client portal"]
     @State private var busy = false
     @State private var error: String?
+    static let nameMissing = "Full name: enter the client's name before saving."
     /// The date boxes' unreadable text, which Save refuses (4.43.0).
     @State private var typed = TypedEntries()
     /// The record as last loaded from the server (4.28.0): `existing`, or the one Reload fetched
@@ -178,9 +188,10 @@ struct ClientEditSheet: View {
     /// The form is filled from the record before it is first drawn, so it is never shown blank
     /// (and can't be saved with defaults) while the staff list is still loading.
     /// `emailVerified`: the record's email_verified (nil from a server that does not report it).
-    init(existing: ClientInfo?, emailVerified: Bool? = nil, texting: ClientTexting? = nil, extras: ClientExtras? = nil,
+    init(existing: ClientInfo?, emailVerified: Bool? = nil, counselorVerified: Bool? = nil, texting: ClientTexting? = nil, extras: ClientExtras? = nil,
          onSaved: @escaping (_ clientId: Int, _ message: String) -> Void) {
         self.existing = existing
+        self.counselorVerified = existing == nil ? nil : counselorVerified
         self.onSaved = onSaved
         _base = State(initialValue: existing)
         _textingBase = State(initialValue: texting)
@@ -262,7 +273,7 @@ struct ClientEditSheet: View {
 
     /// The row for a current assignee the list does not offer.
     private var currentAssigneeLabel: String {
-        if staff.isEmpty { return "Current instructor" }
+        if staff.isEmpty { return existing == nil && assignedTo == selfAssigned ? "You" : "Current instructor" }
         if let member = staff.first(where: { $0.id == assignedTo }) { return "\(member.name) (current, no client access)" }
         return "Current instructor (inactive)"
     }
@@ -292,7 +303,19 @@ struct ClientEditSheet: View {
         let original = originalCustom
         return customValues.filter { original[$0.key] != $0.value }
     }
+    /// The counselor's address can be confirmed here: one is typed, and it is not confirmed
+    /// yet or is not the one on the record.
+    private var offersCounselorConfirmation: Bool {
+        ClientParity.offersCounselorConfirmation(typed: counselorEmail, stored: base?.counselorEmail, verified: counselorVerified)
+    }
+    /// The stored counselor address, still unconfirmed and still the one in the field.
+    private var counselorStillUnconfirmed: Bool {
+        counselorVerified == false && counselorEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+            == (base?.counselorEmail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var closureTyped: Bool {
+        confirmCounselor || !closureSayWhy.isEmpty ||
         ![closureJobTitle, closureHours, closureWage, closureIndependence, closureAtInUse, closureAtNote].allSatisfy(\.isEmpty) || closureJobStartSet
     }
     /// The 4.35.0 fields as the form holds them (the return date as yyyy-MM-dd, "" when off).
@@ -326,7 +349,10 @@ struct ClientEditSheet: View {
     }
 
     private var hasChanges: Bool {
-        values != Self.values(of: existing) || smsConsent != (texting?.agreed ?? false) || values435 != opened435
+        // A new client opens assigned to the signed-in person: that is not a change typed here.
+        var opened = Self.values(of: existing)
+        if existing == nil && selfAssigned > 0 && opened.count > 10 { opened[10] = String(selfAssigned) }
+        return values != opened || smsConsent != (texting?.agreed ?? false) || values435 != opened435
             || officeId != originalOffice || !changedCustom.isEmpty || closureTyped
     }
     private var offices: [OfficeChoice] { existing == nil ? newClientOffices : (extras?.offices ?? []) }
@@ -354,6 +380,11 @@ struct ClientEditSheet: View {
                 // Each name stays visible above its field (a filled-in edit form showed bare values).
                 HeadedSection("Client") {
                     CaptionedField(label: "Full name (required)", text: $name, prompt: "Full name", errorName: "Full name")
+                        // Once a name is typed, "enter the client's name" no longer stays on the
+                        // box until the next Save (round 1).
+                        .onValueChange(of: name) { typedName in
+                            if error == Self.nameMissing, !typedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { error = nil }
+                        }
                     // 4.34.0: a new client who matches someone on file is saved only once this is on.
                     if duplicateRefused {
                         Toggle("This is a different person", isOn: $notDuplicate)
@@ -404,16 +435,15 @@ struct ClientEditSheet: View {
                             }
                             .accessibilityElement(children: .combine)
                             Toggle("Confirmed with the client", isOn: $confirmEmail)
-                                .accessibilityHint("Confirms \(email.trimmingCharacters(in: .whitespacesAndNewlines)) as the client's email address when you save.")
+                                .helpInLabel("Confirms \(email.trimmingCharacters(in: .whitespacesAndNewlines)) as the client's email address when you save.", label: "Confirmed with the client")
                         }
                     }
                     CaptionedField(label: "Address", text: $address)
                     // Required (4.19.0): it sets the client's time zone for reminders and texts.
-                    Picker(stateRequired ? "State (required)" : "State, not recorded yet", selection: $usState) {
+                    HelpedPicker(stateRequired ? "State (required)" : "State, not recorded yet", errorName: "State", selection: $usState) {
                         Text("Choose a state").tag("")
                         ForEach(usStates, id: \.code) { Text($0.name).tag($0.code) }
                     }
-                    .errorField("State")
                 }
                 HeadedSection("Case status") {
                     Picker("Status", selection: $status) {
@@ -439,11 +469,13 @@ struct ClientEditSheet: View {
                                 .font(.callout)
                         }
                         if status.hasPrefix("Closed") {
-                            Picker("Why is the case closing?", selection: $closureReason) {
+                            HelpedPicker("Why is the case closing?", errorName: "Closing reason", selection: $closureReason) {
                                 Text("Choose a reason").tag("")
                                 ForEach(Self.closureReasons, id: \.self) { Text($0).tag($0) }
                             }
-                            .errorField("Closing reason")
+                            if closureReason == "Other" {
+                                CaptionedField(label: "Say why", text: $closureSayWhy, errorName: "Say why")
+                            }
                             Picker("Employed at closure?", selection: $closureEmployed) {
                                 Text("Not recorded").tag("")
                                 Text("Yes").tag("yes")
@@ -511,7 +543,15 @@ struct ClientEditSheet: View {
                 HeadedSection("Vocational rehabilitation (VR) counselor") {
                     CaptionedField(label: "Counselor name", text: $counselorName)
                     CaptionedField(label: "Agency / district", text: $counselorAgency)
-                    CaptionedField(label: "Counselor email", text: $counselorEmail, keyboard: .emailAddress).textInputAutocapitalization(.never)
+                    CaptionedField(label: "Counselor email", text: $counselorEmail, keyboard: .emailAddress, errorName: "Counselor email").textInputAutocapitalization(.never)
+                    // 4.45.0: the website's and the Android app's tick. The reason is in the
+                    // switch's own label, not a stop of its own.
+                    if offersCounselorConfirmation {
+                        Toggle(ClientParity.counselorConfirmLabel, isOn: $confirmCounselor)
+                            .helpInLabel(counselorStillUnconfirmed
+                                         ? "This address came from the public referral form and has not been confirmed, so no reports or portal link go to it until it is."
+                                         : "", label: ClientParity.counselorConfirmLabel)
+                    }
                     CaptionedField(label: "Counselor phone", text: $counselorPhone, keyboard: .phonePad)
                 }
                 HeadedSection("Plan for employment (IPE)") {
@@ -588,6 +628,14 @@ struct ClientEditSheet: View {
                                  asking: $askingDiscard) { dismiss() }
             .task { await loadStaff() }
             .task { await loadNewClientOptions() }
+            .onAppear {
+                // 4.45.0: a new client starts assigned to the person adding it, as in the
+                // Android app (a caseload-only account's are kept theirs by the server).
+                if existing == nil && !api.scoped && selfAssigned == 0 && assignedTo == 0 && api.userId > 0 {
+                    selfAssigned = api.userId
+                    assignedTo = api.userId
+                }
+            }
         }
     }
 
@@ -613,7 +661,7 @@ struct ClientEditSheet: View {
     private func save() async {
         if typed.refuses(&error) { return }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            showFormError("Full name: enter the client's name before saving.", in: &error)
+            showFormError(Self.nameMissing, in: &error)
             return
         }
         busy = true; error = nil
@@ -714,7 +762,9 @@ struct ClientEditSheet: View {
             }
             if status.hasPrefix("Closed") && (base?.status ?? "") != status {
                 body["closure_reason"] = closureReason
-                body["closure_note"] = statusNote
+                // 4.45.0: "Say why" for the reason Other; without it, the reason for the status change as before.
+                let sayWhy = closureSayWhy.trimmingCharacters(in: .whitespacesAndNewlines)
+                body["closure_note"] = closureReason == "Other" && !sayWhy.isEmpty ? sayWhy : statusNote
                 body["closure_employed"] = closureEmployed
                 body["closure_employer"] = closureEmployer
                 if closureEmployed == "yes" {
@@ -742,6 +792,9 @@ struct ClientEditSheet: View {
             // stored state (and confirms an address staff typed themselves).
             let emailStaysUnconfirmed = offersEmailConfirmation && !confirmEmail
             if offersEmailConfirmation && confirmEmail { body["email_verified"] = true }
+            // 4.45.0: the counselor's address, confirmed by staff (a kept, unconfirmed one stays
+            // unconfirmed on the server unless this is sent).
+            if offersCounselorConfirmation && confirmCounselor { body["counselor_verified"] = true }
             // Sent only when chosen: a server before 4.19.0 ignores it, and an empty one is refused.
             if !usState.isEmpty { body["state"] = usState }
             // Sent only when changed here (4.28.0): a save (after a Reload too) never records or
@@ -983,7 +1036,9 @@ struct AssessmentsSection: View {
     @State private var loaded = false
     @State private var loadError: String?
     @State private var retrying = false
-    @State private var showingAdd = false
+    /// The screen's one sheet (ScreenSheets): this section's three sheets open through it, never
+    /// from a modifier on the Section, which every row would carry (round 1, IC-1).
+    @Environment(\.screenSheets) private var sheets
     /// The result of the record-assessment sheet, said once the sheet has closed.
     @State private var sheetResult: String?
     /// Assessments whose summary is shown in full rather than as a preview.
@@ -991,10 +1046,10 @@ struct AssessmentsSection: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// 4.37.0: the evaluation report (S7) and the AI goal suggestions (S9) for one assessment,
     /// and its attachment being opened (S11).
-    @State private var evalFor: Assessment?
     @State private var evalResult: String?
-    @State private var goalsFor: Assessment?
     @StateObject private var attachment = AssessmentAttachmentOpener()
+    /// The assessment whose attachment was asked for: its button owns the preview.
+    @State private var attachmentFor: Int?
 
     var body: some View {
         // No count and no "none recorded" until the list has actually arrived: a request that
@@ -1016,20 +1071,17 @@ struct AssessmentsSection: View {
                 // 4.37.0: each assessment's buttons are rows of their own, after its one stop.
                 assessmentButtons(a)
             }
-            Button { showingAdd = true } label: { Label("Record a tech assessment", systemImage: "plus") }
+            // 4.45.0: recorded only with the clients permission, as on the Android app.
+            if api.can("clients") {
+                Button { showAdd() } label: { Label("Record a tech assessment", systemImage: "plus") }
+            }
         }
         .sectionLoad(id: reloadToken) { await load() }
-        .sheet(item: $evalFor, onDismiss: {
-            if let evalResult { announceAfterDismiss(evalResult) }
-            evalResult = nil
-        }) { a in
-            EvalReportView(assessmentId: a.id, assessmentDate: formatDate(a.assessmentDate)) { message in evalResult = message }
-        }
-        .sheet(item: $goalsFor) { a in
-            GoalSuggestionsSheet(clientId: clientId, assessmentId: a.id, assessmentDate: formatDate(a.assessmentDate))
-        }
-        .quickLookPreview($attachment.previewURL)
-        .sheet(isPresented: $showingAdd, onDismiss: {
+    }
+
+    /// "Record a tech assessment", as the screen's sheet; its result is said once it has closed.
+    private func showAdd() {
+        sheets?.open(onDismiss: {
             if let message = sheetResult { announceAfterDismiss(message) }
             sheetResult = nil
         }) {
@@ -1040,26 +1092,51 @@ struct AssessmentsSection: View {
         }
     }
 
+    /// The evaluation report of one assessment, as the screen's sheet.
+    private func showEvaluation(_ a: Assessment) {
+        sheets?.open(onDismiss: {
+            if let evalResult { announceAfterDismiss(evalResult) }
+            evalResult = nil
+        }) {
+            EvalReportView(assessmentId: a.id, assessmentDate: formatDate(a.assessmentDate)) { message in evalResult = message }
+        }
+    }
+
+    /// The AI goal suggestions for one assessment, as the screen's sheet.
+    private func showGoals(_ a: Assessment) {
+        sheets?.open {
+            GoalSuggestionsSheet(clientId: clientId, assessmentId: a.id, assessmentDate: formatDate(a.assessmentDate))
+        }
+    }
+
     /// The evaluation report, AI goal suggestions and attachment for one assessment (4.37.0,
     /// S7, S9, S11): visible buttons, each naming the assessment, outside the row's one stop.
     @ViewBuilder private func assessmentButtons(_ a: Assessment) -> some View {
         let date = formatDate(a.assessmentDate)
         if api.can("reports") && api.serverAtLeast(4, 37) {
-            Button { evalFor = a } label: { Label("Evaluation report for the assessment of \(date)", systemImage: "doc.richtext") }
+            Button { showEvaluation(a) } label: { Label("Evaluation report for the assessment of \(date)", systemImage: "doc.richtext") }
         }
         if api.aiHas("draft") && api.serverAtLeast(4, 37) {
-            Button { goalsFor = a } label: { Label("Suggest goals with AI for the assessment of \(date)", systemImage: "sparkles") }
+            Button { showGoals(a) } label: { Label("Suggest goals with AI for the assessment of \(date)", systemImage: "sparkles") }
         }
         if let name = a.attachmentName, !name.isEmpty {
-            Button { attachment.open(a.id, name: name, api: api) } label: {
+            Button {
+                attachmentFor = a.id
+                attachment.open(a.id, name: name, api: api)
+            } label: {
                 Label(attachment.downloading == a.id ? "Downloading…" : "Download attachment: \(name)", systemImage: "paperclip")
             }
             .disabled(attachment.downloading != nil)
+            // The preview belongs to the one button that asked for it (round 1, IC-1).
+            .quickLookPreview(Binding(get: { attachmentFor == a.id ? attachment.previewURL : nil },
+                                      set: { if $0 == nil && attachmentFor == a.id { attachment.previewURL = nil } }))
         }
     }
 
     @ViewBuilder private func assessmentRow(_ a: Assessment) -> some View {
                 let heading = "\(formatDate(a.assessmentDate)) — \(a.primaryTech)"
+                let open = expanded.contains(a.id)
+                VStack(alignment: .leading, spacing: 3) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(heading).font(.body.weight(.medium))
                     if let disability = a.primaryDisability, !disability.isEmpty {
@@ -1073,25 +1150,10 @@ struct AssessmentsSection: View {
                     }
                     if let summary = a.summary, !summary.isEmpty {
                         // A preview that opens in full: at large text sizes 4 lines held a few words.
-                        let open = expanded.contains(a.id)
                         Text(summary).font(.callout).lineLimit(open ? nil : 4)
-                        if mayTruncate(summary, lines: 4, accessibilitySize: typeSize.isAccessibilitySize) {
-                            Button {
-                                if open { expanded.remove(a.id) } else { expanded.insert(a.id) }
-                            } label: {
-                                Text(open ? "Show less" : "Show full summary")
-                                    .frame(minHeight: 44).contentShape(Rectangle())
-                            }
-                            .font(.callout).buttonStyle(.borderless)
-                            .accessibilityLabel(open ? "Show less of the \(heading) summary" : "Show full summary: \(heading)")
-                            .accessibilityInputLabels(open ? ["Show less", "Show less of the \(heading) summary"]
-                                                           : ["Show full summary", "Show full summary: \(heading)"])
-                        }
                     }
                 }
-                .padding(.vertical, 2)
-                // One VoiceOver stop per assessment, with the whole summary (never cut short);
-                // Show full summary only changes what is drawn, so it is not needed here.
+                // One VoiceOver stop per assessment, with the whole summary (never cut short).
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel([heading, a.primaryDisability,
                                      a.hardwareDetails.map { "Hardware: \($0)" },
@@ -1099,6 +1161,24 @@ struct AssessmentsSection: View {
                                      a.summary]
                     .compactMap { $0 }.filter { !$0.isEmpty && $0 != "Hardware: " && $0 != "Software: " }
                     .joined(separator: ", "))
+                    // Outside the one stop above (round 1): inside it the button was not an
+                    // element at all, so Switch Control, Voice Control and the keyboard could not
+                    // reach what a tap could. Named with its assessment.
+                    if let summary = a.summary, !summary.isEmpty,
+                       mayTruncate(summary, lines: 4, accessibilitySize: typeSize.isAccessibilitySize) {
+                        Button {
+                            if open { expanded.remove(a.id) } else { expanded.insert(a.id) }
+                        } label: {
+                            Text(open ? "Show less" : "Show full summary")
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .font(.callout).buttonStyle(.borderless)
+                        .accessibilityLabel(open ? "Show less of the \(heading) summary" : "Show full summary: \(heading)")
+                        .accessibilityInputLabels(open ? ["Show less", "Show less of the \(heading) summary"]
+                                                       : ["Show full summary", "Show full summary: \(heading)"])
+                    }
+                }
+                .padding(.vertical, 2)
     }
 
     private func load(retry: Bool = false) async {
@@ -1199,11 +1279,10 @@ struct AddAssessmentSheet: View {
                                earliest: Self.dateRange.lowerBound, latest: Self.dateRange.upperBound)
                 CaptionedField(label: "Primary disability / needs", text: $disability, errorName: "Primary disability / needs")
                 // The website's labels (client.php's Record a tech assessment).
-                Picker("Primary focus / tech recommended", selection: $tech) {
+                HelpedPicker("Primary focus / tech recommended", errorName: "Primary focus / tech recommended", selection: $tech) {
                     // The current choice stays choosable if the list has changed since.
                     ForEach(techChoices.contains(tech) || tech.isEmpty ? techChoices : techChoices + [tech], id: \.self) { Text($0).tag($0) }
                 }
-                .errorField("Primary focus / tech recommended")
                 CaptionedField(label: "Hardware details", text: $hardware, errorName: "Hardware details")
                 CaptionedField(label: "Software & version", text: $software, errorName: "Software & version")
                 CaptionedField(label: "Assessment summary", text: $summary, lines: 4...10, errorName: "Assessment summary")
@@ -1350,18 +1429,19 @@ struct CaptionedField: View {
             Text(label).font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
                 .accessibilityHidden(true)
             if let lines {
-                TextField(label, text: $text, prompt: Text(prompt ?? label), axis: .vertical).lineLimit(lines)
+                ParagraphField(label, text: $text, prompt: prompt ?? label, lines: lines, caption: false)
                     .keyboardType(keyboard)
                     .accessibilityLabel(label)
-                    .accessibilityHint(hint ?? spokenHint ?? "")
+                    .helpInLabel(hint ?? spokenHint ?? "", label: label)
                     .modifier(OptionalErrorField(name: errorName))
             } else {
-                TextField(label, text: $text, prompt: Text(prompt ?? label))
+                TextField(macCaptionedTitle(label), text: $text, prompt: Text(prompt ?? label))
+                    .macCaptioned()
                     .keyboardType(keyboard)
                     // The field's name for VoiceOver and Voice Control, filled or empty (the
                     // 4.26.0 audit found these fields with no label of their own).
                     .accessibilityLabel(label)
-                    .accessibilityHint(hint ?? spokenHint ?? "")
+                    .helpInLabel(hint ?? spokenHint ?? "", label: label)
                     .modifier(OptionalErrorField(name: errorName))
             }
             if let hint {
@@ -1430,9 +1510,14 @@ struct ErrorFieldMarker: ViewModifier {
     let name: String
     /// False where the field is inside a row that carries the id itself (CaptionedField).
     var setsID = true
-    /// The field's whole label, for the label said with the error where a label can't be
-    /// extended (before iOS 18 and macOS 15): a typed box's format is kept (4.43.0, DL6).
+    /// The field's whole spoken name (with its help, if any). Given, the name said with the
+    /// error is set once from it on every system: a typed box's format is kept (4.43.0, DL6),
+    /// and a switch does not say its name twice (round 1, MR1). A switch always gives it.
     var spokenLabel: String? = nil
+    /// A picker whose title says the error itself on the iPhone (PickerTitle): adding the error
+    /// to the picker's label from outside made VoiceOver read its name and choice twice
+    /// (round 1, WI1). The error is still shown under the picker and VoiceOver still goes to it.
+    var titleSaysError = false
     @Environment(\.formErrorTarget) private var target
     @Environment(\.formErrorClaim) private var claim
     @AccessibilityFocusState private var focused: Bool
@@ -1444,10 +1529,19 @@ struct ErrorFieldMarker: ViewModifier {
     }
 
     /// The message without the field's name, which the field's label already says.
-    private func detail(_ message: String) -> String {
+    private func detail(_ message: String) -> String { ErrorFieldMarker.detail(message) }
+
+    static func detail(_ message: String) -> String {
         guard let colon = message.range(of: ": ") else { return message }
         let rest = message[colon.upperBound...]
         return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
+    /// "Error: …" for the field called `name` when the form's error is about it; nil otherwise.
+    static func error(in target: FormErrorTarget, for name: String?) -> String? {
+        guard let name, let field = target.field, field.caseInsensitiveCompare(name) == .orderedSame,
+              let message = target.message else { return nil }
+        return "Error: " + detail(message)
     }
 
     func body(content: Content) -> some View {
@@ -1473,13 +1567,19 @@ struct ErrorFieldMarker: ViewModifier {
     }
 
     @ViewBuilder private func labelled(_ content: Content, error: String) -> some View {
-        if #available(iOS 18.0, macOS 15.0, *) {
+        if titleSaysError && !Platform.isMac {
+            content
+        } else if let spokenLabel {
+            // The whole name set once (a switch on the Mac kept the label it had already built
+            // when the error was added to it, so it said its name twice: round 1, MR1).
+            content.accessibilityLabel(SpokenLabel.of(spokenLabel, error: error))
+        } else if #available(iOS 18.0, macOS 15.0, *) {
             content.accessibilityLabel { label in
                 label
                 Text(error)
             }
         } else {
-            content.accessibilityLabel("\(spokenLabel ?? name), \(error)")
+            content.accessibilityLabel(SpokenLabel.of(name, error: error))
         }
     }
 }
@@ -1513,16 +1613,28 @@ struct ErrorFocusForm<Content: View>: View {
     let inNavigationStack: Bool
     let error: String?
     /// 4.44.0: the sheet's name (its navigationTitle's words), drawn at the top of the form as a
-    /// heading on the Mac, where a sheet has no title bar (MacSheetTitle). Nothing on the iPhone.
+    /// heading on the Mac, where a sheet has no title bar (MacSheetTitle).
+    /// 4.45.0 (IP17): on the iPhone it is drawn there too at the accessibility text sizes, where
+    /// the navigation bar's title stays small and a long one ends in "…". For the eye only:
+    /// VoiceOver reads the bar's whole title, so this is not a second stop.
     var title: String? = nil
     @ViewBuilder let content: Content
     @AccessibilityFocusState private var bannerFocused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ScrollViewReader { proxy in
             Form {
                 #if os(macOS)
                 if let title { Section { MacSheetTitle(title) } }
+                #else
+                if let title, typeSize.isAccessibilitySize {
+                    Section {
+                        Text(title).font(.title3.bold())
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                    }
+                }
                 #endif
                 if let error {
                     ErrorBanner(message: error)
@@ -1531,11 +1643,66 @@ struct ErrorFocusForm<Content: View>: View {
                 }
                 content
             }
+            .macScrollingForm()
             .modifier(ReadablePickers(inNavigationStack: inNavigationStack))
             .modifier(ErrorFocusing(error: error, proxy: proxy, bannerID: FormErrorRow.banner, bannerFocused: $bannerFocused))
         }
     }
 }
+
+/// The title of a text field that sits under its own caption (`macCaptioned`): none on the Mac,
+/// where a hidden title would still be read, so the field's name was said twice; the field's
+/// accessibilityLabel names it. The label itself on the iPhone, as before.
+func macCaptionedTitle(_ label: String) -> String { Platform.isMac ? "" : label }
+
+extension View {
+    /// 4.45.0 (MC3): a Form that scrolls on the Mac. With no style a Mac Form is the "columns"
+    /// style, which never scrolls: a form taller than its sheet (New client was 949 points on a
+    /// 982-point screen) or its window ran off the edge, where the pointer, a magnifier and the
+    /// keyboard's focus could not follow, and "scroll to the error" did nothing. The grouped
+    /// style scrolls. As a scrolling form has no height of its own, a sheet is given a size
+    /// that fits the screen. Nothing on the iPhone.
+    /// A text field under its own caption (CaptionedField and the like) on the Mac (4.45.0): the
+    /// scrolling form would draw the field's name again beside it and its text at the far
+    /// side, in no visible box. The name is shown once (the caption), the field has a border
+    /// and its text starts at the left. Nothing on the iPhone.
+    @ViewBuilder func macCaptioned() -> some View {
+        #if os(macOS)
+        labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.leading)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder func macScrollingForm() -> some View {
+        #if os(macOS)
+        modifier(MacScrollingForm())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct MacScrollingForm: ViewModifier {
+    func body(content: Content) -> some View {
+        let form = content.formStyle(.grouped)
+            .frame(minWidth: 520, idealWidth: 580, minHeight: 280, idealHeight: MacFormSize.idealHeight)
+        // Newer macOS draws a scrolling sheet's navigation title in a bar above it; the form's
+        // own heading (MacSheetTitle) already names the sheet, on every macOS, so not twice.
+        if #available(macOS 15.0, *) { form.toolbar(removing: .title) } else { form }
+    }
+}
+
+enum MacFormSize {
+    /// A form sheet's height: room for most forms without scrolling, never taller than the
+    /// screen it is on (less the menu bar, the Dock and the window's own title bar).
+    @MainActor static var idealHeight: CGFloat {
+        let room = (NSApp.mainWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        return max(320, min(680, room - 140))
+    }
+}
+#endif
 
 /// What ErrorFocusForm does when an error arrives, for any scrolling screen whose error banner
 /// has the id `bannerID` and the focus `bannerFocused`: the banner (or the field marked with
@@ -1600,11 +1767,79 @@ extension View {
                 else if hasChanges { asking.wrappedValue = true }
                 else { discard() }
             }
-            .confirmationDialog(question, isPresented: asking, titleVisibility: .visible) {
-                Button("Discard", role: .destructive, action: discard)
-                Button("Keep editing", role: .cancel) {}
-            }
+            .discardQuestion(question, asking: asking, discard: "Discard", onDiscard: discard)
     }
+
+    /// A form's or a screen's own question about what was typed and not saved: `discard`, `keep`
+    /// and, on some screens, `save`. The iPhone: the dialog each form had (the same words and
+    /// buttons). The Mac (round 2, WM2-2): the app's one alert for such questions
+    /// (MacUnsaved.askOwn), so every one has the same keys: Return and Escape keep editing,
+    /// Command-D discards, Command-S saves where that is offered, and the alert's own sentence
+    /// says so. Before, each was a SwiftUI dialog in which Discard had no key, so without
+    /// VoiceOver or "Keyboard navigation" a form could not be left from the keyboard once
+    /// something was typed in it.
+    func discardQuestion(_ title: String, asking: Binding<Bool>, message: String? = nil, save: String? = nil,
+                         discard: String, keep: String = "Keep editing",
+                         onSave: @escaping () -> Void = {}, onDiscard: @escaping () -> Void) -> some View {
+        modifier(DiscardQuestion(title: title, message: message, save: save, discard: discard, keep: keep,
+                                 asking: asking, onSave: onSave, onDiscard: onDiscard))
+    }
+}
+
+private struct DiscardQuestion: ViewModifier {
+    let title: String
+    let message: String?
+    let save: String?
+    let discard: String
+    let keep: String
+    @Binding var asking: Bool
+    let onSave: () -> Void
+    let onDiscard: () -> Void
+    #if os(macOS)
+    /// No window to put the alert on (never, once the app's window is up): the dialog below.
+    @State private var fallback = false
+    #endif
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .onValueChange(of: asking) { now in
+                guard now else { return }
+                let asked = MacUnsaved.shared.askOwn(title, lead: message ?? "", keep: keep, save: save, discard: discard) { answer in
+                    // The answer first, then the question is over: a screen may still read what
+                    // it was asked about while it answers.
+                    switch answer {
+                    case .keep: break
+                    case .save: onSave()
+                    case .discard: onDiscard()
+                    }
+                    asking = false
+                }
+                if !asked { fallback = true }
+            }
+            .confirmationDialog(title, isPresented: $fallback, titleVisibility: .visible) {
+                if let save { Button(save) { onSave(); asking = false }.keyboardShortcut("s", modifiers: .command) }
+                Button(discard, role: .destructive) { onDiscard(); asking = false }.keyboardShortcut("d", modifiers: .command)
+                Button(keep, role: .cancel) { asking = false }
+            } message: {
+                Text(MacUnsaved.fallbackDetail(message ?? "", save: save != nil))
+            }
+        #else
+        if let message {
+            content.confirmationDialog(title, isPresented: $asking, titleVisibility: .visible) { buttons } message: { Text(message) }
+        } else {
+            content.confirmationDialog(title, isPresented: $asking, titleVisibility: .visible) { buttons }
+        }
+        #endif
+    }
+
+    #if !os(macOS)
+    @ViewBuilder private var buttons: some View {
+        if let save { Button(save, action: onSave) }
+        Button(discard, role: .destructive, action: onDiscard)
+        Button(keep, role: .cancel) {}
+    }
+    #endif
 }
 
 /// One of the organisation's own fields (4.25.0), drawn by its type. "" is not answered.
@@ -1620,24 +1855,34 @@ struct CustomFieldEditor: View {
     var body: some View {
         switch field.type {
         case "textarea":
-            captioned { TextField(label, text: $value, prompt: Text(field.label), axis: .vertical).lineLimit(2...6) }
+            captioned { ParagraphField(label, text: $value, prompt: field.label, lines: 2...6, caption: false) }
         case "number":
-            captioned { TextField(label, text: $value, prompt: Text(field.label)).keyboardType(.decimalPad) }
+            captioned { TextField(macCaptionedTitle(label), text: $value, prompt: Text(field.label)).keyboardType(.decimalPad).accessibilityLabel(label) }
         case "date":
             // One typed box (4.43.0); empty is not answered. A required one left empty: the
             // form's error is shown and said here.
             TypedDateField(field.label, day: $value, entries: entries, required: field.required, allowsEmpty: true,
                            id: "custom-\(field.id)", hint: hint)
         case "choice", "yesno":
-            Picker(label, selection: $value) {
-                Text("Not answered").tag("")
-                // A stored answer since removed from the list stays choosable.
-                ForEach(field.options.contains(value) || value.isEmpty ? field.options : field.options + [value], id: \.self) { Text($0).tag($0) }
+            // The hint and the field's error are said once, with the picker's name (WI1).
+            // Round 2 (WI2-4): the organisation's hint is also shown under the menu, as under
+            // the other kinds of field; hidden from VoiceOver, which heard it with the name.
+            VStack(alignment: .leading, spacing: 4) {
+                HelpedPicker(label, help: hint ?? "", errorName: field.label, setsID: false, selection: $value) {
+                    Text("Not answered").tag("")
+                    // A stored answer since removed from the list stays choosable.
+                    ForEach(field.options.contains(value) || value.isEmpty ? field.options : field.options + [value], id: \.self) { Text($0).tag($0) }
+                }
+                if let hint {
+                    Text(hint).font(.caption).foregroundStyle(Color.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                }
             }
-            .accessibilityHint(hint ?? "")
-            .errorField(field.label)
+            // The row's id, as the picker alone carried it (the marker inside is not the row).
+            .id(FormFieldID(name: field.label.lowercased()))
         default:
-            captioned { TextField(label, text: $value, prompt: Text(field.label)) }
+            captioned { TextField(macCaptionedTitle(label), text: $value, prompt: Text(field.label)).accessibilityLabel(label) }
         }
     }
 
@@ -1647,7 +1892,7 @@ struct CustomFieldEditor: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
                 .accessibilityHidden(true)
-            field().accessibilityHint(hint ?? "")
+            field().macCaptioned().helpInLabel(hint ?? "", label: label)
                 .errorField(self.field.label, setsID: false)
             if let hint {
                 Text(hint).font(.caption).foregroundStyle(Color.secondaryText).accessibilityHidden(true)

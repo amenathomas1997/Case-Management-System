@@ -64,7 +64,7 @@ page_header('Forgot password');
     <?= csrf_field() ?>
     <?= form_error_summary(['email' => 'Email address']) ?>
     <div class="field">
-      <label for="email">Email address</label>
+      <label for="email">Email address <?= required_mark() ?></label>
       <input type="email" id="email" name="email" required autocomplete="username" value="<?= h(old_in('email')) ?>" <?= field_aria('email') ?>>
       <?= field_error('email') ?>
     </div>

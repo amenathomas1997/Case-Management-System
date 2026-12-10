@@ -124,6 +124,9 @@ struct ContractsView: View {
     @State private var show = "active"
     /// The sheet's confirmation, spoken once the sheet has closed (see announceAfterDismiss).
     @State private var sheetResult: String?
+    /// 4.45.0: the record the sheet created, opened once the sheet has closed (as the Android app).
+    @State private var createdId: Int?
+    @State private var openCreatedId: Int?
 
     var body: some View {
         // 4.44.0: on the Mac a contract opens on Return or VO-Space, not when arrowed onto.
@@ -147,6 +150,9 @@ struct ContractsView: View {
                 }
             }
         }
+        .opensCreated($openCreatedId, route: { ContractRoute.contract($0) }) { id in
+            ContractDetail(id: id, onChanged: { Task { await load() } })
+        }
         .routeDestination(for: ContractRoute.self) { route in
             switch route {
             case .contract(let id): ContractDetail(id: id, onChanged: { Task { await load() } })
@@ -157,10 +163,21 @@ struct ContractsView: View {
         .screenRefreshable { await load() }
         .task { await load() }
         .onValueChange(of: show) { _ in Task { await load() } }
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add contract") } }
-        .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { ContractNewSheet { sheetResult = "Contract added."; Task { await load() } } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add contract").macHelp("Add contract") } }
+        #if os(macOS)
+        // File › Add Contract (Command-N) while this screen is in front (4.45.0, MC9).
+        .macNewCommand("Add Contract") { showNew = true }
+        #endif
+        .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { ContractNewSheet(onCreated: { createdId = $0 }) { sheetResult = "Contract added."; Task { await load() } } }
     }
     private func announceSheetResult() {
+        // 4.45.0: the new record opens once the sheet has gone, and that is said once.
+        if let id = createdId {
+            createdId = nil; sheetResult = nil
+            openCreatedId = id
+            announceAfterDismiss(createdAndOpenText("Contract added."))
+            return
+        }
         if let message = sheetResult { announceAfterDismiss(message) }
         sheetResult = nil
     }
@@ -236,7 +253,7 @@ struct ContractDetail: View {
                         ScopedForEach("spend", d.spend) { s in
                             Text(contractSpendLine(s))
                             if manages {
-                                Button("Remove", role: .destructive) { removingSpend = s }
+                                Button("Remove", role: .destructive) { removingSpend = s }.destructiveTint()
                                     .disabled(busy)
                                     .accessibilityLabel("Remove the spend entry \(money(s.amount)) on \(formatDate(s.spentOn))")
                                     .frame(minHeight: 44)
@@ -335,7 +352,7 @@ struct ContractDetail: View {
         }
         .disabled(busy)
         if manages {
-            Button("Remove", role: .destructive) { removingDeliverable = del }
+            Button("Remove", role: .destructive) { removingDeliverable = del }.destructiveTint()
                 .accessibilityLabel("Remove the deliverable \(del.title)")
                 .disabled(busy)
                 .frame(minHeight: 44)
@@ -406,7 +423,10 @@ struct ContractDeliverableSheet: View {
                     Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)
                 }
                 // Not dimmed when the title is empty: Add says what is missing instead.
-                ToolbarItem(placement: .confirmationAction) { Button("Add") { Task { await submit() } }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") { Task { await submit() } }.disabled(busy)
+                        .accessibilityLabel("Add deliverable").accessibilityInputLabels(["Add", "Add deliverable"])   // named for the Buttons rotor and Voice Control (4.45.0, IP22)
+                }
             }
             .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this deliverable?",
                                  asking: $askingDiscard) { dismiss() }
@@ -505,6 +525,8 @@ struct ContractBudgetSheet: View {
     let current: Double
     let onDone: (String) -> Void
     @State private var amount = ""
+    @State private var askingDiscard = false
+    private var hasChanges: Bool { !amount.trimmingCharacters(in: .whitespaces).isEmpty }
     @State private var busy = false
     @State private var error: String?
     @State private var idem = IdemKey()
@@ -516,9 +538,15 @@ struct ContractBudgetSheet: View {
             }
             .navigationTitle("Change budget").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)
+                }
                 ToolbarItem(placement: .confirmationAction) { Button(busy ? "Saving…" : "Save budget") { Task { await submit() } }.disabled(busy) }
             }
+            // 4.45.0 (IP15): Cancel, a swipe down and the VoiceOver escape ask before throwing
+            // away a typed amount.
+            .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard the budget you typed?",
+                                 asking: $askingDiscard) { dismiss() }
         }
     }
     private func submit() async {
@@ -544,6 +572,8 @@ struct ContractNewSheet: View {
     /// Sent as idem_key (4.28.0), so a retry after a lost reply does not save it twice.
     @State private var idem = IdemKey()
     @Environment(\.dismiss) private var dismiss
+    /// 4.45.0: handed the new contract's id (before onDone), so the list can open it.
+    var onCreated: ((Int) -> Void)? = nil
     let onDone: () -> Void
     @State private var name = ""; @State private var funder = ""; @State private var number = ""; @State private var amount = ""
     @State private var notes = ""
@@ -596,7 +626,12 @@ struct ContractNewSheet: View {
         if !trimmed.isEmpty { b["notes"] = trimmed }
         b["idem_key"] = idem.key(for: b)
         var fields: [String: String] = [:]
-        do { let _: OKResponse = try await api.call("add_contract", body: b, refusal: { fields = refusalFields($0) }); idem.answered(); onDone(); dismiss() }
+        do {
+            let r: CreatedRecordReply = try await api.call("add_contract", body: b, refusal: { fields = refusalFields($0) })
+            idem.answered()
+            if let id = r.id { onCreated?(id) }
+            onDone(); dismiss()
+        }
         catch {
             idem.failed(error)
             let field = fields["amount"] != nil ? "Budget" : (fields["notes"] != nil ? "Notes" : nil)
@@ -618,7 +653,7 @@ private struct ContractCaptionedField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption).accessibilityHidden(true)
-            TextField(label, text: $text).keyboardType(keyboard).accessibilityLabel(label)
+            TextField(macCaptionedTitle(label), text: $text).macCaptioned().keyboardType(keyboard).accessibilityLabel(label)
                 .accessibilityInputLabels(shortName.map { [$0, label] } ?? [label])
                 // Errors start with the short name ("Budget: …"): shown and said with the field.
                 .modifier(OptionalErrorField(name: shortName))

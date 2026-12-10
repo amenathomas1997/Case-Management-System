@@ -2,7 +2,8 @@
 // Included by full_schema.php after the 4.29.0 cases, against its synthetic database only:
 // 4.30.0 (accessibility), the public area. The staff code check's error is a focused summary and is
 // inside the field's label; custom referral questions are required on the control and their English is
-// marked on the Spanish form; the role radios speak once; group errors sit on the radios, before them;
+// marked on the Spanish form; the role radios speak once; a radio group's error is printed before its
+// choices and (since 4.45.0) is tied to the group, not to each choice;
 // a turned-down referral is answered in Spanish; a Spanish client keeps the Spanish email after the
 // English one is edited; the portal's Spanish dates, booking list, file label and new-link check; the
 // masked address; the accessibility statement in Spanish.
@@ -56,20 +57,45 @@ check(str_contains($v430pRefSrc, 'clearTimeout(announceTimer);') && str_contains
 check(preg_match('~<select id="client_state"[^>]*autocomplete="off"~', $v430pRefEn) === 1, 'The state is not autofilled as the referrer\'s own when someone else is referred');
 putenv('CMS_TEST_ANON=1');
 [$code, $v430pRefSelf, $err] = $renderPage('community_referral', ['role' => 'self']);
-// A referral sent with no role: the error is before the choices, and each choice is marked invalid.
+// A referral sent with no role: the error is before the choices. 4.30.0 marked each choice invalid; since 4.45.0
+// the group carries it (a required radiogroup, invalid, described by the message), as every radio group on the site
+// does: on each choice "invalid" was said again at every arrow press, and still after a role was chosen.
 [$code3, $v430pRefErr, $err3] = $renderPage('community_referral', [], ['referrer_name' => 'V430-PUBLIC Referrer', 'body' => 'V430-PUBLIC need']);
 putenv('CMS_TEST_ANON');
 check($code === 0 && preg_match('~<select id="client_state"[^>]*autocomplete="address-level1"~', $v430pRefSelf) === 1,
     'Someone referring themselves gets the state autofilled from their own address' . ($err ? ": $err" : ''));
-check($code3 === 0 && preg_match('~id="err-role".*?name="role"~s', $v430pRefErr) === 1 && preg_match('~<input type="radio" name="role" id="role-0"[^>]*aria-invalid="true"~', $v430pRefErr) === 1,
-    'An unanswered role group shows its error before the choices, and each choice is marked invalid' . ($err3 ? ": $err3" : ''));
+check($code3 === 0 && preg_match('~id="err-role".*?name="role"~s', $v430pRefErr) === 1
+    && preg_match('~<fieldset id="role-group" role="radiogroup" aria-required="true" aria-invalid="true" aria-describedby="err-role">\s*<legend>.*?</legend>\s*<p class="field-error" id="err-role">~s', $v430pRefErr) === 1
+    && preg_match('~<input type="radio"[^>]*aria-(invalid|describedby)~', $v430pRefErr) === 0 && preg_match('~<input type="radio" name="role" id="role-0"[^>]* required data-role-radio>~', $v430pRefErr) === 1
+    && preg_match('~<a href="#role-0"~', $v430pRefErr) === 1,
+    'An unanswered role group shows its error right after the legend, before the choices; the group is marked invalid and described by it, no choice is, and the error summary links to the first choice' . ($err3 ? ": $err3" : ''));
+// The pricing questions are on the form only when Pricing rules ask them; where a group is on the form it is a required radiogroup.
+check((!str_contains($v430pRefErr, 'id="vrcase-group"') || preg_match('~<fieldset data-role="[a-z ]+" id="vrcase-group" role="radiogroup" aria-required="true">~', $v430pRefErr) === 1)
+    && (!str_contains($v430pRefErr, 'id="income-group"') || preg_match('~<fieldset data-role="[a-z ]+" id="income-group" role="radiogroup" aria-required="true">~', $v430pRefErr) === 1)
+    && preg_match('~<fieldset class="field" data-role="family" id="contact-first-group" role="radiogroup" aria-required="true">~', $v430pRefErr) === 1,
+    'The referral form\'s other radio groups are required radiogroups too, and are not marked invalid when their answer is not the problem');
 $db->exec("UPDATE custom_fields SET is_active=0 WHERE id IN ($v430pF1,$v430pF2)");
 
-// ---- Survey and device check-in: each radio of an unanswered group is marked invalid ----
+// ---- Survey and device check-in: an unanswered group is marked invalid (4.30.0: each radio; 4.45.0: the group alone) ----
 $v430pSurvey = (string)file_get_contents($root . '/public/survey.php');
-check(substr_count($v430pSurvey, "required<?= has_field_error('satisfaction') ? ' aria-invalid=\"true\"' : '' ?>") === 1
-    && substr_count($v430pSurvey, "required<?= has_field_error('goals_met') ? ' aria-invalid=\"true\"' : '' ?>") === 1,
-    'The survey marks each radio of an unanswered question invalid');
+check(substr_count($v430pSurvey, "<fieldset role=\"radiogroup\" aria-required=\"true\" <?= field_aria('satisfaction') ?>>") === 1
+    && substr_count($v430pSurvey, "<fieldset role=\"radiogroup\" aria-required=\"true\" <?= field_aria('goals_met') ?>>") === 1
+    && substr_count($v430pSurvey, 'type="radio"') === 2 && preg_match('~type="radio"[^\n]*(aria-invalid|aria-describedby|field_aria)~', $v430pSurvey) === 0
+    && substr_count($v430pSurvey, "'checked' : '' ?> required> <?= \$i ?>") === 2,
+    'The survey marks the group of an unanswered question invalid and ties the message to the group; no radio is marked, and each stays natively required');
+// The survey sent with nothing chosen, as it comes back.
+$v430pSTok0 = bin2hex(random_bytes(24));
+$db->prepare("INSERT INTO surveys(client_id,token) VALUES(1,?)")->execute([$v430pSTok0]);
+putenv('CMS_TEST_ANON=1');
+[$code, $v430pSurveyErr, $err] = $renderPage('survey', ['t' => $v430pSTok0], ['comments' => '']);
+putenv('CMS_TEST_ANON');
+check($code === 0 && $db->query('SELECT completed_at FROM surveys WHERE token=' . $db->quote($v430pSTok0))->fetchColumn() === null
+    && preg_match('~<fieldset role="radiogroup" aria-required="true" aria-invalid="true" aria-describedby="err-satisfaction">\s*<legend>.*?</legend>\s*<p class="field-error" id="err-satisfaction">~s', $v430pSurveyErr) === 1
+    && preg_match('~<fieldset role="radiogroup" aria-required="true" aria-invalid="true" aria-describedby="err-goals_met">\s*<legend>.*?</legend>\s*<p class="field-error" id="err-goals_met">~s', $v430pSurveyErr) === 1
+    && substr_count($v430pSurveyErr, 'type="radio"') === 20 && preg_match('~<input type="radio"[^>]*aria-(invalid|describedby)~', $v430pSurveyErr) === 0
+    && preg_match('~<a href="#sat-1"~', $v430pSurveyErr) === 1 && preg_match('~<a href="#goals-1"~', $v430pSurveyErr) === 1,
+    'A survey sent with no answers is not saved; each scale\'s group is marked invalid and described by its message right after the legend, no radio is marked, and the summary links to each scale\'s first choice' . ($err ? ": $err" : ''));
+$db->prepare('DELETE FROM surveys WHERE token = ?')->execute([$v430pSTok0]);
 
 // A survey answered on the Spanish page records that its answers were given in Spanish.
 $v430pSTok = bin2hex(random_bytes(24));

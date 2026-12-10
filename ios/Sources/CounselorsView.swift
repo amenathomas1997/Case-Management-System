@@ -110,7 +110,7 @@ struct CounselorsView: View {
                                 .background((counselor.portalActive ? Color.brandTeal : Color.secondary).opacity(0.15), in: Capsule())
                                 .foregroundStyle(.primary)
                         }
-                        Text("\(counselor.agency ?? "—") · \(counselor.clients) client\(counselor.clients == 1 ? "" : "s")")
+                        Text("\(counselor.agency ?? "No agency") · \(counselor.clients) client\(counselor.clients == 1 ? "" : "s")")
                             .font(.callout)
                         Text(counselor.email).font(.caption)
                         ForEach(Array(counselorStatusLines(counselor).enumerated()), id: \.offset) { _, line in
@@ -141,8 +141,8 @@ struct CounselorsView: View {
                             } label: {
                                 Label(action, systemImage: "envelope")
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
+                            .borderedButton()
+                            .controlSize(.largeTarget)
                             // The visible words first (Voice Control), then whose link it is.
                             .accessibilityLabel("\(action) for \(counselor.displayName)")
                             if counselor.portalActive {
@@ -151,8 +151,8 @@ struct CounselorsView: View {
                                 } label: {
                                     Label("Turn off link", systemImage: "xmark.circle")
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.large)
+                                .borderedButton()
+                                .controlSize(.largeTarget)
                                 .disabled(revoking.contains(counselor.email))
                                 // As on the website: the visible words, then whose link it is.
                                 .accessibilityLabel("Turn off link for \(counselor.displayName)")

@@ -17,8 +17,8 @@ if (!$client) { flash('Client not found.', 'error'); redirect('clients.php'); }
 scope_check_client($client, $user);
 
 if (!ai_feature_enabled('recommend')) {
-    page_header('AT recommendations', $user, 'clients');
-    echo '<div class="card"><h1>AT recommendations</h1><p class="muted">The AT recommendation engine is turned off. An administrator can enable it under AI assistant settings.</p><p><a href="client.php?id=' . $cid . '"><span aria-hidden="true">&larr; </span>Back to ' . h($client['name']) . '</a></p></div>';
+    page_header('AI assistive technology recommendations: ' . $client['name'], $user, 'clients', [['client.php?id=' . $cid, (string)$client['name']]]);
+    echo '<div class="card"><h1>AI assistive technology recommendations: ' . h($client['name']) . '</h1><p class="muted">The assistive technology recommendation engine is turned off. An administrator can enable it under AI assistant settings.</p><p><a href="client.php?id=' . $cid . '"><span aria-hidden="true">&larr; </span>Back to ' . h($client['name']) . '</a></p></div>';
     page_footer();
     exit;
 }
@@ -41,10 +41,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
     $context = $postedContext ?? $context;
 }
 
-page_header('AT recommendations', $user, 'clients');
+page_header('AI assistive technology recommendations: ' . $client['name'], $user, 'clients', [['client.php?id=' . $cid, (string)$client['name']]]);
 ?>
 <p><a href="client.php?id=<?= $cid ?>"><span aria-hidden="true">&larr; </span><?= h($client['name']) ?></a></p>
-<h1>AI assistive-technology recommendations</h1>
+<h1>AI assistive technology recommendations: <?= h($client['name']) ?></h1>
 <p class="muted">Draft suggestions from the AI (artificial intelligence) assistant, based on the client's disability, goals and job tasks. Staff review everything; nothing is ordered automatically.
    <?= ai_redaction_on() ? 'Direct identifiers are stripped before sending to the AI provider.' : '' ?></p>
 

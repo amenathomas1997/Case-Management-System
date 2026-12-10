@@ -240,7 +240,7 @@ if (isset($_GET['id'])) {
             </td>
             <td><form method="post" action="contracts.php" class="inline-form"><?= csrf_field() ?>
               <input type="hidden" name="contract_id" value="<?= $cid ?>"><input type="hidden" name="deliverable_id" value="<?= (int)$d['id'] ?>">
-              <button type="submit" name="del_deliverable" value="1" class="btn-link" onclick="return confirm('Remove this deliverable?');">remove<span class="visually-hidden"> <?= h($d['title']) ?></span></button>
+              <button type="submit" name="del_deliverable" value="1" class="btn-link" onclick="<?= js_confirm('Remove the deliverable ' . $d['title'] . '?') ?>">remove<span class="visually-hidden"> <?= h($d['title']) ?></span></button>
             </form></td>
           </tr>
         <?php endforeach; ?>
@@ -272,7 +272,7 @@ if (isset($_GET['id'])) {
           <?= $s['memo'] ? ' · ' . h($s['memo']) : '' ?> <span class="muted"><?= $s['by_name'] ? 'by ' . h($s['by_name']) : '' ?></span>
           <form method="post" action="contracts.php" class="inline-form"><?= csrf_field() ?>
             <input type="hidden" name="contract_id" value="<?= $cid ?>"><input type="hidden" name="spend_id" value="<?= (int)$s['id'] ?>">
-            <button type="submit" name="del_spend" value="1" class="btn-link" onclick="return confirm('Remove this spend entry?');">remove<span class="visually-hidden"> the <?= fmt_money((float)$s['amount']) ?> entry of <?= fmt_date($s['spent_on']) ?></span></button>
+            <button type="submit" name="del_spend" value="1" class="btn-link" onclick="<?= js_confirm('Remove the ' . plain_from_html(fmt_money((float)$s['amount'])) . ' spend entry of ' . plain_from_html(fmt_date($s['spent_on'])) . '?') ?>">remove<span class="visually-hidden"> the <?= fmt_money((float)$s['amount']) ?> entry of <?= fmt_date($s['spent_on']) ?></span></button>
           </form></li>
         <?php endforeach; ?>
       </ul>
@@ -304,7 +304,7 @@ $contracts = db()->query("SELECT c.*,
 $today = date('Y-m-d');
 $soon = date('Y-m-d', strtotime('+60 days'));
 
-page_header($showClosed ? 'Closed contracts' : 'Contracts', $user, 'contracts');
+page_header($showClosed ? 'Grants & contracts — closed' : 'Grants & contracts', $user, 'contracts');
 ?>
 <h1>Grants &amp; contracts<?= $showClosed ? ' — closed' : '' ?></h1>
 <p class="muted">Track each funding contract's budget, spend-down, and deliverables so nothing is over-spent or missed at renewal.</p>

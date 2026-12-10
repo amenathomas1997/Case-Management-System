@@ -89,7 +89,11 @@ body {
   position: absolute; left: -999px; top: 0; background: var(--brand-dark); color: #fff;
   padding: .6rem 1rem; z-index: 100; border-radius: 0 0 var(--radius) 0;
 }
-.skip-link:focus { left: .5rem; top: .5rem; }   /* default ink ring + white halo: 17:1 on the white low-vision bar */
+.skip-link:focus { left: .5rem; top: .5rem; }
+/* The skip link stays white under the pointer in every theme (4.45.0): the global a:hover
+   colours (navy in light, pale blue in dark) would put navy on navy, 1.0:1. White on the
+   navy is 10.4:1; a custom brand colour is held to 7:1 against white by layout.php. */
+.skip-link:hover, :root[data-theme="dark"] .skip-link:hover { color: #fff; }   /* default ink ring + white halo: 17:1 on the white low-vision bar */
 
 /* Header / nav */
 .site-header { background: var(--brand-dark); color: #fff; }
@@ -213,7 +217,7 @@ label { display: block; font-weight: 600; margin-bottom: .3rem; }
 label + span.hint { margin: -.3rem 0 .3rem; }
 input[type="text"], input[type="email"], input[type="tel"], input[type="password"],
 input[type="date"], input[type="datetime-local"], input[type="number"], input[type="search"], input[type="time"], input[type="url"],
-input[type="file"], select, textarea {
+input[type="month"], input[type="file"], select, textarea {
   width: 100%; padding: .55rem .7rem; font-size: 1rem; font-family: inherit;
   border: 2px solid var(--ink-soft); border-radius: var(--radius); background: #fff; color: var(--ink);
 }
@@ -231,7 +235,7 @@ legend { font-weight: 700; padding: 0 .4rem; }
 button, input, select, textarea { line-height: inherit; }
 input[type="text"], input[type="email"], input[type="tel"], input[type="password"],
 input[type="date"], input[type="datetime-local"], input[type="number"], input[type="search"], input[type="time"],
-input[type="url"], select { min-height: 2.75rem; }
+input[type="url"], input[type="month"], select { min-height: 2.75rem; }
 /* File pickers keep the browser's small default type and ~28px button otherwise. */
 input[type="file"] { min-height: 2.75rem; font: inherit; color: inherit; }
 input[type="file"]::file-selector-button { min-height: 2.75rem; padding: .5rem 1rem; margin-right: .75rem; font: inherit; cursor: pointer; }
@@ -296,8 +300,11 @@ progress.hours { width: 100%; height: 1.4rem; accent-color: var(--brand); }
 .tab-nav a:hover { color: var(--brand-dark); text-decoration: underline; }
 
 /* Definition lists */
-dl.props { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1.25rem; margin: 0; }
-dl.props dt { font-weight: 700; color: var(--ink-soft); }
+/* fit-content, not max-content (4.45.0): a long term (the Spanish glossary on Help at 200% text)
+   wraps within 45% of the list instead of pushing the page wider than the window (1.4.10);
+   a term shorter than that keeps exactly the width it had. */
+dl.props { display: grid; grid-template-columns: fit-content(45%) 1fr; gap: .3rem 1.25rem; margin: 0; }
+dl.props dt { font-weight: 700; color: var(--ink-soft); min-width: 0; overflow-wrap: break-word; }
 dl.props dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 30rem) { dl.props { grid-template-columns: 1fr; } }
 .pre-wrap, [style*="white-space: pre-wrap"] { overflow-wrap: anywhere; }
@@ -371,7 +378,7 @@ input::placeholder, textarea::placeholder { color: #555; opacity: 1; }
 :root[data-theme="dark"] textarea::placeholder { color: #b8b8cc; }
 :root[data-theme="dark"] .nav-search input::placeholder { color: #555; }
 :root[data-theme="dark"] input[type="time"], :root[data-theme="dark"] input[type="datetime-local"],
-:root[data-theme="dark"] input[type="url"], :root[data-theme="dark"] input[type="file"] {
+:root[data-theme="dark"] input[type="url"], :root[data-theme="dark"] input[type="month"], :root[data-theme="dark"] input[type="file"] {
   background: #12121c; color: #ececf4; border-color: #8a8aa2; color-scheme: dark;
 }
 .table-scroll { padding: 5px; scroll-padding: 5px; }
@@ -430,7 +437,10 @@ body { overflow-wrap: anywhere; }
 :root[data-vision-xnarrow="true"] dl.props { grid-template-columns: 1fr; }
 :root[data-vision-spacing="true"] body { line-height: 1.8; letter-spacing: .12em; word-spacing: .16em; }
 :root[data-vision-spacing="true"] p { margin-bottom: 2.7em; }
-:root[data-vision-width="true"] main.wrap { max-width: 48rem; }
+/* 40rem less the 1rem side padding is 608px of text: about 76 characters a line at the
+   default size (1.4.8 asks for a way to keep lines to 80), for list items, alerts, labels
+   and table cells too, which the 70ch paragraph cap above does not cover. */
+:root[data-vision-width="true"] :is(main.wrap, .crumb-wrap, .voice-assistant) { max-width: 40rem; }
 :root[data-vision-links="true"] a { text-decoration: underline !important; text-decoration-thickness: .15em !important; font-weight: 700; }
 :where(:root[data-vision-links="true"] a) { outline: 1px solid currentColor; outline-offset: 2px; }
 :root[data-vision-motion="true"] *, :root[data-vision-motion="true"] *::before, :root[data-vision-motion="true"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -449,7 +459,26 @@ body { overflow-wrap: anywhere; }
 :root:is([data-vision-palette="black"], [data-vision-palette="white"], [data-vision-palette="yellow"], [data-vision-palette="cream"]) a { color: var(--vision-link) !important; text-decoration: underline; }
 :root:is([data-vision-palette="black"], [data-vision-palette="white"], [data-vision-palette="yellow"], [data-vision-palette="cream"]) ::placeholder { color: var(--vision-ink) !important; }
 :root:is([data-vision-palette="black"], [data-vision-palette="white"], [data-vision-palette="yellow"], [data-vision-palette="cream"]) :focus-visible { outline: 3px solid var(--vision-ink) !important; box-shadow: 0 0 0 5px var(--vision-bg) !important; }
+/* The Menu button's three bars follow the palette's ink (1.4.11): white bars vanished on the
+   white and cream palettes, and the open state used the background colour in all four. */
+:root:is([data-vision-palette="black"], [data-vision-palette="white"], [data-vision-palette="yellow"], [data-vision-palette="cream"]) :is(.nav-toggle-bars, .nav-toggle-bars::before, .nav-toggle-bars::after) { background: var(--vision-ink) !important; }
 @media print { .vision-bar { display: none !important; } }
+/* Printing any page (4.45.0): the page's own content only, black on white whatever theme
+   or palette is on screen, and wide tables are not cut off at the scroll region's edge. */
+@media print {
+  .skip-link, .site-header, .cms-page-navigation, .breadcrumbs, .voice-assistant, #voice-fab, .site-footer nav, .timeout-dialog, .nav-hint { display: none !important; }
+  .table-scroll { overflow: visible; }
+  :root, :root[data-theme="dark"],
+  :root:is([data-vision-palette="black"], [data-vision-palette="white"], [data-vision-palette="yellow"], [data-vision-palette="cream"]) {
+    --ink: #000; --ink-soft: #000; --bg: #fff; --card: #fff; --surface-2: #fff; --brand: #000; --brand-dark: #000; --danger: #000; --line: #000;
+    --ok-bg: #fff; --ok-ink: #000; --ok-border: #000; --err-bg: #fff; --err-ink: #000; --err-border: #000;
+    --vision-bg: #fff; --vision-ink: #000; --vision-link: #000;
+  }
+  body, main, section, .card, table, th, td, .badge, .alert, .btn, button, input, select, textarea, .msg, .msg-meta, .stat-num, .field-error, .muted, .hint, .tab-nav a {
+    background-color: #fff !important; color: #000 !important; border-color: #000 !important;
+  }
+  a { color: #000 !important; }
+}
 
 /* viewport-fit=cover (layout.php): keep line starts clear of the iPhone sensor housing in
    landscape (1.3.4). Zero everywhere else. */
@@ -475,7 +504,7 @@ body { padding-left: env(safe-area-inset-left, 0); padding-right: env(safe-area-
    size and margins, so the heading level can change without the element rules showing). */
 .main-nav { align-items: flex-start; }
 .nav-group { display: flex; flex-direction: column; min-width: 0; }
-.nav-group-title { margin: .25rem .8rem 0; font-size: .85rem; font-weight: 700; color: inherit; line-height: 1.3; }
+.nav-group-title { margin: .25rem .8rem 0; font-size: .85rem; font-weight: 700; color: inherit; line-height: 1.5; }
 .nav-group > ul { list-style: none; display: flex; flex-wrap: wrap; gap: .25rem; margin: 0; padding: 0; }
 .nav-item { position: relative; display: inline-block; max-width: 100%; }
 /* Pause hints: a hidden copy is each link's description (screen readers read it with the
@@ -485,10 +514,12 @@ body { padding-left: env(safe-area-inset-left, 0); padding-right: env(safe-area-
 .nav-item:hover > .nav-hint, .nav-item > a:focus-visible ~ .nav-hint {
   display: block; position: absolute; top: 100%; left: 0; z-index: 60; width: max-content; max-width: min(20rem, 90vw);
   background: #111; color: #fff; border: 1px solid #fff; border-radius: var(--radius);
-  padding: .4rem .6rem; font-size: .9rem; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal;
+  padding: .4rem .6rem; font-size: .9rem; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal;
   animation: cms-hint-in 0s .6s both;
 }
 @keyframes cms-hint-in { from { visibility: hidden; } to { visibility: visible; } }
+/* "More text spacing" reaches the menu hints too (1.4.8): they set their own line height. */
+:root[data-vision-spacing="true"] .nav-hint, :root[data-vision-spacing="true"] .nav-group-title { line-height: 1.8; }
 :root.cms-hints-off .nav-hint { display: none !important; }
 @media (forced-colors: active) { .nav-item:hover > .nav-hint, .nav-item > a:focus-visible ~ .nav-hint { border-color: CanvasText; } }
 @media (max-width: 759.98px) {

@@ -123,6 +123,22 @@ function squeezeProbe() {
     await page.locator('.skip-link').focus();
     await page.keyboard.press('Enter');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'main', 'Skip link focuses main content');
+    // The skip link under the pointer (4.45.0, 1.4.6): white on its navy in the light and dark
+    // themes (a:hover made it navy on navy), and the palette's own pair in a contrast palette.
+    for (const palette of ['light', 'dark', 'black', 'yellow']) {
+      await page.locator(`[data-palette="${palette}"]`).click();
+      await page.locator('.skip-link').focus();
+      await page.locator('.skip-link').hover();
+      const skipRatio = await page.locator('.skip-link').evaluate(link => {
+        const channels = color => color.match(/[\d.]+/g).slice(0, 3).map(Number);
+        const luminance = color => channels(color).map(c => c / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4).reduce((n, c, i) => n + c * [.2126, .7152, .0722][i], 0);
+        const ink = luminance(getComputedStyle(link).color), bg = luminance(getComputedStyle(link).backgroundColor);
+        return link.matches(':hover') && link.matches(':focus') ? (Math.max(ink, bg) + .05) / (Math.min(ink, bg) + .05) : 0;
+      });
+      assert.ok(skipRatio >= 7, `Skip link contrast under the pointer in ${palette}: ${skipRatio}`);
+      await page.mouse.move(0, 400);
+    }
+    await page.locator('[data-palette="light"]').click();
     const region = page.locator('.table-scroll').first();
     await region.focus();
     assert.equal(await region.getAttribute('tabindex'), '0', 'Overflowing table is keyboard focusable');
@@ -147,6 +163,18 @@ function squeezeProbe() {
         return (Math.max(ink, bg) + .05) / (Math.min(ink, bg) + .05);
       });
       assert.ok(ratio >= 4.5, `Equipment link contrast in ${palette}: ${ratio}`);
+      // Under the pointer too (4.45.0, 1.4.6): the dark theme's a:hover put pale blue on the white label.
+      await page.locator('.label-text a').first().hover();
+      const hoverRatio = await page.locator('.label-text a').first().evaluate(link => {
+        const channels = color => color.match(/[\d.]+/g).slice(0, 3).map(Number);
+        const luminance = color => channels(color).map(c => c / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4).reduce((n, c, i) => n + c * [.2126, .7152, .0722][i], 0);
+        let surface = link;
+        while (surface.parentElement && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
+        const ink = luminance(getComputedStyle(link).color), bg = luminance(getComputedStyle(surface).backgroundColor);
+        return link.matches(':hover') ? (Math.max(ink, bg) + .05) / (Math.min(ink, bg) + .05) : 0;
+      });
+      assert.ok(hoverRatio >= 7, `Equipment link contrast under the pointer in ${palette}: ${hoverRatio}`);
+      await page.mouse.move(0, 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Enlarged labels fit in ' + palette);
     }
     await page.locator('.label-sheet').screenshot({ path: path.join(snapshots, 'equipment-labels-200.png') });
@@ -263,5 +291,79 @@ function squeezeProbe() {
       if (sent !== null) assert.equal(sent, false, 'Sending a message after choosing a time in the booking list does not ask about unsaved changes');
     }
     console.log(`PASS: ${redirects} redirects with a #fragment (${focusableTargets} to a target the browser focuses) leave focus on the message, focused once; Text size applies and speaks once; the language switch asks only when it would lose a chosen file; the unsaved-changes dialog is Spanish on Spanish pages; a send after a list choice does not ask.`);
+
+    // Practice quizzes (4.45.0): the client's quiz page (as opened, with an unanswered
+    // question, and its results) and the staff pages (a draft, the AI form, an assigned quiz),
+    // in every theme and contrast palette: all text in the page's own content at 7:1 or
+    // better (1.4.6), every radio button, tick box, button and stand-alone link a 44px
+    // target (2.5.5), each group of radio buttons named by its legend, and the result or
+    // the error summary holding focus once the page has loaded.
+    const quizPages = [
+      ['the quiz page', f => f.startsWith('portal_quiz-') && read(f).includes('name="check"') && !read(f).includes('id="form-error-summary"') && read(f).includes('<html lang="en"')],
+      ['the quiz page in Spanish', f => f.startsWith('portal_quiz-') && read(f).includes('name="check"') && !read(f).includes('id="form-error-summary"') && read(f).includes('<html lang="es"')],
+      ['the quiz page with a question unanswered', f => f.startsWith('portal_quiz-') && read(f).includes('name="check"') && read(f).includes('id="form-error-summary"') && read(f).includes('class="field-error"')],
+      ['the quiz results', f => f.startsWith('portal_quiz-') && read(f).includes('id="quiz-result"') && read(f).includes('id="earlier-h"')],
+      ['Quiz not available', f => f.startsWith('portal_quiz-') && !read(f).includes('<fieldset') && !read(f).includes('id="quiz-result"')],
+      ['the portal with quizzes', f => f.startsWith('portal-') && read(f).includes('id="quiz-h"')],
+      ['a draft quiz for staff', f => f.startsWith('quiz_edit-') && read(f).includes('name="save_assign"') && !read(f).includes('id="form-error-summary"')],
+      ['a draft quiz with mistakes', f => f.startsWith('quiz_edit-') && read(f).includes('name="save_assign"') && read(f).includes('id="form-error-summary"')],
+      ['the AI draft form', f => f.startsWith('quiz_edit-') && read(f).includes('id="quiz-ai-form"')],
+      ['an assigned quiz with results', f => f.startsWith('quiz_edit-') && read(f).includes('id="results-h"') && read(f).includes('<details open>')],
+    ];
+    const quizProbe = () => {
+      const out = [];
+      const main = document.getElementById('main');
+      const visible = e => !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && !e.closest('.visually-hidden,[hidden],[aria-hidden=true],details:not([open]) > :not(summary)');
+      const rgba = color => { const n = color.match(/[\d.]+/g).map(Number); return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1]; };
+      const over = (top, under) => [0, 1, 2].map(i => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+      const surface = e => { let c = [0, 0, 0, 0]; for (let n = e; n && c[3] < 1; n = n.parentElement) { const b = rgba(getComputedStyle(n).backgroundColor); c = c[3] === 0 ? b : over(c, [b[0], b[1], b[2], 1]).map((v, i) => i === 3 ? Math.min(1, c[3] + b[3] * (1 - c[3])) : v); } return c[3] < 1 ? over(c, [255, 255, 255, 1]) : c; };
+      const lum = c => [0, 1, 2].map(i => c[i] / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((n, v, i) => n + v * [.2126, .7152, .0722][i], 0);
+      const seen = new Set();
+      const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+      for (let n; (n = walker.nextNode());) {
+        const e = n.parentElement;
+        if (!n.data.trim() || seen.has(e) || /^(SCRIPT|STYLE|OPTION|NOSCRIPT)$/.test(e.tagName) || !visible(e)) continue;
+        seen.add(e);
+        const bg = surface(e), ink = over(rgba(getComputedStyle(e).color), bg);
+        const ratio = (Math.max(lum(ink), lum(bg)) + .05) / (Math.min(lum(ink), lum(bg)) + .05);
+        if (ratio < 7) out.push(`contrast ${ratio.toFixed(2)} for "${n.data.trim().slice(0, 40)}" (<${e.tagName.toLowerCase()} class="${e.className}">)`);
+      }
+      const targets = [...main.querySelectorAll('button, a.btn, a.tap, summary')].concat([...main.querySelectorAll('input[type=radio], input[type=checkbox]')].map(i => i.closest('label') || i));
+      for (const t of targets) {
+        if (!visible(t)) continue;
+        const r = t.getBoundingClientRect();
+        if (r.height < 43.5 || r.width < 43.5) out.push(`target ${Math.round(r.width)}x${Math.round(r.height)}: ${t.textContent.trim().replace(/\s+/g, ' ').slice(0, 40)}`);
+      }
+      for (const radio of main.querySelectorAll('input[type=radio]')) {
+        const set = radio.closest('fieldset'), legend = set && set.querySelector(':scope > legend');
+        if (!legend || !legend.textContent.trim()) out.push('radio button outside a named group: ' + radio.name);
+        if (!radio.labels.length || !radio.labels[0].textContent.trim()) out.push('radio button without its answer as a label: ' + radio.id);
+      }
+      // #tw-live is the site's own session-timeout warning on staff pages (empty until it is needed).
+      for (const e of main.querySelectorAll('[aria-live], [role=alert], [role=timer], [role=marquee]')) if (e.id !== 'tw-live') out.push('live region in the page content: ' + e.outerHTML.slice(0, 80));
+      return out;
+    };
+    let quizChecks = 0;
+    const quizFailures = [];
+    for (const [what, match] of quizPages) {
+      const file = files.find(match);
+      assert.ok(file, 'Expected a snapshot of ' + what + ' (tests/v445_quiz_cases.php and v445_quiz_portal_cases.php render it)');
+      await page.goto('https://audit.invalid/' + file);
+      await page.waitForTimeout(120);   // focus moves one task after the load event (cmsFocusAfterLoad)
+      const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
+      if (what === 'the quiz results') assert.equal(focused, 'quiz-result', 'The quiz result heading has focus once the page has loaded, so the score is read once');
+      if (what === 'the quiz page with a question unanswered' || what === 'a draft quiz with mistakes') assert.equal(focused, 'form-error-summary', 'The error summary has focus on ' + what);
+      if (what === 'the quiz page') assert.ok(focused !== 'quiz-result' && !(await page.evaluate(() => document.querySelector('main [autofocus]'))), 'Opening the quiz moves focus nowhere by itself');
+      await page.locator('.vision-panel > summary').click();
+      for (const palette of ['light', 'dark', 'black', 'white', 'yellow', 'cream']) {
+        await page.locator(`[data-palette="${palette}"]`).click();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        quizFailures.push(...(await page.evaluate(quizProbe)).map(problem => `${what} (${file}) in ${palette}: ${problem}`));
+        quizChecks++;
+      }
+      await page.locator('[data-palette="light"]').click();
+    }
+    assert.deepEqual(quizFailures, []);
+    console.log(`PASS: practice quizzes: ${quizPages.length} pages in six themes and palettes (${quizChecks} checks): text at 7:1, 44px targets, radio groups named by their legend, no live region of the quiz's own, and focus on the result or the error summary.`);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

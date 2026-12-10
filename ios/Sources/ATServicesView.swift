@@ -341,7 +341,12 @@ struct ATRecordView: View {
             } else if error == nil { ProgressView() }
         }
         .navigationTitle(data?.record.title ?? "AT record")
-        .toolbar { if canEdit { Button("Edit") { editing = true } } }
+        .toolbar {
+            if canEdit {
+                Button("Edit") { editing = true }
+                    .accessibilityLabel("Edit this record").accessibilityInputLabels(["Edit", "Edit this record"])   // named for the Buttons rotor and Voice Control (4.45.0, IP22)
+            }
+        }
         .task { await load() }.screenRefreshable { await load() }
         .sheet(isPresented: $editing, onDismiss: announceSheetResult) {
             if let data { ATEditSheet(kind: data.record.kind, fields: data.fields, statuses: data.statuses, record: data.record, defaults: [:]) { message in sheetResult = message; Task { await load() } } }
@@ -463,7 +468,7 @@ private struct ATCaptionedField: View {
     var body: some View {
         VStack(alignment: .leading) {
             Text(label).font(.caption).accessibilityHidden(true)
-            TextField(label, text: $text).accessibilityLabel(label)
+            TextField(macCaptionedTitle(label), text: $text).macCaptioned().accessibilityLabel(label)
         }
     }
 }
@@ -494,6 +499,14 @@ struct ATEditSheet: View {
     @State private var busy = false
     /// The date boxes' unreadable text, which Save refuses (4.43.0).
     @State private var typed = TypedEntries()
+    /// 4.45.0 (IP15): what the form held when it opened, so Cancel, a swipe down and the
+    /// VoiceOver escape ask before throwing away what was typed since.
+    @State private var opened: String?
+    @State private var askingDiscard = false
+    private var snapshot: String {
+        ([title, status] + values.keys.sorted().map { "\($0)=\(values[$0] ?? "")" }).joined(separator: "\u{1F}")
+    }
+    private var hasChanges: Bool { opened != nil && opened != snapshot }
     var body: some View {
         RoutedStack {
             // ErrorFocusForm: Save is in the toolbar and the form is long, so a refused save is
@@ -514,11 +527,14 @@ struct ATEditSheet: View {
                     let label = field.label + (field.required && !fixed ? " (required)" : "")
                     if fixed {
                         let value = values[field.key] ?? ""
+                        let shown = value.isEmpty ? "None" : (field.options.first { $0.value == value }?.label ?? "Current selection (not in your list)")
                         VStack(alignment: .leading) {
-                            LabeledContent(label, value: value.isEmpty ? "None" : (field.options.first { $0.value == value }?.label ?? "Current selection (not in your list)"))
-                                .accessibilityHint("Cannot be changed after the record is created.")
-                            Text("Cannot be changed after the record is created.").font(.caption).accessibilityHidden(true)
+                            LabeledContent(label, value: shown)
+                            Text("Cannot be changed after the record is created.").font(.caption)
                         }
+                        // One stop, all of it in the name (round 2, WI2-10: the reason was a
+                        // hint before iOS 18 and macOS 15).
+                        .rowSummary("\(label): \(shown). Cannot be changed after the record is created.")
                     } else if field.type == "reference" || field.type == "select" {
                         Picker(label, selection: binding) {
                             Text("Choose…").tag("")
@@ -539,7 +555,7 @@ struct ATEditSheet: View {
                                 .keyboardType(field.type == "money" ? .decimalPad : (["integer", "score"].contains(field.type) ? .numberPad : .default))
                                 .autocorrectionDisabled(field.type == "url")
                                 .accessibilityLabel(label)
-                                .accessibilityHint(entryHint(field.type))
+                                .helpInLabel(entryHint(field.type), label: label)
                         }
                     }
                 }
@@ -549,11 +565,20 @@ struct ATEditSheet: View {
             }
             .navigationTitle((record == nil ? "Add " : "Edit ") + atRecordNoun(kind))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { Task { await save() } }.disabled(busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             }
-            .interactiveDismissDisabled(busy)
-            .onAppear { title = record?.title ?? ""; status = record?.status ?? statuses.first ?? ""; values = record?.values ?? defaults }
+            .discardChangesGuard(hasChanges: hasChanges, busy: busy,
+                                 question: "Discard what you typed for this \(atRecordNoun(kind))?",
+                                 asking: $askingDiscard) { dismiss() }
+            .onAppear {
+                guard opened == nil else { return }
+                title = record?.title ?? ""; status = record?.status ?? statuses.first ?? ""; values = record?.values ?? defaults
+                opened = ([record?.title ?? "", record?.status ?? statuses.first ?? ""]
+                          + (record?.values ?? defaults).keys.sorted().map { "\($0)=\((record?.values ?? defaults)[$0] ?? "")" }).joined(separator: "\u{1F}")
+            }
         }
     }
     private func entryHint(_ type: String) -> String {
@@ -634,6 +659,8 @@ struct ATIssueSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var typed = TypedEntries()
+    /// 4.45.0: sent as idem_key, so a retry after a lost reply lends the item once.
+    @State private var idem = IdemKey()
     var body: some View {
         RoutedStack {
             ErrorFocusForm(inNavigationStack: true, error: error, title: "Issue equipment") {
@@ -653,7 +680,7 @@ struct ATIssueSheet: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Issue") { Task { await issue() } }
-                            .accessibilityHint(client.isEmpty || equipment.isEmpty ? "Choose a client and equipment first." : "")
+                            .helpInLabel(client.isEmpty || equipment.isEmpty ? "Choose a client and equipment first." : "", label: "Issue")
                             .disabled(busy || client.isEmpty || equipment.isEmpty)
                     }
                 }
@@ -676,8 +703,10 @@ struct ATIssueSheet: View {
         if typed.refuses(&error) { return }
         // Cleared first so the same error coming back is shown (and announced) again.
         busy = true; error = nil; defer { busy = false }
-        do { let _: ATSaveResponse = try await api.call("at_issue", body: ["id": record.id, "client_id": Int(client) ?? 0, "equipment_id": Int(equipment) ?? 0, "due_date": due]); onSave("Equipment issued."); dismiss() }
-        catch { showFormError(error.localizedDescription, in: &self.error) }
+        var body: [String: Any] = ["id": record.id, "client_id": Int(client) ?? 0, "equipment_id": Int(equipment) ?? 0, "due_date": due]
+        body["idem_key"] = idem.key(for: body)
+        do { let _: ATSaveResponse = try await api.call("at_issue", body: body); idem.answered(); onSave("Equipment issued."); dismiss() }
+        catch { idem.failed(error); showFormError(IdemKey.message(for: error, what: "the loan"), in: &self.error) }
     }
 }
 
@@ -893,7 +922,7 @@ struct ATProfitabilityView: View {
                     }
                 } footer: {
                     if grouping == "contract" {
-                        Text(report?.footer ?? "Tracks linked to multiple contracts are grouped as unallocated rather than counted against each contract.")
+                        Text(report?.footer ?? "Tracks linked to multiple contracts are grouped as unallocated rather than counted against each contract.").foregroundStyle(Color.secondaryText)
                     }
                 }
             }
@@ -969,7 +998,7 @@ struct ATAIDraftPanel: View {
             Picker("Field to draft", selection: $field) { ForEach(targets) { Text($0.label).tag($0.key) } }
             VStack(alignment: .leading) {
                 Text("What should AI help with?").font(.caption).accessibilityHidden(true)
-                TextField("What should AI help with?", text: $instruction, axis: .vertical).lineLimit(2...5)
+                ParagraphField("What should AI help with?", text: $instruction, lines: 2...5, caption: false)
                     .accessibilityLabel("What should AI help with?")
             }
             Button(busy ? "Drafting…" : "Draft with AI") { Task { await generate() } }.disabled(busy || field.isEmpty)

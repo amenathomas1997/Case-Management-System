@@ -10,7 +10,11 @@ if (PHP_SAPI !== 'cli') {
     ini_set('log_errors', '1');
 }
 
-require __DIR__ . '/core.php';
+// 4.45.0: the app API runs an administration page without a browser (inc/headless.php): the
+// core is already loaded there, and nothing below that belongs to a browser request (the error
+// page, the HTTPS redirect, the session cookie, the page headers) is done.
+if (!defined('CMS_HEADLESS')) require __DIR__ . '/core.php';
+elseif (!function_exists('db') || !function_exists('headless_user')) throw new LogicException('A page was started without a browser before the core was loaded.');
 
 /* ---------- Last-resort handler for uncaught exceptions ----------
    Only exceptions no page catches reach this, so existing try/catch blocks
@@ -18,7 +22,7 @@ require __DIR__ . '/core.php';
    location only — never the message (it can quote SQL or submitted values) or
    any request data. Bad input types (e.g. an array where text is expected)
    answer 400; everything else 500. */
-set_exception_handler(static function (Throwable $e): void {
+if (!defined('CMS_HEADLESS')) set_exception_handler(static function (Throwable $e): void {
     error_log(sprintf('Uncaught %s (code %s) at %s:%d', get_class($e), (string)$e->getCode(), $e->getFile(), $e->getLine()));
     // Bad input (an array where text is expected) is the caller's mistake, not a fault: not recorded for the watchdog.
     if (!($e instanceof TypeError || $e instanceof ValueError) && function_exists('app_error_record')) app_error_record(get_class($e), $e->getFile(), $e->getLine());
@@ -76,6 +80,10 @@ set_exception_handler(static function (Throwable $e): void {
 // a plain-HTTP request carrying "X-Forwarded-Proto: https" could skip the
 // redirect on a fallback (no-.htaccess) install. $_SERVER['HTTPS']/SERVER_PORT
 // are set by the web server and are authoritative.
+if (defined('CMS_HEADLESS')):
+    // The API request's own values; no cookie is set and no browser header is sent.
+    $GLOBALS['isHttps'] = $GLOBALS['isHttps'] ?? true;
+else:
 $trustProxy = (bool)cfg('trust_proxy');
 $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
     || (string)($_SERVER['SERVER_PORT'] ?? '') === '443'
@@ -112,7 +120,65 @@ session_name('cmssession');
 // always handled by our code (which preserves typed input) rather than by the
 // garbage collector (which would surface as a bare CSRF failure).
 ini_set('session.gc_maxlifetime', (string)(48 * 3600));
-session_start();
+// 4.45.0: that run-time value is ignored by a server's own session cleaner. Debian and Ubuntu
+// (and some hosting panels) switch PHP's collector off and delete, from a timer, every file in
+// the shared session folder that php.ini calls old: 24 minutes by default. Staff were then
+// signed out after about 24 idle minutes whatever "sign out after" said, with no warning and
+// nothing typed kept, and a public form open that long answered "open too long". The site's
+// session files therefore live in its own folder, sessions/ in the private directory (beside
+// uploads/, outside the web root), which only PHP's collector cleans, with the 48 hours above.
+// config.php 'session_files' => 'system' keeps the server's folder. Not on the command line
+// (cron and the tests choose their own). A session begun in the server's folder (the sign-in
+// that installs this release) is carried over once, so an update does not sign anyone out.
+// Only where the server keeps sessions in files: with another store (Redis, memcached) its
+// "save path" is an address, and is left alone.
+// None of this may ever cost a page. If the folder cannot be made or written, or carrying a
+// session over or starting one there fails in any way, the server's own session storage is
+// used, as before 4.45.0, and the error log gets one line (once for each browser session, not
+// for each page).
+// (tests/v445_admin_cases.php runs the lines between the two marks below, with each kind of failure.)
+/* session storage: begin */
+$systemSessionDir = (string)ini_get('session.save_path');
+$systemSessionGc = [(string)ini_get('session.gc_probability'), (string)ini_get('session.gc_divisor')];
+$ownSessionDir = null;
+$sessionFallback = null;
+if (PHP_SAPI !== 'cli' && cfg('session_files') !== 'system' && (string)cfg('upload_dir') !== ''
+    && strtolower((string)ini_get('session.save_handler')) === 'files') {
+    try {
+        $ownSessionDir = cms_session_dir(dirname((string)cfg('upload_dir')));
+        if ($ownSessionDir !== null && ini_set('session.save_path', $ownSessionDir) !== false) {
+            ini_set('session.gc_probability', '1');
+            ini_set('session.gc_divisor', '100');
+            cms_session_adopt($ownSessionDir, $systemSessionDir, $_COOKIE['cmssession'] ?? null);
+        } else {
+            $ownSessionDir = null;
+            $sessionFallback = 'the site\'s own sessions folder could not be made or written';
+        }
+    } catch (Throwable $e) {
+        $ownSessionDir = null;
+        $sessionFallback = 'the site\'s own sessions folder could not be used (' . get_class($e) . ')';
+    }
+}
+if ($ownSessionDir !== null && !@session_start()) {
+    // The site's folder let the session down (full, or a file there cannot be read).
+    $ownSessionDir = null;
+    $sessionFallback = 'a session could not be started in the site\'s own sessions folder';
+    if (session_status() === PHP_SESSION_ACTIVE) @session_abort();
+}
+if ($ownSessionDir === null) {
+    if ($sessionFallback !== null) {
+        @ini_set('session.save_path', $systemSessionDir);
+        @ini_set('session.gc_probability', $systemSessionGc[0]);
+        @ini_set('session.gc_divisor', $systemSessionGc[1]);
+    }
+    if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+    if ($sessionFallback !== null && empty($_SESSION['sessions_note'])) {
+        if (isset($_SESSION)) $_SESSION['sessions_note'] = 1;
+        cms_session_log($sessionFallback . '; the server\'s session storage is used instead. (In config.php, \'session_files\' => \'system\' chooses that on purpose and ends this message.)');
+    }
+}
+unset($systemSessionDir, $systemSessionGc, $ownSessionDir, $sessionFallback);
+/* session storage: end */
 // A device handed over for signing in person (4.29.0, P2): the marker cookie is set with the
 // first reply that carries the hand-over, so it outlives the session even when the browser is
 // closed on the signing page (see handover_marked()).
@@ -129,8 +195,13 @@ header('Referrer-Policy: same-origin');
 // The policy text is csp_policy() in inc/security.php (4.39.0: kept in one place, since the phone
 // app's confirmation page in sso.php sends it with its own app scheme added to form-action).
 header('Content-Security-Policy: ' . csp_policy());
+endif;
 
-function redirect(string $path): never { header('Location: ' . $path); exit; }
+function redirect(string $path): never {
+    // Without a browser (the app API), the page ends here and the API reads where it was going.
+    if (defined('CMS_HEADLESS')) throw new HeadlessRedirect($path);
+    header('Location: ' . $path); exit;
+}
 
 /* ---------- Public-page language (English default, Español available) ---------- */
 if (isset($_GET['lang']) && in_array($_GET['lang'], ['en', 'es'], true)) {
@@ -343,6 +414,8 @@ function flash_ui(string $msg, string $type = 'success'): void {
 function take_flashes(): array {
     $f = $_SESSION['flash'] ?? [];
     unset($_SESSION['flash']);
+    // Without a browser (the app API), messages a page shows itself are kept for the API's reply.
+    if (defined('CMS_HEADLESS')) $GLOBALS['HEADLESS_FLASHES'] = array_merge($GLOBALS['HEADLESS_FLASHES'] ?? [], $f);
     return $f;
 }
 
@@ -384,7 +457,15 @@ function field_aria(string $field, string ...$hintIds): string {
     if (isset($errs[$field])) $ids[] = 'err-' . $field;
     $out = isset($errs[$field]) ? 'aria-invalid="true" ' : '';
     if ($ids) $out .= 'aria-describedby="' . h(implode(' ', $ids)) . '"';
+    // Without a browser (the app API), each control says which error key is its own, so the
+    // apps can tie a refused save's messages to their fields. Never part of a web page.
+    if (defined('CMS_HEADLESS')) $out .= ' data-field="' . h($field) . '"';
     return trim($out);
+}
+/** A fact about a control for the app API only (inc/headless.php), such as whether a secret is
+ *  stored: ' data-<name>="<value>"' when a page is run without a browser, '' on every web page. */
+function headless_attr(string $name, string $value): string {
+    return defined('CMS_HEADLESS') ? ' data-' . $name . '="' . h($value) . '"' : '';
 }
 /** The inline error paragraph for one control (empty string when valid). */
 function field_error(string $field): string {
@@ -454,6 +535,9 @@ function ini_size_bytes(string $v): int {
 }
 
 function csrf_check(): void {
+    // The app API signs each request with its bearer token in a header, which no other site can
+    // make a browser send, so there is no form token to check (inc/headless.php).
+    if (defined('CMS_HEADLESS')) return;
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // A body over post_max_size is thrown away whole by PHP, token and file
         // included, so it would otherwise look like a forged request. Say what
@@ -522,7 +606,7 @@ function csrf_check(): void {
 /** Public pages reached by a private link, whose visitors have no staff account. */
 function csrf_public_page(): bool {
     return in_array(basename((string)($_SERVER['SCRIPT_NAME'] ?? '')),
-        ['portal.php', 'consent.php', 'release.php', 'sign.php', 'survey.php', 'ack.php', 'vrc.php', 'community_referral.php'], true);
+        ['portal.php', 'portal_quiz.php', 'consent.php', 'release.php', 'sign.php', 'survey.php', 'ack.php', 'vrc.php', 'community_referral.php'], true);
 }
 
 /** The page the stale form was on (its same-site referrer), else the page posted to. */
@@ -594,6 +678,8 @@ function establish_user_session(array $row, bool $fullSignIn = true): void {
 function reauth_check(int $userId, string $password): string {
     $r = reauth_password($userId, $password);
     if ($r !== 'lockout') return $r;
+    // Without a browser there is no session to end: the app API ends the app's sessions itself.
+    if (defined('CMS_HEADLESS')) return 'signed_out';
     audit($userId, 'reauth.lockout', 'user', $userId, 'signed out after 5 wrong passwords in 15 minutes');
     session_unset();
     session_destroy();
@@ -605,6 +691,7 @@ const REAUTH_LOCKED_MSG = 'Too many incorrect passwords. Wait 15 minutes, then t
 const REAUTH_SIGNED_OUT_MSG = 'Too many incorrect passwords, so you were signed out to protect your account. Sign in again; you can retry this change after 15 minutes.';
 
 function current_user(): ?array {
+    if (defined('CMS_HEADLESS')) return array_intersect_key(headless_user(), array_flip(['id', 'name', 'email', 'role']));
     if (empty($_SESSION['user_id']) || ($_SESSION['otp_verified'] ?? false) !== true) return null;
     $s = db()->prepare('SELECT * FROM users WHERE id = ?');
     $s->execute([(int)$_SESSION['user_id']]);
@@ -695,6 +782,8 @@ function kiosk_after_url(): string {
 }
 
 function require_login(): array {
+    // The app API has already checked the caller's token and resolved their permissions.
+    if (defined('CMS_HEADLESS')) return headless_user();
     kiosk_guard();
     $timeout = ((int) cfg('session_timeout_minutes')) * 60;
     // Whose page this is, captured before the session can be cleared below: the
@@ -747,6 +836,7 @@ function require_login(): array {
  * Never redirects; an idled-out session is left for the next protected page.
  */
 function optional_login(): ?array {
+    if (defined('CMS_HEADLESS')) return headless_user();
     // Help, Privacy and Accessibility never show the staff menu on a handed-over device (4.27.0).
     kiosk_guard();
     $timeout = ((int) cfg('session_timeout_minutes')) * 60;

@@ -6,7 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -235,7 +234,7 @@ fun AuthorizationsScreen(api: Api, nav: NavHostController) {
         }
         Heading("Paste an authorization email")
         Field("The authorization email, including the line Authorization Number", text, { text = it; fieldError = null }, singleLine = false, minLines = 6,
-            required = true, error = fieldError, enabled = !busy)
+            required = true, error = fieldError, readOnly = busy)
         ErrorText(error, focusKey = presses)
         PrimaryButton("Read the email", busy = busy, busyText = "Reading…", announceBusy = true) {
             if (busy) return@PrimaryButton
@@ -326,7 +325,7 @@ private fun AuthorizationReview(api: Api, nav: NavHostController, id: Int, r: JS
                     }
                 }
             }
-            SecondaryButton("Dismiss", enabled = !busy) { asking = true }
+            SecondaryButton("Dismiss this authorization", enabled = !busy) { asking = true }
         }
         SecondaryButton(if (showEmail) "Hide the email as received" else "The email as received") { showEmail = !showEmail }
         if (showEmail) SelectionContainer { Text(r.optString("email_text")) }

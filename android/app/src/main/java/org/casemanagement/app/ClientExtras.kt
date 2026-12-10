@@ -128,18 +128,74 @@ fun serverTimeMillis(s: String?, zoneId: String): Long? {
 fun signingStart(sentAt: String?, zoneId: String, fallback: Long): Long = serverTimeMillis(sentAt, zoneId) ?: fallback
 
 /**
+ * The fingerprint of a request's content, kept beside its retry key: SHA-256 of the text (its first
+ * 16 bytes, in hex) and the text's length. 4.45.0: it was the text's 32-bit hash before, which two
+ * different requests could share.
+ */
+fun contentPrint(request: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(request.toByteArray(Charsets.UTF_8))
+    return digest.take(16).joinToString("") { "%02x".format(it) } + "-" + request.length
+}
+
+/**
+ * The one rule of "the same content" for every form (4.45.0): whether [request] is exactly what the
+ * kept retry key [saved] ("<key>|<fingerprint>") was last sent with. Never true with no key kept.
+ */
+fun sameContent(saved: String, request: String): Boolean =
+    saved.substringBefore('|').isNotEmpty() && saved.substringAfter('|', "") == contentPrint(request)
+
+/**
  * A retry key for a request that must not be sent twice (4.27.0), kept as "<key>|<fingerprint>":
  * the same key while the request is unchanged (a retry after a lost reply), a new one as soon as
- * anything in it changes. [saved] is "" before the first send and after the server answered.
+ * anything in it changes ([sameContent]). [saved] is "" before the first send and after the server answered.
  */
-fun retryKey(saved: String, request: String, newKey: () -> String = { java.util.UUID.randomUUID().toString() }): String {
-    val print = Integer.toHexString(request.hashCode()) + "-" + request.length
-    val key = saved.substringBefore('|')
-    return if (key.isNotEmpty() && saved.substringAfter('|', "") == print) saved else newKey() + "|" + print
+fun retryKey(saved: String, request: String, newKey: () -> String = { java.util.UUID.randomUUID().toString() }): String =
+    retryKeyFor(saved, request, "", newKey)
+
+/**
+ * [retryKey] for a form that has a key of its own ([own]: an offline entry's id, made when the form
+ * opened). The first try goes with [own]; the same content sent again keeps the key it went with;
+ * changed content always gets a new key, never [own] again: an earlier try may have been saved
+ * under it, and the server would answer the changed text with "already saved" and drop the change.
+ */
+fun retryKeyFor(saved: String, request: String, own: String, newKey: () -> String = { java.util.UUID.randomUUID().toString() }): String = when {
+    sameContent(saved, request) -> saved
+    saved.isEmpty() && own.isNotEmpty() -> own + "|" + contentPrint(request)
+    else -> {
+        // Never the key the earlier content went with, whatever [newKey] gives.
+        val used = saved.substringBefore('|')
+        var k = newKey()
+        if (k.isEmpty() || k == used || (own.isNotEmpty() && k == own)) k = java.util.UUID.randomUUID().toString()
+        k + "|" + contentPrint(request)
+    }
+}
+
+/**
+ * [retryKeyFor] for forms that keep only their own key: remembers, for each form's own key, the key
+ * it last went out as and the fingerprint of what it went with (the newest [max] forms, in memory).
+ */
+class RetryBook(private val max: Int = 64) {
+    private val last = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > max
+    }
+
+    /** The idem_key to send [content] with, for the form whose own key is [own]. */
+    @Synchronized fun keyFor(own: String, content: String, newKey: () -> String = { java.util.UUID.randomUUID().toString() }): String {
+        val k = retryKeyFor(last[own].orEmpty(), content, own, newKey)
+        last[own] = k
+        return retryKeyId(k)
+    }
 }
 
 /** The key itself, to send as idem_key. */
 fun retryKeyId(saved: String): String = saved.substringBefore('|')
+
+/**
+ * Whether the outcome of a send is not known (4.45.0): no answer at all, or an answer from something
+ * in between (a proxy's 502, 503 or 504) while the server itself may have saved it. The retry key is
+ * kept then, so the same content sent again is still saved once.
+ */
+fun outcomeUnknown(e: ApiException): Boolean = e.network || e.status in 502..504
 
 /**
  * Said when a create or send got no reply (4.28.0): it may have been saved. Trying again with
@@ -165,7 +221,8 @@ suspend fun <T> sendOnce(saved: String, keep: (String) -> Unit, fingerprint: Str
         if (stillProcessing(e)) throw e
         // 4.38.0: used before with other details: the key goes (the next deliberate send is a new one), and the server's sentence is said.
         if (idemConflict(e)) { keep(""); throw ApiException(e.message?.takeIf { it.isNotBlank() } ?: IDEM_CONFLICT, e.status, reply = e.reply) }
-        if (!e.network) { keep(""); throw e }
+        // 4.45.0: a proxy's 502, 503 or 504 is not the server's answer: the key stays, as with no answer at all.
+        if (!outcomeUnknown(e)) { keep(""); throw e }
         // No answer at all (status 0): sent or not, nobody knows. A redirect (3xx) was not taken, so its own words stay.
         if (e.status == 0) throw ApiException(unknownOutcome(what), 0, network = true)
         throw e

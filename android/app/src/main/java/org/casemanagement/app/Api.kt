@@ -33,11 +33,40 @@ class Api(context: Context) {
     val store = SecureStore(context)
     /** Where opened documents are kept while signed in (emptied whenever the account changes). */
     val docsFolder = java.io.File(context.applicationContext.cacheDir, "docs")
+    val appContext: Context = context.applicationContext
+    /** 4.45.0: session recordings kept on this phone (Recording.kt): encrypted, never backed up, never uploaded. */
+    val recordings = RecordingStore(context)
+    /** 4.45.0: the server's recording settings (me.recording), kept for opening with no signal; null from a server before 4.40.0. */
+    var recording by mutableStateOf(parseRecordingSettings(store.string("recordingSettings").takeIf { it.isNotEmpty() }?.let { try { JSONObject(it) } catch (e: Exception) { null } }))
+        private set
+    /** Recording is offered: the administrator turned it on and the AI note generator is there. */
+    val recordingAllowed: Boolean get() = RecordingRules.allowed(recording, aiHas("draft") || (!meRead && store.bool("recordingDraft")))
+    /** me was read since the app started; until then (no signal) the kept answer says whether the note generator is there. */
+    private var meRead by mutableStateOf(false)
+    /** 4.45.0: the server has answered `me` in this run of the app, so what the account may use (its AI features) is known. */
+    val meAnswered: Boolean get() = meRead
+    /** How long a recording is kept on this phone: the server's days, never more than 30. */
+    val recordingKeepDays: Int get() = RecordingRules.keepDays(recording?.keepDays)
 
     var token by mutableStateOf(store.string("apiToken"))
         private set
     var userId by mutableIntStateOf(store.int("userId"))
         private set
+    /**
+     * 4.45.0: the account that may have anything kept on this phone now: the one signed in; 0 once it
+     * signed out, was wiped, or its session ended ([KeptWrites]). The store asks this at every write
+     * under "cache.<account>.", so a save that answers late writes nothing back (no draft, no retry key).
+     */
+    val keptAccount: Int get() = KeptWrites.account(userId, token.isNotEmpty())
+    /** Where forms keep their drafts (ui/Drafts.kt): the encrypted store, behind that rule. */
+    val drafts: org.casemanagement.app.ui.DraftKeeper = object : org.casemanagement.app.ui.DraftKeeper {
+        override val account: Int get() = keptAccount
+        override val canKeep: Boolean get() = store.phoneCanKeepClientData
+        override fun read(key: String): String = store.string(key)
+        override fun write(owner: Int, key: String, value: String): Boolean = store.putKept(owner, key, value)
+        override fun remove(key: String) { if (store.string(key).isNotEmpty()) store.remove(key) }
+    }
+    init { store.keptAccount = { keptAccount } }
     var userName by mutableStateOf(store.string("userName"))
         private set
     var perms by mutableStateOf(store.string("userPerms").split(',').filter { it.isNotEmpty() })
@@ -58,6 +87,19 @@ class Api(context: Context) {
     var aiRedaction by mutableStateOf<Boolean?>(null)
         private set
     var serverVersion by mutableStateOf<String?>(null)
+        private set
+    /**
+     * 4.45.0: whether practice quizzes are there for this account, as the server says (me.quizzes_enabled: its
+     * database has them and the account may change client records). Kept, so it is known before the server
+     * answers again; null when the server has never said (one before 4.45.0, or nothing read yet).
+     */
+    var quizzesEnabled by mutableStateOf(when (store.string("userQuizzes")) { "1" -> true; "0" -> false; else -> null })
+        private set
+    /**
+     * 4.45.0: how long a sign-in lasts, as the server last said (me.session_limits); kept (it holds numbers of
+     * minutes only) so Sign in can state it after a session ended. Null from a server before 4.45.0.
+     */
+    var sessionLimits by mutableStateOf(parseSessionLimits(store.string("sessionLimits").takeIf { it.isNotEmpty() }?.let { try { JSONObject(it) } catch (e: Exception) { null } }))
         private set
     /** 4.38.0 (T16): the organisation's name from me (brand('org')); null from an older server. */
     var orgName by mutableStateOf<String?>(null)
@@ -93,14 +135,29 @@ class Api(context: Context) {
     var pendingSync by mutableIntStateOf(0)
         private set
     var syncNotice by mutableStateOf<String?>(null)
+    /**
+     * 4.45.0: offline entries of this account removed for being too old ([QueueRules.MAX_AGE_MS]), said
+     * once and shown until the person dismisses it: not said again on every return to the app.
+     */
+    var expiredNotice by mutableStateOf<String?>(null)
+    /**
+     * 4.45.0: a list was answered from the copy kept on this phone, by a screen that has no notice of
+     * its own for that ([keptReadKey]): said above the screens until the server answers again.
+     */
+    var keptCopyNotice by mutableStateOf<String?>(null)
+        private set
 
     /**
      * A document being signed in person on this phone (4.25.0), with "_client_id" and, once signed,
      * "_signed". Kept on the phone until staff unlock it, so closing or restarting the app never
      * lets the signer reach client records.
      */
-    var inPersonSigning by mutableStateOf(store.string(SIGNING_KEY).let { if (it.isEmpty()) null else try { JSONObject(it) } catch (e: Exception) { null } })
-        private set
+    private val signingState = mutableStateOf(store.string(SIGNING_KEY).let { if (it.isEmpty()) null else try { JSONObject(it) } catch (e: Exception) { null } })
+    var inPersonSigning: JSONObject?
+        get() = signingState.value
+        // 4.45.0 (W2-3): while it is set the phone is in a signer's hands: what the app says to staff waits (AppFront.staffHere).
+        private set(value) { signingState.value = value; AppFront.handedOver = value != null }
+    init { AppFront.handedOver = signingState.value != null }
 
     /** [prepared]: opened from a copy kept on this phone (4.26.0), so leaving it unsigned keeps it rather than withdrawing it. */
     fun beginInPerson(clientId: Int, doc: JSONObject, prepared: Boolean = false, startedAt: Long? = null) {
@@ -384,6 +441,8 @@ class Api(context: Context) {
             docsFolder.listFiles { f -> f.isFile && docExpired(f.lastModified(), now) }?.forEach { it.delete() }
             // Where 4.26.0 and earlier made them.
             listOf("upload.tmp", "message.tmp").forEach { java.io.File(docsFolder.parentFile, it).delete() }
+            // 4.45.0: a recording the app closed on is kept, and recordings past their 30 days are deleted.
+            try { recordings.recoverUnfinished(SessionRecorder.meta?.id); recordings.purgeExpired(now, recordingKeepDays, SessionRecorder.meta?.id) } catch (e: Exception) { }
         }
         // A session that ended may since have been reported lost: asked about now (4.27.0).
         scope.launch { checkRefusedSession() }
@@ -413,6 +472,9 @@ class Api(context: Context) {
     /** Everything waiting to be sent from this phone, any account's: what signing in to another server removes. */
     val unsentOnPhone: Int get() = loadQueue().size + loadSigning(KEPT_KEY).size
 
+    /** 4.45.0: unsaved drafts kept on this phone, any account's: signing in to another server removes them too. */
+    val draftsOnPhone: Int get() = store.draftCount()
+
     /** Signs in to [address] without keeping it yet (see [commitServer]). */
     fun tryServer(address: String) { trialServer = address.trim() }
 
@@ -432,6 +494,7 @@ class Api(context: Context) {
         store.removePrefix("cache.")
         clearIdentity(keepQueue = false)
         server425 = null; store.remove("server425")
+        sessionLimits = null; store.remove("sessionLimits")
         store.put(SecureStore.SERVER_KEY, a)
     }
 
@@ -448,12 +511,13 @@ class Api(context: Context) {
     // URLEncoder writes a space as "+", which PHP reads back as a space; a typed "+" is %2B.
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+    // 4.45.0: quiz_ai_draft (a practice quiz, or one question, drafted by AI) can take up to a minute too.
     private fun waitsOnAI(action: String, body: JSONObject?) =
-        action.startsWith("ai_") || action == "at_ai_draft" || action == "workflow_briefing" || body?.has("ai_draft") == true ||
+        action.startsWith("ai_") || action == "at_ai_draft" || action == "quiz_ai_draft" || action == "workflow_briefing" || body?.has("ai_draft") == true ||
             (action == "voice_command" && body?.has("do") != true)
 
     /** One request; returns the status and the decoded reply (an empty object when it is not JSON). */
-    private suspend fun raw(action: String, query: Map<String, String>, body: JSONObject?, sessionToken: String): Pair<Int, JSONObject> =
+    private suspend fun raw(action: String, query: Map<String, String>, body: JSONObject?, sessionToken: String, waitMs: Int? = null): Pair<Int, JSONObject> =
         withContext(Dispatchers.IO) {
             val conn = (URL(url(action, query)).openConnection() as HttpURLConnection)
             // 4.28.0: a redirect is never followed (it would drop the session and the body); see [MOVED].
@@ -461,10 +525,12 @@ class Api(context: Context) {
             try {
                 val ai = waitsOnAI(action, body)
                 conn.connectTimeout = 20_000
-                conn.readTimeout = if (ai) 100_000 else 45_000
+                conn.readTimeout = waitMs ?: if (ai) 100_000 else 45_000
                 conn.setRequestProperty("X-App-Version", APP_VERSION)
                 conn.setRequestProperty("Accept", "application/json")
                 if (sessionToken.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $sessionToken")
+                // 4.45.0: the proof of identity's id goes with administration requests only, in a header (never in the address).
+                if (action.startsWith("admin_")) adminProofId?.let { conn.setRequestProperty("X-Admin-Proof", it) }
                 if (body != null) {
                     conn.requestMethod = "POST"
                     conn.doOutput = true
@@ -513,9 +579,21 @@ class Api(context: Context) {
      * saying why; a phone reported lost removes what the app keeps here and signs out.
      */
     suspend fun call(action: String, query: Map<String, String> = emptyMap(), body: JSONObject? = null): JSONObject {
+        // 4.45.0: a few more lists are kept for reading with no signal, as the iPhone app keeps them.
+        val kept = if (body == null) keptReadKey(action, query) else null
+        if (kept != null) {
+            val (r, savedAt) = callCached(action, query, kept)
+            if (savedAt != null && keptReadSaysSo(action)) keptCopyNotice = keptCopyText(savedAt)
+            return r
+        }
+        return send(action, query, body)
+    }
+
+    /** One action sent to the server with the current session (see [call]). */
+    private suspend fun send(action: String, query: Map<String, String> = emptyMap(), body: JSONObject? = null, waitMs: Int? = null): JSONObject {
         val sessionToken = token
         val (status, json) = try {
-            raw(action, query, body, sessionToken)
+            raw(action, query, body, sessionToken, waitMs)
         } catch (e: ApiException) {
             if (token != sessionToken) throw ApiException("Your account changed. Please reload this screen.")
             throw e
@@ -533,7 +611,68 @@ class Api(context: Context) {
         if (!json.optBoolean("ok", status in 200..299) || status !in 200..299) {
             throw ApiException(json.optString("error").ifEmpty { if (status >= 500) "Something went wrong on the server. Nothing was saved." else "Unexpected response from the server." }, status, reply = json)
         }
+        // The server answers again: nothing on screen is a kept copy any more.
+        if (keptCopyNotice != null) keptCopyNotice = null
         return json
+    }
+
+    /* ---------- Administration (4.45.0) ---------- */
+
+    /**
+     * One administration action (admin_sections, admin_section, admin_save, admin_proof, admin_proof_status,
+     * admin_update_status, admin_update), sent once. It goes straight to the server: its answer is never
+     * kept on the phone (no offline copy), it is never queued for later, never sent a second time by the
+     * app, and nothing of the request or the answer is written anywhere (the app keeps no request log).
+     * [waitMs]: how long to wait for the answer (an install runs for minutes).
+     */
+    suspend fun admin(action: String, query: Map<String, String> = emptyMap(), body: JSONObject? = null, waitMs: Int = AdminRules.WAIT_MS): JSONObject {
+        require(action.startsWith("admin_")) { "not an administration action" }
+        val reply = try { send(action, query, body, waitMs) } catch (e: ApiException) { e.reply?.let { proofUsedUp(action, it) }; throw e }
+        // The server tells the proof's id once, in the answer that says "proved". A password step ends the
+        // proof before it and brings no id: nothing is held until its code is accepted.
+        if (action == "admin_proof") adminProofId = reply.optString("proof_id").takeIf { reply.optBoolean("proved") && AdminRules.isProofId(it) }
+        else proofUsedUp(action, reply)
+        return reply
+    }
+
+    /**
+     * An answer that says nothing is proved (a single-use step used the proof, it ran out, or the
+     * server asks for it again): the id is of no more use and is forgotten, so the next step that
+     * needs a proof asks for one.
+     */
+    private fun proofUsedUp(action: String, reply: JSONObject) {
+        if (action == "admin_proof") return
+        val p = reply.optJSONObject("proof")
+        if (reply.optBoolean("proof_required") || (p != null && !p.optBoolean("proved"))) adminProofId = null
+    }
+
+    /**
+     * The id of this app session's proof of identity for administration, as the server told it. In
+     * memory only: it is in no store, draft, copy, saved state or log, and it is dropped when the app
+     * locks (the time away in the background), on sign-out and with the account. Without it the
+     * server treats nothing as proved, so the proof is simply asked again.
+     */
+    @Volatile private var adminProofId: String? = null
+
+    fun dropAdminProof() { adminProofId = null }
+
+    /**
+     * An install or restore this phone started and has not yet read the end of: the step, the version
+     * and the time only (see [UpdateStarted]), so that coming back after a lost connection or a closed
+     * app, Software update says what happened. Removed once that is said, and with the account.
+     */
+    var adminUpdateStarted by mutableStateOf(UpdateStarted.parse(store.string(ADMIN_UPDATE_KEY), store.int("userId")))
+        private set
+
+    fun noteAdminUpdateStarted(step: String, version: String) {
+        val s = UpdateStarted(step, version, System.currentTimeMillis(), userId)
+        adminUpdateStarted = s
+        try { store.putNow(ADMIN_UPDATE_KEY, s.toJson()) } catch (e: Exception) { }
+    }
+
+    fun clearAdminUpdateStarted() {
+        adminUpdateStarted = null
+        try { store.remove(ADMIN_UPDATE_KEY) } catch (e: Exception) { }
     }
 
     /**
@@ -544,23 +683,36 @@ class Api(context: Context) {
      */
     suspend fun callCached(action: String, query: Map<String, String> = emptyMap(), cacheKey: String): Pair<JSONObject, Long?> {
         val owner = userId
-        val key = "cache.$owner.$cacheKey"
+        // 4.45.0: the client list of each caseload chosen has its own copy, as on the iPhone.
+        val key = "cache.$owner." + caseloadCacheKey(action, query, cacheKey)
         // Read before asking: signing out or a wipe meanwhile moves it on, and the reply is then not kept.
         val generation = store.cacheGeneration
         return try {
-            val r = call(action, query)
-            if (owner > 0 && owner == userId && store.phoneCanKeepClientData) {
+            val r = send(action, query)
+            // 4.45.0: only while the account that asked is still the one signed in (not after sign-out or an ended session).
+            if (owner > 0 && owner == keptAccount && store.phoneCanKeepClientData) {
                 // Off the main thread, and only the 30 client records most recently opened (4.27.0).
                 store.putCached(key, JSONObject().put("savedAt", System.currentTimeMillis()).put("data", r).toString(), generation)
+                // 4.45.0: the home-screen widget and "Today's sessions" follow the schedule as last loaded from the
+                // server (times and check-in marks only, never a name).
+                if (action == "schedule") try {
+                    TodayWidget.save(appContext, TodayRules.fromSchedule(parseSchedule(r), owner, serverZone, System.currentTimeMillis()))
+                } catch (x: Exception) { }
             }
             r to null
         } catch (e: ApiException) {
             if (!e.network) { if (e.status == 403 || e.status == 404) store.remove(key); throw e }
             val saved = store.cached(key).takeIf { it.isNotEmpty() && owner > 0 && store.phoneCanKeepClientData } ?: throw e
             val o = try { JSONObject(saved) } catch (x: Exception) { throw e }
+            // 4.45.0: one rule on every device: a copy older than 14 days is not shown (it is removed at the next start).
+            if (!CachePolicy.usable(o.optLong("savedAt"), System.currentTimeMillis())) throw e
             (o.optJSONObject("data") ?: throw e) to o.optLong("savedAt")
         }
     }
+
+    private fun keptCopyText(savedAt: Long): String =
+        "No connection. Lists that could not be loaded show the copy kept on this phone at " +
+            org.casemanagement.app.ui.momentWords(savedAt) + ", so they may be out of date."
 
     /**
      * A client's document, saved in the app's own temporary folder (removed at sign-out) so
@@ -702,6 +854,8 @@ class Api(context: Context) {
 
     /** 4.34.0: told of each sign-in (the app lock unlocks). */
     var onSignedIn: (() -> Unit)? = null
+    /** 4.45.0: told when the account leaves this phone (sign-out, a lost-phone wipe): nothing is left to lock. */
+    var onSignedOut: (() -> Unit)? = null
 
     /** Name, permissions and the organisation's lists; after sign-in and on each start. */
     suspend fun refreshMe() {
@@ -718,7 +872,14 @@ class Api(context: Context) {
         aiRedaction = m.aiRedaction
         accessHold = m.accessHold
         serverVersion = m.serverVersion
+        quizzesEnabled = m.quizzesEnabled
+        if (m.quizzesEnabled != null) store.put("userQuizzes", if (m.quizzesEnabled) "1" else "0") else store.remove("userQuizzes")
+        sessionLimits = m.sessionLimits
+        if (m.sessionLimits != null) store.put("sessionLimits", m.sessionLimits.toJson().toString()) else store.remove("sessionLimits")
         orgName = m.org
+        recording = m.recording
+        meRead = true; store.put("recordingDraft", aiHas("draft"))
+        if (m.recording != null) store.put("recordingSettings", m.recording.toJson().toString()) else store.remove("recordingSettings")
         m.timezone?.takeIf { java.util.TimeZone.getAvailableIDs().contains(it) }?.let { serverZone = it; store.put("serverZone", it); org.casemanagement.app.ui.serverZoneId = it }
         permsLoaded = true; store.put("userPermsLoaded", true)
         try {
@@ -764,6 +925,7 @@ class Api(context: Context) {
         // 4.28.0: and the server that refused it, the only one it is ever sent to again.
         store.put(REFUSED_SERVER_KEY, base)
         token = ""; store.remove("apiToken")
+        adminProofId = null
     }
 
     private val refusedCheck = Mutex()
@@ -797,17 +959,34 @@ class Api(context: Context) {
         reauthRequired = false; sessionNotice = null; syncNotice = null
         store.removePrefix("cache.")
         clearIdentity(keepQueue = true)
+        onSignedOut?.invoke()
         if (old.isNotEmpty()) scope.launch { try { raw("logout", emptyMap(), JSONObject(), old) } catch (e: Exception) { } }
     }
 
     private fun clearIdentity(keepQueue: Boolean = true) {
         docsFolder.deleteRecursively()
+        // 4.45.0: recordings go with the account (sign-out, a lost-phone wipe, another server), as on the iPhone;
+        // one being made is stopped first.
+        RecordingService.abandon(appContext)
+        // 4.45.0: reminders scheduled or shown go too (the setting itself stays, as on the iPhone).
+        Reminders.clearScheduled(appContext)
+        // 4.45.0: the day's summary behind the home-screen widget goes with the account.
+        TodayWidget.clear(appContext)
+        expiredNotice = null; keptCopyNotice = null
+        adminUpdateStarted = null; store.remove(ADMIN_UPDATE_KEY)
+        adminProofId = null
+        Transcriptions.cancel()
+        recordings.deleteAll()
+        recording = null
         // 4.37.0: client text the app copied goes from the clipboard at sign-out.
         org.casemanagement.app.ui.ClipGuard.clear()
+        // 4.45.0: how a save ended, still waiting to be said to the account that left, is said to nobody.
+        org.casemanagement.app.ui.Flash.forget()
         endInPerson()
         clearSigning(withKept = !keepQueue)
-        perms = emptyList(); permsLoaded = false; scoped = false; aiEnabled = false; aiFeatures = emptyList(); accessHold = emptyList(); serverVersion = null
-        store.remove("userPerms", "userPermsLoaded", "userScoped", "formOptions", "formNumbers")
+        perms = emptyList(); permsLoaded = false; scoped = false; aiEnabled = false; aiFeatures = emptyList(); accessHold = emptyList(); serverVersion = null; meRead = false
+        quizzesEnabled = null
+        store.remove("userPerms", "userPermsLoaded", "userScoped", "formOptions", "formNumbers", "recordingSettings", "recordingDraft", "userQuizzes")
         if (!keepQueue) store.remove(QUEUE_KEY)
         pendingSync = ownPending(loadQueue())
     }
@@ -819,10 +998,14 @@ class Api(context: Context) {
     /** [old]: the session the server answered "wipe" to (the current one, or one it refused earlier). */
     fun wipeThisPhone(old: String = token) {
         wipes++
+        // 4.45.0: nobody is signed in before the store is emptied, so a write on its way in finds no account to write for.
+        token = ""; userId = 0
         val cleared = store.wipeExceptServer()
-        token = ""; userId = 0; userName = ""; reauthRequired = false; syncNotice = null
+        userName = ""; reauthRequired = false; syncNotice = null
+        sessionLimits = null
         clearIdentity(keepQueue = false)
-        val docsGone = !docsFolder.exists()
+        onSignedOut?.invoke()
+        val docsGone = !docsFolder.exists() && !java.io.File(appContext.noBackupFilesDir, RecordingStore.FOLDER).exists()
         sessionNotice = "This phone was reported lost, so the app removed what it kept here."
         // The server keeps answering "wipe" until told it is done (4.27.0): told with that session, errors
         // aside, and only once everything is removed; otherwise it is asked again next time.
@@ -891,6 +1074,8 @@ class Api(context: Context) {
         val done = mutableSetOf<String>()
         val refused = mutableMapOf<String, String>()
         var transient: String? = null
+        // Whether the server answered at all in this pass (even with a refusal): only then is anything removed for its age.
+        var reached = false
         for (item in queueLock.withLock { loadQueue() }) {
             if (token != sessionToken || userId != owner) break
             if (item.optInt("owner") != owner) continue
@@ -902,6 +1087,7 @@ class Api(context: Context) {
                 if (e.status in 300..399) transient = e.message
                 break
             }
+            reached = true
             when {
                 status == 401 -> { if (json.optBoolean("wipe")) wipeThisPhone() else expireSession(); break }
                 status in 200..299 && json.optBoolean("ok") -> done.add(item.optString("id"))
@@ -923,8 +1109,11 @@ class Api(context: Context) {
             val q = loadQueue()
             q.removeAll { it.optInt("owner") == owner && done.contains(it.optString("id")) }
             for (item in q) refused[item.optString("id")]?.let { if (item.optInt("owner") == owner) item.put("lastError", it) }
-            saveQueue(q)
-            q
+            // 4.45.0: once the server was reached, entries still here after 30 days are removed (every account's:
+            // client text is not kept on the phone indefinitely) and this account is told once, as on the iPhone.
+            val left = if (reached && token == sessionToken) expireQueue(q, owner) else q
+            saveQueue(left)
+            left
         }
         val firstRefused = current.firstOrNull { it.optInt("owner") == owner && it.has("lastError") }
         syncNotice = transient ?: firstRefused?.let {
@@ -932,9 +1121,26 @@ class Api(context: Context) {
         }
     }
 
+    /**
+     * Removes entries not sent within 30 days from [q] and says once what went for [owner]. How many of
+     * another account's went is kept as a count only, and told to that account at its next upload.
+     */
+    private fun expireQueue(q: List<JSONObject>, owner: Int): List<JSONObject> {
+        val x = QueueRules.expire(q, owner, System.currentTimeMillis())
+        for ((other, n) in x.others) store.put(EXPIRED_COUNT_KEY + other, store.int(EXPIRED_COUNT_KEY + other) + n)
+        val earlier = store.int(EXPIRED_COUNT_KEY + owner)
+        if (earlier > 0) store.remove(EXPIRED_COUNT_KEY + owner)
+        QueueRules.expiredNotice(x.ownLabels, earlier)?.let { expiredNotice = it }
+        return x.kept
+    }
+
     companion object {
         const val QUEUE_KEY = "offlineQueue"
+        /** 4.45.0: how many of an account's offline entries were removed for their age while another account was signed in. */
+        const val EXPIRED_COUNT_KEY = "expiredOfflineEntries."
         const val SIGNING_KEY = "inPersonSigning"
+        /** 4.45.0: see [adminUpdateStarted]. */
+        const val ADMIN_UPDATE_KEY = "adminUpdateStarted"
         const val PREPARED_KEY = "preparedSignatures"
         const val KEPT_KEY = "keptSignatures"
         const val NO_CONNECTION = "No connection to the server. Check your signal and try again."

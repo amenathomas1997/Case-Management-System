@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4.45.0 (1.4.4): the home-screen widget at a large text size (the phone's font scale of 1.3 or more).
+     Two lines share the widget's height: how many sessions, then the next start with whether it is checked
+     in. Each line fits its text to the room it has (never under 11sp, never over its usual size at the
+     chosen text size), so nothing is cut off at the widget's edge; a larger widget gives larger text.
+     The same ids as widget_today.xml, the same single stop for TalkBack. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:contentDescription="@string/widget_today_name"
+    android:minHeight="48dp"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <TextView
+        android:id="@+id/widget_count"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:autoSizeMaxTextSize="16sp"
+        android:autoSizeMinTextSize="11sp"
+        android:autoSizeStepGranularity="1sp"
+        android:autoSizeTextType="uniform"
+        android:gravity="center_vertical"
+        android:importantForAccessibility="no"
+        android:text="@string/widget_not_loaded"
+        android:textColor="@color/widget_text"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_next"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:autoSizeMaxTextSize="14sp"
+        android:autoSizeMinTextSize="11sp"
+        android:autoSizeStepGranularity="1sp"
+        android:autoSizeTextType="uniform"
+        android:gravity="center_vertical"
+        android:importantForAccessibility="no"
+        android:textColor="@color/widget_text"
+        android:visibility="gone" />
+</LinearLayout>

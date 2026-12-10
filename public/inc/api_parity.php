@@ -115,7 +115,7 @@ if (!function_exists('api_idem_begin')) {
  */
 if (in_array($action ?? '', API_IDEM_ACTIONS, true) && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $idemCreates = match ($action) {
-        'save_client', 'save_kb', 'save_task', 'save_credential', 'at_save' => (int)($input['id'] ?? 0) <= 0,
+        'save_client', 'save_kb', 'save_task', 'save_credential', 'at_save', 'save_quiz' => (int)($input['id'] ?? 0) <= 0,
         'save_track' => (int)($input['id'] ?? $_GET['id'] ?? 0) <= 0,
         'device_request_update' => ($input['op'] ?? '') === 'add_quote',
         'cohort_member' => ($input['op'] ?? '') !== 'remove',
@@ -136,6 +136,8 @@ if (in_array($action ?? '', API_IDEM_ACTIONS, true) && ($_SERVER['REQUEST_METHOD
         if ($idemPrev !== null && function_exists('api_437_repeat')) $idemPrev = api_437_repeat($action, $input, $userId, $idemPrev);
         // 4.38.0: and several invoices submitted, an authorization email read, started or dismissed (inc/api_438.php).
         if ($idemPrev !== null && function_exists('api_438_repeat')) $idemPrev = api_438_repeat($action, $input, $userId, $idemPrev);
+        // 4.45.0: and a practice quiz drafted, saved, copied or assigned (inc/api_445.php).
+        if ($idemPrev !== null && function_exists('api_445_repeat')) $idemPrev = api_445_repeat($action, $input, $userId, $idemPrev);
         if ($idemPrev !== null) out($idemPrev);
         $GLOBALS['API_IDEM_OPEN'] = [$action, $userId, $idemKey, $idemBody];
     }
@@ -913,7 +915,7 @@ case 'request_consent': {
             $newest = $nq->fetch();
             if ($newest && (int)$newest['id'] !== (int)$seen) {
                 $pdo->rollBack();
-                out(['ok' => false, 'error' => 'A consent form was already emailed to ' . $newest['guardian_name'] . ' at ' . fmt_datetime($newest['sent_at'])
+                out(['ok' => false, 'error' => 'A consent form was already emailed to ' . $newest['guardian_name'] . ' at ' . fmt_datetime_words($newest['sent_at'])
                     . ' (from another device, or by a colleague), so this one was not sent, and that link still works. Refresh, then send again if a new one is needed.', 'consent_changed' => true], 409);
             }
         }

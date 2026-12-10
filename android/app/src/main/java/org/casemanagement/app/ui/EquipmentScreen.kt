@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,13 +52,14 @@ fun EquipmentScreen(api: Api, nav: NavHostController) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Show(state, "equipment") { all ->
-        val list = all.filter { e -> q.isBlank() || listOfNotNull(e.name, e.category, e.serial, e.borrower).any { it.contains(q.trim(), ignoreCase = true) } }
+        // 4.45.0: the search also matches the status and the condition, as on the iPhone.
+        val list = all.filter { e -> equipmentMatches(q, e.name, e.category, e.serial, e.borrower, e.status, e.condition) }
         Page {
             NoticeText(notice)
             ErrorText(error)
             SecondaryButton("Add equipment") { adding = true }
             SecondaryButton("Reservations and waitlist") { nav.navigate("reservations") }
-            Field("Find equipment", q, { q = it }, hint = "name, category, serial or borrower")
+            Field("Find equipment", q, { q = it }, hint = "name, category, serial, borrower, status or condition")
             if (all.isEmpty()) Text("No equipment tracked yet. Use Add equipment to add an item.")
             else if (list.isEmpty()) Text("No equipment matches “${q.trim()}”.")
             // 4.37.0 (S2): retired items too, under Not available (last), as the website and the iPhone.
@@ -188,6 +188,7 @@ fun EquipmentDetailScreen(api: Api, id: Int, nav: NavHostController? = null) {
         val shown = interval ?: (d.intervalDays ?: 0).toString()
         Page {
             Heading(d.name, large = true)
+            ScreenTitle(d.name)
             NoticeText(notice)
             ListRow(listOf("Status: " + d.status))
             d.statusActions?.let { actions ->
@@ -197,7 +198,8 @@ fun EquipmentDetailScreen(api: Api, id: Int, nav: NavHostController? = null) {
                 }
                 if (d.status == "Retired") {
                     Text(RETIRED_ROW_TEXT)
-                    if (nav != null && api.can("clients")) SecondaryButton("Device reuse in AT services") { nav.navigate("at/reuse") }
+                    // 4.45.0: for every permission AT services lists modules for, as on the iPhone (the list itself says when reuse is not theirs).
+                    if (nav != null && AT_SERVICES_PERMISSIONS.any { api.can(it) }) SecondaryButton("Device reuse in AT services") { nav.navigate("at/reuse") }
                 }
                 ErrorText(statusError, focusKey = statusPresses)
                 if (askRetire) Confirm(retireConfirmTitle(d.name), retireConfirmText(d.name, d.retireText), "Retire ${d.name}",
@@ -401,7 +403,9 @@ private fun ReservationDialog(api: Api, fixedItem: Int, onDone: (String) -> Unit
         // 4.29.0: each problem on its own field; 4.30.0: all of them in the summary.
         fromError = if (from.isNotBlank() && !day.matches(from.trim())) "Needed from: enter a date such as ${showDate(today())}, or leave it empty." else null
         untilError = if (until.isNotBlank() && !day.matches(until.trim())) "Needed until: enter a date such as ${showDate(today())}, or leave it empty."
-            else if (until.isNotBlank() && until.trim() < today()) "Needed until cannot be in the past. Enter today or a later date, or leave it blank." else null
+            else if (until.isNotBlank() && until.trim() < today()) "Needed until cannot be in the past. Enter today or a later date, or leave it blank."
+            // 4.45.0: as the website and the iPhone, the end of the need cannot come before its start.
+            else if (fromError == null) neededUntilRule(from, until) else null
         when {
             fromError != null || untilError != null -> error = fromError ?: untilError
             else -> scope.launchSave({ busy = it }, { error = it }) {
@@ -466,6 +470,8 @@ private fun LendDialog(api: Api, e: EquipmentItem, onDone: (String) -> Unit, onC
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val list = clients.data ?: emptyList()
+                // 4.45.0: as on the website's scan page and the iPhone; the reserved client is not named here.
+                if (e.held) Text(LOAN_HELD_TEXT)
                 if (clients.loading) Text("Loading clients…")
                 ErrorText(clients.error, takeFocus = false)
                 Choice("Client", client, listOf("" to "Choose a client") + list.map { it.id.toString() to it.name }, required = true) { client = it }
@@ -514,6 +520,12 @@ fun FollowupsScreen(api: Api) {
     var chosenJson by rememberSaveable { mutableStateOf<String?>(null) }
     val chosen = remember(chosenJson) { chosenJson?.let { try { JSONObject(it) } catch (e: Exception) { null } } }
     var notice by remember { mutableStateOf<String?>(null) }
+    // 4.45.0: the 8:00 reminder follows the count as last loaded from the server: the account's own only, as the iPhone app.
+    val reminderContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(state.data) {
+        val (r, savedAt) = state.data ?: return@LaunchedEffect
+        if (savedAt == null) org.casemanagement.app.Reminders.scheduleFollowups(reminderContext, ownFollowupsDue(r, api.userId))
+    }
     Show(state, "device follow-ups") { (r, savedAt) ->
         Page {
             OfflineCopyNotice(savedAt)
@@ -544,10 +556,15 @@ fun FollowupsScreen(api: Api) {
 
 @Composable
 private fun FollowupDialog(api: Api, f: JSONObject, onDone: (String) -> Unit, onCancel: () -> Unit) {
-    var inUse by rememberSaveable { mutableStateOf("") }
-    var satisfaction by rememberSaveable { mutableStateOf("") }
-    var barriers by rememberSaveable { mutableStateOf("") }
-    var notes by rememberSaveable { mutableStateOf("") }
+    // 4.45.0: the unsaved answers are kept on this phone as they are typed (Drafts.kt), per follow-up, so a
+    // forced sign-in or a closed app does not lose them; cleared once it is recorded, moved, skipped or discarded.
+    val draft = rememberDraft(api, followupDraftKey(f.optInt("id")))
+    val kept = remember(draft) { followupFromDraft(draft.initial) }
+    var inUse by rememberSaveable { mutableStateOf(kept?.get(0) ?: "") }
+    var satisfaction by rememberSaveable { mutableStateOf(kept?.get(1) ?: "") }
+    var barriers by rememberSaveable { mutableStateOf(kept?.get(2) ?: "") }
+    var notes by rememberSaveable { mutableStateOf(kept?.get(3) ?: "") }
+    draft.Keep(followupDraftFields(inUse, satisfaction, barriers, notes))
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<String?>(null) }
@@ -563,11 +580,12 @@ private fun FollowupDialog(api: Api, f: JSONObject, onDone: (String) -> Unit, on
             if (op == "complete") {
                 b.put("in_use", inUse).put("barriers", barriers.trim()).put("notes", notes.trim())
                 satisfaction.toIntOrNull()?.let { b.put("satisfaction", it) }
-                onDone(saveOrQueue(api, "save_followup", b, "Device follow-up: " + f.optString("client_name"), "Follow-up recorded.").let { s ->
-                    followupRecordedWords(s.reply, s.message)
-                })
+                // 4.45.0: the draft goes with the save itself, in the scope that outlives this screen (Saving.kt, finishTogether).
+                val s = saveOrQueue(api, "save_followup", b, "Device follow-up: " + f.optString("client_name"), "Follow-up recorded.", settled = { draft.clear() })
+                onDone(followupRecordedWords(s.reply, s.message))
             } else {
-                val r = api.call("save_followup", body = b)
+                val r = api.writeAndSettle("Device follow-up: " + f.optString("client_name"), said = { if (op == "skip") "Follow-up skipped." else "Follow-up moved 14 days later." },
+                    settled = { draft.clear() }) { api.call("save_followup", body = b) }
                 // already: an earlier press (or try) moved it; nothing moved twice.
                 onDone(if (op == "skip") "Follow-up skipped." else if (r.optBoolean("already")) r.str("message") ?: "This follow-up was already moved 14 days later." else "Follow-up moved 14 days later.")
             }
@@ -576,10 +594,12 @@ private fun FollowupDialog(api: Api, f: JSONObject, onDone: (String) -> Unit, on
     val gate = rememberGate(stillNeeded(missingNames("Still in use?" to inUse.isEmpty())))
     AlertDialog(
         // 4.29.0: not closed while saving (Back or a tap outside), so the entry is never left half-sent.
-        onDismissRequest = { if (!busy) onCancel() },
+        // 4.45.0: reached only when nothing was typed or Discard was chosen, so the kept copy goes too.
+        onDismissRequest = { if (!busy) { draft.discard(); onCancel() } }, discardWhat = "this follow-up for $equipment", busy = busy,
         title = { Text(f.optString("client_name") + ": " + f.optString("equipment_name"), modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (kept != null) DraftRestoredNotice(draft, FOLLOWUP_RESTORED)
                 Choice("Still in use?", inUse, listOf("" to "Not answered") + FOLLOWUP_ANSWERS, required = true) { inUse = it }
                 Choice("How satisfied", satisfaction, listOf("" to "Not answered") + (1..5).map { it.toString() to "$it of 5" }) { satisfaction = it }
                 Field("Anything in the way", barriers, { barriers = it }, hint = "optional")
@@ -594,12 +614,14 @@ private fun FollowupDialog(api: Api, f: JSONObject, onDone: (String) -> Unit, on
         confirmButton = { TextButton(enabled = !busy, onClick = {
             if (gate.check(stillNeeded(missingNames("Still in use?" to inUse.isEmpty())))) { if (inUse == "no") asking = "no" else send("complete") }
         }) { Text(if (busy) "Saving…" else "Record") } },
-        dismissButton = { TextButton(enabled = !busy, onClick = onCancel) { Text("Cancel") } },
+        // 4.45.0: Cancel with something typed asks first, as the iPhone does; discarding removes the kept copy too.
+        dismissButton = { TextButton(enabled = !busy, onClick = { if (barriers.isNotBlank() || notes.isNotBlank()) asking = "discard" else { draft.discard(); onCancel() } }) { Text("Cancel") } },
     )
     // 4.34.0: a "No" and a skip are asked about first, naming the device and the client.
     when (asking) {
         "no" -> Confirm("Record that $equipment is no longer in use?", "Record that $equipment is no longer in use by $client? This adds a case note and a follow-up task, and a recorded follow-up cannot be changed.",
             "Record it", { send("complete") }, { asking = null })
+        "discard" -> Confirm(discardTitle("this follow-up for $equipment"), DISCARD_TEXT, DISCARD_YES, { draft.discard(); onCancel() }, { asking = null }, no = DISCARD_NO)
         "skip" -> Confirm("Skip this follow-up?", "Skip the ${f.optInt("interval_days")}-day follow-up for $client, $equipment?", "Skip it", { send("skip") }, { asking = null })
     }
 }

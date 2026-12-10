@@ -116,19 +116,27 @@ function en(string $text): string {
 function t(string $copy): string {
     if (page_lang() !== 'es') return h($copy);
     $map = translations();
-    static $pattern = null, $built = -1;
-    if ($pattern === null || $built !== ($GLOBALS['TRANSLATIONS_VERSION'] ?? 0)) {
+    // The whole copy is a phrase of the map (most calls): the pattern below would match all of it.
+    if (isset($map[$copy])) return '<span lang="es">' . h($map[$copy]) . '</span>';
+    static $keys = null, $built = -1;
+    if ($keys === null || $built !== ($GLOBALS['TRANSLATIONS_VERSION'] ?? 0)) {
         $built = $GLOBALS['TRANSLATIONS_VERSION'] ?? 0;
         // Only longer phrases join the fragment pattern, and only at word
         // boundaries. A key that is a single word ('with', 'free', 'Other') is
         // translated only when it is the whole copy: as a fragment it would
         // chop unrelated English copy (an administrator's own label) into
         // mixed-language pieces. Exact lookups still use __().
-        $keys = array_filter(array_keys($map), fn($k) => mb_strlen($k) >= 4 && preg_match('/[^\p{L}]/u', $k));
+        $keys = array_values(array_filter(array_keys($map), fn($k) => mb_strlen($k) >= 4 && preg_match('/[^\p{L}]/u', $k)));
         usort($keys, fn($a, $b) => strlen($b) <=> strlen($a));
-        $pattern = '~((?<![A-Za-z])(?:' . implode('|', array_map(fn($k) => preg_quote($k, '~'), $keys)) . ')(?![A-Za-z]))~u';
     }
-    $parts = preg_split($pattern, $copy, -1, PREG_SPLIT_DELIM_CAPTURE);
+    // 4.45.0: only the phrases that occur in this copy join the pattern. One pattern of every
+    // phrase grew past what the regular-expression engine compiles ("regular expression is too
+    // large") once a page registered enough phrases of its own (the Spanish help page), and
+    // then nothing on that page was translated. A phrase that is not in the copy could never
+    // match, so what is translated, and in what order, is unchanged.
+    $found = array_filter($keys, fn($k) => str_contains($copy, (string)$k));
+    $parts = $found ? preg_split('~((?<![A-Za-z])(?:' . implode('|', array_map(fn($k) => preg_quote((string)$k, '~'), $found)) . ')(?![A-Za-z]))~u', $copy, -1, PREG_SPLIT_DELIM_CAPTURE) : [$copy];
+    if ($parts === false) $parts = [$copy];   // never a page without its text
     $out = '';
     foreach ($parts as $part) {
         if (isset($map[$part])) $out .= '<span lang="es">' . h($map[$part]) . '</span>';

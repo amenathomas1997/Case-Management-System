@@ -91,8 +91,10 @@ struct ReferralDetail: Decodable {
     let contactFirst: String?
     let consentConfirmed: Bool?
     let preetsServices: String?
+    /// 4.45.0: the reference number the referrer was given (nil when the server sends none).
+    let reference: String?
 
-    private enum CodingKeys: String, CodingKey { case id, reason, noteType, subject, body, counselorName, counselorAgency, counselorEmail, counselorPhone, clientName, clientDob, clientPhone, clientEmail, clientAddress, status, assignedTo, assignedName, clientId, createdAt, referralSource, incomeBracket, quotedFee, school, gradeLevel, guardianName, guardianPhone, relationship, contactFirst, consentConfirmed, preetsServices }
+    private enum CodingKeys: String, CodingKey { case reference, id, reason, noteType, subject, body, counselorName, counselorAgency, counselorEmail, counselorPhone, clientName, clientDob, clientPhone, clientEmail, clientAddress, status, assignedTo, assignedName, clientId, createdAt, referralSource, incomeBracket, quotedFee, school, gradeLevel, guardianName, guardianPhone, relationship, contactFirst, consentConfirmed, preetsServices }
     // Tolerant decode: a self-referral nulls the counselor fields; that must not blank the
     // referral detail screen. Only id is required.
     init(from d: Decoder) throws {
@@ -131,6 +133,8 @@ struct ReferralDetail: Decodable {
         else if let text = try? c.decode(String.self, forKey: .consentConfirmed) { consentConfirmed = text == "1" }
         else { consentConfirmed = nil }
         preetsServices = try? c.decodeIfPresent(String.self, forKey: .preetsServices)
+        let ref = ((try? c.decodeIfPresent(String.self, forKey: .reference)) ?? nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        reference = (ref ?? "").isEmpty ? nil : ref
     }
 
     var isSelfReferral: Bool { referralSource == "self" }
@@ -149,6 +153,8 @@ struct ConvertReferralResponse: Decodable {
     let clientEmailHeld: Bool?
     /// True (3.0.21 servers) when the client's email was copied but waits for staff to confirm it.
     let clientEmailUnconfirmed: Bool?
+    /// 4.45.0: the client record made, opened straight away (nil from a server that does not say).
+    let clientId: Int?
 }
 
 struct ReferralDetailResponse: Decodable {
@@ -289,11 +295,13 @@ struct ReferralsView: View {
                 OpenButton(value: ReferralsRoute.waitlist) {
                     Label("Waitlist", systemImage: "list.bullet.clipboard")
                 }
+                .macHelp("Waitlist")
                 // Managing counselor portal access needs the admin permission (as on the server).
                 if api.can("admin") {
                     OpenButton(value: ReferralsRoute.counselors) {
                         Label("Counselor portal", systemImage: "person.crop.rectangle.badge.plus")
                     }
+                    .macHelp("Counselor portal")
                 }
             }
             .routeDestination(for: ReferralsRoute.self) { route in
@@ -353,6 +361,9 @@ func referralsCountSentence(_ status: String, count: Int) -> String {
     return "\(count) \(kind)referral\(count == 1 ? "" : "s")."
 }
 
+/// 4.45.0: the client record a referral became, opened from the referral on the Mac.
+struct ReferralClientRoute: Hashable { let clientId: Int }
+
 struct ReferralDetailView: View {
     @EnvironmentObject var api: API
     let referralId: Int
@@ -370,6 +381,14 @@ struct ReferralDetailView: View {
     @State private var error: String?
     @State private var confirmation: String?
     @State private var showConvertConfirm = false
+    /// 4.45.0: closing can email the referrer, and an email cannot be unsent, so it asks first.
+    @State private var showCloseConfirm = false
+    /// 4.45.0: the client record made by Convert, opened as soon as it exists.
+    @State private var convertedClientId: Int?
+    static func closeReferralTitle(_ name: String) -> String { "Close the referral for \(name)?" }
+    static func closeReferralText(_ reason: String) -> String {
+        "Reason: \(reason). The referrer may be emailed that it was closed, and that email cannot be unsent. The referral itself can be reopened."
+    }
     /// The converter has checked the counselor email from the public form (as the website's
     /// tick box): only then is it made the counselor of record that receives reports.
     @State private var confirmCounselorEmail = false
@@ -411,6 +430,7 @@ struct ReferralDetailView: View {
                     LabeledContent("Status", value: detail.status)
                         .accessibilityFocused($statusFocused)
                     LabeledContent("Received", value: formatDateTime(detail.createdAt))
+                    if let reference = detail.reference { LabeledContent("Reference number", value: reference) }
                     LabeledContent("Reason", value: detail.reason)
                     LabeledContent("Type", value: detail.noteType)
                     VStack(alignment: .leading, spacing: 4) {
@@ -422,7 +442,7 @@ struct ReferralDetailView: View {
                 if detail.isSelfReferral {
                     HeadedSection("Self-referral") {
                         LabeledContent("Source", value: "Referred themselves")
-                        LabeledContent("Income", value: detail.incomeBracket ?? "—")
+                        LabeledContent("Income", value: detail.incomeBracket ?? "Not given")
                         LabeledContent("Fee determination", value: detail.feeText)
                     }
                 } else if detail.source == "counselor" {
@@ -440,16 +460,16 @@ struct ReferralDetailView: View {
                         if !detail.counselorEmail.isEmpty { LabeledContent("Email", value: detail.counselorEmail) }
                         if !detail.counselorPhone.isEmpty { LabeledContent("Phone", value: detail.counselorPhone) }
                         if detail.source == "school" {
-                            LabeledContent("School", value: (detail.school ?? "").isEmpty ? "—"
+                            LabeledContent("School", value: (detail.school ?? "").isEmpty ? "Not given"
                                            : detail.school! + ((detail.gradeLevel ?? "").isEmpty ? "" : " · Grade \(detail.gradeLevel!)"))
-                            LabeledContent("Parent/guardian", value: (detail.guardianName ?? "").isEmpty ? "—"
+                            LabeledContent("Parent/guardian", value: (detail.guardianName ?? "").isEmpty ? "Not given"
                                            : detail.guardianName! + ((detail.guardianPhone ?? "").isEmpty ? "" : " · \(detail.guardianPhone!)"))
                             if let services = detail.preetsServices, !services.isEmpty {
                                 LabeledContent("Pre-ETS services", value: services)
                             }
                         }
                         if detail.source == "family" {
-                            LabeledContent("Relationship", value: (detail.relationship ?? "").isEmpty ? "—" : detail.relationship!)
+                            LabeledContent("Relationship", value: (detail.relationship ?? "").isEmpty ? "Not given" : detail.relationship!)
                             LabeledContent("Contact first", value: detail.contactFirst == "referrer" ? "The referrer" : "The client")
                         }
                         LabeledContent("Consent", value: detail.consentConfirmed == true
@@ -459,7 +479,7 @@ struct ReferralDetailView: View {
                 }
                 HeadedSection("Prospective client") {
                     LabeledContent("Name", value: detail.clientName)
-                    if let dob = detail.clientDob { LabeledContent("DOB", value: formatDate(dob)) }
+                    if let dob = detail.clientDob { LabeledContent("Date of birth", value: formatDate(dob)) }
                     if let phone = detail.clientPhone, !phone.isEmpty { LabeledContent("Phone", value: phone) }
                     if let email = detail.clientEmail, !email.isEmpty { LabeledContent("Email", value: email) }
                     if let address = detail.clientAddress, !address.isEmpty { LabeledContent("Address", value: address) }
@@ -491,7 +511,7 @@ struct ReferralDetailView: View {
                                     // 4.29.0: the explanation is the switch's hint, not a stop of its own.
                                     // 4.44.0: on the Mac (where a hint is spoken late or not at all)
                                     // the visible explanation is read instead.
-                                    .accessibilityHint(Platform.isMac ? "" : Self.counselorEmailHelp)
+                                    .helpInLabel(Platform.isMac ? "" : Self.counselorEmailHelp, label: "I have confirmed that \(detail.counselorEmail.trimmingCharacters(in: .whitespacesAndNewlines)) belongs to this person's VR counselor")
                                 Text(Self.counselorEmailHelp)
                                     .font(.caption).foregroundStyle(Color.secondaryText)
                                     .accessibilityHidden(!Platform.isMac)
@@ -501,6 +521,10 @@ struct ReferralDetailView: View {
                             .font(.body.weight(.semibold))
                     } else {
                         Text("Converted to a client record ✓").foregroundStyle(Color.brandTeal)
+                        // 4.45.0: the record it became, one step away.
+                        if let cid = detail.clientId, cid > 0, api.can("clients") {
+                            Button("Open \(detail.clientName)'s client record") { convertedClientId = cid }
+                        }
                     }
                 }
                 // A repeat referral joins the record already on file (3.0.35 servers).
@@ -509,7 +533,7 @@ struct ReferralDetailView: View {
                         ScopedForEach("duplicate-client", duplicateClients) { dc in
                             Button("Attach to \(dc.name) (\(dc.status))") { attachTarget = dc }
                                 .disabled(busy)
-                                .accessibilityHint(Platform.isMac ? "" : Self.attachHelp)
+                                .helpInLabel(Platform.isMac ? "" : Self.attachHelp, label: "Attach to \(dc.name) (\(dc.status))")
                         }
                         if Platform.isMac {
                             Text(Self.attachHelp).font(.caption).foregroundStyle(Color.secondaryText)
@@ -524,12 +548,12 @@ struct ReferralDetailView: View {
                             ForEach(closeReasons, id: \.self) { Text($0).tag($0) }
                         }
                         CaptionedField(label: "Note for the record (required for Other; never emailed)", text: $closeNote)
-                        Button("Close referral") { Task { await closeReferral() } }
+                        Button("Close referral") { showCloseConfirm = true }
                             .disabled(busy || closeReason.isEmpty)
                             // A dimmed button says why (4.30.0).
-                            .accessibilityHint(Platform.isMac ? "" : (closeReason.isEmpty && !busy
+                            .helpInLabel(Platform.isMac ? "" : (closeReason.isEmpty && !busy
                                 ? "Choose a reason above first."
-                                : Self.closeHelp))
+                                : Self.closeHelp), label: "Close referral")
                         if closeReason.isEmpty {
                             Text("Close referral is turned on once a reason is chosen.")
                                 .font(.caption).foregroundStyle(Color.secondaryText)
@@ -571,6 +595,16 @@ struct ReferralDetailView: View {
         } message: {
             Text("A closed record is reopened to Pending Assessment, with the referral's intake note.")
         }
+        .confirmationDialog(Self.closeReferralTitle(detail?.clientName ?? "this person"), isPresented: $showCloseConfirm, titleVisibility: .visible) {
+            Button("Close the referral") { Task { await closeReferral() } }
+            Button("Keep it open", role: .cancel) {}
+        } message: {
+            Text(Self.closeReferralText(closeReason))
+        }
+        // On the stack's path on the Mac (the record's own rows open on it, and Go › Back
+        // returns here); pushed on the iPhone.
+        .opensCreated($convertedClientId, route: { ReferralClientRoute(clientId: $0) }) { id in ClientDetailView(clientId: id) }
+        .macRouteDestination(for: ReferralClientRoute.self) { route in ClientDetailView(clientId: route.clientId) }
         .screenRefreshable { await load() }
         .task { await load() }
         .disabled(busy)
@@ -767,7 +801,9 @@ struct ReferralDetailView: View {
             // Only `ok` is required; requiring the new client's id could report a completed
             // conversion as a failure. The held flags say what was not copied as it stood.
             let r: ConvertReferralResponse = try await api.call("convert_referral", body: payload)
-            var message = "Client created — find them on the Clients tab."
+            // 4.45.0: the new record opens next (it was "find them on the Clients tab").
+            let newId = (r.clientId ?? 0) > 0 && api.can("clients") ? r.clientId : nil
+            var message = newId != nil ? "Client record made. It is open now; Back returns to the referral." : "Client created — find them on the Clients tab."
             if r.counselorEmailHeld == true {
                 message += " The counselor's email is kept unconfirmed: no progress reports or portal link go to it until it is confirmed on the client's edit page on the website."
             }
@@ -781,7 +817,13 @@ struct ReferralDetailView: View {
             await load()
             onChanged()
             busy = false
-            await confirmAfterReload(confirmation!)
+            if let newId {
+                // Said once the record has opened: said before, the move would cut it off.
+                convertedClientId = newId
+                announceAfterDismiss(message)
+            } else {
+                await confirmAfterReload(confirmation!)
+            }
         } catch { showFormError(error.localizedDescription, in: &self.error) }
         busy = false
     }

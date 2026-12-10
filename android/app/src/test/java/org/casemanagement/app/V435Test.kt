@@ -230,11 +230,11 @@ class V435Test {
             "session_start":"2026-11-20 14:30:00","due_on":"2026-11-21","offered":[{"start_at":"2026-11-22 10:00:00"}],"details":"Mornings please"}""")
         val lines = requestRowLines(q)
         assertEquals("Synthetic Client: Reschedule", lines[0])
-        assertTrue(lines.any { it.startsWith("session Fri, Nov 20") })
+        assertTrue(lines.any { it.startsWith("session Friday, November 20") })
         assertTrue(lines.any { it == "due Saturday, November 21, 2026" })
-        assertTrue(lines.any { it.startsWith("Offered: Sun, Nov 22") })
+        assertTrue(lines.any { it.startsWith("Offered: Sunday, November 22") })
         assertEquals("Mornings please", lines.last())
-        assertEquals("New, Wed, Nov 18, 9:00 AM", lines[1])
+        assertEquals("New, Wednesday, November 18, 9:00 AM", lines[1])
         // No date sent: the status alone, never "New, ".
         assertEquals(listOf("A: B", "New"), requestRowLines(JSONObject("""{"client_name":"A","type_label":"B","status":"New"}""")))
     }
@@ -329,9 +329,9 @@ class V435Test {
             trackTitle = "Braille basics", editor = "Pat Example", updatedAt = "2026-11-19 11:00:00")
         val lines = noteRowLines(n)
         assertEquals("Session on Nov 19", lines[0])
-        assertEquals("Case Note, BIRP, Thu, Nov 19, 10:00 AM, by Sam Synthetic", lines[1])
+        assertEquals("Case Note, BIRP, Thursday, November 19, 10:00 AM, by Sam Synthetic", lines[1])
         assertEquals("Track: Braille basics", lines[2])
-        assertEquals("Edited by Pat Example on Thu, Nov 19, 11:00 AM", lines[3])
+        assertEquals("Edited by Pat Example on Thursday, November 19, 11:00 AM", lines[3])
         assertEquals(2, noteRowLines(NoteItem(2, "Plain", "Case Note", "2026-11-19 10:00:00", null, "")).size)
     }
 

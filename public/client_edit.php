@@ -494,8 +494,10 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
   $formOrig = $freshOrig ?? ($_SERVER['REQUEST_METHOD'] === 'POST' && is_string($_POST['orig'] ?? null) ? $_POST['orig'] : json_encode(client_edit_snapshot($client))); ?>
   <input type="hidden" name="orig" value="<?= h(is_string($formOrig) ? $formOrig : (string)json_encode($formOrig)) ?>">
   <?php endif; ?>
+  <?php // 4.45.0: each group's legend is also a heading (2.4.10), as on the referral form: H or the
+  // headings list jumps between the groups of this long form, with no extra line or stop. ?>
   <fieldset>
-    <legend>Demographics</legend>
+    <legend><h2 class="legend-h">Demographics</h2></legend>
     <div class="field">
       <label for="name">Full name <span aria-hidden="true">*</span><span class="visually-hidden"> (required)</span></label>
       <input type="text" id="name" name="name" required value="<?= $v('name') ?>"
@@ -543,7 +545,7 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
   </fieldset>
 
   <fieldset>
-    <legend>Case type</legend>
+    <legend><h2 class="legend-h">Case type</h2></legend>
     <div class="field">
       <label for="client_type">Client type <span class="hint">VR = vocational rehabilitation. Pre-ETS = student with a disability receiving pre-employment transition services (Section 113)</span></label>
       <select id="client_type" name="client_type"><?= select_options(cms_choices('client_types', $client['client_type'] ?? null), $raw('client_type') ?? $client['client_type'] ?? 'VR') ?></select>
@@ -555,7 +557,7 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
   </fieldset>
 
   <fieldset>
-    <legend>Case status</legend>
+    <legend><h2 class="legend-h">Case status</h2></legend>
     <div class="field">
       <label for="status">Status<?php if ($client): ?> <span class="hint">Closing the case (any Closed status) emails the client an outcome survey when you save, unless one was sent in the last 30 days.</span><?php endif; ?></label>
       <select id="status" name="status"<?= $client ? ' data-was="' . h($client['status']) . '"' : '' ?>><?= select_options(cms_choices('client_statuses', $client['status'] ?? null), $raw('status') ?? $client['status'] ?? 'Pending Assessment') ?></select>
@@ -565,7 +567,7 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
     $cv = fn(string $k): string => h($raw($k) ?? '');
     $showClosure = str_starts_with((string)($raw('status') ?? ''), 'Closed') && ($raw('status') !== ($client['status'] ?? null)) || array_filter(array_keys(form_errors()), fn($k) => str_starts_with((string)$k, 'closure_')); ?>
     <fieldset id="closure-fields"<?= $showClosure ? '' : ' hidden disabled' ?>>
-      <legend>Closing the case</legend>
+      <legend><h3 class="legend-h">Closing the case</h3></legend>
       <?php if ($client && ($loose = closure_checklist((int)$client['id']))): ?>
       <p><strong>Still open on this record:</strong></p>
       <ul><?php foreach ($loose as [$txt, $href]): ?><li><a href="<?= h($href) ?>"><?= h($txt) ?></a></li><?php endforeach; ?></ul>
@@ -650,7 +652,7 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
   </fieldset>
 
   <fieldset>
-    <legend>Vocational rehabilitation (VR) counselor</legend>
+    <legend><h2 class="legend-h">Vocational rehabilitation (VR) counselor</h2></legend>
     <div class="field"><label for="counselor_name">Counselor name</label>
       <input type="text" id="counselor_name" name="counselor_name" value="<?= $v('counselor_name') ?>" <?= field_aria('counselor_name') ?>><?= field_error('counselor_name') ?></div>
     <div class="field"><label for="counselor_agency">Agency / district</label>
@@ -668,7 +670,7 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
   </fieldset>
 
   <fieldset>
-    <legend>Plan for employment (IPE)</legend>
+    <legend><h2 class="legend-h">Plan for employment (IPE)</h2></legend>
     <div class="field"><label for="vr_case_number">VR case or participant number</label>
       <input type="text" id="vr_case_number" name="vr_case_number" maxlength="60" value="<?= $v('vr_case_number') ?>" <?= field_aria('vr_case_number') ?>><?= field_error('vr_case_number') ?></div>
     <div class="field"><label for="ipe_goal">IPE employment goal</label>
@@ -680,7 +682,7 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
   </fieldset>
 
   <fieldset>
-    <legend>Parent or guardian</legend>
+    <legend><h2 class="legend-h">Parent or guardian</h2></legend>
     <div class="field"><label for="guardian_name">Guardian name</label>
       <input type="text" id="guardian_name" name="guardian_name" maxlength="120" value="<?= $v('guardian_name') ?>" <?= field_aria('guardian_name') ?>><?= field_error('guardian_name') ?></div>
     <div class="field"><label for="guardian_phone">Guardian phone</label>
@@ -690,7 +692,7 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
   </fieldset>
 
   <fieldset>
-    <legend>Accessibility &amp; access needs <span class="hint">How this client prefers to receive information and what assistive technology they use, so staff and deliverables can meet their needs.</span></legend>
+    <legend><h2 class="legend-h">Accessibility &amp; access needs</h2> <span class="hint">How this client prefers to receive information and what assistive technology they use, so staff and deliverables can meet their needs.</span></legend>
     <div class="field">
       <?php // An unchecked box posts nothing, so on a re-shown form only the submitted state counts. ?>
       <label><input type="checkbox" name="a11y_screen_reader" value="1" <?= ($src !== null ? !empty($src['a11y_screen_reader']) : !empty($client['a11y_screen_reader'] ?? 0)) ? 'checked' : '' ?>> This client uses a screen reader</label>
@@ -730,7 +732,7 @@ page_header(($errors ? 'Error — ' : '') . ($client ? 'Edit ' . $client['name']
     $cfShown = $client ? custom_values_for((int)$client['id']) : [];
     foreach ($cfFields as $cf) if (($r = $raw('cf_' . (int)$cf['id'])) !== null) $cfShown[(int)$cf['id']] = $r; ?>
   <fieldset>
-    <legend>More details</legend>
+    <legend><h2 class="legend-h">More details</h2></legend>
     <?= custom_fields_html($cfFields, $cfShown) ?>
   </fieldset>
   <?php endif; ?>

@@ -38,10 +38,11 @@ elseif($error==='Use a title up to 190 characters and instructions up to 65,535 
     // Counted as the validator counts it, in bytes: each line break is one.
     if(strlen(trim(str_replace(["\r\n","\r"],"\n",(string)($_POST['instructions']??''))))>65535)$fieldErrors['instructions']='Use instructions of up to 65,535 bytes (about 65,000 plain characters; accented letters and symbols count as 2 to 4 bytes each).';
 }
-page_header(($error?'Error — ':'').'Edit homework: '.$homework['title'],$user,'clients');
 $back='track.php?id='.(int)$homework['track_id'].'#homework';
+// 4.45.0: the title and breadcrumb name the client and the track.
+page_header(($error?'Error — ':'').'Edit homework: '.$homework['title'].' — '.$owner['client_name'],$user,'clients',[['client.php?id='.(int)$homework['client_id'],(string)$owner['client_name']],['track.php?id='.(int)$homework['track_id'],(string)$owner['track_title']]]);
 ?>
-<h1>Edit homework: <?=h($homework['title'])?></h1>
+<h1>Edit homework: <?=h($homework['title'])?> — <?=h($owner['client_name'])?></h1>
 <p>Client: <a href="client.php?id=<?=(int)$homework['client_id']?>"><?=h($owner['client_name'])?></a> · Training track: <a href="<?=h($back)?>"><?=h($owner['track_title'])?></a></p>
 <p>Review revisions before saving. Editing does not mark homework completed or reopen a completed assignment.</p>
 <?php // Announced once, by moving focus to it: a summary linking to each field, or a plain notice.

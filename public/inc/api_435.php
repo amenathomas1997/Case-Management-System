@@ -64,7 +64,7 @@ function api_435_repeat(string $action, array $input, int $userId, array $prev):
         $startAt = (string)($rows[0]['start_at'] ?? '');
         return ['ok' => true, 'group_uid' => $uid, 'completed' => count($done), 'hours_logged_for' => $logged, 'no_show' => $noShow, 'refused' => [], 'already_logged' => [],
             'still_scheduled' => $still,
-            'message' => 'Group session of ' . fmt_datetime($startAt) . ': ' . (count($done) > 0 ? 'completed for ' . count($done) . ' client(s) — hours logged for ' . $logged . '.' : 'nobody was recorded as attending.')
+            'message' => 'Group session of ' . fmt_datetime_words($startAt) . ': ' . (count($done) > 0 ? 'completed for ' . count($done) . ' client(s) — hours logged for ' . $logged . '.' : 'nobody was recorded as attending.')
                 . ($noShow ? ' Recorded as No Show, with no hours logged: ' . implode(', ', $noShow) . '.' : '')
                 . ($still ? ' Still Scheduled: ' . implode(', ', $still) . '.' : ''),
             'notes_to_write' => array_values(array_map(fn($r) => ['session_id' => (int)$r['id'], 'client_id' => (int)$r['client_id'], 'client_name' => (string)$r['client_name'],

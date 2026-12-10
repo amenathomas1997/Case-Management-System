@@ -17,9 +17,10 @@ class V431Test {
     }
 
     @Test fun titleSaysWhereYouAre() {
-        assertEquals("Case note for Jane Doe, session on Oct 20", sessionNoteTitle("Jane Doe", "Session on Oct 20"))
+        // 4.45.0: the month is said in full in the title; the saved subject keeps its form.
+        assertEquals("Case note for Jane Doe, session on October 20", sessionNoteTitle("Jane Doe", "Session on Oct 20"))
         assertEquals("Case note for Jane Doe", sessionNoteTitle(" Jane Doe ", ""))
-        assertEquals("Case note, session on Oct 20", sessionNoteTitle(null, "Session on Oct 20"))
+        assertEquals("Case note, session on October 20", sessionNoteTitle(null, "Session on Oct 20"))
         assertEquals("Add a case note", sessionNoteTitle(null, null))
     }
 

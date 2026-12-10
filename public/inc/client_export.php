@@ -74,6 +74,12 @@ function client_export_records(PDO $pdo, int $clientId, ?array $user = null): ar
         'cohort_sessions' => 'SELECT DISTINCT s.id, s.cohort_id, s.session_date, s.activity, s.topic, s.duration_min FROM cohort_sessions s JOIN cohort_attendance a ON a.session_id=s.id WHERE a.client_id=? ORDER BY s.id',
     ];
     if (can('procurement')) $extra['device_request_quotes'] = 'SELECT r.* FROM device_request_quotes r JOIN device_requests d ON d.id=r.request_id WHERE d.client_id=? ORDER BY r.id';
+    // Practice quizzes (4.45.0, mig_4.45.0): each quiz, its questions and the client's attempts.
+    if (function_exists('quiz_ready') && quiz_ready()) {
+        $extra['client_quizzes'] = 'SELECT r.* FROM client_quizzes r JOIN training_tracks t ON t.id=r.track_id WHERE t.client_id=? ORDER BY r.id';
+        $extra['client_quiz_questions'] = 'SELECT r.* FROM client_quiz_questions r JOIN client_quizzes q ON q.id=r.quiz_id JOIN training_tracks t ON t.id=q.track_id WHERE t.client_id=? ORDER BY r.quiz_id, r.sort, r.id';
+        $extra['client_quiz_attempts'] = 'SELECT r.* FROM client_quiz_attempts r JOIN client_quizzes q ON q.id=r.quiz_id JOIN training_tracks t ON t.id=q.track_id WHERE t.client_id=? ORDER BY r.id';
+    }
     // Tables from migration 3.0.16, checked first as the other workflow pages do.
     if (workflows_ready()) {
         $extra['homework_practice'] = 'SELECT r.id,r.homework_id,r.minutes,r.difficulty,r.notes,r.created_at FROM homework_practice r JOIN homework h ON h.id=r.homework_id JOIN training_tracks t ON t.id=h.track_id WHERE t.client_id=? ORDER BY r.id';

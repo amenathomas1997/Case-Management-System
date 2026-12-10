@@ -202,10 +202,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ai_draft']) && ai_fea
     audit($user['id'], 'ai.amendment_draft', 'track', $trackId);
 }
 
-page_header('Amendment request', $user, 'clients');
+page_header('Authorization amendment request: ' . $track['client'], $user, 'clients', [['client.php?id=' . (int)$track['cid'], (string)$track['client']], ['track.php?id=' . $trackId, (string)$track['title']]]);
 ?>
 <p><a href="client.php?id=<?= (int)$track['cid'] ?>"><span aria-hidden="true">&larr; </span><?= h($track['client']) ?></a> <span aria-hidden="true">·</span> <a href="track.php?id=<?= $trackId ?>"><?= h($track['title']) ?></a></p>
-<h1>Authorization amendment request</h1>
+<h1>Authorization amendment request: <?= h($track['client']) ?></h1>
 
 <div class="grid grid-4">
   <?php if ($fundsLimit): ?>

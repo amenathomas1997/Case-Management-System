@@ -1,6 +1,7 @@
 package org.casemanagement.app.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -26,6 +27,7 @@ import org.casemanagement.app.ApiException
 import org.casemanagement.app.BuildConfig
 import org.casemanagement.app.MicrosoftSignIn
 import org.casemanagement.app.ServerAddress
+import org.casemanagement.app.sessionLimitsWords
 import org.json.JSONObject
 
 /**
@@ -52,7 +54,8 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
     var notice by remember { mutableStateOf<String?>(null) }
     // 4.27.0: the other server the person agreed to sign in to, after being told what it removes.
     var agreedServer by rememberSaveable { mutableStateOf("") }
-    var askSwitch by remember { mutableStateOf<Int?>(null) }
+    // 4.45.0: what would be lost: entries and signatures waiting to send, and unsaved drafts.
+    var askSwitch by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val codeFocus = remember { FocusRequester() }
     val context = androidx.compose.ui.platform.LocalContext.current
     var linkError by remember { mutableStateOf<String?>(null) }
@@ -71,11 +74,10 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
     val options = optionsReply?.takeIf { it.first == optionsFor }?.second
     // 4.39.0: what the different-server question goes on to: Sign in with Microsoft, or the password step.
     var switchForMicrosoft by remember { mutableStateOf(false) }
+    // 4.45.0: the website's pages open inside the app (a browser tab over it), as everywhere else in the app.
     fun openOnSite(path: String) {
         val apiUrl = if (asksForServer) ServerAddress.apiUrl(server, BuildConfig.DEBUG) else api.base
-        val url = apiUrl?.let { org.casemanagement.app.sitePage(it, path) }
-        linkError = if (url != null && openLink(context, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))) null
-            else "No browser on this phone can open the website."
+        linkError = if (apiUrl != null && openSitePage(apiUrl, context, path)) null else "No browser on this phone can open the website."
     }
 
     fun host() = ServerAddress.host(api.base)
@@ -92,8 +94,9 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
         if (asksForServer) {
             // As the password step: signing in to another server removes what is waiting to send, said first.
             val waiting = api.unsentOnPhone
-            if (api.isOtherServer(server) && waiting > 0 && !ServerAddress.same(server, agreedServer, BuildConfig.DEBUG)) {
-                switchForMicrosoft = true; askSwitch = waiting
+            val drafts = api.draftsOnPhone
+            if (api.isOtherServer(server) && waiting + drafts > 0 && !ServerAddress.same(server, agreedServer, BuildConfig.DEBUG)) {
+                switchForMicrosoft = true; askSwitch = waiting to drafts
                 return
             }
         }
@@ -114,8 +117,10 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
     val view = androidx.compose.ui.platform.LocalView.current
     val announceStart = MicrosoftSignIn.announceStart
     LaunchedEffect(announceStart) {
-        if (announceStart) { MicrosoftSignIn.announceStart = false; @Suppress("DEPRECATION") view.announceForAccessibility("Signing in…") }
+        if (announceStart) { MicrosoftSignIn.announceStart = false; announce(view, SIGNING_IN_WAIT, wait = true) }
     }
+    // 4.45.0 (W2-4): the wait leaves the status line when it is over (a failure is the error, which takes focus).
+    LaunchedEffect(signingIn) { if (!signingIn) Spoken.over(SIGNING_IN_WAIT) }
     // A cancel says nothing; focus goes back to the button, once.
     val focusButton = MicrosoftSignIn.focusButton
     LaunchedEffect(focusButton) {
@@ -138,8 +143,9 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
                 }
                 // Signing in to another server removes what is waiting to send: said first, with how much.
                 val waiting = api.unsentOnPhone
-                if (api.isOtherServer(server) && waiting > 0 && !ServerAddress.same(server, agreedServer, BuildConfig.DEBUG)) {
-                    switchForMicrosoft = false; askSwitch = waiting
+                val drafts = api.draftsOnPhone
+                if (api.isOtherServer(server) && waiting + drafts > 0 && !ServerAddress.same(server, agreedServer, BuildConfig.DEBUG)) {
+                    switchForMicrosoft = false; askSwitch = waiting to drafts
                     return
                 }
                 // Nothing is removed yet: only once signing in to it has worked (4.27.0).
@@ -188,6 +194,12 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
     LaunchedEffect(awaitingCode) { if (awaitingCode) try { codeFocus.requestFocus() } catch (e: Exception) { } }
 
     Surface(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        // 4.45.0 (AN20, W2-1, W2-2): this window's status line ("Signing in…" is read once from it) is at the foot of the
+        // window, under the page that scrolls, so nothing moves when it speaks; and what a screen reader hears of it is the
+        // last item of the window, which is no stop at all while it has nothing to say.
+        val statusLine = remember { Any() }
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+        androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxWidth()) {
         Page {
             Heading(BuildConfig.SIGNIN_TITLE, large = true)
             api.sessionNotice?.let { NoticeText(it) }
@@ -203,6 +215,8 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
                 ErrorText(error)
                 PrimaryButton("Continue", busy = signingIn, missing = stillNeeded(missingNames("Your organisation's web address" to (asksForServer && server.isBlank()), "Email" to email.isBlank(), "Password" to password.isEmpty()))) { scope.launch { passwordStep(false) } }
                 if (!asksForServer) Text("Signing in to ${host()}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                // 4.45.0 (2.2.6): how long a sign-in lasts, as this server last said (me.session_limits).
+                if (!asksForServer) api.sessionLimits?.let { Text(sessionLimitsWords(it, admin = false), modifier = Modifier.padding(top = 8.dp)) }
                 // 4.39.0: as on the website's sign-in page, below the password sign-in.
                 if (microsoftButtonShown(options) && signInLinksShown(asksForServer, server, BuildConfig.DEBUG)) {
                     SecondaryButton("Sign in with Microsoft", modifier = Modifier.focusRequester(microsoftFocus), enabled = !signingIn) { startMicrosoft() }
@@ -217,14 +231,9 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
                 if (reauth) SecondaryButton("Sign in as someone else instead") {
                     if (api.unsentSignaturesWarning != null && !leaving) leaving = true else api.abandonReauth()
                 }
-                askSwitch?.let { n ->
-                    val items = if (n == 1) "1 item" else "$n items"
+                askSwitch?.let { (n, drafts) ->
                     val before = ServerAddress.host(ServerAddress.apiUrl(api.storedServer, BuildConfig.DEBUG) ?: api.storedServer)
-                    Confirm("Sign in to a different server?",
-                        "This phone has $items waiting to be sent to $before (offline entries, or signatures taken with no signal). " +
-                            "Signing in to a different server removes ${if (n == 1) "it" else "them"} from this phone, and ${if (n == 1) "it is" else "they are"} lost. " +
-                            "To keep ${if (n == 1) "it" else "them"}, choose Cancel, sign in to $before and let ${if (n == 1) "it" else "them"} send first.",
-                        "Remove ${if (n == 1) "it" else "them"} and continue",
+                    Confirm("Sign in to a different server?", serverChangeWarning(n, drafts, before), serverChangeYes(n + drafts),
                         { agreedServer = server; if (switchForMicrosoft) startMicrosoft() else scope.launch { passwordStep(false) } }, { askSwitch = null })
                 }
                 if (leaving) Confirm("Sign in as someone else?", (api.unsentSignaturesWarning ?: "") + " Documents prepared to sign on this phone are removed.", "Sign in as someone else",
@@ -240,8 +249,32 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
                 SecondaryButton("Start over") { api.clearTrialServer(); awaitingCode = false; code = ""; password = ""; error = null; notice = null }
             }
         }
+        }
+        SpokenLine(Modifier.padding(horizontal = 16.dp), statusLine)
+        SpokenVoice(statusLine, Modifier.align(androidx.compose.ui.Alignment.End))
+        }
     }
 }
+
+const val SIGNING_IN_WAIT = "Signing in…"
+
+/**
+ * 4.45.0: what signing in to another server removes from this phone, counted: [waiting] entries and
+ * signatures not yet sent, and [drafts] unsaved drafts. [before]: the server they belong to.
+ */
+fun serverChangeWarning(waiting: Int, drafts: Int, before: String): String {
+    val parts = listOfNotNull(
+        if (waiting > 0) (if (waiting == 1) "1 item" else "$waiting items") + " waiting to be sent to $before (offline entries, or signatures taken with no signal)" else null,
+        if (drafts > 0) (if (drafts == 1) "1 unsaved draft" else "$drafts unsaved drafts") + " of text typed and not yet saved" else null,
+    )
+    val one = waiting + drafts == 1
+    return "This phone has " + parts.joinToString(", and ") + ". " +
+        "Signing in to a different server removes ${if (one) "it" else "them"} from this phone, and ${if (one) "it is" else "they are"} lost. " +
+        "To keep ${if (one) "it" else "them"}, choose Cancel, sign in to $before and " +
+        (if (waiting > 0 && drafts > 0) "let what is waiting send and save your drafts first." else if (waiting > 0) "let ${if (one) "it" else "them"} send first." else "save ${if (one) "it" else "them"} first.")
+}
+
+fun serverChangeYes(total: Int): String = "Remove ${if (total == 1) "it" else "them"} and continue"
 
 /**
  * What the code step says (4.27.0): [totpRequired] (an account with an authenticator app) asks for

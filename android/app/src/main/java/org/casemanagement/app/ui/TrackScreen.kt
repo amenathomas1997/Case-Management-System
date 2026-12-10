@@ -1,10 +1,12 @@
 package org.casemanagement.app.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,9 +18,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import org.casemanagement.app.Api
 import org.casemanagement.app.ApiException
@@ -51,6 +55,8 @@ import java.util.UUID
 private class TrackData(
     val goals: List<Goal>, val expenses: List<JSONObject>, val amend: JSONObject, val active: Boolean,
     val logs: List<WorkLog>?, val notes: TrackNotes?, val logsTotal: Int = logs?.size ?: 0,
+    /** 4.45.0: the track as the client's record lists it (service, authorization number, status, rate); null when it could not be read. */
+    val row: JSONObject? = null,
 )
 
 /**
@@ -72,8 +78,15 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
         val logs = logsReply?.let { parseWorkLogs(it) }
         val notes = try { parseTrackNotes(api.call("track_notes", q)) } catch (e: ApiException) { if (e.status == 401) throw e; null }
         // 4.29.0: the server's total, so a cut list says "latest N of M".
-        TrackData(goals, expenses, amend, active, logs, notes, listTotal(logsReply, logs?.size ?: 0))
+        // 4.45.0: the header's service, authorization number, status and rate, from the client's record (as the iPhone app).
+        val row = try { api.call("client", mapOf("id" to clientId.toString())).optJSONArray("tracks").objects().firstOrNull { it.optInt("id") == trackId } }
+            catch (e: ApiException) { if (e.status == 401) throw e; null }
+        TrackData(goals, expenses, amend, active, logs, notes, listTotal(logsReply, logs?.size ?: 0), row)
     }
+    // 4.45.0: a goal's status changed in one step, asked about first (it rewrites the recorded percent).
+    var statusGoalId by rememberSaveable { mutableIntStateOf(0) }
+    var statusTo by rememberSaveable { mutableStateOf("") }
+    var statusBusy by remember { mutableStateOf(false) }
     // 4.29.0: each dialog's opener is the item's id, kept across rotation, so the dialog comes back
     // for the same item (with what was typed) and never hands its fields to another item.
     var goalForId by rememberSaveable { mutableIntStateOf(0) }
@@ -101,9 +114,22 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
         val title = a.str("title") ?: "Training track"
         Page {
             Heading((a.str("client")?.let { "$it: " } ?: "") + title, large = true)
+            ScreenTitle((a.str("client")?.let { "$it: " } ?: "") + title)
             NoticeText(notice)
             ErrorText(error)
+            // 4.45.0: the track's service, authorization number, status and rate, as the iPhone app's header.
+            t.row?.let { row ->
+                Heading("Authorization")
+                row.str("service_type")?.let { ListRow(listOf("Service: $it")) }
+                row.str("auth_number")?.let { ListRow(listOf("Authorization number: $it")) }
+                row.str("status")?.let { ListRow(listOf("Status: $it")) }
+                if (row.has("hourly_rate") && !row.isNull("hourly_rate")) row.optString("hourly_rate").toDoubleOrNull()?.let { ListRow(listOf(rateLine(it))) }
+            }
             if (a.has("authorized")) {
+                // The bar is for the eye; the row under it says the same in words, so the bar is not a stop of its own.
+                if (a.optDouble("authorized", 0.0) > 0) androidx.compose.material3.LinearProgressIndicator(
+                    progress = { (a.optDouble("pct", 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat() },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(8.dp).clearAndSetSemantics { })
                 ListRow(listOf("${hoursText(a.optDouble("worked", 0.0))} of ${hoursText(a.optDouble("authorized", 0.0))} hours used (${a.optInt("pct")}%), ${hoursText(a.optDouble("remaining", 0.0))} left"))
                 a.str("expiration")?.let { ListRow(listOf((if (a.optBoolean("expired")) "Ended " else "Ends ") + dayText(it))) }
                 a.str("run_out")?.let { ListRow(listOf("At the recent pace the ${if (a.optString("run_out_basis") == "funds") "funds" else "hours"} run out around " + dayText(it))) }
@@ -115,6 +141,10 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
             // Sending the report needs the reports permission, as on the website.
             if (api.can("reports")) SecondaryButton("Email the progress report to the VR counselor") { nav.navigate("report/$clientId/$trackId") }
             SecondaryButton("Edit the track") { nav.navigate("trackEdit/$clientId/$trackId") }
+            // 4.45.0: the voice assistant opened from a track knows the client and the track ("log an hour on this track").
+            if (api.aiHas("voice") && api.can("clients")) SecondaryButton("Voice assistant") {
+                nav.navigate(VoiceRules.route(clientId, a.str("client") ?: "", trackId, title) { android.net.Uri.encode(it) })
+            }
 
             Heading("SMART goals (${t.goals.size})")
             if (t.goals.isEmpty()) Text("No goals yet.")
@@ -136,7 +166,12 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
                 ListRow(listOf(n.subject, n.noteType + ", " + whenText(n.createdAt) + (n.author?.let { ", by $it" } ?: "")),
                     action = if (open) "close the note" else "read the note", state = if (open) "expanded" else "collapsed",
                     onClick = { openNotes = if (open) openNotes - n.id else openNotes + n.id })
-                if (open) Text(n.body)
+                if (open) {
+                    Text(n.body)
+                    // 4.45.0: as on the client's record and the iPhone app: an editable note can be edited here, a locked one takes an addendum.
+                    if (n.canEdit) SecondaryButton("Edit note: ${n.subject}") { nav.navigate("note/$clientId/edit/${n.id}") }
+                    else if (n.locked) SecondaryButton("Add addendum to ${n.subject}") { nav.navigate("note/$clientId/addendum/${n.id}") }
+                }
             }
             if (notes != null && notes.total > notes.notes.size) Text("The older notes are on the website's track page.")
             SecondaryButton("Add a note on this track") { nav.navigate("trackNote/$clientId/$trackId") }
@@ -162,6 +197,8 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
                     action = if (billed) null else "delete it", onClick = if (billed) null else ({ deletingExpenseId = e.optInt("id") }))
             }
             SecondaryButton("Add an expense") { addingExpense = true }
+            // 4.45.0: this track's practice quizzes (ClientQuizzes.kt); Refresh reads them again too.
+            PracticeQuizzesSection(api, nav, clientId, trackId, clientName = a.str("client"), reload = state.key)
             SecondaryButton("Refresh") { state.reload() }
         }
     }
@@ -176,10 +213,28 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
                     Text("${g.progressPct} percent, ${g.status}.")
                     TextButton(onClick = { goalForId = 0; progressForId = g.id }) { Text("Record progress") }
                     TextButton(onClick = { goalForId = 0; nav.navigate("goal/${g.id}/" + android.net.Uri.encode(g.specificGoal.ifEmpty { "-" })) }) { Text("Progress history") }
+                    // 4.45.0: the status changed in one step (asked about first), as the iPhone app's status picker.
+                    GOAL_STATUSES.filter { it != g.status }.forEach { st ->
+                        TextButton(enabled = !statusBusy, onClick = { goalForId = 0; statusTo = st; statusGoalId = g.id }) { Text(if (st == "Achieved") "Mark achieved" else "Mark $st") }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { goalForId = 0 }) { Text("Close") } },
         )
+    }
+    data?.goals?.firstOrNull { it.id == statusGoalId }?.let { g ->
+        val short = shortGoal(data.goals.indexOf(g) + 1, data.goals.size, g.specificGoal)
+        val opens = goalStatusOpensProgress(g.status, statusTo)
+        Confirm(goalStatusQuestion(short, g.status, statusTo, g.progressPct), "", if (opens) "Record progress" else if (statusTo == "Achieved") "Mark achieved" else "Mark $statusTo", {
+            if (opens) { progressForId = g.id; return@Confirm }
+            if (statusBusy) return@Confirm
+            statusBusy = true; error = null; notice = null
+            val to = statusTo
+            scope.launch {
+                try { api.call("update_goal", body = goalStatusBody(g.id, to)); notice = goalStatusSaved(to); state.reload() }
+                catch (e: ApiException) { error = e.message } finally { statusBusy = false }
+            }
+        }, { statusGoalId = 0 }, no = "Keep ${g.status}")
     }
     logFor?.let { l ->
         AlertDialog(
@@ -258,11 +313,10 @@ private fun CorrectLogDialog(api: Api, l: WorkLog, onDone: (String) -> Unit, onC
     val scope = rememberCoroutineScope()
     FormDialog("Correct the entry of " + dayText(l.workDate), "Save", busy, onSave = {
         if (busy) return@FormDialog
-        val h = number(hours)
-        val m = number(miles.ifBlank { "0" })
         // 4.29.0: each error on its own field, as well as in the summary.
-        hoursError = if (h == null) "Enter the hours as a number, such as 1.5." else null
-        milesError = if (m == null) "Enter the miles as a number, or leave it empty." else null
+        // 4.45.0: read as Log hours reads them, within the server's limits (0 to 24 hours, 0 to 1000 miles), as the iPhone app.
+        val (h, m, bad) = correctLogCheck(hours, miles)
+        hoursError = bad["hours"]; milesError = bad["miles"]
         if (h == null || m == null) { error = errorSummary(listOf(hoursError, milesError)); return@FormDialog }
         scope.launchSave({ busy = it }, { error = it }) {
             val r = api.call("correct_log", body = JSONObject().put("id", l.id).put("hours", h).put("mileage", m).put("reason", reason.trim()))
@@ -332,7 +386,11 @@ fun reportSentMessage(r: JSONObject): String {
  * and to the client's portal, a preview, and the typed signature.
  */
 @Composable
-fun SendReportScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
+fun SendReportScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) = FormScreen("this report") { SendReportScreenForm(api, nav, clientId, trackId) }
+
+/** 4.45.0: inside FormScreen (above), so Back with something typed or chosen asks before discarding it. */
+@Composable
+private fun SendReportScreenForm(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
     val form = rememberLoaded(trackId) {
         try { api.call("report_form", mapOf("track_id" to trackId.toString())) } catch (e: ApiException) {
             // An older server has no report_form: the report goes to the counselor on file, shown when it can be read.
@@ -588,15 +646,23 @@ private fun ExpenseDialog(api: Api, trackId: Int, onDone: (String) -> Unit, onCa
     var presses by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val idem = rememberSaveable { UUID.randomUUID().toString() }
     val scope = rememberCoroutineScope()
+    // 4.45.0: the server's authorization problem with this expense, with the tick that logs it anyway (offered only
+    // after a server named one it lets staff answer; withdrawn when the date changes), as the iPhone app.
+    var authIssue by rememberSaveable { mutableStateOf<String?>(null) }
+    var authAck by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
-        onDismissRequest = { if (!busy) onCancel() },
+        onDismissRequest = { if (!busy) onCancel() }, discardWhat = "this expense", busy = busy,
         title = { Text("Add an expense", modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                DateField("Date", date, { date = it }, required = true, error = dateError)
+                DateField("Date", date, { if (it != date) { authIssue = null; authAck = false }; date = it }, required = true, error = dateError)
                 Field("What it was for", description, { description = it }, required = true, error = descriptionError)
                 Field("Amount in dollars", amount, { amount = it }, hint = "such as 24.50", keyboard = KeyboardType.Decimal, error = amountError, required = true)
                 ErrorText(error, focusKey = presses)
+                authIssue?.let { issue ->
+                    Text(issue)
+                    Tick(LOG_ANYWAY_LABEL, authAck) { authAck = it }
+                }
             }
         },
         confirmButton = {
@@ -611,7 +677,15 @@ private fun ExpenseDialog(api: Api, trackId: Int, onDone: (String) -> Unit, onCa
                 errorSummary(listOf(dates.summary(), dateError, descriptionError, amountError))?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {
                     val b = JSONObject().put("track_id", trackId).put("date", date.trim()).put("description", description.trim()).put("amount", a).put("idem_key", idem)
-                    onDone(saveOrQueue(api, "add_expense", b, "Expense: $" + a + " " + description.trim().take(30), "Expense added.").message)
+                    // Only once the person ticked it, in answer to the server's authorization problem.
+                    withAuthorizationAck(b, authIssue, authAck)
+                    val saved = try { saveOrQueue(api, "add_expense", b, "Expense: $" + a + " " + description.trim().take(30), "Expense added.") }
+                    catch (e: ApiException) {
+                        val problem = authorizationIssue(e.message) ?: throw e
+                        authIssue = problem; authAck = false
+                        throw ApiException(logAnywayHelp(problem, "this expense", "Add"), e.status, e.network, e.reply)
+                    }
+                    onDone(saved.message)
                 }
             }) { Text(if (busy) "Saving…" else "Add") }
         },
@@ -665,28 +739,38 @@ fun TrackEditScreen(api: Api, nav: NavHostController, clientId: Int, trackId: In
         api.call("save_track", if (trackId > 0) mapOf("id" to trackId.toString()) else mapOf("client_id" to clientId.toString()))
     }
     Show(state, "the track form") { f ->
+        // 4.45.0: what was changed here and not saved is kept on this phone (only the changed fields, each with what
+        // it was), and put back when the form opens again, as the iPhone app. Not over an authorization email's prefill.
+        val draft = rememberDraft(api, trackDraftKey(trackId, clientId), use = auth == null)
+        val restore = remember(draft) { trackDraftRestore(draft.initial, trackOpened(f).let { o -> TRACK_FORM_KEYS.associateWith { k -> o.optString(k) } }) }
         val values = rememberSaveable(trackId) {
             val filled = prefillToTrackForm(auth?.optJSONObject("prefill"))
-            mutableStateOf(trackOpened(f).let { o -> TRACK_FORM_KEYS.map { it to (filled[it] ?: o.optString(it)) } })
+            mutableStateOf(trackOpened(f).let { o -> TRACK_FORM_KEYS.map { it to (filled[it] ?: restore.first[it] ?: o.optString(it)) } })
         }
         val map = values.value.toMap()
         fun v(k: String) = map[k] ?: ""
         fun set(k: String, x: String) { values.value = (map + (k to x)).toList() }
         // 4.37.0 (S13): an approved amendment starts with the website's reason.
-        var reason by rememberSaveable { mutableStateOf(reasonPrefill) }
+        var reason by rememberSaveable { mutableStateOf(restore.first["amendment_reason"] ?: reasonPrefill) }
         // 4.29.0: what the form opened with, sent as orig and loaded_at (see trackOpened).
         var baseJson by rememberSaveable(trackId) { mutableStateOf(trackOpened(f).toString()) }
         val base = remember(baseJson) { try { JSONObject(baseJson) } catch (e: Exception) { JSONObject() } }
         var conflict by rememberSaveable { mutableStateOf(false) }
         var reloading by remember { mutableStateOf(false) }
-        var notice by remember { mutableStateOf<String?>(null) }
+        // Restored changes are said; when someone else has since changed one of those fields it is named, as an error to check.
+        var notice by remember { mutableStateOf<String?>(if (restore.first.isNotEmpty() && restore.second.isEmpty()) TRACK_RESTORED else null) }
         // 4.28.0: a new track is added once even when a reply was lost (see sendOnce).
         var newKey by rememberSaveable { mutableStateOf("") }
-        var error by remember { mutableStateOf<String?>(null) }
+        var error by remember { mutableStateOf<String?>(if (restore.first.isNotEmpty() && restore.second.isNotEmpty()) trackRestoredMessage(restore.second) else null) }
+        val edits = LocalFormEdits.current
+        LaunchedEffect(Unit) { if (restore.first.isNotEmpty()) edits?.dirty = true }
         var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
         var busy by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val cadences = f.optJSONArray("cadences").objects().map { it.optString("value") to it.optString("label") }
+        val draftFields = trackDraftFields(map, TRACK_FORM_KEYS.associateWith { base.optString(it) }, reason, reasonPrefill)
+        draft.Keep(draftFields, changed = draftFields.isNotEmpty())
+        DiscardDraftOnBack(draft, "what you typed in the track's details", busy)
         // Read again after a conflict: what was changed here stays; everything else takes the saved values.
         LaunchedEffect(f) {
             if (!reloading) return@LaunchedEffect
@@ -712,9 +796,16 @@ fun TrackEditScreen(api: Api, nav: NavHostController, clientId: Int, trackId: In
                 values.value = (map + ("service_type" to st) + ("rsa_category" to (rsaDefaultFor(f, st) ?: ""))).toList()
             }
             val rsa = f.optJSONArray("rsa_categories").strings()
-            if (rsa.isNotEmpty()) Choice("RSA service category", v("rsa_category"), listOf("" to "The service type's usual category") + rsa.map { it to it }, error = fieldErrors["rsa_category"]) { set("rsa_category", it) }
             val bundles = f.optJSONArray("bundles").objects()
-            if (bundles.isNotEmpty()) Choice("Service bundle", v("bundle_id"), listOf("" to "No bundle") + bundles.map { it.optInt("id").toString() to it.optString("name") }, error = fieldErrors["bundle_id"]) { set("bundle_id", it) }
+            if (bundles.isNotEmpty()) Choice("Service bundle", v("bundle_id"), listOf("" to "No bundle: single RSA category") + bundles.map { it.optInt("id").toString() to it.optString("name") }, error = fieldErrors["bundle_id"]) { set("bundle_id", it) }
+            // 4.45.0: the chosen bundle's categories are shown (and when it is no longer offered); the single
+            // category is chosen only when there is no bundle, as the website and the iPhone app.
+            val chosenBundle = bundles.firstOrNull { it.optInt("id").toString() == v("bundle_id") && it.optInt("id") > 0 }
+            if (chosenBundle != null) {
+                val cats = chosenBundle.optJSONArray("categories").strings()
+                if (cats.isNotEmpty()) Text(chosenBundle.optString("name") + ": " + cats.joinToString(", "))
+                if (chosenBundle.has("available") && !chosenBundle.optBoolean("available", true)) Text(BUNDLE_NOT_OFFERED)
+            } else if (rsa.isNotEmpty()) Choice(if (bundles.isNotEmpty()) "Single RSA service category" else "RSA service category", v("rsa_category"), listOf("" to "The service type's usual category") + rsa.map { it to it }, error = fieldErrors["rsa_category"]) { set("rsa_category", it) }
             Choice("Status", v("status"), f.optJSONArray("statuses").let { a -> List(a?.length() ?: 0) { a!!.optString(it) } }.map { it to it }, error = fieldErrors["status"]) { set("status", it) }
             Choice("Automatic progress reports", v("report_cadence"), cadences, error = fieldErrors["report_cadence"]) { set("report_cadence", it) }
             // 4.34.0: who pays, as the website's form; Private pay starts at the personal rate.
@@ -733,16 +824,20 @@ fun TrackEditScreen(api: Api, nav: NavHostController, clientId: Int, trackId: In
             Field("Mileage rate in dollars a mile", v("mileage_rate"), { set("mileage_rate", it) }, hint = "0 when travel is not billable", keyboard = KeyboardType.Decimal, error = fieldErrors["mileage_rate"])
             DateField("Start date", v("start_date"), { set("start_date", it) }, extra = EMPTY_FOR_NONE, error = fieldErrors["start_date"])
             DateField("End date", v("expiration_date"), { set("expiration_date", it) }, extra = EMPTY_FOR_NONE, error = fieldErrors["expiration_date"])
-            if (trackId > 0) Field("Why it changed", reason, { reason = it }, hint = "kept as the amendment reason, optional", error = fieldErrors["amendment_reason"])
+            // 4.45.0: what a new rate does is said with the reason (in its label: no stop of its own), as the iPhone app.
+            if (trackId > 0) Field("Why it changed", reason, { reason = it }, hint = "kept as the amendment reason, optional. $NEW_RATE_HELP", error = fieldErrors["amendment_reason"])
             ErrorText(error)
             if (conflict) SecondaryButton("Reload, keeping my changes") { if (!reloading) { reloading = true; notice = null; state.reload() } }
             PrimaryButton("Save", busy = busy, missing = stillNeeded(missingNames("Title" to v("title").isBlank()))) {
                 if (busy) return@PrimaryButton
                 notice = null
+                // 4.45.0: the numbers are checked here against the server's limits, each problem on its field (as the iPhone app).
+                val (numbers, badNumbers) = trackNumbers(v("authorized_hours"), if (mode == "none") "0" else v("hourly_rate"), if (isVr) v("authorized_amount") else "", v("mileage_rate"))
+                if (badNumbers.isNotEmpty()) { fieldErrors = badNumbers; error = errorSummary(badNumbers.values); return@PrimaryButton }
                 scope.launchSave({ busy = it }, { error = it }) {
                     fieldErrors = emptyMap()
                     val b = JSONObject()
-                    TRACK_FORM_KEYS.forEach { k -> b.put(k, v(k).trim()) }
+                    TRACK_FORM_KEYS.forEach { k -> b.put(k, numbers[k] ?: v(k).trim()) }
                     b.put("bundle_id", v("bundle_id").toIntOrNull() ?: 0)
                     // An older server sends no billing modes: who pays and the dollar amount are left as they are.
                     if (f.optJSONArray("billing_modes") == null) { b.remove("billing_mode"); b.remove("authorized_amount") }
@@ -761,7 +856,12 @@ fun TrackEditScreen(api: Api, nav: NavHostController, clientId: Int, trackId: In
                         if (auth != null && authId > 0) b.put("incoming_auth", authId)
                     }
                     try {
-                        val saved = if (trackId > 0) api.call("save_track", body = b) else api.callOnce("save_track", b, newKey, { newKey = it }, "the new track")
+                        // 4.45.0: the draft goes with the save itself, in the scope that outlives this screen (Saving.kt, finishTogether);
+                        // a new track's retry key is kept with its draft, so the same track saved again later is added once.
+                        val saved = api.writeAndSettle("Training track: " + v("title").trim().take(40), said = { it.optString("message").ifEmpty { "Track saved." } }, settled = { draft.clear() }) {
+                            if (trackId > 0) api.call("save_track", body = b)
+                            else api.callOnce("save_track", b, newKey.ifEmpty { draft.retryKey }, { newKey = it; draft.keepRetryKey(it) }, "the new track")
+                        }
                         Flash.pending = saved.optString("message").ifEmpty { "Track saved." }
                         if (auth != null) authJson = ""
                         nav.popBackStack()

@@ -228,7 +228,7 @@ function compliance_api_reply(array $user): array {
         $r = $t['rollup'];
         $fundsOn = (float)$r['authorized_funds'] > 0;
         $used = $fundsOn ? round((float)$r['authorized_funds'] - (float)$r['funds_remaining'], 2) : null;
-        $expires = $t['expiration_date'] ? ($t['expired'] ? ' Expired ' . fmt_date($t['expiration_date']) . '.' : ' Expires ' . fmt_date($t['expiration_date']) . ($t['exp_soon'] ? ', soon.' : '.')) : '';
+        $expires = $t['expiration_date'] ? ($t['expired'] ? ' Expired ' . fmt_date_words($t['expiration_date']) . '.' : ' Expires ' . fmt_date_words($t['expiration_date']) . ($t['exp_soon'] ? ', soon.' : '.')) : '';
         return ['id' => (int)$t['id'], 'client_id' => (int)$t['cid'], 'title' => $t['title'], 'client' => $t['client'], 'pct' => $t['pct'],
             'funds_pct' => $fundsOn ? $t['funds_pct'] : null, 'funds_remaining' => $fundsOn ? round((float)$r['funds_remaining'], 2) : null,
             'funds_used' => $used, 'authorized_funds' => $fundsOn ? round((float)$r['authorized_funds'], 2) : null,
@@ -238,40 +238,40 @@ function compliance_api_reply(array $user): array {
                 . $expires];
     }, $d['auth_risk']);
     $reports = array_map(fn(array $t): array => ['id' => (int)$t['id'], 'client_id' => (int)$t['cid'], 'title' => $t['title'], 'client' => $t['client'], 'due' => $t['due'], 'cadence' => $t['report_cadence'],
-        'text' => $t['client'] . ', ' . $t['title'] . ': ' . report_cadence_label((string)$t['report_cadence']) . ', last report ' . ($t['last_report_at'] ? fmt_date($t['last_report_at']) : 'never') . ', due '
-            . fmt_date($t['due']) . ($t['due'] < $today ? ' — overdue' : ($t['due'] === $today ? ' — due today' : '')) . '.'], $d['reports_due']);
+        'text' => $t['client'] . ', ' . $t['title'] . ': ' . report_cadence_label((string)$t['report_cadence']) . ', last report ' . ($t['last_report_at'] ? fmt_date_words($t['last_report_at']) : 'never') . ', due '
+            . fmt_date_words($t['due']) . ($t['due'] < $today ? ' — overdue' : ($t['due'] === $today ? ' — due today' : '')) . '.'], $d['reports_due']);
     $out = ['ok' => true, 'auth_risk' => $auth, 'reports_due' => $reports];
     // equipment_due stays in every reply (empty without the equipment permission), as 4.35.0 sent it:
     // the 4.35.0 iPhone app requires the key. counts.equipment_due is null when it is not shown.
     $out['equipment_due'] = [];
     if ($canEquipment) {
         $out['equipment_due'] = array_map(fn(array $e): array => ['id' => (int)$e['id'], 'name' => $e['name'], 'due' => $e['due'], 'overdue' => (bool)$e['overdue'],
-            'text' => $e['name'] . ' — ' . ($e['overdue'] ? 'overdue since ' . fmt_date($e['due']) : 'due ' . fmt_date($e['due']))], $d['equip_due']);
+            'text' => $e['name'] . ' — ' . ($e['overdue'] ? 'overdue since ' . fmt_date_words($e['due']) : 'due ' . fmt_date_words($e['due']))], $d['equip_due']);
     }
     $out['followups_due'] = array_map(fn(array $f): array => ['id' => (int)$f['id'], 'client_id' => (int)$f['cid'], 'client' => (string)$f['client_name'], 'equipment' => (string)$f['equipment_name'],
         'interval_days' => (int)$f['interval_days'], 'due_date' => (string)$f['due_date'], 'overdue' => $f['due_date'] < $today,
-        'text' => $f['client_name'] . ' — ' . $f['equipment_name'] . ', ' . (int)$f['interval_days'] . '-day check · ' . ($f['due_date'] < $today ? 'overdue since ' . fmt_date($f['due_date']) : 'due today')], $d['fu_due']);
+        'text' => $f['client_name'] . ' — ' . $f['equipment_name'] . ', ' . (int)$f['interval_days'] . '-day check · ' . ($f['due_date'] < $today ? 'overdue since ' . fmt_date_words($f['due_date']) : 'due today')], $d['fu_due']);
     $out['followups_due_total'] = (int)$d['fu_due_total'];
     if ($canEquipment) {
         $out['loans_overdue'] = array_map(fn(array $l): array => ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'due_date' => (string)$l['due_date'],
             'borrower' => $l['borrower_id'] !== null ? (string)$l['borrower'] : null, 'borrower_id' => $l['borrower_id'] !== null ? (int)$l['borrower_id'] : null,
-            'text' => $l['name'] . ' — ' . ($l['borrower_id'] !== null ? 'with ' . $l['borrower'] : 'with a client outside your caseload') . ' · overdue since ' . fmt_date($l['due_date'])], $d['loans_overdue']);
+            'text' => $l['name'] . ' — ' . ($l['borrower_id'] !== null ? 'with ' . $l['borrower'] : 'with a client outside your caseload') . ' · overdue since ' . fmt_date_words($l['due_date'])], $d['loans_overdue']);
     }
     if ($canBilling) {
         $out['contracts_risk'] = array_map(fn(array $c): array => ['id' => (int)$c['id'], 'name' => (string)$c['name'], 'spent' => round((float)$c['spent'], 2), 'amount' => round((float)$c['amount'], 2),
             'pct' => (int)$c['pct'], 'end_date' => $c['end_date'] ?: null, 'ended' => (bool)$c['ended'], 'end_soon' => (bool)$c['end_soon'], 'overdue_deliverables' => (int)$c['overdue_deliv'],
             'text' => $c['name'] . ' — ' . fmt_money((float)$c['spent']) . ' of ' . fmt_money((float)$c['amount']) . ' (' . (int)$c['pct'] . '%)'
-                . ($c['ended'] ? ' · ended ' . fmt_date($c['end_date']) : ($c['end_soon'] ? ' · ends ' . fmt_date($c['end_date']) : ''))
+                . ($c['ended'] ? ' · ended ' . fmt_date_words($c['end_date']) : ($c['end_soon'] ? ' · ends ' . fmt_date_words($c['end_date']) : ''))
                 . ((int)$c['overdue_deliv'] > 0 ? ' · ' . (int)$c['overdue_deliv'] . ' overdue deliverable(s)' : '')], $d['contracts_risk']);
     }
     $out['consents'] = compliance_consent_items($d['consent_risk']);
     $out['releases_risk'] = array_map(fn(array $r): array => ['client_id' => (int)$r['client_id'], 'client' => (string)$r['client'], 'recipient_name' => (string)$r['recipient_name'],
         'recipient_type' => (string)$r['recipient_type'], 'kind' => $r['kind'], 'date' => substr((string)$r['when'], 0, 10),
         'text' => $r['client'] . ': ' . $r['recipient_name'] . ' (' . $r['recipient_type'] . '), '
-            . ['Withdrawn' => 'withdrawn ', 'Expired' => 'expired ', 'Expiring' => 'expires ', 'Adult' => 'signed by a guardian; the client turned 18 on '][$r['kind']] . fmt_date($r['when']) . '.'], $d['release_risk']);
+            . ['Withdrawn' => 'withdrawn ', 'Expired' => 'expired ', 'Expiring' => 'expires ', 'Adult' => 'signed by a guardian; the client turned 18 on '][$r['kind']] . fmt_date_words($r['when']) . '.'], $d['release_risk']);
     $out['no_release'] = array_map(fn(array $c): array => ['client_id' => (int)$c['cid'], 'client' => (string)$c['client']], $d['no_release']);
     $out['minors_no_consent'] = array_map(fn(array $c): array => ['client_id' => (int)$c['cid'], 'client' => (string)$c['client'], 'dob' => $c['dob'] ?: null, 'pre_ets' => $c['client_type'] === 'Pre-ETS',
-        'text' => $c['client'] . ($c['dob'] ? ', born ' . fmt_date($c['dob']) : '') . ($c['client_type'] === 'Pre-ETS' ? ', Pre-ETS' : '')], $d['minors_no_consent']);
+        'text' => $c['client'] . ($c['dob'] ? ', born ' . fmt_date_words($c['dob']) : '') . ($c['client_type'] === 'Pre-ETS' ? ', Pre-ETS' : '')], $d['minors_no_consent']);
     $out['no_notice'] = array_map(fn(array $c): array => ['client_id' => (int)$c['cid'], 'client' => (string)$c['client']], $d['no_notice']);
     $out['counts'] = ['auth_risk' => count($d['auth_risk']), 'reports_due' => count($d['reports_due']), 'equipment_due' => $canEquipment ? count($d['equip_due']) : null,
         'expired' => count(array_filter($d['auth_risk'], fn($t) => $t['expired'])), 'consents' => count($d['consent_risk']),

@@ -185,7 +185,7 @@ function session_group_book(array $clientIds, array $trackPicks, array $f, ?stri
             if (count($booked) === count($clientIds)) {
                 // The same group, already saved (a repeated submit): nothing is added twice.
                 $res['duplicate'] = true;
-                $res['message'] = 'That group session is already on the schedule (' . $staff['name'] . ', ' . date('D, M j g:i A', $startTs) . '), so it was not added again.';
+                $res['message'] = 'That group session is already on the schedule (' . $staff['name'] . ', ' . date_words('D, M j g:i A', $startTs) . '), so it was not added again.';
                 return $res;
             }
             $res['errors'] = ['clients' => 'Already scheduled with ' . $staff['name'] . ' at that time: ' . implode(', ', $booked)
@@ -372,7 +372,7 @@ function session_group_complete(string $uid, array $listed, array $attended, ?fl
         . ($refused ? ', ' . count($refused) . ' left Scheduled (track has no hourly rate)' : '')
         . ($alreadyLogged ? ', ' . count($alreadyLogged) . ' left Scheduled (hours already logged that day)' : '')
         . ($channel !== 'website' ? ' (' . app_channel_word($channel) . ')' : ''));
-    $res['message'] = 'Group session of ' . fmt_datetime($startAt) . ': '
+    $res['message'] = 'Group session of ' . fmt_datetime_words($startAt) . ': '
         . ($done > 0 ? "completed for {$done} client(s) — hours logged for {$logged}." : 'nobody was recorded as attending.')
         . ($noShows ? ' Recorded as No Show, with no hours logged: ' . implode(', ', array_column($noShows, 'client_name')) . '.' : '')
         . ($notLogged ? ' No hours were logged for ' . implode(', ', $notLogged) . '.' : '')

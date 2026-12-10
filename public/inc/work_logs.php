@@ -69,7 +69,7 @@ function staff_week(int $userId): array {
 
 /** The week in one sentence. */
 function staff_week_text(array $w): string {
-    return 'This week (' . fmt_date($w['from']) . ' to ' . fmt_date($w['to']) . '): ' . fmt_hours($w['logged']) . ' logged'
+    return 'This week (' . fmt_date_words($w['from']) . ' to ' . fmt_date_words($w['to']) . '): ' . fmt_hours($w['logged']) . ' logged'
         . ($w['booked'] > 0 ? ', ' . fmt_hours($w['booked']) . ' still booked' : '')
         . ($w['target'] > 0 ? ', against your weekly target of ' . fmt_hours($w['target']) . '.' : '.');
 }

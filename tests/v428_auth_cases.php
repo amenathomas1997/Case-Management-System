@@ -43,7 +43,7 @@ $db->prepare("INSERT INTO login_otps (user_id, code_hash, expires_at, channel) V
 putenv('CMS_TEST_ANON=1');
 putenv('CMS_TEST_SESSION=' . json_encode(['pending_user_id' => $sealUid, 'pending_at' => time(), 'pending_credential_version' => hash('sha256', 'test428seal')]));
 [$code, $html, $err] = $renderPage('verify', []);
-check(preg_match('~<label for="code">6-digit code <span class="hint">[^<]+</span></label>~', $html) === 1 && !str_contains($html, 'code-hint'),
+check(preg_match('~<label for="code">6-digit code <span aria-hidden="true">\*</span><span class="visually-hidden">\(required\)</span> <span class="hint">[^<]+</span></label>~', $html) === 1 && !str_contains($html, 'code-hint'),
     'The sign-in code hint is inside its label, with no separate described-by line' . ($err ? ": $err" : ''));
 $renderPage('verify', [], ['code' => totp_code($seed428)]);
 check((int)$db->query("SELECT COUNT(*) FROM audit_log WHERE action='login' AND entity_id=$sealUid")->fetchColumn() === 1, 'An encrypted seed signs in on the website');

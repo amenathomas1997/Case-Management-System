@@ -55,8 +55,9 @@ Olivier Plathey (docroot/inc/fpdf/), which is free to use, change and pass on
 under FPDF's own permissive licence (www.fpdf.org).
 
 Requirements: PHP 8.1+ (extensions: pdo_mysql, mbstring, iconv, curl, zip,
-openssl; gd is optional, for icons in your colors — the installer refuses to run
-without the others) and MariaDB 10.4 or newer. MySQL is not supported: the
+openssl, dom; gd is optional, for icons in your colors — the installer refuses to
+run without the others; dom is what administration in the phone and Mac apps
+uses) and MariaDB 10.4 or newer. MySQL is not supported: the
 schema and the upgrade scripts use MariaDB syntax, and the installer refuses any
 other server.
 

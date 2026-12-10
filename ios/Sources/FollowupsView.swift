@@ -50,14 +50,14 @@ struct FollowupsView: View {
                     // The four figures are one VoiceOver stop.
                     .accessibilityElement(children: .combine)
                 } footer: {
-                    Text("Post-provision checks that loaned assistive technology is still being used. Scheduled automatically after a device goes out.")
+                    Text("Post-provision checks that loaned assistive technology is still being used. Scheduled automatically after a device goes out.").foregroundStyle(Color.secondaryText)
                 }
 
                 Section {
                     if d.due.isEmpty { Text("Nothing due.").foregroundStyle(Color.secondaryText) }
                     ScopedForEach("due", d.due) { f in followupRow(f, due: true) }
                 } header: {
-                    Text("Due now (\(d.due.count))").accessibilityAddTraits(.isHeader).accessibilityFocused($dueHeaderFocused)
+                    Text("Due now (\(d.due.count))").macSectionHeading().accessibilityAddTraits(.isHeader).accessibilityFocused($dueHeaderFocused)
                 }
                 if !d.upcoming.isEmpty {
                     HeadedSection("Upcoming") { ScopedForEach("upcoming", d.upcoming) { f in followupRow(f, due: false) } }
@@ -97,12 +97,22 @@ struct FollowupsView: View {
     private func followupRow(_ f: Followup, due: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(f.equipmentName).font(.body.weight(.semibold))
-                #if os(macOS)
-                // 4.44.0: on the Mac the device's name is the check's one item, read with the
-                // client, interval and when due (the lines below are hidden, as it says them),
-                // and Record, Snooze and Skip are the next items, not inside a group.
+                // The device's name is the check's one item, read with the client, interval and
+                // when due (the lines below are hidden, as it says them), and Record, Snooze and
+                // Skip are the next items (the Mac since 4.44.0; the iPhone since 4.45.0, IP1:
+                // there Snooze and Skip were only on the Actions rotor, which keeps them).
                 .accessibilityLabel(followupSpoken(f))
-                #endif
+                .onPhoneRow {
+                    $0.accessibilityActions {
+                        if due && !acting.contains(f.id) {
+                            Button("Record") { recording = f }
+                            if offlineSince == nil {
+                                Button("Snooze 2 weeks") { Task { await act(f, "snooze") } }
+                                Button("Skip") { skipping = f }
+                            }
+                        }
+                    }
+                }
             Text("\(f.clientName) · \(f.intervalDays)-day check").font(.caption).foregroundStyle(Color.secondaryText)
                 .macAccessibilityHidden()
             // Overdue is said in words and with an icon, not only shown in red; the red is
@@ -127,23 +137,6 @@ struct FollowupsView: View {
                 .padding(.top, 2)
             }
         }.padding(.vertical, 1)
-        // VoiceOver: one stop per check (device, client, interval, when due); Record, Snooze 2
-        // weeks and Skip (confirmed first, as the button is) are on the Actions rotor.
-        #if !os(macOS)
-        .accessibilityElement(children: VoiceOverRows.children)
-        .accessibilityLabel(followupSpoken(f))
-        // Double-tap records the check (it opens a form); never a snooze or skip by accident.
-        .accessibilityAction { if due && !acting.contains(f.id) { recording = f } else { announceRowActions() } }
-        .accessibilityActions {
-            if due && !acting.contains(f.id) {
-                Button("Record") { recording = f }
-                if offlineSince == nil {
-                    Button("Snooze 2 weeks") { Task { await act(f, "snooze") } }
-                    Button("Skip") { skipping = f }
-                }
-            }
-        }
-        #endif
     }
 
     private func followupSpoken(_ f: Followup) -> String {
@@ -155,15 +148,15 @@ struct FollowupsView: View {
         // visible words stay a Voice Control name.
         let check = "\(f.equipmentName) check for \(f.clientName)"
         let sending = acting.contains(f.id)
-        Button("Record") { recording = f }.buttonStyle(.borderedProminent).onBrandLabel().controlSize(.large)
+        Button("Record") { recording = f }.buttonStyle(.borderedProminent).onBrandLabel().controlSize(.largeTarget)
             .disabled(sending)
             .accessibilityLabel("Record \(check)")
             .accessibilityInputLabels(["Record", "Record \(check)"])
-        Button("Snooze 2 weeks") { Task { await act(f, "snooze") } }.buttonStyle(.bordered).controlSize(.large)
+        Button("Snooze 2 weeks") { Task { await act(f, "snooze") } }.borderedButton().controlSize(.largeTarget)
             .disabled(sending || offlineSince != nil)
             .accessibilityLabel("Snooze \(check) two weeks")
             .accessibilityInputLabels(["Snooze", "Snooze 2 weeks", "Snooze \(check) two weeks"])
-        Button("Skip") { skipping = f }.buttonStyle(.bordered).controlSize(.large)
+        Button("Skip") { skipping = f }.borderedButton().controlSize(.largeTarget)
             .disabled(sending || offlineSince != nil)
             .accessibilityLabel("Skip \(check)")
             .accessibilityInputLabels(["Skip", "Skip \(check)"])
@@ -303,7 +296,7 @@ struct RecordFollowupSheet: View {
                 #endif
                 if let error { ErrorBanner(message: error) }
                 if restoredDraft {
-                    Text("Your unsaved follow-up from earlier was restored. Cancel, then Discard, removes it.")
+                    Text("Your unsaved follow-up from earlier was restored. Cancel, then Discard, removes it. An unsaved follow-up is kept on this device for 14 days.")
                         .font(.callout)
                 }
                 Section(followup.equipmentName) {
@@ -328,14 +321,15 @@ struct RecordFollowupSheet: View {
                     }
                 }
                 Section {
-                    TextField("Barriers (if any)", text: $barriers, axis: .vertical).lineLimit(1...4)
-                    TextField("Notes", text: $notes, axis: .vertical).lineLimit(1...6)
+                    ParagraphField("Barriers (if any)", text: $barriers, lines: 1...4)
+                    ParagraphField("Notes", text: $notes, lines: 1...6)
                 } footer: {
                     if inUse == "no" {
-                        Text("Because the device is no longer in use, a case note and a follow-up task will be created automatically.")
+                        Text("Because the device is no longer in use, a case note and a follow-up task will be created automatically.").foregroundStyle(Color.secondaryText)
                     }
                 }
             }
+            .macScrollingForm()
             .confirmationDialog("Record that \(followup.equipmentName) is no longer in use by \(followup.clientName)? This adds a case note and a follow-up task, and a recorded follow-up cannot be changed.",
                                 isPresented: $confirmingNotInUse, titleVisibility: .visible) {
                 Button("Record as not in use") { Task { await save() } }
@@ -350,18 +344,15 @@ struct RecordFollowupSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { if inUse == "no" { confirmingNotInUse = true } else { Task { await save() } } }
                         .disabled(busy || inUse == nil)
-                        .accessibilityHint(inUse == nil ? "Answer Still in use first." : "")
+                        .helpInLabel(inUse == nil ? "Answer Still in use first." : "", label: "Save")
                 }
             }
             // A swipe down cannot close the sheet while saving or once text has been typed;
             // Cancel and the VoiceOver escape gesture ask first.
             .interactiveDismissDisabled(busy || hasTypedText)
             .accessibilityAction(.escape) { requestClose() }
-            .confirmationDialog("Discard this follow-up? What you typed will be lost.",
-                                isPresented: $confirmingDiscard, titleVisibility: .visible) {
-                Button("Discard follow-up", role: .destructive) { clearDraft(); dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            }
+            .discardQuestion("Discard this follow-up? What you typed will be lost.",
+                             asking: $confirmingDiscard, discard: "Discard follow-up") { clearDraft(); dismiss() }
             .onValueChange(of: barriers) { _ in saveDraft() }
             .onValueChange(of: notes) { _ in saveDraft() }
             .onValueChange(of: inUse) { _ in saveDraft() }

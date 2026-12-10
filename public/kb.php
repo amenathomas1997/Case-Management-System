@@ -94,7 +94,7 @@ if (isset($_GET['edit']) && can('templates')) {
       <div class="field"><label><input type="checkbox" name="is_public" value="1" <?= !empty($a['is_public']) ? 'checked' : '' ?>> Publish to client portals (visible to clients)</label></div>
       <button type="submit" name="save_article" value="1" class="btn btn-primary">Save article</button>
       <?php if ($a['id']): ?>
-      <button type="submit" name="delete_article" value="1" class="btn btn-danger" onclick="return confirm('Delete this article permanently? It does not go to the trash, so this cannot be undone.');">Delete permanently</button>
+      <button type="submit" name="delete_article" value="1" class="btn btn-danger" onclick="<?= js_confirm('Delete the article ' . $a['title'] . ' permanently? It does not go to the trash, so this cannot be undone.') ?>">Delete permanently</button>
       <?php endif; ?>
     </form>
     <?php page_footer(); exit;
@@ -134,9 +134,9 @@ $st = db()->prepare($sql);
 $st->execute($args);
 $articles = $st->fetchAll();
 
-page_header('Knowledge base', $user, 'kb');
+page_header('Staff knowledge base', $user, 'kb');
 ?>
-<h1>Knowledge base</h1>
+<h1>Staff knowledge base</h1>
 <p class="muted">How-to guides, tip sheets, and device references. Articles marked public also appear on clients' portals.</p>
 
 <div class="page-actions">

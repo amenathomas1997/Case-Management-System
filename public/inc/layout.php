@@ -13,7 +13,7 @@ require_once __DIR__ . '/navigation.php';
 /** Pages people outside the agency use (clients, families, counselors, referrers). */
 function cms_client_facing_page(): bool {
     return empty($GLOBALS['CMS_PAGE_SIGNED_IN']) && in_array(basename($_SERVER['SCRIPT_NAME'] ?? ''),
-        ['portal.php', 'consent.php', 'release.php', 'sign.php', 'survey.php', 'community_referral.php', 'vrc.php', 'ack.php', 'access_bookings.php', 'amendment_request.php', 'help.php', 'privacy.php', 'accessibility.php'], true);
+        ['portal.php', 'portal_quiz.php', 'consent.php', 'release.php', 'sign.php', 'survey.php', 'community_referral.php', 'vrc.php', 'ack.php', 'access_bookings.php', 'amendment_request.php', 'help.php', 'privacy.php', 'accessibility.php'], true);
 }
 
 function page_header(string $title, ?array $user = null, string $active = '', array $parents = []): void {
@@ -165,7 +165,7 @@ if ($staffEn) $GLOBALS['PUBLIC_TRANSLATION'] = false;
             $unreadAlerts = (int)$nq->fetchColumn();
         } catch (Throwable $e) { $unreadAlerts = 0; }
         ?>
-        <li><a href="notifications.php" accesskey="9" <?= $active === 'alerts' ? 'aria-current="page"' : '' ?>>Notifications<?= $unreadAlerts ? '<span aria-hidden="true"> (' . $unreadAlerts . ')</span><span class="visually-hidden">, ' . $unreadAlerts . ' unread</span>' : '' ?></a></li>
+        <li><a href="notifications.php" accesskey="9" <?= $active === 'alerts' ? 'aria-current="page"' : '' ?>>Alerts<?= $unreadAlerts ? '<span aria-hidden="true"> (' . $unreadAlerts . ')</span><span class="visually-hidden">, ' . $unreadAlerts . ' unread</span>' : '' ?></a></li>
         <?php if (can('clients')): // search.php requires the clients permission ?>
         <li>
           <form method="get" action="search.php" role="search" aria-label="Site search" class="inline-form nav-search">
@@ -204,8 +204,73 @@ if ($staffEn) $GLOBALS['PUBLIC_TRANSLATION'] = false;
 })();
 </script>
 <?php endif; ?>
+<?php
+    // The voice assistant and the breadcrumb sit before the main landmark (4.45.0), each in a
+    // landmark of its own: "Skip to main content" then lands on the page itself (its message
+    // or heading), not on these, and the assistant can be found by landmark.
+    $voiceOn = $user && function_exists('voice_available') && voice_available() && can('clients');
+    if ($voiceOn): ?>
+<aside class="wrap voice-assistant" aria-label="Voice assistant"<?= $staffLangAttr ?>>
+<div id="voice-fab"<?= $staffLangAttr ?>>
+  <div class="vfab-panel" id="vfab-panel" role="dialog" aria-label="Voice assistant" hidden>
+    <div class="vfab-head"><strong>Voice assistant</strong>
+      <button type="button" class="vfab-convo btn btn-secondary btn-sm">Start conversation</button>
+      <button type="button" class="vfab-close" aria-label="Close voice assistant">&times;</button></div>
+    <button type="button" class="vfab-listen btn btn-secondary">Use microphone</button>
+    <button type="button" class="vfab-stop btn btn-secondary">Stop speaking</button>
+    <p class="vfab-status" role="status" aria-live="polite">Choose Use microphone and speak, or type a request.</p>
+    <div class="vfab-log" role="region" tabindex="0" aria-label="Conversation history" hidden></div>
+    <div class="vfab-confirm" role="group" aria-labelledby="vfab-ctext" hidden><p class="vfab-ctext" id="vfab-ctext"></p>
+      <button type="button" class="vfab-yes btn btn-primary btn-sm">Accept and save</button>
+      <button type="button" class="vfab-no btn btn-secondary btn-sm">Decline</button></div>
+    <label for="vfab-input" class="visually-hidden">Type a request for the voice assistant</label>
+    <div class="vfab-type"><input type="text" id="vfab-input" class="vfab-input" placeholder="Type a request…">
+      <button type="button" class="vfab-send btn btn-secondary btn-sm">Send</button></div>
+    <div class="vfab-cues">
+      <button type="button" class="vfab-mute">Sound cues: on</button>
+      <button type="button" class="vfab-voice">Spoken replies: on</button>
+      <?php /* Plain option names (owner rule 2); what Max does is said in the label. The
+               choice is applied when it rests or the list is left (voice.js), not per arrow. */ ?>
+      <label class="vfab-vol">Loudness<span class="visually-hidden"> (Max is for deaf-blind users: replies are shown as text)</span>
+        <select class="vfab-vol-sel">
+          <option value="normal">Normal</option>
+          <option value="loud">Loud</option>
+          <option value="max">Max</option>
+        </select>
+      </label>
+    </div>
+  </div>
+  <button type="button" class="vfab-btn" aria-label="Voice assistant" aria-haspopup="dialog" aria-controls="vfab-panel" aria-expanded="false"><span aria-hidden="true">&#127908;</span></button>
+</div>
+<style>
+.voice-assistant{padding-top:1rem}
+#voice-fab{position:relative}
+.vfab-btn{width:3.5rem;height:3.5rem;border-radius:50%;border:2px solid #fff;background:var(--brand-dark);color:#fff;font-size:1.5rem;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.vfab-btn.listening{animation:vpulse 1.1s infinite}
+@keyframes vpulse{0%,100%{box-shadow:0 0 0 0 rgba(30,64,175,.5)}50%{box-shadow:0 0 0 14px rgba(30,64,175,0)}}
+.vfab-panel{position:relative;width:min(32rem,100%);margin-bottom:.5rem;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);padding:.75rem;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.vfab-head{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;align-items:center;margin-bottom:.4rem}
+.vfab-close{background:none;border:none;font-size:1.4rem;line-height:1;cursor:pointer;color:var(--ink)}
+.vfab-status{margin:.25rem 0;min-height:2.5em}
+.vfab-type{display:flex;gap:.4rem;align-items:center;margin-top:.5rem}
+.vfab-type .vfab-input{flex:1;min-width:0}
+.vfab-confirm{margin:.4rem 0;padding:.4rem;border:1px solid var(--line);border-radius:var(--radius)}
+.vfab-convo.on{background:var(--brand-dark);color:#fff}
+.vfab-log{max-height:11rem;overflow-y:auto;margin:.3rem 0;font-size:.85rem;display:flex;flex-direction:column;gap:.25rem}
+.vfab-log .vmsg{padding:.3rem .45rem;border-radius:var(--radius);max-width:90%}
+.vfab-log .vmsg.u{align-self:flex-end;background:var(--brand-dark);color:#fff}
+.vfab-log .vmsg.a{align-self:flex-start;background:var(--bg);border:1px solid var(--line)}
+.vfab-log a{display:inline-flex;align-items:center;min-height:2.75rem;min-width:2.75rem}
+.vfab-cues{display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin:.4rem 0 0;flex-wrap:wrap}
+.vfab-mute,.vfab-voice{background:none;border:none;color:var(--muted,inherit);font-size:.875rem;text-decoration:underline;cursor:pointer;padding:0}
+.vfab-vol{font-size:.875rem;display:flex;align-items:center;gap:.3rem}
+.vfab-vol-sel{font-size:.875rem;padding:.1rem .2rem}
+</style>
+</aside>
+<?php endif;
+    $crumbs = cms_breadcrumb_html($title, $active, $parents, $user !== null);
+    if ($crumbs !== '') echo '<div class="wrap crumb-wrap">' . $crumbs . "</div>\n"; ?>
 <main id="main" class="wrap" tabindex="-1" aria-label="<?= h(__('Main content')) ?>">
-<?= cms_breadcrumb_html($title, $active, $parents, $user !== null) ?>
 <?php
     if ($flashes) {
         // Live regions present at page load are often not announced after a
@@ -271,62 +336,9 @@ if ($staffEn) $GLOBALS['PUBLIC_TRANSLATION'] = false;
 <?php
         // Voice assistant (natural-language commands + human-voice replies). Its
         // endpoint, ai_command.php, requires the clients permission.
-        if (function_exists('voice_available') && voice_available() && can('clients')) {
+        if ($voiceOn) {
             $voiceTts = function_exists('ai_speak_capable') && ai_feature_enabled('readaloud') && ai_speak_capable();
             ?>
-<div id="voice-fab"<?= $staffLangAttr ?>>
-  <div class="vfab-panel" id="vfab-panel" role="dialog" aria-label="Voice assistant" hidden>
-    <div class="vfab-head"><strong>Voice assistant</strong>
-      <button type="button" class="vfab-convo btn btn-secondary btn-sm">Start conversation</button>
-      <button type="button" class="vfab-close" aria-label="Close voice assistant">&times;</button></div>
-    <button type="button" class="vfab-listen btn btn-secondary">Use microphone</button>
-    <button type="button" class="vfab-stop btn btn-secondary">Stop speaking</button>
-    <p class="vfab-status" role="status" aria-live="polite">Choose Use microphone and speak, or type a request.</p>
-    <div class="vfab-log" role="region" tabindex="0" aria-label="Conversation history" hidden></div>
-    <div class="vfab-confirm" role="group" aria-labelledby="vfab-ctext" hidden><p class="vfab-ctext" id="vfab-ctext"></p>
-      <button type="button" class="vfab-yes btn btn-primary btn-sm">Accept and save</button>
-      <button type="button" class="vfab-no btn btn-secondary btn-sm">Decline</button></div>
-    <label for="vfab-input" class="visually-hidden">Type a request for the voice assistant</label>
-    <div class="vfab-type"><input type="text" id="vfab-input" class="vfab-input" placeholder="Type a request…">
-      <button type="button" class="vfab-send btn btn-secondary btn-sm">Send</button></div>
-    <div class="vfab-cues">
-      <button type="button" class="vfab-mute">Sound cues: on</button>
-      <button type="button" class="vfab-voice">Spoken replies: on</button>
-      <?php /* Plain option names (owner rule 2); what Max does is said in the label. The
-               choice is applied when it rests or the list is left (voice.js), not per arrow. */ ?>
-      <label class="vfab-vol">Loudness<span class="visually-hidden"> (Max is for deaf-blind users: replies are shown as text)</span>
-        <select class="vfab-vol-sel">
-          <option value="normal">Normal</option>
-          <option value="loud">Loud</option>
-          <option value="max">Max</option>
-        </select>
-      </label>
-    </div>
-  </div>
-  <button type="button" class="vfab-btn" aria-label="Voice assistant" aria-haspopup="dialog" aria-controls="vfab-panel" aria-expanded="false"><span aria-hidden="true">&#127908;</span></button>
-</div>
-<style>
-#voice-fab{position:relative;margin-bottom:1rem}
-.vfab-btn{width:3.5rem;height:3.5rem;border-radius:50%;border:2px solid #fff;background:var(--brand-dark);color:#fff;font-size:1.5rem;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35)}
-.vfab-btn.listening{animation:vpulse 1.1s infinite}
-@keyframes vpulse{0%,100%{box-shadow:0 0 0 0 rgba(30,64,175,.5)}50%{box-shadow:0 0 0 14px rgba(30,64,175,0)}}
-.vfab-panel{position:relative;width:min(32rem,100%);margin-bottom:.5rem;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);padding:.75rem;box-shadow:0 8px 30px rgba(0,0,0,.4)}
-.vfab-head{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;align-items:center;margin-bottom:.4rem}
-.vfab-close{background:none;border:none;font-size:1.4rem;line-height:1;cursor:pointer;color:var(--ink)}
-.vfab-status{margin:.25rem 0;min-height:2.5em}
-.vfab-type{display:flex;gap:.4rem;align-items:center;margin-top:.5rem}
-.vfab-type .vfab-input{flex:1;min-width:0}
-.vfab-confirm{margin:.4rem 0;padding:.4rem;border:1px solid var(--line);border-radius:var(--radius)}
-.vfab-convo.on{background:var(--brand-dark);color:#fff}
-.vfab-log{max-height:11rem;overflow-y:auto;margin:.3rem 0;font-size:.85rem;display:flex;flex-direction:column;gap:.25rem}
-.vfab-log .vmsg{padding:.3rem .45rem;border-radius:var(--radius);max-width:90%}
-.vfab-log .vmsg.u{align-self:flex-end;background:var(--brand-dark);color:#fff}
-.vfab-log .vmsg.a{align-self:flex-start;background:var(--bg);border:1px solid var(--line)}
-.vfab-cues{display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin:.4rem 0 0;flex-wrap:wrap}
-.vfab-mute,.vfab-voice{background:none;border:none;color:var(--muted,inherit);font-size:.875rem;text-decoration:underline;cursor:pointer;padding:0}
-.vfab-vol{font-size:.875rem;display:flex;align-items:center;gap:.3rem}
-.vfab-vol-sel{font-size:.875rem;padding:.1rem .2rem}
-</style>
 <script>window.__csrf=<?= json_encode(csrf_token(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;window.__voiceSpeak=<?= $voiceTts ? 'true' : 'false' ?>;window.__voiceUid=<?= (int)$user['id'] ?>;</script>
 <script src="assets/voice.js?v=<?= h(APP_VERSION) ?>" defer></script>
 <?php
@@ -337,7 +349,13 @@ if ($staffEn) $GLOBALS['PUBLIC_TRANSLATION'] = false;
 function page_footer(): void {
     // A public page's help link goes to its own section of help.php, and its label
     // follows the page language (English pages keep lang="en" on it).
-    $helpSection = ['portal.php' => 'portal', 'consent.php' => 'consent', 'community_referral.php' => 'referral', 'survey.php' => 'survey'][basename($_SERVER['SCRIPT_NAME'] ?? '')] ?? '';
+    // 4.45.0: the release and signing pages have sections too, and a signed-in staff member's
+    // link lands on the part of the staff guide about the page they are on (3.3.5). It is the
+    // same one link, so no line or stop is added.
+    $helpPage = basename($_SERVER['SCRIPT_NAME'] ?? '');
+    $helpSection = ['portal.php' => 'portal', 'portal_quiz.php' => 'portal', 'consent.php' => 'consent', 'community_referral.php' => 'referral', 'survey.php' => 'survey',
+        'release.php' => 'release', 'sign.php' => 'sign', 'vrc.php' => 'forms', 'access_bookings.php' => 'forms'][$helpPage] ?? '';
+    if (!empty($GLOBALS['CMS_PAGE_SIGNED_IN']) && isset(cms_help_sections()[$helpPage])) $helpSection = cms_help_sections()[$helpPage];
     $helpLink = '<a href="help.php' . ($helpSection !== '' ? '#' . $helpSection : '') . '"'
         . (page_lang() === 'es' ? '>' . t('Help and glossary') : ' lang="en">Help and glossary') . '</a>';
     // The footer is shown before sign-in (login, portal, referral form), so it
@@ -399,6 +417,18 @@ function page_footer(): void {
 function error_notice(string $message): string {
     return '<div class="alert alert-error" id="form-errors" tabindex="-1"><strong class="alert-label">Error:</strong> ' . h($message) . '</div>'
         . focus_after_load_script('document.getElementById("form-errors")');
+}
+
+/** An onclick value that asks before a button acts: the browser's own dialog with $message,
+ *  which names the item (4.45.0: in a native dialog the page is out of a screen reader's reach,
+ *  so "this session" cannot be checked). $message is plain text; it is escaped here for
+ *  JavaScript and for the HTML attribute. Use: onclick="<?= js_confirm('Remove ' . $name . '?') ?>" */
+function js_confirm(string $message): string {
+    return 'return confirm(' . h((string)json_encode($message, JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE)) . ');';
+}
+/** Plain text from a string that was already escaped for HTML (a row's name built for hidden text). */
+function plain_from_html(string $html): string {
+    return html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 }
 
 /** The "Back to …" link at the top or foot of a page, worded and marked up the

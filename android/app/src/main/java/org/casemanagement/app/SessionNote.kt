@@ -21,10 +21,14 @@ fun sessionNoteSubject(noteSubject: String?, sessionDate: String?): String {
     return if (parsed != null) "Session on " + SimpleDateFormat("MMM d", Locale.US).format(parsed) else "Session note"
 }
 
-/** The editor's title, said when it opens: "Case note for Jane Doe, session on Oct 20". */
+/**
+ * The editor's title, said when it opens: "Case note for Jane Doe, session on October 20".
+ * 4.45.0 (3.1.4): the month is said in full in the title, whoever wrote the subject (the server, or
+ * this app from the session's date); the subject itself, which is saved with the note, stays as it is.
+ */
 fun sessionNoteTitle(clientName: String?, subject: String?): String {
     val who = clientName?.trim().orEmpty()
-    val what = subject?.trim().orEmpty().replaceFirstChar { it.lowercase(Locale.US) }
+    val what = org.casemanagement.app.ui.fullMonths(subject?.trim().orEmpty()).replaceFirstChar { it.lowercase(Locale.US) }
     return when {
         who.isEmpty() && what.isEmpty() -> "Add a case note"
         who.isEmpty() -> "Case note, $what"

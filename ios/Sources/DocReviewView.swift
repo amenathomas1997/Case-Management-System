@@ -118,7 +118,7 @@ struct DocReviewView: View {
         // One stop: client, note, why it was flagged and when; opening is its action.
         .accessibilityElement(children: VoiceOverRows.children)
         .accessibilityLabel(spoken(item))
-        .accessibilityHint(canOpen ? "Opens the client's record at this note." : "")
+        .helpInLabel(canOpen ? "Opens the client's record at this note." : "", label: spoken(item), inputLabels: [item.clientName, spoken(item)])
         .accessibilityAddTraits(canOpen ? .isButton : [])
         .accessibilityActions {
             if canOpen { Button("Open note") { opening = item } }

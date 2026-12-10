@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -151,9 +150,16 @@ fun WaitlistScreen(api: Api) {
             NoticeText(notice)
             val items = r.optJSONArray("items").objects()
             Heading("Waitlist (${items.size})")
-            items.forEach { w ->
-                ListRow(listOf(w.optString("client_name"), w.optString("status") + (w.str("followup_date")?.let { ", follow up " + dayText(it) } ?: ""), w.str("notes") ?: ""),
-                    action = "update it", onClick = { chosenId = w.optInt("referral_id") })
+            if (items.isEmpty()) Text("No referrals are on the waitlist.")
+            // 4.45.0: grouped by status, in the server's order, each with its count and when the referral was received.
+            waitlistGroups(statuses, items.map { it.optString("status") }).forEach { status ->
+                val inGroup = items.filter { it.optString("status") == status }
+                Heading(groupHeading(status.ifEmpty { "No status" }, inGroup.size))
+                inGroup.forEach { w ->
+                    ListRow(listOfNotNull(w.optString("client_name"), w.str("received_at")?.let { "Received " + whenText(it) },
+                        w.str("followup_date")?.let { "Follow up " + dayText(it) }, w.str("notes")),
+                        action = "update it", onClick = { chosenId = w.optInt("referral_id") })
+                }
             }
         }
         r.optJSONArray("items").objects().firstOrNull { chosenId != 0 && it.optInt("referral_id") == chosenId }?.let { w ->
@@ -164,19 +170,29 @@ fun WaitlistScreen(api: Api) {
 
 @Composable
 private fun WaitlistDialog(api: Api, w: JSONObject, statuses: List<String>, onDone: (String) -> Unit, onCancel: () -> Unit) {
-    var status by rememberSaveable { mutableStateOf(w.optString("status").takeIf { it in statuses } ?: statuses.firstOrNull() ?: "Waiting") }
-    var followup by rememberSaveable { mutableStateOf(w.str("followup_date") ?: "") }
-    var notes by rememberSaveable { mutableStateOf(w.str("notes") ?: "") }
+    // 4.45.0: what is changed here is kept on this phone until it is saved or discarded (the iPhone's "waitlist-<referral>").
+    val loaded = Triple(w.optString("status").takeIf { it in statuses } ?: statuses.firstOrNull() ?: "Waiting", w.str("followup_date") ?: "", w.str("notes") ?: "")
+    val draft = rememberDraft(api, waitlistDraftKey(w.optInt("referral_id")))
+    // 4.45.0: put back against the entry as it is now (Drafts.kt, mergeDraft), so a newer change made elsewhere is not undone unsaid.
+    val merged = remember(draft) { mergeDraft(draft.initial, mapOf("status" to loaded.first, "followup_date" to loaded.second, "notes" to loaded.third)) }
+    val kept = remember(draft) { waitlistDraftToRestore(if (draft.initial.isEmpty()) emptyMap() else merged.fields, loaded) }
+    var status by rememberSaveable { mutableStateOf(kept?.first ?: loaded.first) }
+    var followup by rememberSaveable { mutableStateOf(kept?.second ?: loaded.second) }
+    var notes by rememberSaveable { mutableStateOf(kept?.third ?: loaded.third) }
+    draft.Keep(mapOf("status" to status, "followup_date" to followup, "notes" to notes) + merged.base, changed = Triple(status, followup, notes) != loaded)
     var error by remember { mutableStateOf<String?>(null) }
     var followupError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     AlertDialog(
-        onDismissRequest = { if (!busy) onCancel() },
+        onDismissRequest = { if (!busy) { draft.discard(); onCancel() } }, discardWhat = "the changes to this waitlist entry", busy = busy,
         title = { Text(w.optString("client_name"), modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Choice("Status", status, statuses.map { it to it }) { status = it }
+                if (kept != null) DraftRestoredNotice(draft, WAITLIST_RESTORED + if (merged.conflict) CHANGED_ELSEWHERE else "")
+                w.str("received_at")?.let { Text("Received " + whenText(it)) }
+                // The statuses offered: the server's, and the entry's own if it is not among them.
+                Choice("Status", status, (if (status in statuses || status.isEmpty()) statuses else listOf(status) + statuses).map { it to it }) { status = it }
                 DateField("Follow up on", followup, { followup = it }, extra = EMPTY_FOR_NONE, error = followupError)
                 Field("Notes", notes, { notes = it }, singleLine = false)
                 ErrorText(error)
@@ -189,12 +205,15 @@ private fun WaitlistDialog(api: Api, w: JSONObject, statuses: List<String>, onDo
                 // 4.43.0: a date box holding text it could not read is named first.
                 errorSummary(listOf(dates.summary(), followupError))?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {
-                    val r = api.call("waitlist_update", body = JSONObject().put("referral_id", w.optInt("referral_id")).put("status", status).put("followup_date", followup.trim()).put("notes", notes.trim()))
-                    onDone(r.optString("message").ifEmpty { "Saved." })
+                    // 4.45.0: the draft goes with the save itself, in the scope that outlives this screen (Saving.kt, finishTogether).
+                    val r = api.writeAndSettle("Waitlist entry: " + w.optString("client_name"), said = { it.optString("message").ifEmpty { "Waitlist entry updated." } }, settled = { draft.clear() }) {
+                        api.call("waitlist_update", body = JSONObject().put("referral_id", w.optInt("referral_id")).put("status", status).put("followup_date", followup.trim()).put("notes", notes.trim()))
+                    }
+                    onDone(r.optString("message").ifEmpty { "Waitlist entry updated." })
                 }
             }) { Text(if (busy) "Saving…" else "Save") }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onCancel) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { draft.discard(); onCancel() }) { Text("Cancel") } },
     )
 }
 
@@ -240,9 +259,17 @@ fun IncidentsScreen(api: Api, nav: NavHostController) {
     // Kept across rotation and process death, as the report's fields are (4.28.0).
     var adding by rememberSaveable { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<JSONObject?>(null) }
+    // 4.45.0: closing is asked about first while closed incidents are hidden (it leaves the list).
+    var closing by remember { mutableStateOf<JSONObject?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    fun setStatus(i: JSONObject, to: String) {
+        scope.launch {
+            try { api.call("incident_update", body = JSONObject().put("id", i.optInt("id")).put("to", to)); notice = "Incident is now $to."; state.reload() }
+            catch (e: ApiException) { error = e.message }
+        }
+    }
     Page {
         NoticeText(notice)
         ErrorText(error)
@@ -253,9 +280,11 @@ fun IncidentsScreen(api: Api, nav: NavHostController) {
         Show(state, "incidents") { r ->
             val list = r.optJSONArray("incidents").objects()
             Heading("Incidents (${list.size})")
+            if (list.isEmpty()) Text(if (showAll) "No incidents." else "No open incidents.")
             list.forEach { i ->
-                ListRow(listOf(i.optString("type") + ", " + i.optString("severity") + ": " + dayText(i.str("incident_date")), i.optString("status") + (i.str("client_name")?.let { ", $it" } ?: "") +
-                    (i.str("reporter")?.let { ", reported by $it" } ?: ""), i.optString("description")),
+                // 4.45.0: where it happened and what was done about it are on the row, as on the iPhone.
+                ListRow(listOfNotNull(i.optString("type") + ", " + i.optString("severity") + ": " + dayText(i.str("incident_date")), i.optString("status") + (i.str("client_name")?.let { ", $it" } ?: "") +
+                    (i.str("location")?.let { ", $it" } ?: "") + (i.str("reporter")?.let { ", reported by $it" } ?: ""), i.optString("description"), i.str("action_taken")?.let { "Action: $it" }),
                     action = "change its status", onClick = if (i.optBoolean("can_edit")) ({ chosen = i }) else null)
             }
         }
@@ -267,19 +296,20 @@ fun IncidentsScreen(api: Api, nav: NavHostController) {
             title = { Text(i.optString("type") + ": " + i.optString("status"), modifier = Modifier.semantics { heading() }) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    listOf("Open", "Under review", "Closed").filter { it != i.optString("status") }.forEach { to ->
+                    // 4.45.0: the server's statuses (its own list when it sends one).
+                    incidentStatuses(state.data).filter { it != i.optString("status") }.forEach { to ->
                         TextButton(onClick = {
                             chosen = null
-                            scope.launch {
-                                try { api.call("incident_update", body = JSONObject().put("id", i.optInt("id")).put("to", to)); notice = "Incident is now $to."; state.reload() }
-                                catch (e: ApiException) { error = e.message }
-                            }
+                            if (to == "Closed" && !showAll) closing = i else setStatus(i, to)
                         }) { Text("Mark it $to") }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { chosen = null }) { Text("Cancel") } },
         )
+    }
+    closing?.let { i ->
+        Confirm(closeIncidentTitle(i.optString("type"), dayText(i.str("incident_date"))), CLOSE_INCIDENT_TEXT, "Close incident", { setStatus(i, "Closed") }, { closing = null }, no = "Keep open")
     }
 }
 
@@ -290,7 +320,9 @@ private fun IncidentDialog(api: Api, r: JSONObject, onDone: (String) -> Unit, on
     var date by rememberSaveable { mutableStateOf(today()) }
     var type by rememberSaveable { mutableStateOf("") }
     var typeError by remember { mutableStateOf<String?>(null) }
-    var severity by rememberSaveable { mutableStateOf("Low") }
+    // 4.45.0: the server's severities (its own list when it sends one).
+    val severities = incidentSeverities(r)
+    var severity by rememberSaveable { mutableStateOf(severities.first()) }
     var description by rememberSaveable { mutableStateOf("") }
     var location by rememberSaveable { mutableStateOf("") }
     var action by rememberSaveable { mutableStateOf("") }
@@ -306,13 +338,14 @@ private fun IncidentDialog(api: Api, r: JSONObject, onDone: (String) -> Unit, on
     var presses by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     AlertDialog(
-        onDismissRequest = onCancel,
+        // 4.45.0: a tap outside or Back with something typed asks before discarding the report.
+        onDismissRequest = { if (!busy) onCancel() }, discardWhat = "this incident report", busy = busy,
         title = { Text("Report an incident", modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 DateField("Date", date, { date = it }, required = true, range = DateRange.notFuture(), error = dateError)
                 Choice("Type", type, listOf("" to "Choose a type") + types.map { it to it }, typeError, required = true) { type = it; typeError = null }
-                Choice("Severity", severity, listOf("Low", "Medium", "High", "Critical").map { it to it }) { severity = it }
+                Choice("Severity", severity, severities.map { it to it }) { severity = it }
                 Choice("Client (optional)", clientId, listOf("0" to "None") + (clients.data ?: emptyList()).map { it.id.toString() to it.name }, error = clientError) { clientId = it; clientError = null }
                 Field("What happened", description, { description = it }, singleLine = false, minLines = 3, required = true, error = descriptionError)
                 Field("Where", location, { location = it }, hint = "optional")

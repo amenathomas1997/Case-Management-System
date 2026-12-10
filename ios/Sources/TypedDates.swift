@@ -473,8 +473,8 @@ private struct TypedBoxFrame<Field: View>: View {
                 .accessibilityHidden(true)
             field
                 .accessibilityLabel(error.map { "\(label), \($0)" } ?? label)
-                .accessibilityHint(hint ?? "")
-                .errorField(errorName, setsID: false, spokenLabel: label)
+                .helpInLabel(hint ?? "", label: error.map { "\(label), \($0)" } ?? label, inputLabels: [label])
+                .errorField(errorName, setsID: false, spokenLabel: SpokenLabel.of(label, help: hint ?? ""))
             if let hint {
                 Text(hint).font(.caption).foregroundStyle(Color.secondaryText).accessibilityHidden(true)
             }
@@ -498,6 +498,7 @@ private struct TypedBoxTextField: View {
 
     var body: some View {
         TextField("", text: $text)
+            .macCaptioned()     // 4.45.0: a visible box on the Mac's scrolling forms
             .keyboardType(.numbersAndPunctuation)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -763,6 +764,117 @@ struct TypedTimeField: View {
                 return
             }
             typed(text)     // a time refused only for that day (its range, the clocks) is checked again
+        }
+    }
+}
+
+/// A typed time that may be left empty (4.45.0, an administration form's time fields): one text
+/// box, labelled "<name> (for example 2:30 PM)", bound to the time as the server takes it
+/// ("14:30", or "" for none). As TypedTimeField otherwise: the value changes only when the text
+/// is a whole time; unreadable text, or a 12-hour time with no AM or PM, keeps the value and
+/// gets its error, shown under the box, said with it, and announced once.
+struct TypedOptionalTimeField: View {
+    let name: String
+    @Binding var time: String
+    let entries: TypedEntries
+    var required = false
+    var id: String? = nil
+    var errorName: String? = nil
+    var hint: String? = nil
+
+    @State private var text = ""
+    @State private var shownError: String?
+    @State private var announced: String?
+    @State private var loaded = false
+    @FocusState private var focused: Bool
+    @StateObject private var token = TypedBoxToken()
+
+    init(_ name: String, time: Binding<String>, entries: TypedEntries, required: Bool = false, id: String? = nil,
+         errorName: String? = nil, hint: String? = nil) {
+        self.name = name
+        self._time = time
+        self.entries = entries
+        self.required = required
+        self.id = id
+        self.errorName = errorName
+        self.hint = hint
+    }
+
+    private var key: String { id ?? name }
+    private var label: String {
+        required ? TypedDateRules.timeLabel(name, required: true) : "\(name) (for example 2:30 PM, leave empty for none)"
+    }
+
+    /// "14:30" (or "14:30:00") as a time, if it is one.
+    private static func stored(_ value: String) -> TypedDateRules.Time? {
+        let parts = value.split(separator: ":")
+        guard parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]), (0...23).contains(h), (0...59).contains(m) else { return nil }
+        return TypedDateRules.Time(hour: h, minute: m)
+    }
+    private static func value(_ t: TypedDateRules.Time) -> String { String(format: "%02d:%02d", t.hour, t.minute) }
+
+    /// The text for the bound value: "2:30 PM", empty, or a stored value that is not a time as it is.
+    private var boundText: String { Self.stored(time).map { TypedDateRules.shown($0) } ?? time }
+
+    private func typed(_ text: String) {
+        let own = errorName ?? name
+        switch TypedDateRules.checkTime(text, name: name, allowsEmpty: true) {
+        case .time(let t):
+            if Self.stored(time) != t { time = Self.value(t) }
+            token.report(entries, key, nil, field: own)
+            shownError = nil
+        case .empty:
+            if !time.isEmpty { time = "" }
+            token.report(entries, key, nil, field: own)
+            shownError = nil
+        case .problem(let message):
+            // A stored value that is not a time is left as it is, never refused.
+            token.report(entries, key, text == time && !time.isEmpty ? nil : message, field: own)
+        }
+    }
+
+    private func leave() {
+        switch TypedDateRules.checkTime(text, name: name, allowsEmpty: true) {
+        case .time(let t):
+            text = TypedDateRules.shown(t)
+            shownError = nil
+        case .empty:
+            shownError = nil
+        case .problem(let message):
+            guard !(text == time && !time.isEmpty) else { shownError = nil; return }
+            shownError = message
+            if announced != message + "\u{1}" + text {
+                announced = message + "\u{1}" + text
+                A11y.announce(message, queued: true)
+            }
+        }
+    }
+
+    var body: some View {
+        TypedBoxFrame(label: label, errorName: errorName ?? name, shownError: shownError, hint: hint) {
+            TypedBoxTextField(text: $text, focused: $focused, submit: leave)
+        }
+        .onAppear {
+            if !loaded {
+                text = boundText
+                loaded = true
+            }
+            typed(text)
+        }
+        .onValueChange(of: text) { now in if loaded { typed(now) } }
+        .onValueChange(of: focused) { now in if !now { leave() } }
+        .onValueChange(of: time) { _ in
+            // Set by the form (the section read again): shown, unless being typed, and never
+            // over text the box could not read, which stays with its error.
+            guard loaded, !focused else { return }
+            switch TypedDateRules.readTime(text) {
+            case .unreadable, .needsAmPm: return
+            case .time(let t) where Self.value(t) == time: return
+            case .empty where time.isEmpty: return
+            default: break
+            }
+            text = boundText
+            shownError = nil
         }
     }
 }

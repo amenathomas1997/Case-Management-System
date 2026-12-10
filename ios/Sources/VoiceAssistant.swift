@@ -4,6 +4,8 @@ import AVFoundation
 import Combine
 #if os(macOS)
 import AppKit
+#else
+import AudioToolbox
 #endif
 
 /// Native voice assistant: speech recognition (SFSpeechRecognizer — on this device whenever
@@ -53,6 +55,9 @@ final class SpeechController: NSObject, ObservableObject {
     @Published var conversation = false         // hands-free loop
     @Published var errorText: String?
     @Published var authDenied = false
+    /// What was refused is speech recognition, not the microphone (the Mac's Open System
+    /// Settings button goes to that list).
+    private(set) var speechDenied = false
     /// Set when a reply wants the app to open a client record (user taps to go).
     @Published var openClientId: Int?
     @Published var openClientName: String?
@@ -76,6 +81,9 @@ final class SpeechController: NSObject, ObservableObject {
     nonisolated static let viaVoiceOverKey = "voiceRepliesViaVoiceOver"
     /// The microphone opens by itself when the assistant's screen opens (on unless turned off).
     nonisolated static let autoListenKey = "voiceAutoListen"
+    /// 4.45.0 (IP13): on the iPhone, a short sound when the microphone opens, as well as the
+    /// haptic. Off unless the person turns it on (Listening options).
+    nonisolated static let listenToneKey = "voiceListenTone"
     private var pauseSeconds: Double {
         (UserDefaults.standard.object(forKey: Self.pauseKey) as? Double) ?? 1.8
     }
@@ -221,9 +229,14 @@ final class SpeechController: NSObject, ObservableObject {
         }
         if status != .authorized {
             authDenied = true
-            setError("Speech Recognition is off. Turn it on in Settings › \(appDisplayName) › Speech Recognition, then try again.")
+            speechDenied = true
+            // 4.45.0: where the switch is on a Mac.
+            setError(Platform.isMac
+                     ? "Speech Recognition is off for this app. Turn it on in System Settings › Privacy & Security › Speech Recognition, then try again. You can type your request instead."
+                     : "Speech Recognition is off. Turn it on in Settings › \(appDisplayName) › Speech Recognition, then try again.")
             return false
         }
+        speechDenied = false
         #if os(iOS)
         let micOK = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             AVAudioSession.sharedInstance().requestRecordPermission { ok in c.resume(returning: ok) }
@@ -233,7 +246,9 @@ final class SpeechController: NSObject, ObservableObject {
         #endif
         if !micOK {
             authDenied = true
-            setError("Microphone access is off. Turn it on in Settings › \(appDisplayName) › Microphone, then try again.")
+            setError(Platform.isMac
+                     ? "Microphone access is off for this app. Turn it on in System Settings › Privacy & Security › Microphone, then try again. You can type your request instead."
+                     : "Microphone access is off. Turn it on in Settings › \(appDisplayName) › Microphone, then try again.")
             return false
         }
         authDenied = false
@@ -330,6 +345,13 @@ final class SpeechController: NSObject, ObservableObject {
             errorText = nil
             #if os(iOS)
             if pendingConfirm != nil { confirmCue.notificationOccurred(.warning) } else { listenCue.impactOccurred() }
+            // 4.45.0 (IP13): the haptic cannot be felt with the phone on a desk, and a braille
+            // user got nothing: when chosen in Listening options, a short system sound too
+            // (the system's begin-recording sound, or its confirm sound for a yes/no question).
+            // Never speech, which the recognizer would hear as the person's words.
+            if UserDefaults.standard.bool(forKey: Self.listenToneKey) {
+                AudioServicesPlaySystemSound(pendingConfirm != nil ? 1111 : 1113)
+            }
             #else
             // 4.44.0: a Mac has no haptics: a short system sound instead (never speech).
             NSSound(named: pendingConfirm != nil ? "Pop" : "Tink")?.play()
@@ -438,6 +460,23 @@ final class SpeechController: NSObject, ObservableObject {
     private func announcementEnded(_ id: UUID, timedOut: Bool = false) {
         guard announcing == id else { return }
         announcing = nil
+        #if os(macOS)
+        // 4.45.0, the Mac: macOS VoiceOver never says when it has finished an announcement, so
+        // the end here is always the estimated wait (speakOut), as in the Android app. A
+        // confirmation question read by VoiceOver waits for the buttons (an open microphone
+        // would hear VoiceOver); the question itself has said how to answer (respond), so
+        // nothing more is announced. A reply too long for the estimate ends the hands-free
+        // loop instead of opening the microphone over VoiceOver.
+        if pendingConfirm != nil || timedOut {
+            if phase == .speaking {
+                endLoopAfterSpeaking = false
+                phase = .idle
+                releaseAudioSession()
+            }
+            return
+        }
+        if phase == .speaking { afterSpeaking() }
+        #else
         // Only the fallback timer ended it: VoiceOver may still be reading the question (slow
         // rate, or queued behind other speech), and an open microphone would hear its own
         // "Say yes to save" as the answer. A pending confirmation waits for the buttons instead.
@@ -448,6 +487,7 @@ final class SpeechController: NSObject, ObservableObject {
         }
         if timedOut { endLoopAfterSpeaking = true }
         if phase == .speaking { afterSpeaking() }
+        #endif
     }
 
     /// Ends the current listen. Synchronous on purpose: the phase has left listening by the
@@ -768,7 +808,10 @@ final class SpeechController: NSObject, ObservableObject {
             } else if let section = r["section"] as? String, !section.isEmpty {
                 // A section the app has a screen for is offered below the conversation, as a
                 // client record is; one it does not have is on the website.
-                if let screen = VoiceSection.from(section) {
+                if let screen = VoiceSection.from(section), let api, !screen.allowed(api) {
+                    // 4.45.0: a screen this account may not open is not offered (the link would do nothing).
+                    respond(action: "answer", speak: "Your account does not have access to \(screen.title).")
+                } else if let screen = VoiceSection.from(section) {
                     openSection = screen
                     respond(action: action, speak: Platform.pointerWords("To go to \(screen.title), tap Open \(screen.title), below the conversation."))
                 } else {
@@ -809,10 +852,26 @@ final class SpeechController: NSObject, ObservableObject {
     /// Log + speak a reply. After speaking: in conversation mode (or when a
     /// confirmation is pending) we re-listen hands-free.
     private func respond(action: String, speak: String) {
-        log.append(VoiceTurn(role: .assistant, text: speak))
         remember(role: "assistant", text: speak)
-        speakOut(speak)
+        var said = speak
+        #if os(macOS)
+        // 4.45.0: a question VoiceOver reads on the Mac is answered with the buttons or a press
+        // of the microphone (announcementEnded), so the question says so itself, once, as the
+        // Android app's does. Nothing more is announced after it.
+        if pendingConfirm != nil, repliesViaVoiceOver, !said.contains("Choose ") {
+            said += Platform.pointerWords(" Choose \(answerIsRetry ? "Accept and try again" : "Accept and save"), or Decline, or tap the microphone to answer by voice.")
+        }
+        #endif
+        log.append(VoiceTurn(role: .assistant, text: said))
+        speakOut(said)
     }
+
+    /// How long a reply read by VoiceOver on the Mac is given before the microphone may open
+    /// again: about 12 characters a second (a slow VoiceOver rate) after a moment queued behind
+    /// "Working". The same estimate as the Android app's (VoiceRules.readerWaitMs).
+    nonisolated static func readerWait(_ text: String) -> TimeInterval { 2.5 + Double(text.count) / 12 }
+    /// The longest such wait; a longer reply is not followed by the microphone.
+    nonisolated static let readerWaitLimit: TimeInterval = 60
 
     private func speakOut(_ text: String) {
         stopSpeaking()
@@ -836,14 +895,20 @@ final class SpeechController: NSObject, ObservableObject {
             // 4.44.0: on the Mac VoiceOver never says when an announcement has finished, so this
             // is the only end there: about 12 characters a second (a slow VoiceOver rate) after
             // a moment queued behind "Working", at most a minute.
+            // 4.45.0: that estimate is the reply's end on the Mac (the microphone may open again
+            // after it, in hands-free); a reply longer than the minute it allows is not
+            // followed by the microphone at all (announcementEnded).
             #if os(macOS)
-            let fallback = min(60, 2.5 + Double(text.count) / 12)
+            let estimate = Self.readerWait(text)
+            let fallback = min(Self.readerWaitLimit, estimate)
+            let tooLong = estimate > Self.readerWaitLimit
             #else
             let fallback = min(180, 6 + Double(text.count) / 4)
+            let tooLong = true
             #endif
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(fallback * 1_000_000_000))
-                if self.announcing == id { self.announcementEnded(id, timedOut: true) }
+                if self.announcing == id { self.announcementEnded(id, timedOut: tooLong) }
             }
             return
         }
@@ -941,9 +1006,10 @@ enum VoiceSection: Equatable {
     case dashboard(AppNavigation.DashboardRoute)
 
     /// The server's section name (voice_sections in inc/voice.php), or nil for one the app lacks.
+    /// 4.45.0: the same sections as the Android app opens (VoiceScreen.kt, SECTION_ROUTES).
     static func from(_ section: String) -> VoiceSection? {
         switch section.lowercased().trimmingCharacters(in: .whitespaces) {
-        case "dashboard": return .tab(.dashboard)
+        case "dashboard", "home": return .tab(.dashboard)
         case "clients": return .tab(.clients)
         case "referrals": return .tab(.referrals)
         case "schedule": return .tab(.schedule)
@@ -951,10 +1017,26 @@ enum VoiceSection: Equatable {
         case "follow-ups", "followups", "device follow-ups": return .dashboard(.followups)
         case "messages": return .dashboard(.messages)
         case "tasks": return .dashboard(.tasks)
+        case "bookings": return .dashboard(.bookings)
+        case "procurement": return .dashboard(.procurement)
+        case "programs": return .dashboard(.programs)
+        case "accommodations": return .dashboard(.accommodations)
+        case "client requests", "portal requests": return .dashboard(.portalRequests)
+        case "contracts": return .dashboard(.contracts)
+        case "utilization": return .dashboard(.utilization)
+        case "knowledge base", "kb": return .dashboard(.knowledge)
+        case "pipeline": return .dashboard(.pipeline)
+        case "compliance": return .dashboard(.compliance)
+        case "incidents": return .dashboard(.incidents)
+        case "invoices": return .dashboard(.invoices)
+        case "waitlist": return .dashboard(.waitlist)
+        case "alerts": return .dashboard(.alerts)
+        case "search": return .dashboard(.search)
         default: return nil
         }
     }
 
+    /// The screen's own name in the app.
     var title: String {
         switch self {
         case .tab(.dashboard): return "Dashboard"
@@ -962,10 +1044,40 @@ enum VoiceSection: Equatable {
         case .tab(.referrals): return "Referrals"
         case .tab(.schedule): return "Schedule"
         case .tab(.equipment): return "Equipment"
-        case .dashboard(.followups): return "Device follow-ups"
-        case .dashboard(.messages): return "Messages"
-        case .dashboard(.tasks): return "Tasks"
-        case .dashboard(.docReview): return "Documentation review"
+        case .dashboard(let route):
+            switch route {
+            case .followups: return "Device follow-ups"
+            case .messages: return "Messages"
+            case .tasks: return "Tasks"
+            case .docReview: return "Documentation review"
+            case .bookings: return "Interpreter and transport bookings"
+            case .procurement: return "Device procurement"
+            case .programs: return "Pre-ETS programs"
+            case .accommodations: return "Worksite accommodations"
+            case .portalRequests: return "Client portal requests"
+            case .contracts: return "Grants and contracts"
+            case .utilization: return "Staff utilization"
+            case .knowledge: return "Knowledge base"
+            case .pipeline: return "Intake progress"
+            case .compliance: return "Compliance"
+            case .incidents: return "Incidents and safety"
+            case .invoices: return "Invoices"
+            case .waitlist: return "Waitlist"
+            case .alerts: return "Alerts"
+            case .search: return "Search"
+            }
+        }
+    }
+
+    /// Whether this account may open it (the tab's or the screen's own permission).
+    @MainActor func allowed(_ api: API) -> Bool {
+        switch self {
+        case .tab(.dashboard): return true
+        case .tab(.clients): return api.can("clients")
+        case .tab(.referrals): return api.can("referrals")
+        case .tab(.schedule): return api.can("schedule")
+        case .tab(.equipment): return api.can("equipment")
+        case .dashboard(let route): return route.allowed(api)
         }
     }
 
@@ -997,6 +1109,9 @@ struct VoiceView: View {
     @EnvironmentObject var navigation: AppNavigation
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(macOS)
+    @EnvironmentObject private var lock: AppLock
+    #endif
     /// The client (and track) on the screen this was opened from, if any.
     var context: VoiceContext? = nil
     @StateObject private var ctrl = SpeechController()
@@ -1005,6 +1120,7 @@ struct VoiceView: View {
     @AppStorage(SpeechController.pauseKey) private var pauseSeconds: Double = 1.8
     @AppStorage(SpeechController.viaVoiceOverKey) private var repliesViaVoiceOver = true
     @AppStorage(SpeechController.autoListenKey) private var autoListen = true
+    @AppStorage(SpeechController.listenToneKey) private var listenTone = false
 
     var body: some View {
         RoutedStack {
@@ -1022,13 +1138,14 @@ struct VoiceView: View {
                         #if os(iOS)
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         #else
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(url) }
+                        let list = ctrl.speechDenied ? "Privacy_SpeechRecognition" : "Privacy_Microphone"
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(list)") { NSWorkspace.shared.open(url) }
                         #endif
                     } label: {
-                        Label("Open Settings", systemImage: "gear")
+                        Label(Platform.isMac ? "Open System Settings" : "Open Settings", systemImage: "gear")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .borderedButton()
+                    .controlSize(.largeTarget)
                     .padding(.top, 8)
                 }
 
@@ -1051,8 +1168,8 @@ struct VoiceView: View {
                                 NavigationLink(value: cid) {
                                     Label("Open \(ctrl.openClientName.map { "\($0)’s" } ?? "the client’s") record", systemImage: "person.crop.circle")
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.large)
+                                .borderedButton()
+                                .controlSize(.largeTarget)
                             }
                             if let q = ctrl.searchQuery {
                                 #if os(macOS)
@@ -1061,14 +1178,14 @@ struct VoiceView: View {
                                 OpenButton(value: VoiceSearchRoute(query: q)) {
                                     Label("Search for “\(q)”", systemImage: "magnifyingglass")
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.large)
+                                .borderedButton()
+                                .controlSize(.largeTarget)
                                 #else
                                 NavigationLink { SearchView(initialQuery: q) } label: {
                                     Label("Search for “\(q)”", systemImage: "magnifyingglass")
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.large)
+                                .borderedButton()
+                                .controlSize(.largeTarget)
                                 #endif
                             }
                             // A section the app has a screen for: this sheet closes and the app goes there.
@@ -1080,9 +1197,9 @@ struct VoiceView: View {
                                 } label: {
                                     Label("Open \(section.title)", systemImage: "arrow.right.circle")
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.large)
-                                .accessibilityHint("Closes the assistant and opens that screen.")
+                                .borderedButton()
+                                .controlSize(.largeTarget)
+                                .helpInLabel("Closes the assistant and opens that screen.", label: "Open \(section.title)")
                             }
                             Color.clear.frame(height: 1).id("bottom")
                         }
@@ -1110,6 +1227,12 @@ struct VoiceView: View {
             }
             .navigationTitle("Voice assistant")
             .navigationBarTitleDisplayMode(.inline)
+            // 4.45.0: a Mac sheet is only as large as its content asks, and a scrolling
+            // conversation asks for nothing: room for it, as the form sheets have.
+            #if os(macOS)
+            .modifier(MacVoiceSheetSize())
+            .modifier(MacVoiceMenu(ctrl: ctrl, micLabel: micLabel))
+            #endif
             .valueDestination(for: Int.self) { id in ClientDetailView(clientId: id) }
             .routeDestination(for: VoiceSearchRoute.self) { route in SearchView(initialQuery: route.query) }
             .toolbar {
@@ -1137,6 +1260,14 @@ struct VoiceView: View {
             .onReceive(NotificationCenter.default.publisher(for: PlatformNotifications.didEnterBackground)) { _ in
                 ctrl.cancelAll()
             }
+            #if os(macOS)
+            // 4.45.0: the Mac app locks with this sheet kept, hidden, under the lock screen: the
+            // microphone and the voice stop as it locks. A question that was waiting for its
+            // answer still waits after the unlock (nothing is saved or dropped by the lock).
+            .onReceive(lock.$locked) { locked in
+                if locked { ctrl.stopTapped() }
+            }
+            #endif
         }
     }
 
@@ -1202,15 +1333,15 @@ struct VoiceView: View {
                 Text(ctrl.answerIsRetry ? "Accept and try again" : "Accept and save").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .controlSize(.largeTarget)
             .onBrandLabel()
-            .accessibilityHint(ctrl.answerIsRetry ? "Sends the entry again with the same key." : "Saves what the assistant just described.")
+            .helpInLabel(ctrl.answerIsRetry ? "Sends the entry again with the same key." : "Saves what the assistant just described.", label: ctrl.answerIsRetry ? "Accept and try again" : "Accept and save")
             Button { ctrl.answerConfirm(false) } label: {
                 Text("Decline").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .accessibilityHint("Nothing more is sent.")
+            .borderedButton()
+            .controlSize(.largeTarget)
+            .helpInLabel("Nothing more is sent.", label: "Decline")
         }
         .disabled(ctrl.phase == .thinking)
         .padding(.horizontal)
@@ -1223,12 +1354,14 @@ struct VoiceView: View {
             Text("Type a request").font(.caption.weight(.semibold)).accessibilityHidden(true)
             HStack(spacing: 8) {
                 TextField("Type a request", text: $typed)
+                    // Named whatever is typed: the title above is only the placeholder (round 1).
+                    .accessibilityLabel("Type a request")
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.send)
                     .onSubmit(sendTyped)
                 Button("Send", action: sendTyped)
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .borderedButton()
+                    .controlSize(.largeTarget)
                     .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || ctrl.phase == .thinking)
                     .accessibilityLabel("Send typed request")
             }
@@ -1247,14 +1380,21 @@ struct VoiceView: View {
         let active = ctrl.phase == .listening || ctrl.phase == .confirming
         let pulsing = active && !reduceMotion
         HStack(spacing: 24) {
-            if ctrl.phase == .speaking {
+            // 4.45.0: on the Mac, Stop is there whenever the assistant is listening, working or
+            // speaking, not only while a reply is read out: it stops without sending what was
+            // heard, and keeps the window open. A question being asked keeps waiting for its
+            // answer (stopTapped). Its shortcut, Command-Shift-S (said in its name), is the
+            // Actions menu's "Stop the Voice Assistant" (MacVoice): Command-Period and Escape
+            // are the sheet's Done, which stops everything and closes it.
+            if ctrl.phase == .speaking || (Platform.isMac && ctrl.phase != .idle) {
                 Button { ctrl.stopTapped() } label: {
                     Label("Stop", systemImage: "stop.circle.fill")
                         .font(.title2)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
+                .borderedButton()
+                .onMac { $0.accessibilityLabel("Stop, Command-Shift-S") }
             }
             Button {
                 Task { await ctrl.micTapped() }
@@ -1289,13 +1429,26 @@ struct VoiceView: View {
         }
     }
 
+    /// 4.45.0 (IP13): the iPhone's fourth listening option, off until chosen. The Mac always
+    /// plays its sound (it has no haptic), so it has no switch.
+    @ViewBuilder private var listeningCueToggle: some View {
+        #if os(iOS)
+        Toggle("Play a sound when listening starts", isOn: $listenTone)
+            .helpInLabel("A short sound when the microphone opens, as well as the tap you can feel.", label: "Play a sound when listening starts")
+            .phoneTarget()
+        #endif
+    }
+
     /// Hands-free (with its name on screen), how long a pause ends what is being said, and
     /// whether replies go through VoiceOver.
     @ViewBuilder private var options: some View {
         VStack(alignment: .leading, spacing: 4) {
+            // 4.45.0 (IP7): outside a form these rows are only as tall as their text or switch
+            // (22 and 31 points): each is 44 points tall and the whole row is the target.
             Toggle("Hands-free", isOn: $ctrl.conversation)
-                .accessibilityHint(Platform.pointerWords("Listens again after each reply, without tapping the microphone."))
-            DisclosureGroup("Listening options") {
+                .helpInLabel(Platform.pointerWords("Listens again after each reply, without tapping the microphone."), label: "Hands-free")
+                .phoneTarget()
+            DisclosureGroup {
                 if typeSize.isAccessibilitySize {
                     // At the accessibility text sizes a menu picker cut its choice short in the
                     // middle ("Until I…microphone"), 4.30.0: the label above, and the whole choice
@@ -1313,15 +1466,31 @@ struct VoiceView: View {
                         .accessibilityInputLabels(["Pause before sending", "Pause"])
                     }
                 } else {
-                    LabeledContent("Pause before sending") {
-                        pausePicker.labelsHidden()
+                    // One VoiceOver item, "Pause before sending, help, choice": the picker's own
+                    // title says the name and the help (PickerTitle). The words drawn beside it
+                    // are for the eye. Help added to the row from outside made VoiceOver read
+                    // the name and the choice several times over (round 1, WI1).
+                    LabeledContent {
+                        Picker(selection: $pauseSeconds) {
+                            ForEach(pauseChoices, id: \.value) { Text($0.label).tag($0.value) }
+                        } label: {
+                            PickerTitle("Pause before sending", help: "How long a pause in speech sends what was heard.")
+                        }
+                        .pickerHelp("How long a pause in speech sends what was heard.", title: "Pause before sending")
+                        .labelsHidden()
+                    } label: {
+                        Text("Pause before sending").accessibilityHidden(true)
                     }
-                    .accessibilityHint("How long a pause in speech sends what was heard.")
                 }
                 Toggle("Read replies with VoiceOver", isOn: $repliesViaVoiceOver)
-                    .accessibilityHint("When VoiceOver is on, replies are read by VoiceOver and shown on a braille display instead of in the assistant's own voice.")
+                    .helpInLabel("When VoiceOver is on, replies are read by VoiceOver and shown on a braille display instead of in the assistant's own voice.", label: "Read replies with VoiceOver")
+                    .phoneTarget()
                 Toggle("Start listening when opened", isOn: $autoListen)
-                    .accessibilityHint("The microphone opens by itself when the assistant opens.")
+                    .helpInLabel("The microphone opens by itself when the assistant opens.", label: "Start listening when opened")
+                    .phoneTarget()
+                listeningCueToggle
+            } label: {
+                Text("Listening options").phoneTarget()
             }
         }
         .padding(.horizontal)
@@ -1339,6 +1508,39 @@ struct VoiceView: View {
         }
     }
 }
+
+#if os(macOS)
+/// Tells the Actions menu (MacVoice, 4.45.0) what the assistant on screen can do now: its
+/// microphone button under its present name, and Stop while there is something to stop.
+private struct MacVoiceMenu: ViewModifier {
+    @ObservedObject var ctrl: SpeechController
+    let micLabel: String
+    @State private var id = UUID()
+
+    private func tell() {
+        MacVoice.shared.set(id, micTitle: "Voice Assistant: \(micLabel)", micEnabled: ctrl.phase != .thinking, busy: ctrl.phase != .idle,
+                            mic: { [ctrl] in Task { await ctrl.micTapped() } },
+                            stop: { [ctrl] in ctrl.stopTapped() })
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { tell() }
+            .onDisappear { MacVoice.shared.clear(id) }
+            .onChange(of: ctrl.phase) { tell() }
+            .onChange(of: micLabel) { tell() }
+    }
+}
+
+/// The assistant's sheet on the Mac (4.45.0): the size of a form sheet, and its name once (the
+/// heading inside it), not also in the bar newer macOS draws above a scrolling sheet.
+private struct MacVoiceSheetSize: ViewModifier {
+    func body(content: Content) -> some View {
+        let sized = content.frame(minWidth: 520, idealWidth: 580, minHeight: 440, idealHeight: MacFormSize.idealHeight)
+        if #available(macOS 15.0, *) { sized.toolbar(removing: .title) } else { sized }
+    }
+}
+#endif
 
 /// The voice assistant's "Search for …" on the Mac (4.44.0).
 struct VoiceSearchRoute: Hashable { let query: String }

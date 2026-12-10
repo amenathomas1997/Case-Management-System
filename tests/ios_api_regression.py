@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.44.1"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "76"') == 3,
-             'the app, widget and Mac app are version 4.44.1 (76)')
+static_check(project_yml.count('MARKETING_VERSION: "4.45.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "77"') == 3,
+             'the app, widget and Mac app are version 4.45.0 (77)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -387,8 +387,8 @@ static_check('if let goalId = details.goalId { body["goal_id"] = goalId }' in co
              and 'if let category = details.category { body["rsa_category"] = category }' in complete_fn
              and 'refusedFields = (reply["errors"] as? [String: String]) ?? [:]' in complete_fn
              and 'refusedFields["goal_id"] != nil ? "Goal worked on" : (refusedFields["rsa_category"] != nil ? "Service delivered" : nil)' in complete_fn
-             and 'Picker("Goal worked on", selection: $goalId)' in complete_sheet and 'Picker("Service delivered", selection: $category)' in complete_sheet
-             and '.errorField("Goal worked on")' in complete_sheet and '.errorField("Service delivered")' in complete_sheet
+             and 'HelpedPicker("Goal worked on", errorName: "Goal worked on", selection: $goalId)' in complete_sheet
+             and 'HelpedPicker("Service delivered", errorName: "Service delivered", selection: $category)' in complete_sheet
              and 'try? await api.call("goals", query: ["track_id": String(trackId)])' in complete_sheet
              and 'r.tracks.first(where: { $0.id == trackId })?.visitCategories' in complete_sheet
              and 'categories.count > 1 && !category.isEmpty ? category : nil' in complete_sheet
@@ -448,6 +448,14 @@ static_check('afterClosure' in coding_keys(api_swift, 'ClientDetail')
              and 'if fu.status == "Pending" && fu.dueNow {' in after_section and 'Label("Record the \\(fu.label)"' in after_section
              and 'Label("Enter survey answers taken by phone"' in after_section,
              'Q9: the client record shows After closure from after_closure: Email the survey (asking first), answers by phone, and each due follow-up check')
+# 4.45.0 round 2, last piece: the survey-by-phone form asks before it throws away typed answers
+# (it was the one form whose Cancel closed with what was typed), through the shared guard, so on
+# the Mac it has the same keys as every other form's question.
+static_check('private var hasChanges: Bool { !satisfaction.isEmpty || !goalsMet.isEmpty || !comments.isEmpty }' in phone_sheet
+             and 'Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)' in phone_sheet
+             and '.discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard these survey answers?", asking: $askingDiscard) {' in phone_sheet
+             and 'Button("Cancel") { dismiss() }' not in phone_sheet,
+             '4.45.0 round 2: Survey answers by phone asks "Discard these survey answers?" before Cancel, a swipe down or the escape gesture throws away what was typed')
 static_check('try await api.call("phone_survey", body: body, refusal: { reply in' in phone_sheet
              and '["client_id": clientId, "satisfaction": sat, "goals_met": goals, "comments": comments]' in phone_sheet
              and 'if let text = refusedFields["satisfaction"] { showFormError(text, in: &self.error, field: "Satisfaction") }' in phone_sheet
@@ -575,7 +583,8 @@ static_check(all('Label("%s"' % k in outside for k in ('Move session', 'Cancel t
              and row_fn.index('.accessibilityElement(children: Self.summaryChildren)') < row_fn.index('let moreLayout'),
              'Review 4: Move session, Cancel the series, Cancel the whole group and Record attendance are reached by swiping (outside the row\'s one stop) and on the rotor')
 portal_row = between(portal_swift, '    @ViewBuilder private func row(_ r: PortalRequestItem, statuses: [String]) -> some View {', '\n    }\n')
-static_check(portal_row.index('.accessibilityElement(children: VoiceOverRows.children)') < portal_row.index('Label(r.offered.isEmpty ? "Offer times" : "Offer different times"')
+# 4.45.0 (IP1): the request's one stop is its first line (its words), not the whole row.
+static_check(portal_row.index('.accessibilityLabel(r.spoken)') < portal_row.index('Label(r.offered.isEmpty ? "Offer times" : "Offer different times"')
              and 'Button(r.offered.isEmpty ? "Offer times" : "Offer different times") { offering = r }' in portal_row
              and '+ r.clientName + ", " + r.typeLabel.lowercased() + " request")' in portal_row,
              'Review 4: Offer times is reached by swiping (after the request\'s one stop), names the client, and stays on the rotor')
@@ -1603,7 +1612,7 @@ static_check(all(s in referrals_swift for s in ('Picker("Status", selection: $st
 # S21: Pre-ETS cohorts.
 new_cohort = between(programs_swift, 'struct CohortNewSheet: View {', '\n}\n')
 cohort_change = swift_func(programs_swift, 'private func cohortChange(_ action: String, _ body: [String: Any]) async {')
-static_check(all(s in new_cohort for s in ('label: "Cohort name (required)"', 'label: "School / district"', 'Picker("Coordinator", selection: $coordinatorId)',
+static_check(all(s in new_cohort for s in ('label: "Cohort name (required)"', 'label: "School / district"', 'HelpedPicker("Coordinator", errorName: "Coordinator", selection: $coordinatorId)',
                                            'Text("None").tag(0)', 'TypedDateField("Start date", day: .typedDay(on: $hasStart, $startDate), entries: typed, allowsEmpty: true)',
                                            'TypedDateField("End date", day: .typedDay(on: $hasEnd, $endDate), entries: typed, allowsEmpty: true)',
                                            'label: "Notes (optional)"', 'Button("Create cohort")', 'try? await api.call("cohort_choices")',
@@ -1704,9 +1713,10 @@ static_check(titles_name_item(equipment_swift, ['Retire'])
              and 'confirmationDialog(switchLetterQuestion(name(pendingKey ?? ""))' in letters_swift,
              '4.37.0: every new confirmation names the item it acts on')
 
-static_check('.confirmationDialog("Discard this letter?", isPresented: $askingDiscard, titleVisibility: .visible)' in letters_swift
-             and 'Text("What you changed in this letter is not saved.")' in letters_swift
-             and 'Button("Discard", role: .destructive) { dismiss() }' in letters_swift and 'Button("Keep editing", role: .cancel) {}' in letters_swift
+static_check('.discardQuestion("Discard this letter?", asking: $askingDiscard, message:' in letters_swift
+             # 4.45.0 round 2 (WM2-2): the same words and buttons, through the app's shared question
+             # (on the iPhone the same dialog; on the Mac the alert with its keys).
+             and '.discardQuestion("Discard this letter?", asking: $askingDiscard, message: "What you changed in this letter is not saved.",\n                             discard: "Discard") { dismiss() }' in letters_swift
              and 'Enter the date the request was sent (today or earlier).' in record_fn
              and record_fn.index('today or earlier') < record_fn.index('api.call("record_amendment"')
              and 'Enter the date of the reply (today or earlier).' in reply_fn
@@ -1760,7 +1770,7 @@ let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
 let cohortJSON = """
 {"ok":true,"cohort":{"id":4,"name":"Synthetic Cohort","school":null,"coordinator_id":2,"start_date":"2026-09-01","end_date":null,"notes":"Synthetic note","active":1},
  "members":[{"id":7,"name":"Synthetic Client"}],
- "sessions":[{"id":9,"session_date":"2026-10-01","activity":"Workplace Readiness","topic":null,"duration_min":60,"present_n":"1","present_names":["Synthetic Client"],"absent_names":[],"text":"Oct 1, 2026, 60 min","can_delete":true},
+ "sessions":[{"id":9,"session_date":"2026-10-01","activity":"Workplace Readiness","topic":null,"duration_min":60,"present_n":"1","present_names":["Synthetic Client"],"absent_names":[],"text":"October 1, 2026, 60 min","can_delete":true},
              {"id":"odd"}],
  "available":[],"sessions_total":51,"total":51,"limit":50,"coordinator_name":"Synthetic Instructor","notes":"Synthetic note","active":true}
 """
@@ -1922,7 +1932,7 @@ static_check(all(('"%s"' % a) in auth_swift for a in ('incoming_authorizations',
              and 'announce(reply.notices' not in start_fn and 'notices: reply.notices)' in start_fn and 'notices: s.notices)' in auth_swift
              and 'ForEach(Array(notices.enumerated()), id: \\.offset) { _, n in Text(n)' in track_swift
              and '.onAppear { if !notices.isEmpty { announceAfterDismiss(notices.joined(separator: " ")) } }' in track_swift
-             and '.errorField("Another client")' in auth_swift
+             and 'HelpedPicker("Another client", errorName: "Another client", selection: $other)' in auth_swift
              and 'AuthorizationReviewView(emailId: row.id, onDismissed: dismissedHere)' in auth_swift
              and re.search(r'if let onDismissed \{\s*onDismissed\(message\)\s*dismissView\(\)', auth_swift) is not None
              and 'notice = message' in swift_func(auth_swift, 'private func dismissedHere(_ message: String) {')
@@ -1957,7 +1967,7 @@ static_check(all('"%s"' % k in plan_body for k in ('plan_pattern', 'plan_days', 
              and '"Book these \\(planPreview.sessions.count) sessions"' in new_sheet and '"The sessions this books (\\(n))"' in schedule_swift
              and '"Make the meeting link (in the instructor\'s own connected account, instead of typing one)"' in new_sheet
              and '[PlanPatternOption(key: "", label: "No")] + providers' in schedule_swift
-             and 'if isRemote && meetingMake.isEmpty {' in new_sheet and '.errorField("Training track")' in new_sheet
+             and 'if isRemote && meetingMake.isEmpty {' in new_sheet and 'HelpedPicker("Training track", errorName: "Training track", selection: $selectedTrack)' in new_sheet
              and '"Days of the week (several days, or the whole authorization) (required)"' in new_sheet and '"meeting_url": isRemote && meetingMake.isEmpty ? link : ""' in new_sheet
              and 'result.meetingWhy' in new_sheet and 'result.message ??' in new_sheet
              and all(s in new_sheet for s in ('"Enter a number of weeks from 1 to 26 (1 is a single session)."', '"Give the last date, or a number of weeks from 1 to 52."',
@@ -2132,8 +2142,8 @@ let invJSON = """
 {"ok":true,"invoices":[{"id":9,"invoice_number":"INV-0009","status":"Submitted","client_id":3,"client_name":"Synthetic Client","track_title":"Synthetic Track",
  "auth_number":null,"funding_agency":"Synthetic VR","hours":12.5,"total_amount":1250.01,"paid_amount":100.0,"balance":1149.99,"short_paid":true,
  "written_off":0.01,"due_date":"2026-11-16","closed_reason":null,"days_outstanding":40,"created_at":"2026-10-01","submitted_at":"2026-10-10","paid_at":"2026-10-20",
- "can_open_client":true,"owed_text":"$1,149.99 owed (part-paid), 3 days past due","date_lines":["Created Oct 1, 2026","Submitted Oct 10, 2026","Due Nov 16, 2026"],"days_overdue":3},
- {"id":10,"invoice_number":"INV-0010","status":"Draft","created_at":"2026-09-01","owed_text":null,"date_lines":["Created Sep 1, 2026"],"days_overdue":null},
+ "can_open_client":true,"owed_text":"$1,149.99 owed (part-paid), 3 days past due","date_lines":["Created October 1, 2026","Submitted October 10, 2026","Due November 16, 2026"],"days_overdue":3},
+ {"id":10,"invoice_number":"INV-0010","status":"Draft","created_at":"2026-09-01","owed_text":null,"date_lines":["Created September 1, 2026"],"days_overdue":null},
  {"id":11,"invoice_number":"INV-0011","status":"Draft","created_at":"2026-08-01","date_lines":[]}, {"id":"odd"}],
  "status":"","total":3,"page":1,"pages":1,
  "outstanding":[{"funding_agency":"Synthetic VR","count":2,"amount":12500000.0,"oldest_days":40,"overdue":0,"part_paid":1},
@@ -2144,7 +2154,7 @@ let inv = try! d.decode(InvoicesResponse.self, from: Data(invJSON.utf8))
 check(inv.invoices.count == 3 && inv.heading == "All invoices for Synthetic VR" && inv.filters?.agency == "Synthetic VR" && inv.agencies == ["Synthetic VR"],
       "T1, T2: the invoices reply decodes as the server sends it (one odd row skipped)")
 check(invoiceStatusLine(inv.invoices[0]) == "$1,149.99 owed (part-paid), 3 days past due"
-      && invoiceDatesLine(inv.invoices[0]) == "Created Oct 1, 2026, Submitted Oct 10, 2026, Due Nov 16, 2026"
+      && invoiceDatesLine(inv.invoices[0]) == "Created October 1, 2026, Submitted October 10, 2026, Due November 16, 2026"
       && invoiceStatusLine(inv.invoices[1]) == "Draft" && invoiceAmountLine(inv.invoices[0]) == "$1,250.01, 12.5 hours",
       "T1: the row shows the server's sentence and date lines; the amount line only formats the server's total and hours")
 check(invoiceAgingLine(inv.outstanding[0]) == "Synthetic VR: $12,500,000.00 owed, $0.00 past due. 2 invoices (1 part-paid), oldest 40 days."
@@ -2647,7 +2657,7 @@ static_check('showMicrosoftError(error.localizedDescription)' in ms_login[ms_log
              and announced_once(ms_login),
              '4.39.0: a refusal or network failure goes into the screen\'s one error banner, said once')
 ms_button = between(login_swift, 'if showsMicrosoftButton {', '.accessibilityFocused($microsoftButtonFocused)')
-static_check('BusyLabel(title: "Sign in with Microsoft", busy: microsoftBusy)' in ms_button and '.buttonStyle(.bordered)' in ms_button
+static_check('BusyLabel(title: "Sign in with Microsoft", busy: microsoftBusy)' in ms_button and '.borderedButton()' in ms_button
              and '.accessibilityLabel("Sign in with Microsoft")' in ms_button and 'accessibilityHint' not in ms_button
              and login_swift.index('BusyLabel(title: "Continue"') < login_swift.index('if showsMicrosoftButton {') < login_swift.index('Forgot your password? Reset it')
              and 'if microsoftOnWebsite && optionsCurrent && !showsMicrosoftButton {' in login_swift
@@ -3039,7 +3049,7 @@ check(try! d.decode(Me.self, from: Data(#"{"ok":true}"#.utf8)).recording == nil,
 check(try! d.decode(RecordingConsentReply.self, from: Data(#"{"ok":true,"confirmed_at":"2026-12-08 14:05:09"}"#.utf8)).confirmedAt == "2026-12-08 14:05:09",
       "recording_consent's confirmed_at is read")
 check(try! d.decode(CondensedPartReply.self, from: Data(#"{"ok":true,"text":"Condensed."}"#.utf8)).text == "Condensed.", "ai_condense_transcript's text is read")
-let nr = try! d.decode(NoteRecording.self, from: Data(#"{"recorded_at":"2026-12-08 14:05:00","duration_seconds":3900,"consent_confirmed_at":"2026-12-08 14:04:30","spoken_notice":true,"app":"iPhone app","recorded_by_name":"Synthetic Staff","summary":"Drafted from a session recording made in the iPhone app on Dec 8, 2026 (1 hour 5 minutes)."}"#.utf8))
+let nr = try! d.decode(NoteRecording.self, from: Data(#"{"recorded_at":"2026-12-08 14:05:00","duration_seconds":3900,"consent_confirmed_at":"2026-12-08 14:04:30","spoken_notice":true,"app":"iPhone app","recorded_by_name":"Synthetic Staff","summary":"Drafted from a session recording made in the iPhone app on December 8, 2026 (1 hour 5 minutes)."}"#.utf8))
 check(nr.summary?.hasPrefix("Drafted from a session recording") == true && nr.durationSeconds == 3900, "a note's recording and its summary are read")
 let chicago = TimeZone(identifier: "America/Chicago")!
 check(RecordingRules.siteTimestamp(Date(timeIntervalSince1970: 1_796_000_000), zone: chicago) == "2026-11-29 18:53:20",
@@ -3161,8 +3171,8 @@ ios441 = Path('ios')
 proj441 = (ios441 / 'project.yml').read_text()
 mac_target = proj441.split('  CaseManagementMac:', 1)[1] if '  CaseManagementMac:' in proj441 else ''
 static_check('platform: macOS' in mac_target and 'path: Sources' in mac_target and 'path: Mac' in mac_target
-             and 'AppIntents.swift' in mac_target and 'WidgetShared.swift' in mac_target,
-             '4.41.0: a native Mac target shares the iPhone Sources (widget and iPhone-only App Intents left out)')
+             and 'excludes:' not in mac_target.split('\n  CaseManagementWidget:', 1)[0].split('targets:', 1)[-1],
+             '4.41.0: a native Mac target shares the iPhone Sources (4.45.0: all of them, the App Intents and the widget\'s day summary too)')
 static_check('macOS: "14.2"' in proj441, '4.41.0: the Mac app needs macOS 14.2 or later')
 static_check(all(k in mac_target for k in ('com.apple.security.app-sandbox: true', 'com.apple.security.network.client: true',
              'com.apple.security.files.user-selected.read-write: true', 'com.apple.security.files.downloads.read-write: true',
@@ -3180,8 +3190,10 @@ static_check('!Platform.isMac' not in between(rec441, 'var recordingAllowed: Boo
 static_check(_re441.search(r'#if os\(iOS\)[^#]*RecordingsView', acct441) is None
              and 'LabeledContent(Platform.onDevice("Recordings on this iPhone")' in acct441,
              '4.42.0 R7: Recordings on this Mac (Account) on the Mac too')
-static_check('if key == "voice" { return false }' in api441.split('func aiHas', 1)[1].split('\n    }', 1)[0],
-             '4.41.0: the voice assistant is not offered on the Mac')
+# 4.45.0 replaces 4.41.0's "not on the Mac": the same switch on every device (checked again below, "4.45.0 leftovers").
+static_check('#if' not in api441.split('func aiHas', 1)[1].split('\n    }', 1)[0]
+             and 'aiEnabled && aiFeatures.contains(key)' in api441.split('func aiHas', 1)[1].split('\n    }', 1)[0],
+             '4.45.0: the voice assistant is offered on the Mac as on the iPhone (4.41.0 held it back)')
 raw441 = [p.name for p in (ios441 / 'Sources').glob('*.swift') if p.name != 'PlatformCompat.swift'
           and 'UIAccessibility.post(notification: .announcement' in p.read_text()]
 static_check(not raw441, '4.41.0: shared views announce through A11y, not a raw UIAccessibility announcement (' + ', '.join(raw441) + ')')
@@ -3289,17 +3301,21 @@ static_check('MacLockCover(lock: lock, covered: lock.locked || (api.isSignedIn &
              and root441.index('MacLockCover(') < root441.index('#else\n            content')
              and 'MacLockedView(lock: lock)' in between(lock441, 'struct MacLockCover', '\n}\n')
              and '.navigationTitle(appDisplayName)' in lock441 and '.toolbar(.hidden, for: .windowToolbar)' in lock441
-             and 'lockWindow' not in lock441 and 'hiddenWindows' not in lock441 and 'orderFront' not in lock441
-             and 'for window in NSApp.windows where window !== main && window.isVisible' in lock441,
-             'L-H1: while locked the Mac window draws only the lock screen (no sidebar, sheet, toolbar or record title); other windows are put away, nothing is brought back')
+             # 4.45.0 (MC1): an open sheet is hidden under the lock and shown again with what was typed
+             # in it (see the 4.45.0 block); other panels are still put away.
+             and 'for window in NSApp.windows where window !== main && window !== lockWindow && window.isVisible' in lock441,
+             'L-H1: while locked the Mac window draws only the lock screen (no sidebar, sheet, toolbar or record title); other panels are put away')
 static_check('.keyboardShortcut(.defaultAction)' in between(lock441, 'struct MacUnlockButton', '\n}\n')
              and '.focused($focused)' in lock441 and '.accessibilityFocused($voiceOverFocused)' in lock441
              and '.modifier(MacUnlockButton())' in app441,
              'L-H1: Return chooses Unlock, which has the keyboard and VoiceOver focus')
 cmds441 = between(mac441, 'struct MacCommands: Commands {', '\n}\n')
 static_check('&& !lock.handedOver' in cmds441 and 'private var canSwitch: Bool { ready && !window.sheetOpen }' in cmds441
-             # 4.44.0: File › New (Command-N) is the ninth command that waits for an open sheet.
-             and cmds441.count('.disabled(!canSwitch') == 9 and cmds441.count('.disabled(!ready)') == 2,
+             # 4.44.0: File › New (Command-N) is the ninth command that waits for an open sheet;
+             # 4.45.0: the Actions menu's items (one with a shortcut, one without) are two more,
+             # and its Voice Assistant command (from any screen) is the twelfth;
+             # Go > Administration (administrators only) is the thirteenth.
+             and cmds441.count('.disabled(!canSwitch') == 13 and cmds441.count('.disabled(!ready)') == 2,
              'L-H2/L-M1: no menu command while a client is signing; no section change while a sheet is open')
 static_check('if signedIn && unlocked { lockNow() }' in between(lock441, 'func endHandOver()', '\n    }\n')
              and 'return !lock.locked && !lock.handedOver && !macWindow.sheetOpen' in app441
@@ -3311,19 +3327,23 @@ static_check('Timer(timeInterval: TimeInterval(Self.graceSeconds)' in lock441 an
 static_check('nonisolated static var phoneCanKeepClientData: Bool {\n        LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)\n    }'
              in (ios441 / 'Sources' / 'API.swift').read_text(),
              'L-M3: a Mac with no login password keeps no client data, as an iPhone with no passcode')
-static_check('static var hidesRowButtons' in (ios441 / 'Sources' / 'PlatformCompat.swift').read_text()
-             and not any('accessibilityHidden(A11y.isVoiceOverRunning)' in p.read_text() for p in (ios441 / 'Sources').glob('*.swift')),
-             'L-M4: no button is hidden from VoiceOver on the Mac')
-static_check('webRow("User guide", "book.closed", .userGuide)' in mac441 and '.tag(section)' in between(mac441, 'private func webRow(', '\n    }\n')
+# 4.45.0 (IP1): nor on the iPhone, so hidesRowButtons is gone.
+static_check(not any('hidesRowButtons' in p.read_text() or 'accessibilityHidden(A11y.isVoiceOverRunning)' in p.read_text()
+                     for p in (ios441 / 'Sources').glob('*.swift')),
+             'L-M4: no button is hidden from VoiceOver on the Mac (4.45.0: or on the iPhone)')
+# 4.45.0 (I3): the two pages are shown inside the app, so the rows no longer say "opens in your browser".
+static_check('webRow("User guide", "book.closed", .userGuide)' in mac441 and 'sectionRow(title, systemImage, section)' in between(mac441, 'private func webRow(', '\n    }\n')
+             and '.tag(section)' in between(mac441, 'private func sectionRow(_ title: String', '\n    }\n')
              and 'CommandGroup(replacing: .help)' in cmds441 and 'CommandGroup(replacing: .textEditing)' in cmds441,
              'L-M5/low: the website rows are sidebar rows and Help menu items; Command-F is only Search Clients')
 static_check(' (macOS \\(os.majorVersion).\\(os.minorVersion))' in (ios441 / 'Sources' / 'API.swift').read_text()
              and 'SCDynamicStoreCopyComputerName(nil, nil)' in (ios441 / 'Sources' / 'API.swift').read_text(),
              'low: the Mac is named "<computer name> (macOS X.Y)"')
-static_check('NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record. Recordings stay on this Mac.' in proj441
-             and 'NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this Mac; recordings never leave it.' in proj441
-             and 'voice assistant' not in between(proj441, 'path: Mac/Info.plist', 'ITSAppUsesNonExemptEncryption'),
-             'low: the Mac usage texts')
+# 4.45.0: the Mac's usage texts name the voice assistant too, in the iPhone's words.
+static_check('NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record and for the hands-free voice assistant. Recordings stay on this Mac.' in proj441
+             and 'NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this Mac; recordings never leave it. Spoken commands for the voice assistant are recognized on this Mac when it supports that; otherwise they are sent to Apple to be recognized.' in proj441
+             and 'this iPhone' not in between(proj441, 'path: Mac/Info.plist', 'ITSAppUsesNonExemptEncryption'),
+             'low: the Mac usage texts (4.45.0: with the voice assistant)')
 static_check('PRODUCT_NAME: CaseManagementMac' in mac_target or 'PRODUCT_NAME: CaseManagementMac' in proj441.split('  CaseManagementMac:', 1)[1],
              'low: the scheme names the product it builds (CaseManagementMac.app)')
 static_check('org.nspasteboard.ConcealedType' in (ios441 / 'Sources' / 'PlatformCompat.swift').read_text()
@@ -3353,7 +3373,8 @@ static_check(all(s in cmds441 for s in ('Menu("Spelling and Grammar")', 'Button(
              and 'NSApp.sendAction(Selector(selector), to: nil, from: nil)' in mac441
              and cmds441.count('.keyboardShortcut("f"') == 1,
              'low: Edit keeps Spelling and Grammar and Substitutions; Command-F is only Search Clients')
-static_check(cmds441.count('.disabled(!text.editing)') == 6 and 'NSApp.keyWindow?.firstResponder as? NSTextView' in mac441
+# 4.45.0 (MC15): Transformations (3) and Speech (2) are off with no text field too.
+static_check(cmds441.count('.disabled(!text.editing)') == 11 and 'NSApp.keyWindow?.firstResponder as? NSTextView' in mac441
              and 'NSMenu.didBeginTrackingNotification' in mac441 and 'view.isAutomaticTextReplacementEnabled' in mac441,
              'low: the six on/off Edit items show whether they are on for the text being edited, and are off with no text field')
 
@@ -3374,7 +3395,7 @@ static_check('guard !authenticating, awaySince == nil' in lock441 and 'guard !au
              'M2: the unlock prompt is not counted as going away, a cancelled prompt is not asked again by itself, and unlocking clears time away')
 static_check('NSApplication.willBecomeActiveNotification' in lock441 and 'NSApplication.willUnhideNotification' in lock441
              and 'self?.lockIfAwayTooLong()' in lock441, 'M3: the 2-minute check runs before the window draws again')
-static_check('guard let self, !self.screenLocked else { return }' in lock441 and 'window is NSPanel || window.isSheet' in lock441
+static_check('guard let self, !self.screenLocked else { return }' in lock441 and 'if window.isSheet || window.sheetParent != nil {' in lock441 and '} else if window is NSPanel {' in lock441
              and 'deinit {' in lock441 and 'removeObserver' in between(lock441, 'deinit {', '\n    }\n')
              and mac441.count('.disabled(lock.locked || lock.handedOver)') == 2
              and '.onReceive(navigation.$tab.dropFirst())' in mac441
@@ -3401,7 +3422,8 @@ capture_text = ('Sound from the call app you choose (for example Zoom, FaceTime,
                 'if you choose that, is recorded with your microphone when you record a session. Recordings stay on this Mac.')
 static_check('NSAudioCaptureUsageDescription: ' + capture_text in mac_target442
              and '<key>NSAudioCaptureUsageDescription</key>\n\t<string>' + capture_text + '</string>' in macplist442
-             and 'NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record. Recordings stay on this Mac.' in mac_target442
+             # 4.45.0: the microphone is the voice assistant's too.
+             and 'NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record and for the hands-free voice assistant. Recordings stay on this Mac.' in mac_target442
              and 'NSSpeechRecognitionUsageDescription:' in mac_target442
              and 'com.apple.security.device.audio-input: true' in mac_target442 and 'com.apple.security.app-sandbox: true' in mac_target442
              and 'ENABLE_HARDENED_RUNTIME: YES' in mac_target442 and 'ENABLE_APP_SANDBOX: YES' in mac_target442
@@ -3787,8 +3809,8 @@ static_check('TypedDateRules.dateLabel(name, required: required, allowsEmpty: al
                                                                         'A11y.announce(message, queued: true)'))
              and all(k in text_field for k in ('TextField("", text: $text)', '.keyboardType(.numbersAndPunctuation)', '.autocorrectionDisabled()', '.onSubmit(submit)'))
              and 'prompt:' not in typed_swift
-             and '.accessibilityLabel(error.map { "\\(label), \\($0)" } ?? label)' in frame and '.errorField(errorName, setsID: false, spokenLabel: label)' in frame
-             and 'content.accessibilityLabel("\\(spokenLabel ?? name), \\(error)")' in edit_sheet
+             and '.accessibilityLabel(error.map { "\\(label), \\($0)" } ?? label)' in frame and '.errorField(errorName, setsID: false, spokenLabel: SpokenLabel.of(label, help: hint ?? ""))' in frame
+             and 'content.accessibilityLabel(SpokenLabel.of(spokenLabel, error: error))' in edit_sheet
              and 'Text(label).font(.caption.weight(.semibold))' in frame and '.accessibilityHidden(true)      // said with the box' in frame,
              '4.43.0: each box is one text field labelled with its format, its error said with it and announced once on leaving')
 # DH1: a box's report lasts as long as the box (its TypedBoxToken), never cleared when it scrolls
@@ -3984,8 +4006,8 @@ static_check('#if os(macOS)\n                if filters != nil {\n              
              and '#if !os(macOS)\n                if filters != nil {' in list444,
              '4.44.0: on the Mac Filters is in the toolbar, not a list row')
 static_check('.searchable(text: $search, isPresented: $searchFocused, prompt: "Search clients")' in list444
-             and 'MacActions.shared.$findInClients' in list444 and '.macNewCommand("New Client"' in list444,
-             '4.44.0: Command-F puts focus in the Clients search field; Command-N is New Client')
+             and 'MacActions.shared.$findInClients' in list444 and '.macNewCommand("Add Client"' in list444,
+             '4.44.0: Command-F puts focus in the Clients search field; Command-N is the add button, under its name (Add Client)')
 static_check('OpeningList(ClientRoute.self) {' in record444 and '.routeDestination(for: ClientRoute.self) { route in clientRouteScreen(route) }' in record444
              and 'NavigationLink' not in record444 and 'enum ClientRoute: Hashable {' in clients444
              and all('OpenRow(value: ClientRoute.%s' % k in record444 for k in ('signatures', 'scored', 'competency', 'history', 'timeline', 'track(track.id)'))
@@ -3993,9 +4015,10 @@ static_check('OpeningList(ClientRoute.self) {' in record444 and '.routeDestinati
              and 'HeadedSection(notesHeader)' in record444,
              '4.44.0: reading down a client record never leaves it (ClientRoute links open when asked); its section titles are headings')
 note444 = between(record444, 'HeadedSection(notesHeader) {', '// The record carries the newest 50 notes')
-static_check(note444.index('#if os(macOS)') < note444.index('.accessibilityElement(children: .ignore)') < note444.index('.accessibilityLabel(noteSummary(note))')
-             and '#if !os(macOS)\n                        // VoiceOver: the whole note is one stop' in note444,
-             '4.44.0: on the Mac a note is one element with its Edit button as a sibling, not a labelled group to interact with')
+# 4.45.0 (IP1): the same on the iPhone, so the row is no longer one stop there.
+static_check(note444.index('.accessibilityElement(children: .ignore)') < note444.index('.accessibilityLabel(noteSummary(note))')
+             and 'VoiceOverRows' not in note444 and '#if' not in note444[:note444.index('.accessibilityActions { noteActions(note, open: open) }')].split('Text(note.body)')[1],
+             '4.44.0: a note is one element with its Edit button as a sibling, not a labelled group to interact with (4.45.0: on the iPhone too)')
 
 titles444 = {'ClientsView.swift': ['"Filter clients"', '"AI case summary"', '"Survey answers by phone"', '"Follow-up check"',
                                    'editNote != nil ? "Edit note"'],
@@ -4003,7 +4026,7 @@ titles444 = {'ClientsView.swift': ['"Filter clients"', '"AI case summary"', '"Su
              'ScheduleView.swift': ['"New session"', '"Complete session"', '"Move session"', '"Schedule a group session"', '"Record attendance"'],
              'BookingsView.swift': ['"New booking"'], 'WaitlistView.swift': ['"Update waitlist entry"']}
 form444 = between(src444['ClientEditSheet.swift'], 'struct ErrorFocusForm<Content: View>: View {', '\n}\n')
-static_check('var title: String? = nil' in form444 and '#if os(macOS)\n                if let title { Section { MacSheetTitle(title) } }\n                #endif' in form444
+static_check('var title: String? = nil' in form444 and '#if os(macOS)\n                if let title { Section { MacSheetTitle(title) } }\n                #else' in form444
              and all('ErrorFocusForm(inNavigationStack: true, error: error, title: ' + t in src444[f] for f, ts in titles444.items() for t in ts)
              and all('ErrorFocusForm(inNavigationStack: true, error: error) {' not in src444[f] for f in titles444),
              '4.44.0: every sheet in Clients, Schedule, Bookings and Waitlist shows and reads its name as a heading on the Mac')
@@ -4015,7 +4038,8 @@ static_check('enum SearchRoute: Hashable {' in search444 and 'OpeningList(Search
              and '.searchable(text: $query, isPresented: $fieldFocused' in search444 and 'MacActions.shared.$findInSearch' in search444,
              '4.44.0: Search results open on the Mac (clients and notes too, through SearchRoute), only when asked; focus starts in the search field')
 
-static_check('Button("Back") { MacBack.shared.back() }\n                .keyboardShortcut("[", modifiers: .command)\n                .disabled(!ready || !back.canGoBack)' in mac444
+# 4.45.0 (MC4): Back asks first when the screen in front holds unsaved changes.
+static_check('Button("Back") { MacUnsaved.shared.leaving(backOnly: true) { MacBack.shared.back() } }\n                .keyboardShortcut("[", modifiers: .command)\n                .disabled(!ready || !back.canGoBack)' in mac444
              and 'if selection == section { MacBack.shared.toRoot() } else { selection = section }' in mac444
              and 'default: RoutedStack { stacked(section) }' in mac444 and 'NavigationStack {' not in mac444,
              '4.44.0: Go › Back is Command-[; choosing the section shown returns to its first screen; every section has a RoutedStack')
@@ -4036,13 +4060,13 @@ actions444 = between(dash444, 'struct WorkflowActionsView: View {', '    private
 static_check('RoutedStack {\n            ScrollView {' in dash444 and 'OpeningList(ActionCenterRoute.self) {' in actions444 and 'NavigationLink' not in actions444
              and 'Button { MacActions.shared.request(.section(.schedule)) } label: { dashboardRow(text) }' in dash444
              and 'NavigationLink { ScheduleView() }' in between(dash444, 'private func scheduleLink(', '\n    }\n')
-             and 'Record links open the website in your browser' in actions444,
+             and 'Text("Record links open the website inside the app, where you may need to sign in.")' in actions444,
              '4.44.0: the Action center opens rows only when asked; on the Mac the Today lines go to the Schedule section (no second stack inside the Dashboard)')
 
 refs444 = src444['ReferralsView.swift']
 static_check('RoutedStack {\n            OpeningList(Int.self) {' in refs444 and 'OpenRow(value: referral.id) {' in refs444
              and 'OpenButton(value: ReferralsRoute.waitlist)' in refs444 and 'NavigationLink' not in between(refs444, 'struct ReferralsView: View {', 'private func load(announcing')
-             and '.accessibilityHint(Platform.isMac ? "" : Self.counselorEmailHelp)' in refs444 and '.accessibilityHidden(!Platform.isMac)' in refs444,
+             and '.helpInLabel(Platform.isMac ? "" : Self.counselorEmailHelp, label: ' in refs444 and '.accessibilityHidden(!Platform.isMac)' in refs444,
              '4.44.0: Referrals is an OpeningList and its Waitlist opens on the path; on the Mac the help is read, not left in hints')
 sched444 = src444['ScheduleView.swift']
 static_check('RoutedStack {\n            ScrollViewReader { proxy in' in sched444 and 'OpenButton(value: ScheduleRoute.client(cid))' in sched444
@@ -4051,10 +4075,11 @@ static_check('RoutedStack {\n            ScrollViewReader { proxy in' in sched44
              and all('.accessibilityAddTraits(.isHeader)' in between(sched444, k, '}') for k in ('Text("Notes to write', 'Text("Ended — awaiting', 'Text("\\(group.title) (')),
              '4.44.0: Schedule opens a record with a button in the row; on the Mac a session is one element with its buttons after it; day titles are headings')
 wait444 = src444['WaitlistView.swift']
-mac_wait444 = between(wait444, '    @ViewBuilder private func row(_ item: WaitlistItem) -> some View {', '#else')
+# 4.45.0 (IP1): one row for the Mac and the iPhone.
+mac_wait444 = between(wait444, '    @ViewBuilder private func row(_ item: WaitlistItem) -> some View {', '\n    }\n')
 static_check('Double-tap' not in mac_wait444 and 'accessibilityHint' not in mac_wait444 and 'updateButton(item)' in mac_wait444
-             and '.accessibilityElement(children: .ignore)' in mac_wait444,
-             '4.44.0: on the Mac a waitlist entry is one element with Update after it, and no "Double-tap" hint')
+             and '.accessibilityElement(children: .ignore)' in mac_wait444 and '#if' not in mac_wait444 and 'VoiceOverRows' not in wait444,
+             '4.44.0: a waitlist entry is one element with Update after it, and no "Double-tap" hint (4.45.0: on the iPhone too)')
 _keys444 = set(re.findall(r'onMac\("(\w+)"\)', dash444)) | set(re.findall(r'SectionLink\("(\w+)"\)', dash444))
 _valid444 = set(re.findall(r'\.(\w+)', between(mac444, 'let all: [MacSection] = [', ']')))
 static_check(len(_keys444) >= 25 and _keys444 <= _valid444 and 'NavigationLink {' not in between(dash444, 'var body: some View {\n        // 4.44.0: a RoutedStack', '.valueDestination(for: Int.self)')
@@ -4116,26 +4141,28 @@ static_check(not any(re.search(r'(?<!Headed)Section\("', t) for t in tools444.va
                                                                         ('ScoredAssessmentsView.swift', 'History'), ('ProcurementView.swift', 'Quotes'),
                                                                         ('FollowupsView.swift', 'Upcoming'), ('ATServicesView.swift', 'Related records')))
              and '.accessibilityAddTraits(.isHeader).accessibilityFocused($dueHeaderFocused)' in tools444['FollowupsView.swift']
-             and 'Text("Students (\\(d.members.count))").accessibilityAddTraits(.isHeader)' in tools444['ProgramsView.swift'],
+             and 'Text("Students (\\(d.members.count))").macSectionHeading().accessibilityAddTraits(.isHeader)' in tools444['ProgramsView.swift'],
              '4.44.0: the tool screens\' section titles are headings on the Mac too (HeadedSection, or the heading trait)')
 
 # Long text: one LongTextBox, a TextEditor on both (coordinator decision: a multi-line field on
 # the Mac lets Return save the sheet mid-paragraph; Control-Tab leaves a text view).
 _long444 = between(tools444['AIToolsView.swift'], 'struct LongTextBox: View {', '\n}\n')
 static_check(not any('TextEditor(' in t for n, t in swift_sources.items() if n != 'AIToolsView.swift')
-             and tools444['AIToolsView.swift'].count('TextEditor(') == 1
+             # 4.45.0 (MC2): ParagraphField, in the same file, is the Mac's text box for the fields that
+             # were multi-line TextFields (see the 4.45.0 block).
+             and tools444['AIToolsView.swift'].count('TextEditor(') == 2
              and 'TextEditor(text: $text).frame(minHeight: minHeight)' in _long444
              and 'TextField(' not in _long444 and '#if' not in _long444
              and sum(t.count('LongTextBox(') for t in tools444.values()) == 10,
              '4.44.0: every long text box is a LongTextBox, a TextEditor on the iPhone and the Mac (Return never saves the sheet mid-paragraph)')
 
-# Rows with buttons: on the Mac the words are one item and the buttons the next items, never a
-# labelled group around them; on the iPhone each row is still one stop with its rotor actions.
+# Rows with buttons: the words are one item and the buttons the next items, never a labelled
+# group around them. 4.45.0 (IP1): on the iPhone too; a row is no longer one stop that hides its
+# buttons behind the Actions rotor, which keeps the same actions as a shortcut (onPhoneRow).
 _rowfiles444 = ('IncidentsView.swift', 'FollowupsView.swift', 'PortalRequestsView.swift', 'DocumentsAndHomework.swift',
                 'ProcurementView.swift', 'ProgramsView.swift')
-static_check(all(_ifdef_at444(tools444[f], m.start()) == '#if !os(macOS)'
-                 for f in _rowfiles444 for m in re.finditer(r'\.accessibilityElement\(children: VoiceOverRows\.children\)', tools444[f]))
-             and all(re.search(r'#if os\(macOS\)\s*(//[^\n]*\n\s*)*\.accessibility(Element\(children: \.ignore\)|Label\(|Focused\()', tools444[f])
+static_check(all('VoiceOverRows.children' not in tools444[f] for f in _rowfiles444)
+             and all(re.search(r'\n\s*(//[^\n]*\n\s*)*\.accessibility(Element\(children: \.ignore\)|Label\(|Focused\()[^\n]*\n(\s*\.accessibility[^\n]*\n)*\s*\.onPhoneRow \{', tools444[f])
                      for f in _rowfiles444)
              and '.accessibilityElement(children: RowSummary.children)' in tools444['TasksView.swift']
              and re.search(r'enum RowSummary \{.*?#if os\(macOS\)\s*\.ignore\s*#else\s*VoiceOverRows\.children\s*#endif', tools444['AIToolsView.swift'], re.S),
@@ -4177,36 +4204,40 @@ cover444 = between(lock444, 'struct MacLockCover<Content: View>: View {', '\n}\n
 static_check(all(m in cover444 for m in ('.opacity(covered ? 0 : 1)', '.accessibilityHidden(covered)', '.allowsHitTesting(!covered)',
                                          '.disabled(covered)', 'MacLockedView(lock: lock)', 'Color(nsColor: .windowBackgroundColor).ignoresSafeArea()'))
              and cover444.index('content\n') < cover444.index('if covered {')
-             and 'MacMainView().id(api.userId).id(lock.closedWindows)' in root444 and 'MainTabs().id(api.userId)' in root444,
+             # 4.45.0 (MC1): the window is no longer built afresh after a lock that hid a sheet.
+             and 'MacMainView().id(api.userId)\n' in root444 and 'closedWindows' not in root444 and 'MainTabs().id(api.userId)' in root444,
              '4.44.0: the Mac window stays built under the lock, invisible, hidden from VoiceOver, disabled and not hit; the lock screen is opaque above it')
-_put444 = between(lock444, 'private func putAwayOtherWindows() {', '\n    }\n')
-static_check('if let parent = window.sheetParent { parent.endSheet(window) }' in _put444 and 'window.orderOut(nil)' in _put444
-             and 'if window.identifier != ReauthPresenter.windowID { closedOne = true }' in _put444 and 'if closedOne { closedWindows += 1 }' in _put444
-             and 'window.identifier = Self.windowID' in lock444,
-             '4.44.0: a lock still closes every sheet, alert and panel; one that closed any builds the window afresh, so SwiftUI cannot show it again')
+# 4.45.0 (MC1): a lock no longer closes a sheet (that discarded what was typed in it); it hides it
+# and shows it again after the unlock. The 4.45.0 block checks how. The re-auth window keeps its id.
+static_check('window.identifier = Self.windowID' in lock444 and 'putAwayOtherWindows' not in lock444 and lock444.count('endSheet') == 1
+             and 'sheet.sheetParent?.endSheet(sheet)' in between(lock444, 'ReauthPresenter', '\n}\n'),
+             '4.44.0 as changed by 4.45.0: a lock ends no sheet; the re-auth window keeps its identifier')
 static_check("main.observe(\\.title" in lock444 and 'guard locked, window.title != appDisplayName else { return }' in lock444
              and 'window.title = appDisplayName' in lock444 and 'titleObservation?.invalidate()' in between(lock444, 'private func releaseTitle()', '\n    }\n')
              and 'holdTitle()' in between(lock444, 'private func refresh() {', '\n    }\n'),
              '4.44.0: while locked the window title (Window menu, Dock menu, VoiceOver) stays the app\'s name, whatever the screen underneath sets')
-static_check('focusBeforeLock = responder' in lock444 and 'main.makeFirstResponder(responder)' in lock444,
+# 4.45.0 (MC1): the focus is saved with the caret (SavedFocus), for the window and each hidden sheet.
+static_check('focusBeforeLock = savedFocus(of: main)' in lock444 and 'window.makeFirstResponder(view)' in lock444,
              '4.44.0: after the unlock, what had the keyboard focus has it again')
 
 # Rows: on the Mac the words are one item and the buttons the items beside them.
 helpers444 = sh444['AccessibilityHelpers.swift']
+# 4.45.0 (IP1): rowSummary (was macRowSummary) on both platforms; onPhoneRow only adds the
+# iPhone's rotor shortcuts and long-press menus.
 static_check('func onPhoneRow<V: View>(@ViewBuilder _ apply: (Self) -> V) -> some View {\n        #if os(macOS)\n        self\n        #else\n        apply(self)'
-             in helpers444 and 'self.accessibilityElement(children: .ignore).accessibilityLabel(label)' in between(helpers444, 'func macRowSummary(', '\n    }\n'),
-             '4.44.0: onPhoneRow keeps the iPhone row as it was; macRowSummary makes a Mac row\'s words one item')
+             in helpers444 and 'accessibilityElement(children: .ignore).accessibilityLabel(label)' in between(helpers444, 'func rowSummary(', '\n    }\n')
+             and 'macRowSummary(' not in ''.join(sh444.values()),
+             '4.44.0: rowSummary makes a row\'s words one item (4.45.0: on the iPhone too); onPhoneRow adds only the iPhone\'s shortcuts')
 _shellrows444 = ('EquipmentView.swift', 'TrackDetailView.swift', 'DocumentsToSign.swift', 'AccountView.swift')
 _bare444 = [(f, sh444[f][:m.start()].count('\n') + 1) for f in _shellrows444
-            for m in re.finditer(r'\.accessibilityElement\(children: VoiceOverRows\.children\)', sh444[f])
-            if '.onPhoneRow {' not in sh444[f][max(0, m.start() - 120):m.start()]]
-static_check(not _bare444 and sum(sh444[f].count('.onPhoneRow {') for f in _shellrows444) == 10
-             and sum(sh444[f].count('.macRowSummary(') for f in _shellrows444) >= 8,
-             '4.44.0: Equipment, tracks, Documents to sign and Account rows are no labelled groups on the Mac %s' % _bare444)
+            for m in re.finditer(r'\.accessibilityElement\(children: VoiceOverRows\.children\)', sh444[f])]
+static_check(not _bare444 and sum(sh444[f].count('.onPhoneRow {') for f in _shellrows444) >= 10
+             and sum(sh444[f].count('.rowSummary(') for f in _shellrows444) >= 8,
+             '4.44.0: Equipment, tracks, Documents to sign and Account rows are no labelled groups (4.45.0: on the iPhone too) %s' % _bare444)
 alerts444 = between(sh444['NotificationsView.swift'], '@ViewBuilder private func row(_ item: AlertItem) -> some View {', '\n    }\n')
 _macalert444 = alerts444[alerts444.index('#if os(macOS)'):alerts444.index('#else')]
 static_check('Label("Mark as read", systemImage: "checkmark.circle")' in _macalert444 and 'VoiceOverRows' not in _macalert444
-             and 'Opens in your browser' in _macalert444 and 'accessibilityHint' not in _macalert444
+             and 'Opens the website page in the app' in _macalert444 and 'accessibilityHint' not in _macalert444
              and 'case .schedule?: MacActions.shared.request(.section(.schedule)); return' in sh444['NotificationsView.swift'],
              '4.44.0: on the Mac an alert is its own button with a visible Mark as read beside it; Schedule and Referrals open their sections')
 
@@ -4256,9 +4287,10 @@ static_check('static func pauseOrResume(lock: AppLock?)' in ctl444 and 'static f
 # The voice assistant on the Mac.
 voice444 = sh444['VoiceAssistant.swift']
 static_check('NSSound(named: pendingConfirm != nil ? "Pop" : "Tink")?.play()' in voice444
-             and 'let fallback = min(60, 2.5 + Double(text.count) / 12)' in voice444 and 'let fallback = min(180, 6 + Double(text.count) / 4)' in voice444
+             and 'nonisolated static func readerWait(_ text: String) -> TimeInterval { 2.5 + Double(text.count) / 12 }' in voice444
+             and 'nonisolated static let readerWaitLimit: TimeInterval = 60' in voice444 and 'let fallback = min(180, 6 + Double(text.count) / 4)' in voice444
              and '$0.keyboardShortcut("m", modifiers: [.command, .shift])' in voice444
-             and voice444.count('Platform.pointerWords(') == 13
+             and voice444.count('Platform.pointerWords(') == 14
              and all('pointerWords(' in line or line.strip().startswith(('//', '+ "'))
                      for line in voice444.split('\n') if re.search(r'"[^"]*\b[Tt]ap (the|Open|Done|to)\b', line)),
              '4.44.0: the Mac assistant cues listening with a sound, waits a reply\'s length for VoiceOver, has Command-Shift-M, and says click, not tap')
@@ -4296,9 +4328,9 @@ static_check('OpenButton(value: AgreementRoute.signedCopy(sid))' in _src444['Agr
              '4.44.0: on the Mac a screen opened from a routed screen is a route too, so Back closes only it')
 _lk = (root / 'ios/Mac/MacAppLock.swift').read_text()
 static_check('MacMainWindow.shared.sheetBegan = {' in _lk and 'self?.sheetBegan?()' in _lk
-             and _lk.index('holdTitle()\n            putAwayOtherWindows()') > 0
+             and _lk.index('holdTitle()\n            hideOtherWindows()') > 0
              and 'lock.handedOver || lock.locked ? .hidden : .automatic' in (root / 'ios/Mac/MacApp.swift').read_text(),
-             '4.44.0: a sheet opened while locked is put away, the toolbar is hidden and the title kept for the unlock')
+             '4.44.0: a sheet opened while locked is hidden (4.45.0: not closed), the toolbar is hidden and the title kept for the unlock')
 
 # 4.44.1 Mac accessibility: found with the real Mac app and its accessibility tree (static).
 _nav4441 = _src444['MacNavigation.swift']
@@ -4306,10 +4338,10 @@ _all4441 = {n: t for n, t in swift_sources.items() if n != 'MacNavigation.swift'
 static_check('private struct RoutedDestination<V: Hashable, D: View>: ViewModifier' in _nav4441
              and 'destination(value).environment(\\.stackRouter, router)' in _nav4441
              and 'self[StackRouterKey.self] ?? FrontRouter.current' in _nav4441
-             and 'FrontRouter.current = routers.last?.router' in _nav4441
+             and 'FrontRouter.current = front?.router ?? targets.last(where: { $0.router != nil })?.router' in _nav4441
              and not [n for n, t in _all4441.items() if '.navigationDestination(' in t]
              and 'destination().environment(\\.stackRouter, router)' in _nav4441
-             and sum(t.count('.pushedDestination(isPresented:') for t in _all4441.values()) == 10
+             and sum(t.count('.pushedDestination(isPresented:') for t in _all4441.values()) == 11   # 4.45.0 I2: opensCreated (Parity445I2.swift)
              and sum(t.count('.valueDestination(for: Int.self)') for t in _all4441.values()) == 4,
              '4.44.1: a pushed screen (the client record) is handed its stack\'s router, so its rows are not links that open when VoiceOver selects them')
 static_check('func sectionLoad<ID: Equatable>(id: ID' in _nav4441
@@ -4328,3 +4360,2819 @@ static_check('struct ScopedForEach<Item: Identifiable, Row: View>: View' in _nav
              and all(('ScopedForEach("%s", ' % s) in swift_sources['TrackDetailView.swift'] for s in ('note', 'goal', 'expense', 'hours'))
              and not re.search(r'(?<![A-Za-z])ForEach\((documents|homework|assessments|shownNotes|detail\.tracks|detail\.releases|trackNotes|goals|expenses|workLogs)[,)]', ''.join(_all4441.values())),
              '4.44.1: rows of different kinds in one Mac list keep their own identity (a document is not read as the note with the same number)')
+
+# 4.45.0 Mac AAA: the Mac findings of the WCAG 2.2 AAA review (static).
+_s445 = {p.name: p.read_text() for p in (root / 'ios/Sources').glob('*.swift')}
+_lock445 = (root / 'ios/Mac/MacAppLock.swift').read_text()
+_mac445 = (root / 'ios/Mac/MacApp.swift').read_text()
+_nav445 = _s445['MacNavigation.swift']
+_hide445 = between(_lock445, 'private func hideOtherWindows() {', '\n    }\n')
+static_check('if window.isSheet || window.sheetParent != nil {\n                hide(window)' in _hide445
+             and _lock445.count('endSheet') == 1 and 'closedWindows' not in _lock445 and 'closedWindows' not in _s445['CaseManagementApp.swift']
+             and 'private func showHiddenWindows()' in _lock445 and 'private func restoreFocus(' in _lock445
+             and 'private func savedFocus(of window: NSWindow) -> SavedFocus?' in _lock445
+             and 'final class MacLockWindow: NSWindow' in _lock445 and 'if main.attachedSheet != nil { showLockWindow(over: main) }' in _hide445,
+             '4.45.0 MC1: the lock hides an open sheet and shows it again after the unlock, with what was typed, the focus and the caret; nothing typed is discarded')
+static_check('.accessibilityHidden(lock.lockWindowShown)' in _lock445 or 'lockWindowShown' in between(_lock445, 'struct MacLockCover<Content: View>: View {', '\n}\n'),
+             '4.45.0 MC1: with a sheet hidden, the lock screen is the lock window above it (one Unlock for VoiceOver, with the keyboard)')
+_para445 = between(_s445['AIToolsView.swift'], 'struct ParagraphField: View {', '\n}\n')
+static_check('#if os(macOS)' in _para445 and 'TextEditor(text: $text)' in _para445 and 'TextField(' in _para445 and 'axis: .vertical' in _para445
+             and sum(t.count('ParagraphField(') for t in _s445.values()) >= 15
+             and 'selectNextKeyView' in _mac445 and 'selectPreviousKeyView' in _mac445 and 'enum MacKeys' in _mac445,
+             '4.45.0 MC2: on the Mac the paragraph fields are text boxes (Return is a new line, not Save); Tab and Shift-Tab leave them; the iPhone keeps its fields')
+_scroll445 = between(_s445['ClientEditSheet.swift'], 'struct MacScrollingForm: ViewModifier {', '\n}\n')
+static_check('.formStyle(.grouped)' in _scroll445 and 'MacFormSize.idealHeight' in _scroll445
+             and '.macScrollingForm()' in between(_s445['ClientEditSheet.swift'], 'struct ErrorFocusForm', '\n}\n')
+             and 'func macCaptioned() -> some View' in _s445['ClientEditSheet.swift'] and 'func macCaptionedTitle(' in _s445['ClientEditSheet.swift'],
+             '4.45.0 MC3: on the Mac a form scrolls inside its sheet (its buttons stay in reach on a small screen) and each field has one visible, spoken name')
+static_check('final class MacUnsaved: ObservableObject' in _nav445 and 'func macUnsavedChanges(' in _nav445
+             and 'unsaved.leaving {' in _mac445 and 'Button("Discard changes", role: .destructive)' in _mac445 and 'Button("Keep editing", role: .cancel)' in _mac445
+             and all('.macUnsavedChanges(' in _s445[n] for n in ('AccommodationsView.swift', 'CompetencyView.swift', 'TrackDetailView.swift', 'AIToolsView.swift', 'MessagesView.swift')),
+             '4.45.0 MC4: leaving a screen with unsaved changes (another section, Search, the sidebar, Go › Back) asks first and names what would be lost')
+_side445 = between(_mac445, 'struct MacSidebar: View {', '\n}\n')
+static_check('List(selection: $highlighted)' in _side445 and 'primaryAction:' in _side445 and '.accessibilityAction { open(section) }' in _side445
+             and '.accessibilityValue(shown == section ? "showing" : "")' in _side445 and '.isLink' not in _side445,
+             '4.45.0 MC4: arrowing or moving VoiceOver through the sidebar only selects; Return, a click or a press shows the section')
+static_check('struct ChoosingList<V: Hashable, Content: View>: View' in _nav445 and 'struct ChoiceRow<V: Hashable, Label: View>: View' in _nav445
+             and 'ChoosingList(Choice.self' in _s445['BookingsView.swift'] and 'ChoosingList(Int.self' in _s445['TrackDetailView.swift'],
+             '4.45.0 MC5: the client chooser and the goal templates are chosen with the arrow keys and Return on the Mac')
+static_check('OpenButton(value: GoalFormRoute.templates)' in _s445['TrackDetailView.swift'] and 'Button("Back to the goal")' in _s445['TrackDetailView.swift']
+             and '.macRouteDestination(for: GoalFormRoute.self)' in _s445['TrackDetailView.swift']
+             and '.macRouteDestination(for: AccountRoute.self)' in _s445['AccountView.swift']
+             and '.macRouteDestination(for: AuthorizationRoute.self)' in _s445['AuthorizationsView.swift'],
+             '4.45.0 MC6/MC8: on the Mac the goal templates, the Account screens and the authorization review open on the path, with a way back')
+static_check('final class MacScreenCommands: ObservableObject' in _nav445 and 'CommandMenu("Actions")' in _mac445
+             and 'Button("No Actions for This Screen") {}.disabled(true)' in _mac445
+             and '.macCommands(clientCommands)' in _s445['ClientsView.swift'] and 'MacCommand("Add Note", key: "n", shift: true)' in _s445['ClientsView.swift']
+             and all('.macCommands(' in _s445[n] for n in ('TasksView.swift', 'IncidentsView.swift', 'ScheduleView.swift', 'TrackDetailView.swift', 'DashboardView.swift'))
+             and sum(t.count('.macNewCommand(') for t in _s445.values()) >= 12
+             and not [n for n, t in _s445.items() if re.search(r'Image\(systemName: "plus"\) \}\.accessibilityLabel\("[^"]+"\)(?!\.macHelp\()', t)],
+             '4.45.0 MC9: a screen\'s toolbar actions are in the Actions menu or File › New by name; an icon-only toolbar button shows its name on hover')
+_hint445 = {n: t.count('.accessibilityHint(') for n, t in _s445.items() if '.accessibilityHint(' in t}
+static_check('func helpInLabel(_ help: String, label: String? = nil, inputLabels: [String]? = nil) -> some View' in _s445['AccessibilityHelpers.swift']
+             # The four iPhone hints left by the Mac pass are gone too (4.45.0 iPhone, IP1 and IP19):
+             # only helpInLabel's own fallback for iOS 17 and macOS 14 is a hint.
+             and _hint445 == {'AccessibilityHelpers.swift': 1}
+             and sum(t.count('.helpInLabel(') for t in _s445.values()) >= 60,
+             '4.45.0 MC10 (and the iPhone\'s IP19): help is part of the label (helpInLabel), not a hint VoiceOver may not read; no screen has a hint left')
+static_check('HeadedSection(loaded ? "Documents (\\(documents.count))" : "Documents") {' in _s445['DocumentsAndHomework.swift']
+             and ': "Matching templates").macSectionHeading()\n                    .accessibilityAddTraits(.isHeader)' in _s445['TrackDetailView.swift'],
+             '4.45.0 MC11: the client record\'s Documents title and the goal templates title are headings')
+_red445 = between(_s445['API.swift'], 'static let alertRed = Color(UIColor { traits in', '})')
+static_check('#if os(macOS)' in _red445 and 'UIColor(red: 140/255, green: 24/255, blue: 24/255, alpha: 1)' in _red445
+             and 'UIColor(red: 255/255, green: 176/255, blue: 169/255, alpha: 1)' in _red445
+             and 'UIColor(red: 155/255, green: 28/255, blue: 28/255, alpha: 1)' in _red445
+             and '#if os(macOS)\nprivate let complianceAlertRed = Color.alertRed' in _s445['ComplianceView.swift']
+             and '.border(Color.fieldBorder, width: 2)' in _s445['SignatureView.swift'],
+             '4.45.0 MC12: on the Mac the error red is 7:1 on the window background in light and dark; the signature pad\'s edge is 3:1')
+static_check('A11y.announce(message, queued: Platform.isMac)' in between(_s445['CaseManagementApp.swift'], 'func announceAfterDismiss(', '\n}\n'),
+             '4.45.0 MC14: on the Mac the result said after a sheet closes waits its turn and does not cut off the item VoiceOver lands on')
+static_check('Menu("Transformations")' in _mac445 and 'Menu("Speech")' in _mac445 and '"uppercaseWord:"' in _mac445 and '"startSpeaking:"' in _mac445,
+             '4.45.0 MC15: Edit has Transformations and Speech')
+
+# ---- 4.45.0 iPhone AAA (WCAG 2.2 AAA review of the iPhone app, findings IP1 to IP22) ----
+_ip445 = {p.name: p.read_text() for p in (root / 'ios/Sources').glob('*.swift')}
+_iph445 = _ip445['AccessibilityHelpers.swift']
+_all445 = ''.join(_ip445.values())
+# IP1: nothing is reached only through the Actions rotor: a row's words are one stop and its
+# buttons the next stops; the rotor keeps the same actions as a shortcut.
+static_check('func rowSummary(_ label: String) -> some View {' in _iph445
+             # Left: the helper itself, a row that is itself the button (DocReviewView), and the
+             # summary stops of Schedule and Tasks, whose buttons were already siblings (4.35.0).
+             and all('.accessibilityElement(children: VoiceOverRows.children)' not in t for f, t in _ip445.items() if f != 'DocReviewView.swift')
+             and 'hidesRowButtons' not in _all445
+             and 'The buttons for this row come next. They are also in the Actions rotor.' in _iph445
+             and '.accessibilityLabel("Mark as read: \\(item.message)")' in _ip445['NotificationsView.swift']
+             and 'Label("Open client record", systemImage: "person.crop.circle")' in _ip445['PortalRequestsView.swift'],
+             '4.45.0 IP1 (and IP6): on the iPhone a row\'s buttons are VoiceOver stops after its words, not rotor-only actions; an alert has a Mark as read button and a client request an Open client record button')
+# IP2 and IP8: destructive buttons in content use the app's reds, 7:1 on a row and on a bordered fill.
+_destructive445 = between(_iph445, '@ViewBuilder func destructiveTint() -> some View {', '\n    }\n')
+_label445 = between(_ip445['API.swift'], 'static let destructiveLabel = Color(UIColor { traits in', '})')
+static_check('self.tint(Color.alertFill).foregroundStyle(Color.destructiveLabel)' in _destructive445 and '#if os(macOS)\n        self\n' in _destructive445
+             and 'UIColor(red: 255/255, green: 194/255, blue: 188/255, alpha: 1)' in _label445 and 'UIColor(red: 107/255, green: 18/255, blue: 18/255, alpha: 1)' in _label445
+             and sum(t.count('.destructiveTint()') for t in _ip445.values()) >= 29,
+             '4.45.0 IP2, IP8: a destructive button in a list or form is #6B1212 (light) or #FFC2BC (dark) on a dark red tint, 7:1 on a row and on a bordered fill')
+static_check('.tint(Color.tealFill)' in _ip445['InvoicesView.swift'] and 'static let tealFill = Color(red: 7/255, green: 74/255, blue: 68/255)' in _ip445['API.swift'],
+             '4.45.0 IP3: the Mark submitted swipe button is white on dark teal in both appearances')
+# A tile's fill is a named colour: `.quaternary` under the app's two-level text style was drawn
+# as the secondary text colour, dark grey under black text (seen in the simulator).
+static_check('.background(.quaternary' not in _all445 and 'AnyShapeStyle(Color(uiColor: .quaternarySystemFill))' in _ip445['API.swift']
+             and _all445.count('.background(.tileFill, in:') >= 14,
+             '4.45.0 iPhone: dashboard tiles and quiet panels use the system fill colour by name, so their text keeps its contrast')
+# IP4: a visible caption on every field that had only a placeholder.
+static_check('CaptionedField(label: "Invoice month"' in _ip445['InvoicesView.swift'] and 'struct PortalOutcomeSheet: View {' in _ip445['PortalRequestsView.swift']
+             and 'Outcome the client sees (required)' in _ip445['PortalRequestsView.swift'],
+             '4.45.0 IP4: the invoice filters and the client request outcome have visible captions; the outcome is typed in a sheet on the iPhone, not an alert')
+# IP5: refresh without a pull.
+_refresh445 = between(_iph445, 'struct PhoneRefreshable: ViewModifier {', '\n}\n')
+static_check('modifier(PhoneRefreshable(action: action))' in _ip445['PlatformCompat.swift'] and '.refreshable { await action() }' in _refresh445
+             and 'ToolbarItem(placement: .secondaryAction)' in _refresh445 and 'A11y.announce("Finished refreshing.", queued: true)' in _refresh445,
+             '4.45.0 IP5: every list that pulls to refresh also has a Refresh button, which says when it is done')
+static_check('func phoneTarget() -> some View' in _iph445 and '.frame(minHeight: 44)' in between(_iph445, 'func phoneTarget() -> some View', '\n    }\n')
+             and _ip445['SignatureView.swift'].count('.controlSize(.largeTarget)') >= 1 and '.phoneTarget()' in _ip445['VoiceAssistant.swift'],
+             '4.45.0 IP7: the signature buttons and the voice assistant options are at least 44 points tall')
+_switch445 = between(_ip445['API.swift'], 'static let switchOn = Color(UIColor { traits in', '})')
+static_check('.toggleStyle(BrandSwitchStyle())' in _ip445['CaseManagementApp.swift'] and '.tint(Color.switchOn)' in between(_iph445, 'struct BrandSwitchStyle: ToggleStyle {', '\n}\n')
+             and 'UIColor(red: 85/255, green: 132/255, blue: 232/255, alpha: 1)' in _switch445,
+             '4.45.0 IP9: an "on" switch in the dark appearance has a #5584E8 track, 3.6:1 under its white knob')
+_dark445 = between(_ip445['API.swift'], 'static let alertRed = Color(UIColor { traits in', '})')
+static_check(_dark445.count('UIColor(red: 255/255, green: 176/255, blue: 169/255, alpha: 1)') == 2 and '255/255, green: 154/255' not in _dark445,
+             '4.45.0 IP8: the iPhone\'s dark warning red is #FFB0A9, 7.99:1 on a sheet row')
+static_check('The app locks after 2 minutes in the background.' in _ip445['AccountView.swift']
+             and all('for 14 days' in _ip445[f] for f in ('ClientsView.swift', 'FollowupsView.swift', 'WaitlistView.swift'))
+             and 'There is a 30-day limit' in _ip445['DashboardView.swift'],
+             '4.45.0 IP10: the app says its time limits before they run out (the 2-minute lock, 14-day drafts, 30-day offline entries)')
+_rec445 = _ip445['SessionRecording.swift']
+static_check('static let limitWarningSeconds = maxSeconds - 600' in _rec445 and 'saidLimitWarning' in _rec445
+             and 'RecordingRules.limitInConsent' in _ip445['ClientsView.swift'],
+             '4.45.0 IP11: the 6-hour recording limit is said at consent and 10 minutes before it stops the recording')
+static_check('struct CopiedNotice: View {' in _iph445 and sum(t.count('CopiedNotice(') for t in _ip445.values()) >= 5,
+             '4.45.0 IP12: "Copied" is shown on screen as well as spoken')
+_va445 = _ip445['VoiceAssistant.swift']
+static_check('nonisolated static let listenToneKey = "voiceListenTone"' in _va445 and 'AudioServicesPlaySystemSound(pendingConfirm != nil ? 1111 : 1113)' in _va445,
+             '4.45.0 IP13: the voice assistant can play a tone when it starts listening (off until chosen)')
+static_check('Text("Text of the recording")' in _rec445 and 'upload' not in between(_rec445, 'Text("Text of the recording")', '\n        }\n').lower(),
+             '4.45.0 IP14: a recording\'s player shows its position in words and the text of the recording')
+static_check(all('.discardChangesGuard' in _ip445[f] for f in ('ATServicesView.swift', 'ProgramsView.swift', 'TrainingView.swift', 'ScheduleView.swift', 'ContractsView.swift', 'TrackDetailView.swift', 'PortalRequestsView.swift')),
+             '4.45.0 IP15: six more sheets ask before discarding what was typed')
+static_check('func readingText() -> some View { modifier(ReadingText()) }' in _iph445 and sum(t.count('.readingText()') for t in _ip445.values()) >= 7,
+             '4.45.0 IP16: long text (articles, documents, notes, reports, transcripts) has wider line spacing and a 640-point measure on the iPhone')
+static_check('return "no date"' in between(_ip445['CaseManagementApp.swift'], 'func formatDate(_ raw: String?) -> String {', '\n}\n')
+             and '"DOB' not in _all445 and '"PO #' not in _all445 and 'LabeledContent("Purchase order number"' in _ip445['ProcurementView.swift'],
+             '4.45.0 IP18: Date of birth, Purchase order number and "no date" in words, not DOB, PO # and a dash')
+static_check('.lineLimit(2)' not in between(_ip445['LogHoursView.swift'], 'IP20', '\n        }\n') and 'IP20' in _ip445['LogHoursView.swift'] and 'IP20' in _ip445['ScheduleView.swift'],
+             '4.45.0 IP20: a goal\'s name in a goal picker is not cut off after two lines')
+static_check(all(k in _all445 for k in ('.accessibilityLabel("Add deliverable")', '.accessibilityLabel("Add equipment")', '.accessibilityLabel("Add quote")', '.accessibilityLabel("Add goal")')),
+             '4.45.0 IP22: toolbar buttons that showed only "Add" say what they add')
+
+# ---- 4.45.0 parity I2 (workspace and services: what the Android app had and the iPhone and Mac lacked) ----
+_i2 = {p.name: p.read_text() for p in (root / 'ios/Sources').glob('*.swift')}
+_i2sched = _i2['ScheduleView.swift']
+_i2complete = between(_i2sched, '    private func complete(_ session: Session, signature: String? = nil', '\n    }\n\n')
+static_check('} catch APIError.network {' in _i2complete
+             and 'try api.enqueue("complete_session", body: queued, label: "Session completed, \\(formatDateTime(session.startAt))")' in _i2complete
+             and 'offlineBody = body\n            let result: CompleteSessionReply = try await api.call("complete_session"' in _i2complete
+             and 'completedOffline.insert(session.id)' in _i2complete and 'Self.offlineNoteTarget(session)' in _i2complete,
+             '4.45.0 I2: a session completed with no signal is kept on the phone with its hours, miles, goal, signature and the same retry key, and its case note opens next')
+static_check('static func queuedCompletions(_ entries: [API.PendingCall]) -> Set<Int>' in _i2sched
+             and 'let completeBusy = completing.contains(session.id) || waiting' in _i2sched
+             and 'let busy = completing.contains(session.id) || offlineSince != nil || waiting' in _i2sched
+             and '.disabled(completeBusy)' in _i2sched
+             and 'static let completedOfflineText = "Completed offline — will sync when connected"' in _i2sched,
+             '4.45.0 I2: Mark completed works on the saved copy of the schedule; a session waiting to sync says so and offers no second outcome')
+_i2queue = between(_i2['API.swift'], 'struct PendingCall: Codable, Identifiable {', '    @Published var pendingSync')
+static_check('case "complete_session": return "Session completed with no signal"' in _i2queue
+             and 'lines.append(value("signature_b64") == nil ? "No drawn signature" : "With the client\'s drawn signature")' in _i2queue,
+             '4.45.0 I2: an offline completion is listed in words on Offline entries, its signature only as drawn or not')
+static_check('groupSizes[session.id]' in _i2sched and 'Text("Group of \\(size)")' in _i2sched and 'parts.append("Group of \\(size)")' in _i2sched
+             and 'let groupSize: Int?' in _i2sched,
+             '4.45.0 I2: a group sitting\'s row shows and says how many clients are in it')
+_i2ws = _i2['AccommodationsView.swift']
+static_check('"Reload, keeping my changes"' in _i2ws and 'private func reloadKeepingChanges() async' in _i2ws
+             and 'b["orig"] = Dictionary(uniqueKeysWithValues: zip(Self.fieldKeys, was))' in _i2ws
+             and 'refusedForConflict = (reply["conflict"] as? Bool) == true' in _i2ws
+             and 'static func mergeReloaded(current: String, was: String, now: String) -> String' in _i2ws
+             and 'Read again. The other changes are now shown, and what you changed here is kept. Check the form, then save again.' in _i2ws
+             and '.helpInLabel("Shows the other person\'s changes.' in _i2ws,
+             '4.45.0 I2: a worksite assessment someone else saved meanwhile offers "Reload, keeping my changes"; typed fields stay and the others take the saved values')
+_i2msg = _i2['MessagesView.swift']
+static_check('"Send this as a text message to \\(name) too?"' in _i2msg and 'Button("Send both") { Task { await send() } }' in _i2msg
+             and 'Button("Do not send yet", role: .cancel)' in _i2msg
+             and 'if channel == "client" && byText && textEnabled && textBlocked == nil { askingText = true }' in _i2msg,
+             '4.45.0 I2: a message that also goes as a text asks first, naming the client')
+_i2ref = _i2['ReferralsView.swift']
+static_check('"Close the referral for \\(name)?"' in _i2ref and 'Button("Close referral") { showCloseConfirm = true }' in _i2ref
+             and 'Button("Close the referral") { Task { await closeReferral() } }' in _i2ref
+             and 'LabeledContent("Reference number", value: reference)' in _i2ref,
+             '4.45.0 I2: closing a referral asks first, naming the person; the referral shows its reference number')
+static_check('let clientId: Int?' in between(_i2ref, 'struct ConvertReferralResponse: Decodable {', '\n}\n')
+             and '.opensCreated($convertedClientId, route: { ReferralClientRoute(clientId: $0) }) { id in ClientDetailView(clientId: id) }' in _i2ref
+             and '.macRouteDestination(for: ReferralClientRoute.self)' in _i2ref,
+             '4.45.0 I2: converting a referral opens the new client record (on the Mac through the stack\'s path)')
+_i2dash = _i2['DashboardView.swift']
+static_check('Text("Referral deadlines, last 90 days")' in _i2dash and 'struct ReferralDeadlinePanel: Decodable {' in _i2dash
+             and all(k in _i2dash for k in ('contactedLate', 'overdueNow', 'assessedOnTime', 'assessedLate'))
+             and 'var worthShowing: Bool { referrals > 0 || overdueNow > 0 }' in _i2dash
+             and 'SectionLink("referrals") { ReferralsView() } label: { dashboardRow(deadlines.waitingLine) }' in _i2dash,
+             '4.45.0 I2: the Dashboard has the referral-deadline panel in full: contacted, waiting and overdue, assessed')
+static_check('left out to fit, so the evidence is incomplete.' in _i2dash and 'omitted = r.omitted' in _i2dash
+             and 'briefingOmittedText(r.omitted).map { " " + $0 }' in _i2dash,
+             '4.45.0 I2: an AI case briefing says and shows how many records were left out')
+_i2proc = _i2['ProcurementView.swift']
+static_check('HeadedSection("Open (\\(openRows.count))")' in _i2proc and 'HeadedSection("Closed (\\(closedRows.count))")' in _i2proc
+             and 'r.status + (r.authorizedAmount.map { ", authorized " + money($0) } ?? "")' in _i2proc
+             and 'requestRows("request-open", openRows)' in _i2proc and 'requestRows("request-closed", closedRows)' in _i2proc,
+             '4.45.0 I2: device requests are grouped Open and Closed with counts, each row with its authorized amount')
+static_check('static func shortenedNotice(count: Int) -> String' in _i2proc and 'if r.shortened == true || justification.unicodeScalars.count > 4000 {' in _i2proc,
+             '4.45.0 I2: a justification draft too long for 4,000 characters is said and shown')
+_i2new = _i2['Parity445I2.swift']
+static_check('struct CreatedRecordReply: Decodable {' in _i2new and 'router?.open(route(new))' in _i2new
+             and '.navigationDestination(' not in _i2new and 'content.pushedDestination(isPresented:' in _i2new
+             and all('.opensCreated($openCreatedId' in _i2[f] and 'let r: CreatedRecordReply = try await api.call("%s"' % a in _i2[f]
+                     and 'announceAfterDismiss(createdAndOpenText(' in _i2[f]
+                     for f, a in (('ProcurementView.swift', 'add_device_request'), ('AccommodationsView.swift', 'add_worksite'),
+                                  ('ProgramsView.swift', 'add_cohort'), ('ContractsView.swift', 'add_contract'))),
+             '4.45.0 I2: a new device request, worksite assessment, cohort or contract opens once its sheet has closed, said once')
+_i2eq = _i2['EquipmentView.swift']
+static_check('LabeledContent("Category", value: d.item.category)' in _i2eq and '.accessibilityLabel("Notes: \\(n)")' in _i2eq
+             and 'countedHeading("Service history", shown: d.maintenance.count, total: d.maintenanceTotal)' in _i2eq
+             and 'The older entries are on the website\'s equipment page.' in _i2eq and 'Text("By \\(by)")' in _i2eq,
+             '4.45.0 I2: an equipment item shows its category, notes, who did each service and how many service entries there are in all')
+_i2kb = _i2['KnowledgeView.swift']
+static_check('kbMeta(category: a.category, updated: a.updatedAt, author: a.author)' in between(_i2kb, 'ScopedForEach("article", articles)', '.routeDestination(')
+             and 'author = (try? c.decodeIfPresent(String.self, forKey: .author)) ?? nil' in _i2kb,
+             '4.45.0 I2: a knowledge base row has the article\'s category, date and author')
+_i2cred = between(_i2['TrainingView.swift'], 'struct CredentialEditView: View {', '\n}\n')
+static_check('TypedDateField("Date issued", day: $issued, entries: typed, allowsEmpty: true, latest: Date())' in _i2cred
+             and 'TypedDateField("Expires on", day: $expires, entries: typed, allowsEmpty: true)' in _i2cred
+             and 'if typed.refuses(&error) { return }' in _i2cred and 'year-month-day, optional' not in _i2cred,
+             '4.45.0 I2: a credential\'s dates are typed date boxes')
+_i2inc = _i2['IncidentsView.swift']
+static_check('todayText = (try? c.decodeIfPresent(String.self, forKey: .todayText)) ?? nil' in _i2inc and 'var today: Date? { todayText.flatMap { APIDate.strictDay($0) } }' in _i2inc
+             and 'if let today = choices?.today.map(APIDate.day) {' in _i2inc and 'if APIDate.day(discovered) > today {' in _i2inc
+             and 'if knowsOccurred, APIDate.day(occurred) > today {' in _i2inc and 'discovered = today' in _i2inc
+             and "'today' => date('Y-m-d')" in php('inc/api_436.php'),
+             '4.45.0 I2: a privacy incident opens on the server\'s today, and a date after it is refused on its field before sending')
+_i2at = between(_i2['ATServicesView.swift'], 'struct ATIssueSheet: View {', '\n}\n')
+static_check('body["idem_key"] = idem.key(for: body)' in _i2at and 'idem.answered(); onSave("Equipment issued.")' in _i2at and 'idem.failed(error)' in _i2at
+             and '"idem_key": key' in _i2['UploadDocumentSheet.swift'],
+             '4.45.0 I2: lending from AT services and a document upload carry a retry key, so a retry is not saved twice')
+_i2own = ('ScheduleView.swift', 'ReferralsView.swift', 'MessagesView.swift', 'DashboardView.swift', 'AccommodationsView.swift', 'ProcurementView.swift',
+          'EquipmentView.swift', 'ATServicesView.swift', 'KnowledgeView.swift', 'TrainingView.swift', 'IncidentsView.swift', 'ProgramsView.swift',
+          'ContractsView.swift', 'Parity445I2.swift')
+static_check(not [f for f in _i2own if '.accessibilityHint(' in _i2[f] or '.navigationDestination(' in _i2[f] or '.quaternary' in _i2[f]],
+             '4.45.0 I2: the parity work keeps the Mac navigation, help in labels and tile fills')
+
+# ---- 4.45.0 parity I1 (clients and tracks: what the Android app had and the iPhone and Mac lacked) ----
+_i1 = {p.name: p.read_text() for p in (root / 'ios/Sources').glob('*.swift')}
+_i1par = _i1['Parity445Clients.swift']
+_i1api = (root / 'public/api.php').read_text()
+_i1hours = _i1['LogHoursView.swift']
+_i1sigs = _i1['SignatureView.swift']
+static_check('if let signature { body["signature_b64"] = signature }' in _i1hours
+             and 'body["signed_name"] = String(trimmedSignedName.prefix(ClientParity.signedNameLimit))' in _i1hours
+             and 'static let signedNameLimit = 120' in _i1par
+             and 'static let hoursSignedNameLabel = "Client\'s typed name (optional; counts as their acknowledgement)"' in _i1par
+             and 'CaptionedField(label: ClientParity.hoursSignedNameLabel, text: $signedName, errorName: "Client\'s typed name")' in _i1hours
+             and 'HoursSignatureSheet(clientName: signerName) { png in signature = png }' in _i1hours
+             and _i1hours.count('signature = nil\n') >= 4 and _i1hours.count('signedName = ""') >= 3
+             and '.discardChangesGuard(hasChanges: hasUnsaved, busy: busy,' in _i1hours
+             and "$input['signature_b64']" in _i1api and "api_text($input, 'signed_name', 120, 'Signed name')" in _i1api,
+             '4.45.0 I1: logged hours carry the client\'s drawn signature and typed name (120 characters), cleared once logged or queued, and guarded on close')
+_i1sheet = _i1sigs[_i1sigs.index('struct HoursSignatureSheet: View {'):]
+static_check('func signatureImageBase64(strokes: [[CGPoint]], padSize: CGSize) -> String?' in _i1sigs
+             and 'lock.lockNow()' in _i1sheet and '.onAppear { lock.handOver() }' in _i1sheet and '.onDisappear { lock.endHandOver() }' in _i1sheet
+             and '.interactiveDismissDisabled(true)' in _i1sheet and 'MacSheetTitle("Client signature for these hours")' in _i1sheet
+             and 'Button("Use this signature")' not in _i1sheet and 'Text("Use this signature")' in _i1sheet
+             and '.accessibilityHint(' not in _i1sheet and _i1sheet.count('.controlSize(.largeTarget)') >= 2
+             and 'Label("Remove client signature", systemImage: "trash")' in _i1hours and '.destructiveTint()' in _i1hours,
+             '4.45.0 I1: the hours signature is drawn with the device handed over, locks the app however it closes, and can be removed from the form')
+static_check('static func logHoursField(errors: [String: String], message: String) -> String?' in _i1par
+             and all(s in _i1par for s in ('("Goal this session advanced", "Goal this session advanced")', '("RSA category this visit", "RSA category this visit")',
+                                           '("Service this visit", "Service this visit")', '("Work date", "Date")'))
+             and '?? ClientParity.logHoursField(errors: refusedFields, message: error.localizedDescription)' in _i1hours
+             and all('errorName: "%s", selection:' % f in _i1hours for f in ('Service this visit', 'RSA category this visit', 'Goal this session advanced'))
+             and '.errorField("Client signature")' in _i1hours,
+             '4.45.0 I1: a refused hours entry is tied to its field, the pickers and the work date too')
+_i1clients = _i1['ClientsView.swift']
+_i1note = between(_i1clients, 'struct AddNoteSheet: View {', '// MARK: - Parity helpers (accessibility profile + AI drafting)')
+static_check('static let narrativeEditLabel = "Narrative (optional; left blank keeps the narrative already saved)"' in _i1par
+             and '@State private var editNarrative = ""' in _i1note and '@State private var sectionsBefore: [String]?' in _i1note
+             and 'private var narrativeText: String { editsStructuredNote ? editNarrative : body_ }' in _i1note
+             and 'ParagraphField(editsStructuredNote ? ClientParity.narrativeEditLabel : "Narrative", text: narrativeBinding, lines: 3...12, caption: false)' in _i1note
+             and 'if structured && editNote == nil {' not in _i1note
+             and 'if !narrativeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {\n                payload["body"] = narrativeText' in _i1note
+             and '|| !editNarrative.isEmpty' in _i1note
+             and 'Label("Restore my sections", systemImage: "arrow.uturn.backward")' in _i1note and 'announce(ClientParity.sectionsRestored)' in _i1note
+             and 'static let sectionsRestored = "Your sections are back."' in _i1par
+             and 'let r: NoteUpdateReply = try await api.call("update_note", body: payload' in _i1note
+             and 'if r.unchanged { updated = ClientParity.nothingChanged }' in _i1note
+             and 'static let nothingChanged = "Nothing changed, so the note was not saved again."' in _i1par
+             and 'if let typedNarrative { body_ = typedNarrative; editNarrative = "" }' in _i1note
+             and "'unchanged' => true" in _i1api,
+             '4.45.0 I1: a structured note being edited has its Narrative box and Format with AI, "Restore my sections", and says when nothing changed')
+_i1sign = _i1['DocumentsToSign.swift']
+_i1off = _i1['OfflineSigning.swift']
+static_check('static func expired(clientId: Int, owner: Int) -> [PreparedSignature]' in _i1off and 'var isExpired: Bool { expiresAt <= Date() }' in _i1off
+             and 'stored(owner: owner).filter { !$0.isExpired }' in _i1off and 'let current = stored.items.filter { $0.expiresAt > now }' not in _i1off
+             and 'HeadedSection("Prepared here, now out of time")' in _i1sign and 'ScopedForEach("expired", expiredPrepared)' in _i1sign
+             and 'static let preparedExpired = "Prepared more than two days ago, so it can no longer be signed. Prepare it again."' in _i1par
+             and 'Label(sendingNow ? "Sending…" : "Send now", systemImage: "arrow.up.circle")' in _i1sign and 'await api.flushQueue()' in between(_i1sign, 'private func sendNow() async {', '\n    }\n')
+             and 'static let sendNowAllSent = "Sent. The server has every signature taken here."' in _i1par
+             and 'try api.discardQueued(item.id)' in _i1sign and 'removingWaiting.map { Platform.onDevice("Remove the signature for \\($0.title) from this phone?' in _i1sign
+             and 'Platform.onDevice("Keep \\(row.title) on this phone to sign with no signal")' in _i1sign
+             and 'PreparedSignature(document: r.signature, clientId: clientId, clientName: client.name, started: row.sentAt)' in _i1sign
+             and '.accessibilityElement(children: .combine)' not in between(_i1sign, 'HeadedSection("Signed here, waiting to send")', 'HeadedSection("Send or sign")'),
+             '4.45.0 I1: Documents to sign has Send now, Remove for a refused signature, keeps a waiting document on the device, and lists expired ones with the reason')
+_i1stop = between(_i1sign, '    private func stopWithoutSigning() {', '    private func sign() async {')
+static_check('} catch {}' not in _i1stop and all('onNotice(ClientParity.%s(title))' % f in _i1stop
+                                                 for f in ('withdrawnUnsigned', 'signedNotWithdrawn', 'alreadyWithdrawn', 'couldNotWithdraw'))
+             and 'was not signed and could not be withdrawn, so it is still waiting to be signed here.' in _i1par,
+             '4.45.0 I1: stopping without signing always says what became of the request, a failed withdrawal too')
+_i1edit = _i1['ClientEditSheet.swift']
+static_check('static let counselorConfirmLabel = "I confirmed this email address with the counselor"' in _i1par
+             and 'Toggle(ClientParity.counselorConfirmLabel, isOn: $confirmCounselor)' in _i1edit
+             and 'if offersCounselorConfirmation && confirmCounselor { body["counselor_verified"] = true }' in _i1edit
+             and 'return verified == false || now != (stored ?? "").trimmingCharacters(in: .whitespacesAndNewlines)' in _i1par
+             and 'counselorVerified = client.flatMap { SessionNoteTarget.flag($0, .counselorVerified) }' in _i1clients
+             and 'counselorVerified: counselorVerified, texting:' in _i1clients
+             and "!empty($input['counselor_verified']) ? 1" in _i1api and "$client['counselor_verified'] = (bool)$client['counselor_verified'];" in _i1api,
+             '4.45.0 I1: the client form confirms the counselor\'s email address (counselor_verified), offered for an unconfirmed or changed address')
+static_check('CaptionedField(label: "Say why", text: $closureSayWhy, errorName: "Say why")' in _i1edit
+             and 'body["closure_note"] = closureReason == "Other" && !sayWhy.isEmpty ? sayWhy : statusNote' in _i1edit
+             and 'if existing == nil && !api.scoped && selfAssigned == 0 && assignedTo == 0 && api.userId > 0 {' in _i1edit
+             and 'if existing == nil && selfAssigned > 0 && opened.count > 10 { opened[10] = String(selfAssigned) }' in _i1edit
+             and 'confirmCounselor || !closureSayWhy.isEmpty ||' in _i1edit,
+             '4.45.0 I1: closing for the reason Other has "Say why", and a new client starts assigned to the person adding it without counting as a change')
+static_check('if let phone = client.phone?.trimmingCharacters(in: .whitespaces), !phone.isEmpty {' in _i1clients
+             and 'ClientParity.ipeDateText(date: d, amendedOn: c.ipeAmendedOn)' in _i1clients
+             and 'if detail.extras.preferredLanguage == "es" { LabeledContent("Preferred language", value: "Spanish") }' in _i1clients
+             and 'ClientParity.trackRowLine(authNumber: track.authNumber, status: track.status, expiration: track.expirationDate)' in _i1clients
+             and 'parts.append("ends \\(formatDate(ends))")' in _i1par
+             and 'OpenRow(value: ClientRoute.messages) {' in _i1clients and 'case .messages: MessageThreadView(clientId: clientId, clientName: detail.client.name)' in _i1clients
+             and 'OpenRow(value: ClientRoute.briefing) { Label("AI case briefing"' in _i1clients
+             and 'case .briefing: ClientBriefingView(clientId: clientId, clientName: detail.client.name)' in _i1clients
+             and 'static func offersBriefing(_ api: API) -> Bool { api.can("clients") && api.aiHas("briefing") }' in _i1par,
+             '4.45.0 I1: the client list shows the phone; the record shows the IPE amendment, Spanish, each track\'s end date, Message and the AI case briefing')
+_i1brief = between(_i1par, 'struct ClientBriefingView: View {', '\n}\n')
+static_check('try await api.call("workflow_briefing", body: ["client_id": clientId, "adapt": adapt])' in _i1brief
+             and 'Toggle("Suggest homework adaptations", isOn: $adapt)' in _i1brief
+             and 'AI output is a draft. Verify each claim using the linked records. Nothing is saved or assigned by generating a briefing.' in _i1brief
+             and 'older or lower-priority records were left out to fit, so the evidence is incomplete.' in _i1brief
+             and 'api.copyProtected(text)' in _i1brief and 'ScopedForEach("brief", list)' in _i1brief and 'HeadedSection("\\(title) (\\(list.count))")' in _i1brief
+             and 'MacCommand("Generate Briefing", enabled: !busy)' in _i1brief and '.textSelection(' not in _i1brief
+             and '.navigationDestination(' not in _i1par and '.accessibilityHint(' not in _i1par and 'NavigationLink' not in _i1par,
+             '4.45.0 I1: the record\'s AI case briefing is for that client, a draft with its sources, said once, with protected copies')
+_i1docs = _i1['DocumentsAndHomework.swift']
+_i1after = between(_i1clients, 'struct AfterClosureSection: View {', 'struct PhoneSurveySheet: View {')
+static_check('if sharing && api.can("clients") {' in _i1docs and 'if document.canDelete && api.can("clients") {' in _i1docs
+             and _i1docs.count('if api.can("clients") {') >= 2 and '.isEmpty && api.can("clients") {' in _i1docs
+             and 'if api.can("clients") {\n                    Button { confirmation = nil; showingUpload = true }' in _i1clients
+             and 'commands.append(MacCommand("Upload Document", key: "u")' in _i1clients
+             and 'if r.canWithdraw && api.can("clients") {' in _i1clients and 'api.serverAtLeast(4, 37) && api.can("clients") {' in _i1clients
+             and 'if api.can("clients") {\n                            Picker("Privacy notice given", selection: $privacyHow) {' in _i1clients
+             and _i1after.count('if api.can("clients") {') == 2
+             and 'if api.can("clients") {\n                Button { showAdd() } label: { Label("Record a tech assessment"' in _i1edit,
+             '4.45.0 I1: upload, sharing, the trash, homework edits, tech assessments, the after-closure actions, releases, the portal link and the privacy notice need the clients permission')
+_i1track = _i1['TrackDetailView.swift']
+_i1send = between(_i1track, 'struct SendReportSheet: View {', '/// report_form\'s reply (4.34.0).')
+static_check('hint: form.counselorVerified == false ? ClientParity.counselorUnconfirmed : nil, errorName: "Send to")' in _i1send
+             and 'static let counselorUnconfirmed = "The counselor\'s email address has not been confirmed yet. Check it before sending."' in _i1par
+             and 'ClientParity.reportSentMessage(subject: result.reportSubject, sentTo: result.sentTo' in _i1send
+             and 'let what = named.isEmpty ? "The report" : "“\\(named)”"' in _i1par
+             and 'showFormError(refusal, in: &self.error, field: ClientParity.reportField(refusal))' in _i1send
+             and 'if message.contains("to sign the report") { return "Signature" }' in _i1par
+             and "'report_subject' => (string)$report['subject']" in _i1api,
+             '4.45.0 I1: the emailed report warns of an unconfirmed counselor address, is confirmed by its subject, and ties a refusal to the signature or the recipient')
+static_check('ClientParity.runOutLine(date: runOut?.runOut, basis: runOut?.runOutBasis)' in _i1track
+             and 'if let reply: TrackRunOut = try? await api.call("amendment", query: ["track": String(track.id)]) { runOut = reply }' in _i1track
+             and 'run out around \\(formatDate(date))."' in _i1par
+             and 'Text("By \\(author)")' in _i1track and '", by \\(note.author!)"' in _i1track
+             and 'let r: GoalHistoryReply = try await api.call("goal_progress", query: ["goal": String(goalId)])' in _i1track
+             and 'ClientParity.historyCutLine(shown: history.count, total: total)' in _i1track
+             and 'return "Showing the latest \\(shown) of \\(total) entries. The older ones are on the website."' in _i1par
+             and all('"%s"' % k in between(_i1track, 'private static let errorOrder = [', ']') for k in ('service_type', 'bundle_id', 'rsa_category', 'status', 'report_cadence', 'amendment_reason'))
+             and all('errorName: "%s", selection:' % f in _i1track for f in ('Service type', 'Service bundle', 'Single RSA service category', 'Status', 'Automatic progress reports')),
+             '4.45.0 I1: a track shows its projected run-out and each note\'s author, a goal\'s history says "latest N of M", and every track field takes its error')
+_i1own = ('ClientsView.swift', 'ClientEditSheet.swift', 'TrackDetailView.swift', 'LogHoursView.swift', 'DocumentsToSign.swift', 'OfflineSigning.swift',
+          'DocumentsAndHomework.swift', 'SignatureView.swift', 'Parity445Clients.swift')
+static_check(not [f for f in _i1own if '.accessibilityHint(' in _i1[f] or '.navigationDestination(' in _i1[f]],
+             '4.45.0 I1: the parity work keeps the Mac navigation and help in labels')
+
+# ---------------------------------------------------------------------------------------------
+# 4.45.0 parity I3 (platform and Mac): the Mac's Text size, the text colours set where a bar
+# cannot inherit them, one offline rule on every device, the voice assistant's sections, the
+# versions on Account, website pages inside the Mac app, and the Mac's windows out of screenshots.
+_i3 = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_i3mac = {p.name: p.read_text() for p in sorted((root / 'ios/Mac').glob('*.swift'))}
+_i3size = _i3mac['MacTextSize.swift']
+static_check('case standard = 0, large, larger, veryLarge, largest' in _i3size
+             and all(s in _i3size for s in ('"Large, 115 percent"', '"Larger, 130 percent"', '"Very large, 150 percent"', '"Largest, 175 percent"'))
+             and 'static let current' in _i3size
+             and 'method_exchangeImplementations(original, scaled)' in _i3size and '#selector(NSFont.systemFontSize(for:))' in _i3size
+             and 'MacTextSize.install()' in between(_i3['CaseManagementApp.swift'], '    init() {', '\n    }\n')
+             and '.macTextSize()' in _i3mac['MacApp.swift'] and _i3mac['MacAppLock.swift'].count('.macTextSize()') == 2
+             and '.labeledContentStyle(MacScaledLabeledContent())' in _i3size and '.toggleStyle(MacScaledToggle())' in _i3size
+             and 'MacToolbarSearch.keepSystemSize()' in _i3size,
+             '4.45.0 I3: the Mac has five text sizes, read once at launch, that scale text, controls, rows and the names beside controls (the toolbar\'s search field stays the system\'s)')
+_i3setting = between(_i3size, 'struct MacTextSizeSetting: View {', '\n}\n')
+static_check('.helpInLabel("Takes effect when the app next opens.", label: "Text size")' in _i3setting
+             and 'announce(' not in between(_i3setting, 'Picker("Text size", selection: $chosen)', 'Text(changed')
+             and 'if recorder.isActive {' in _i3setting and 'if unsaved.hasAny {' in _i3setting and 'if !nothingTyped {' in _i3setting
+             and 'Button("Quit and reopen now")' in between(_i3setting, '            } else {', '            if failed {')
+             and 'MacTextSizeSetting(nothingTyped:' in _i3['AccountView.swift']
+             and 'var hasAny: Bool { !items.isEmpty }' in _i3['MacNavigation.swift']
+             and '.accessibilityHint(' not in _i3size,
+             '4.45.0 I3: a new text size waits for the next launch and says so; Quit and reopen is offered only while nothing typed, unsaved or being recorded could be lost')
+static_check('static var largeTarget: ControlSize' in _i3['AccessibilityHelpers.swift']
+             and '.controlSize(.large)' not in _i3['AccountView.swift'] and '.controlSize(.large)' not in _i3['VoiceAssistant.swift']
+             and '.controlSize(.large)' not in _i3['CaseManagementApp.swift'],
+             '4.45.0 I3: the large buttons of Account, the assistant and the lock follow the Mac\'s text size (ControlSize.largeTarget)')
+
+# Text colours: nothing on the iPhone's root (a bar handed any first level drew its icons black in
+# the dark appearance); the three levels inside LabeledContent, Form and ProgressView instead.
+_i3fg = between(_i3['AccessibilityHelpers.swift'], 'struct AppForeground: ViewModifier {', '\n#endif\n')
+static_check('.foregroundStyle(.primary, Color.secondaryText)' not in _i3['CaseManagementApp.swift']
+             and '.foregroundStyle(.primary, Color.secondaryText)' not in _i3mac['MacApp.swift']
+             and '.appForeground()' in _i3['CaseManagementApp.swift'] and '.appForeground()' in _i3mac['MacApp.swift']
+             and '.appForeground()' in _i3mac['MacAppLock.swift']
+             and 'fileprivate func textLevels() -> some View { foregroundStyle(.primary, Color.secondaryText, .tertiary) }' in _i3['AccessibilityHelpers.swift']
+             and all(s in _i3fg for s in ('.labeledContentStyle(SecondaryTextLabeledContent())', '.formStyle(SecondaryTextForm())', '.progressViewStyle(SecondaryTextProgress())'))
+             and '#if os(macOS)\n        content.textLevels()\n        #else' in _i3fg
+             and all(s in _i3fg for s in ('LabeledContent(configuration).labeledContentStyle(.automatic).textLevels()',
+                                          'Form(configuration).formStyle(.automatic).textLevels()',
+                                          'ProgressView(configuration).progressViewStyle(.automatic).textLevels()')),
+             '4.45.0 I3: the iPhone\'s bars are handed no text colour (their icons were black on the dark bar); secondary text keeps its 7:1 colour inside values, forms and progress; the Mac names a third level')
+
+# One offline rule on every device: 30 client records, 14 days, refused at read time.
+_i3cache = _i3['OfflineCache.swift']
+_i3kt = (root / 'android/app/src/main/java/org/casemanagement/app/CachePolicy.kt').read_text()
+static_check('const val MAX_CLIENTS = 30' in _i3kt and 'const val MAX_AGE_MS = 14L * 24 * 60 * 60 * 1000' in _i3kt
+             and 'static let maxClients = 30' in _i3cache and 'static let maxAge: TimeInterval = 14 * 24 * 3600' in _i3cache
+             and '!CachePolicy.usable(savedAt: savedAt)' in between(_i3cache, 'static func load(key: String, owner: Int)', '\n    }\n')
+             and '30 * 24 * 3600' not in _i3cache
+             and 'if CachePolicy.isClientRecord(key) { trim(owner: owner, checkAge: false) }' in between(_i3cache, 'static func save(_ data: Data, key: String, owner: Int) {', '\n    }\n')
+             and 'OfflineCache.trimAll()' in between(_i3['CaseManagementApp.swift'], '    init() {', '\n    }\n')
+             and 'Text(CachePolicy.statement)' in _i3['AccountView.swift']
+             and '\\(maxClients) client records' in _i3cache and '14 days old' in _i3cache
+             and 'static let ownExpiry: Set<String> = ["prepared-signatures"]' in _i3cache
+             and 'private static let key = "prepared-signatures"' in _i3['OfflineSigning.swift']
+             and '30 days' not in _i3['DashboardView.swift'],
+             '4.45.0 I3: iPhone and Mac keep at most 30 client records and nothing past 14 days, as Android; an older copy is refused when read; Account says the rule; documents prepared for signing keep their own time limit')
+with tempfile.TemporaryDirectory(prefix='cms-445-i3-') as _i3tmp:
+    (Path(_i3tmp) / 'main.swift').write_text(
+        'import Foundation\nfunc check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }\n'
+        + between(_i3cache, 'enum CachePolicy {', '\n}\n')
+        + '''
+let now = Date(timeIntervalSince1970: 1_800_000_000)
+func ago(_ days: Double) -> Date { now.addingTimeInterval(-days * 86400) }
+check(CachePolicy.isClientRecord("client-12") && !CachePolicy.isClientRecord("clients-who-me") && !CachePolicy.isClientRecord("client-") && !CachePolicy.isClientRecord("client-1a"), "only client-<id> is a client record")
+check(CachePolicy.usable(savedAt: ago(13.9), now: now) && !CachePolicy.usable(savedAt: ago(14.1), now: now), "14 days, not a day more")
+check(CachePolicy.usable(savedAt: ago(-0.5), now: now) && !CachePolicy.usable(savedAt: ago(-2), now: now), "a copy dated more than a day ahead is refused")
+var saved: [String: Date] = [:]
+for i in 1...31 { saved["client-\\(i)"] = ago(Double(i) / 10) }
+saved["schedule"] = ago(1); saved["followups"] = ago(15); saved["prepared-signatures"] = ago(20); saved["client-99"] = ago(15)
+let drop = CachePolicy.toDrop(saved: saved, now: now)
+check(drop == ["client-31", "client-99", "followups"], "the 30 client records opened most recently stay; what is past 14 days goes; prepared documents keep their own limit")
+let afterSave = CachePolicy.toDrop(saved: saved, now: now, checkAge: false)
+check(afterSave == ["client-31", "client-99"], "after a save only the number of client records is held to 30 (the oldest go)")
+''')
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_i3tmp) / 'm'), str(Path(_i3tmp) / 'main.swift'), '-o', str(Path(_i3tmp) / 't')], check=True)
+    _i3run = subprocess.run([str(Path(_i3tmp) / 't')], capture_output=True, text=True)
+    print(_i3run.stdout, end='')
+    static_check(_i3run.returncode == 0, '4.45.0 I3: the offline rule keeps 30 client records and 14 days (run)')
+
+# The voice assistant's "open …": every section the Android app opens, each under its own permission.
+_i3voice = _i3['VoiceAssistant.swift']
+_i3from = between(_i3voice, 'static func from(_ section: String) -> VoiceSection? {', '\n    }\n')
+_i3routes = between((root / 'android/app/src/main/java/org/casemanagement/app/ui/VoiceScreen.kt').read_text(), 'private val SECTION_ROUTES = mapOf(', '\n)')
+_i3names = re.findall(r'"([^"]+)" to "', _i3routes)
+_i3route = between(_i3['CaseManagementApp.swift'], 'enum DashboardRoute: Hashable {', '\n    }\n\n    /// A sheet a Siri shortcut')
+static_check(len(_i3names) >= 27 and not [n for n in _i3names if '"%s"' % n not in _i3from]
+             and '@MainActor func allowed(_ api: API) -> Bool {' in _i3route
+             and 'case .waitlist: return api.can("referrals")' in _i3route and 'case .utilization: return api.can("analytics")' in _i3route
+             and 'case .contracts, .invoices: return api.can("billing")' in _i3route
+             and 'guard route.allowed(api) else { return }' in _i3['CaseManagementApp.swift']
+             and 'if let screen = VoiceSection.from(section), let api, !screen.allowed(api) {' in _i3voice
+             and 'case .pipeline: self = .intakeProgress' in _i3mac['MacApp.swift'],
+             '4.45.0 I3: the assistant opens every section the Android app opens, each under the permission its own screen asks for, and does not offer one the account may not open')
+# The Mac has the voice assistant, the widget and the Siri shortcuts after all (the "4.45.0
+# leftovers" block at the end checks each); nothing still says it has not.
+_i3proj = (root / 'ios/project.yml').read_text()
+static_check('if key == "voice" { return false }' not in _i3['API.swift']
+             and '          - AppIntents.swift\n          - WidgetShared.swift' not in _i3proj
+             and 'on the iPhone only' not in (root / 'MAC-APP.md').read_text()
+             and 'The voice assistant is not in the Mac app' not in _i3['AccountView.swift'],
+             '4.45.0 I3: no note still says the Mac app has no voice assistant, widget or Siri shortcuts')
+
+# Account: the server and the versions; on the Mac the guide and the policy open inside the app.
+_i3acct = _i3['AccountView.swift']
+_i3about = between(_i3acct, 'private var aboutSection: some View {', '\n    }\n')
+static_check('LabeledContent("Server", value: API.base.host ?? API.base.absoluteString)' in _i3about
+             and 'LabeledContent("App version", value: Self.appVersionText)' in _i3about
+             and 'LabeledContent("Website version", value: website)' in _i3about
+             and '            helpSection\n            aboutSection\n' in _i3acct
+             and 'NavigationLink { AvailabilityView() } label: { Text("My availability") }' in _i3acct
+             and 'MacActions.shared.request(.section(.userGuide))' in between(_i3acct, 'private var helpSection: some View {', '\n    }\n')
+             and 'MacActions.shared.request(.section(.privacyPolicy))' in between(_i3acct, 'private var helpSection: some View {', '\n    }\n'),
+             '4.45.0 I3: Account shows the server, the app version and the website version; My availability, the user guide and the privacy policy are reached from it')
+_i3web = _i3mac['MacWebView.swift']
+static_check('WKWebsiteDataStore.nonPersistent()' in _i3web and 'if userId != owner {' in _i3web
+             and 'private func isOwnPage(_ url: URL) -> Bool { url.scheme == "https" && url.host == home.host }' in _i3web
+             and 'if navigationAction.navigationType == .linkActivated { NSWorkspace.shared.open(url) }' in _i3web
+             and all(s in _i3web for s in ('Button("Back in the page")', 'Button("Reload")', 'Button("Open in your browser")',
+                                           'MacCommand("Back in the Page"', 'MacCommand("Reload the Page")', 'MacCommand("Open the Page in Your Browser")'))
+             and 'Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)' in _i3web
+             and 'web.pageZoom = MacTextSize.current.scale' in _i3web
+             and 'struct MacWebPageView' not in _i3mac['MacApp.swift']
+             and 'if canSwitch { MacActions.shared.request(.section(section)) }' in _i3mac['MacApp.swift']
+             and '.accessibilityHint(' not in _i3web,
+             '4.45.0 I3: the user guide and the privacy policy are shown inside the Mac app (the website\'s own pages only, sign-in kept in memory), with a heading, Back, Reload and Open in your browser as buttons and in the Actions menu')
+
+# The Mac's windows are left out of screenshots and screen sharing once turned on on that Mac.
+_i3cap = _i3mac['MacCaptureProtection.swift']
+static_check('let wanted: NSWindow.SharingType = on ? .none : .readOnly' in _i3cap
+             and 'for window in app.windows where window.sharingType != wanted { window.sharingType = wanted }' in _i3cap
+             and 'static var on: Bool { UserDefaults.standard.bool(forKey: key) }' in _i3cap and 'private var hidden = false' in _i3cap
+             and 'MacCaptureProtection.install()' in between(_i3['CaseManagementApp.swift'], '    init() {', '\n    }\n')
+             and 'Toggle("Keep this app out of screenshots and screen sharing", isOn: $hidden)' in _i3cap
+             and 'MacCaptureSetting()' in _i3acct
+             and 'This is a request to macOS, not a guarantee' in (root / 'MAC-APP.md').read_text()
+             and 'iOS lets no app block a screenshot' in (root / 'MAC-APP.md').read_text()
+             and '.accessibilityHint(' not in _i3cap,
+             '4.45.0 I3: the Mac app asks macOS to leave its windows out of screenshots and screen sharing (off until turned on with a switch on that Mac), and the guide says what that cannot do')
+
+# 4.45.0 leftovers: the Mac gets the voice assistant, the widget and the Shortcuts actions; large
+# buttons follow the Mac's Text size; record links open in the Mac window; the iPhone can cover
+# its screens while the screen is recorded or mirrored; assessor names. Static.
+_lo = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_lomac = {p.name: p.read_text() for p in sorted((root / 'ios/Mac').glob('*.swift'))}
+_loproj = (root / 'ios/project.yml').read_text()
+_lodoc = (root / 'MAC-APP.md').read_text()
+_lovoice = _lo['VoiceAssistant.swift']
+# 1. The voice assistant on the Mac.
+_loended = swift_func(_lovoice, 'private func announcementEnded(_ id: UUID, timedOut: Bool = false) {')
+static_check('#if os(macOS)' not in between(_lo['API.swift'], 'func aiHas(_ key: String) -> Bool {', '\n    }')
+             and 'if pendingConfirm != nil || timedOut {' in _loended and 'if phase == .speaking { afterSpeaking() }\n        #else' in _loended
+             and 'let tooLong = estimate > Self.readerWaitLimit' in _lovoice
+             and 'if self.announcing == id { self.announcementEnded(id, timedOut: tooLong) }' in _lovoice
+             and 'if pendingConfirm != nil, repliesViaVoiceOver, !said.contains("Choose ") {' in _lovoice
+             and 'if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }' in _lovoice,
+             '4.45.0 leftovers: the assistant is offered on the Mac; a reply read by macOS VoiceOver ends after an estimated wait (as Android), a question or a reply too long for it never opens the microphone, and the recogniser settings are the iPhone\'s')
+_lovoicemenu = between(_lomac['MacApp.swift'], 'if voiceOffered {\n                if !screenCommands.isEmpty { Divider() }', 'Button("Stop the Voice Assistant")')
+static_check('if ctrl.phase == .speaking || (Platform.isMac && ctrl.phase != .idle) {' in _lovoice
+             and '.onMac { $0.accessibilityLabel("Stop, Command-Shift-S") }' in _lovoice
+             and 'MacCommand("Voice Assistant") { showingVoice = true }' in _lo['DashboardView.swift']
+             and 'MacCommand("Voice Assistant", enabled: detail != nil) { showingVoice = true }' in _lo['ClientsView.swift']
+             and 'MacCommand("Voice Assistant", enabled: trackClientId != nil) { showingVoice = true }' in _lo['TrackDetailView.swift']
+             and 'private var screenCommands: [MacCommand] { screen.front.filter { $0.title != MacVoice.commandTitle } }' in _lomac['MacApp.swift']
+             and 'if let own = screenVoice { own.action() } else { MacActions.shared.request(.voice) }' in _lovoicemenu
+             and _lovoicemenu.count('.keyboardShortcut("m", modifiers: [.command, .shift])') == 2
+             and 'Button(micTitle) { voice.runMic() }' in _lovoicemenu and '.disabled(!ready || !voice.micEnabled || !voice.inFront(sheets: back.sheetDepth))' in _lovoicemenu
+             and 'Button("Stop the Voice Assistant") { voice.runStop() }\n                    .keyboardShortcut("s", modifiers: [.command, .shift])\n                    .disabled(!ready || !voice.busy)' in _lomac['MacApp.swift']
+             and 'MacVoice.shared.set(id, micTitle: "Voice Assistant: \\(micLabel)", micEnabled: ctrl.phase != .thinking, busy: ctrl.phase != .idle,' in _lovoice
+             and '.onDisappear { MacVoice.shared.clear(id) }' in _lovoice
+             and '.onReceive(lock.$locked) { locked in\n                if locked { ctrl.stopTapped() }' in _lovoice
+             and '.sheet(isPresented: $showingVoice) { VoiceView() }' in _lomac['MacApp.swift']
+             and 'MacActions.shared.request(.voice)' in _lo['CaseManagementApp.swift'],
+             '4.45.0 leftovers: on the Mac the Actions menu opens the assistant from every screen (Command-Shift-M; with the client or track where one is shown), is its microphone button while it is open, and stops it (Command-Shift-S) whenever it is busy; it stops when the app locks')
+_loacct = _lo['AccountView.swift']
+_lodevice = between(_loacct, 'private var deviceSection: some View {', 'LabeledContent("Offline entries"')
+static_check(re.search(r'#if os\(iOS\)\s*Picker\("Voice assistant: pause before sending"', _lodevice) is None
+             and all(t in _lodevice for t in ('Picker("Voice assistant: pause before sending"', 'Toggle("Voice assistant: read replies with VoiceOver"',
+                                              'Toggle("Voice assistant: start listening when opened"', 'Text(Platform.pointerWords("Until I tap the microphone")).tag(0.0)'))
+             and '.accessibilityHint(' not in _lodevice
+             and 'Voice assistant (from 4.45.0).' in _lodoc and 'Command-Shift-M' in _lodoc and 'about 12 characters a second' in _lodoc,
+             '4.45.0 leftovers: the assistant\'s listening options are in Account settings on the Mac too, and the guide says how the Mac assistant listens, stops and waits for VoiceOver')
+# 2. The Mac widget and the Shortcuts actions.
+_lowidget_target = between(_loproj, '\n  CaseManagementMacWidget:\n', '\n  # Accessibility audits')
+_lomac_target = between(_loproj, '\n  CaseManagementMac:\n    type: application', '\n  # Home-screen widget')
+_loshared = _lo['WidgetShared.swift']
+static_check('excludes:' not in _lomac_target and '- target: CaseManagementMacWidget' in _lomac_target
+             and 'com.apple.security.application-groups: [$(TeamIdentifierPrefix)$(CMS_MAC_BUNDLE_ID)]' in _lomac_target
+             and all(t in _lowidget_target for t in ('type: app-extension', 'platform: macOS', 'com.apple.security.app-sandbox: true',
+                     'com.apple.security.application-groups: [$(TeamIdentifierPrefix)$(CMS_MAC_BUNDLE_ID)]', 'ENABLE_HARDENED_RUNTIME: YES',
+                     'PRODUCT_BUNDLE_IDENTIFIER: $(CMS_MAC_BUNDLE_ID).widget', 'NSExtensionPointIdentifier: com.apple.widgetkit-extension',
+                     'path: Widget/CaseManagementWidget.swift', 'path: Sources/WidgetShared.swift'))
+             and re.search(r'^\s+(MARKETING_VERSION|CURRENT_PROJECT_VERSION):', _lowidget_target, re.M) is None
+             and 'groups: [macVersion]' in _lowidget_target and 'CFBundleShortVersionString: $(MARKETING_VERSION)' in _lowidget_target
+             and 'CFBundleVersion: $(CURRENT_PROJECT_VERSION)' in _lowidget_target and 'PlistBuddy' not in _lowidget_target
+             and not re.search(r'application-groups: \[[A-Z0-9]{10}\.', _loproj),
+             '4.45.0 leftovers: the Mac app embeds a sandboxed widget with hardened runtime; the two share a container named after the signing team (never written in the project), and the widget takes the Mac app\'s version')
+_lorel = (root / 'ios/mac-release.sh').read_text()
+static_check('WIDGET="$APP/Contents/PlugIns/CaseManagementMacWidget.appex"' in _lorel
+             and _lorel.index('WIDGET="$APP/Contents/PlugIns') < _lorel.index('xcrun notarytool submit')
+             and 'grep "^Authority=Developer ID Application"' in between(_lorel, 'WIDGET_SIGNATURE=', 'WIDGET_ENTITLEMENTS=')
+             and 'grep "flags=.*runtime"' in _lorel and 'grep "com.apple.security.app-sandbox"' in _lorel
+             and 'codesign --verify --deep --strict "$APP"' in _lorel,
+             '4.45.0 leftovers: the release script checks the widget inside the app (Developer ID, hardened runtime, sandbox) before it sends the app to be notarized')
+static_check('SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil)' in _loshared
+             and 'guard let id = Bundle.main.bundleIdentifier, !id.hasSuffix(".widget"),' in _loshared
+             and '#if os(iOS)' not in swift_func(_lo['ScheduleView.swift'], 'private func writeTodaySnapshot() {')
+             and re.search(r'#endif\n\s*// Another account\'s day is not this one\'s[^\n]*\n\s*TodaySnapshot\.clear\(\)', _lo['CaseManagementApp.swift'])
+             and 'client' not in between(_loshared, 'struct Entry: Codable {', '}').lower()
+             and _lo['AppIntents.swift'].count(': AppIntent {') == 4 and '#if os(iOS)\nstruct' not in _lo['AppIntents.swift']
+             and 'layout.containerBackground(Color(nsColor: .textBackgroundColor), for: .widget)' in (root / 'ios/Widget/CaseManagementWidget.swift').read_text()
+             and 'Widget and Shortcuts (from 4.45.0).' in _lodoc,
+             '4.45.0 leftovers: the Mac saves the day summary (times and check-ins, never a name) for its widget and the same four Shortcuts actions, and clears it at sign-out and when the account changes')
+# 3. Large buttons follow the Mac's Text size.
+_loplain = [n for n, t in {**_lo, **_lomac}.items() if re.search(r'\.controlSize\(\.large\)(?!Target)', re.sub(r'//[^\n]*', '', t))]
+static_check(not _loplain and sum(t.count('.controlSize(.largeTarget)') for t in _lo.values()) >= 45,
+             '4.45.0 leftovers: every button a screen wants large follows the Mac\'s Text size (ControlSize.largeTarget; none left at plain large: %s)' % ', '.join(_loplain))
+# 4. Record links open inside the Mac window.
+_loopen = swift_func(_lo['PlatformCompat.swift'], '@MainActor static func openInBrowserOnMac(_ url: URL, always: Bool = false) -> Bool {')
+_losheet = _lomac['MacWebView.swift'][_lomac['MacWebView.swift'].index('struct MacWebSheet: View {'):]
+static_check('if !always, url.scheme == "https", url.host == API.base.host { return false }' in _loopen
+             and 'MacWebSheet(url: url, userId: api.userId, onDone: onDone)' in _lo['DashboardView.swift']
+             and 'NSWorkspace.shared.open(url); onDone()' not in _lo['DashboardView.swift']
+             and all(t in _losheet for t in ('Button("Back in the page")', 'Button("Reload")', 'Button("Open in your browser")',
+                                             'Button("Done") { onDone() }.keyboardShortcut(.cancelAction)', 'MacSheetTitle(title)'))
+             and '.accessibilityHint(' not in _losheet
+             and 'Platform.openInBrowserOnMac(siteURL(path), always: true)' in _loacct
+             and 'still open in your browser, because a passkey can only be added there' in _lodoc,
+             '4.45.0 leftovers: a record link in the Dashboard, the Action center, the briefing or Alerts opens the website\'s own page in a sheet of the Mac window (Back, Reload, Open in your browser, Done); Account\'s links stay in the browser')
+# 5. The iPhone's screens covered while the screen is recorded or mirrored.
+_locover = _lo['CaptureCover.swift']
+static_check(_locover.startswith('#if os(iOS)') and 'static var on: Bool { UserDefaults.standard.bool(forKey: key) }' in _locover
+             and '@AppStorage(CaptureCover.key) private var cover = false' in _locover
+             and 'let wanted = Self.on && scene.screen.isCaptured' in _locover and 'UIScreen.capturedDidChangeNotification' in _locover
+             and 'window.isUserInteractionEnabled = !voiceOver' in _locover and '.accessibilityHidden(voiceOver)' in _locover
+             and 'override var canBecomeKey: Bool { false }' in _locover and '.accessibilityHint(' not in _locover
+             and 'a person helping you by watching your mirrored or shared screen could not see this app' in _locover
+             and 'iOS lets no app block a screenshot' in _locover
+             and 'CaptureCover.shared.install()' in between(_lo['CaseManagementApp.swift'], '    init() {', '\n    }\n')
+             and 'CaptureCoverSetting()' in _loacct
+             and 'AVAudioSession' not in _locover and 'SessionRecorder' not in _locover
+             and 'Cover the app while the screen is recorded or mirrored' in _lodoc and 'A screenshot still shows the screen' in _lodoc,
+             '4.45.0 leftovers: the iPhone covers its screens while the screen is recorded or mirrored once turned on (off to start with, and said why); VoiceOver still reads the app, recording is untouched, and the guide says a screenshot cannot be blocked')
+# 6. Assessor names, as the Android app.
+static_check('let by: String = r.assessor.flatMap { $0.isEmpty ? nil : ", by \\($0)" } ?? ""' in _lo['ScoredAssessmentsView.swift']
+             and 'LabeledContent("Given by", value: assessor)' in _lo['ScoredAssessmentsView.swift'],
+             '4.45.0 leftovers: a scored assessment says who gave it, in the list and on its own screen')
+static_check('System Settings › Privacy & Security › Speech Recognition' in _lovoice and 'System Settings › Privacy & Security › Microphone' in _lovoice
+             and 'let list = ctrl.speechDenied ? "Privacy_SpeechRecognition" : "Privacy_Microphone"' in _lovoice
+             and 'Label(Platform.isMac ? "Open System Settings" : "Open Settings", systemImage: "gear")' in _lovoice
+             and 'Open System Settings button goes to that list' in (root / 'MAC-APP.md').read_text(),
+             '4.45.0 leftovers: on the Mac a refused microphone or speech recognition is said with where to turn it on in System Settings, and the button opens that list')
+static_check(_lomac['MacWebView.swift'].count('.buttonStyle(.bordered)\n        .controlSize(.largeTarget)') + _lomac['MacWebView.swift'].count('.buttonStyle(.bordered)\n                .controlSize(.largeTarget)') == 2,
+             '4.45.0 leftovers: the buttons above a website page in the Mac window follow the Text size (44 points at the larger steps)')
+static_check('extension PrivacyIncidentChoices {\n    var today: Date? { todayText.flatMap { APIDate.strictDay($0) } }' in _lo['IncidentsView.swift'],
+             '4.45.0 leftovers: the incident choices keep their date helper outside the Decodable (tests/ios_models.py builds it alone)')
+
+
+# ---------------------------------------------------------------------------------------------
+# 4.45.0 administration: everything the website's administrator pages change, in the iPhone and
+# Mac apps (the owner: "allow for all settings to be adjusted on the phone including updating").
+# The screens are drawn from the server's own description of each page (admin_sections,
+# admin_section, admin_save), with the proof of identity (admin_proof) and Software update
+# (admin_update_status, admin_update). The rules live in AdminModel.swift, which is Foundation
+# only, so they are compiled and run here over the contract's examples, as the Android app's
+# unit tests run the same rules (AdminModel.kt).
+_ad = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_admac = {p.name: p.read_text() for p in sorted((root / 'ios/Mac').glob('*.swift'))}
+_admodel, _adapi, _adviews, _adupdate = _ad['AdminModel.swift'], _ad['AdminAPI.swift'], _ad['AdminViews.swift'], _ad['AdminUpdateView.swift']
+_adfiles = {n: _ad[n] for n in ('AdminModel.swift', 'AdminAPI.swift', 'AdminViews.swift', 'AdminUpdateView.swift')}
+_adcode = {n: re.sub(r'//[^\n]*', '', t) for n, t in _adfiles.items()}      # without comments
+static_check(re.findall(r'^import (\w+)', _admodel, re.M) == ['Foundation'] and 'Decodable' not in _admodel and 'Platform.' not in _admodel
+             and 'APIDate' not in _admodel and 'UserDefaults' not in _admodel,
+             '4.45.0 administration: the rules (AdminModel.swift) are Foundation only, with no Decodable type (tests/ios_models.py) and nothing of the app, so they run here as written')
+run_admin = 'import Foundation\n' + r'''func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+func j(_ s: String) -> [String: Any] { (try! JSONSerialization.jsonObject(with: Data(s.utf8))) as! [String: Any] }
+func answer(_ status: Int, _ s: String) -> AdminAnswer {
+    let reply = j(s)
+    return AdminAnswer(status: status, reply: reply, network: false, message: (reply["error"] as? String) ?? "")
+}
+let notProved = #"{"proved":false,"seconds_left":0,"lasts_minutes":10,"code_kind":"authenticator","code_waiting":false,"code_seconds_left":0,"microsoft":false}"#
+
+// 1. The list of sections (the contract's example).
+let home = parseAdminSections(j(#"""
+{"ok":true,
+ "sections":[
+  {"id":"admin","title":"Administration","summary":"Add a team member, permission groups, weekly hours, billing details, note lock, record retention, scheduled reports","group":"People and organisation"},
+  {"id":"users","title":"User management","summary":"Edit an account, reset sign-in methods, sign phones out, transfer a caseload, deactivate or delete","group":"People and organisation"},
+  {"id":"settings","title":"Settings","summary":"Time zone","group":"System"},
+  {"id":"offices","title":"Offices","summary":"Your locations","group":"People and organisation"},
+  {"id":"later","title":"A later section","summary":"","group":"Something new"}
+ ],
+ "website_only":[
+  {"title":"Installer","reason":"A new installation is set up on the website."},
+  {"title":"Connect QuickBooks","reason":"QuickBooks asks you to sign in to Intuit in a browser.","url":"https://example.invalid/qbo.php"}
+ ],
+ "proof":\#(notProved)}
+"""#))
+check(home.groups.map(\.title) == ["People and organisation", "System", "Something new"]
+      && home.groups[0].sections.map(\.id) == ["admin", "users", "offices"] && home.groups[2].sections.map(\.title) == ["A later section"],
+      "admin_sections: the sections are listed under the server's group headings, in the order sent; a section a later server adds is listed too")
+check(home.websiteOnly.count == 2 && home.websiteOnly[0].url == nil && home.websiteOnly[1].url == "https://example.invalid/qbo.php"
+      && home.websiteOnly[0].reason == "A new installation is set up on the website.",
+      "admin_sections: the steps done on the website come with the server's reason, and a page only when the server names one")
+check(home.proof == AdminProof(proved: false, secondsLeft: 0, lastsMinutes: 10, codeKind: "authenticator", codeWaiting: false, codeSecondsLeft: 0, microsoft: false),
+      "the proof status is read from the answer")
+
+// 2. A section's blocks (the contract's examples, with a block and a field of kinds this app does not know).
+let pageJSON = #"""
+{"ok":true,"section":"settings","query":{"id":"2"},"title":"Settings","messages":[{"text":"Read just now.","type":"info"}],
+ "blocks":[
+  {"type":"text","text":"Each value here replaces the one in the server's config.php."},
+  {"type":"chart","points":[1,2,3]},
+  {"type":"link","label":"Open System health","section":"system_health","query":{}},
+  {"type":"link","label":"Manage user Avery Madeup","section":"users","query":{"id":"1"}},
+  {"type":"link","label":"My Account","url":"https://example.invalid/account.php","external":true},
+  {"type":"heading","level":2,"text":"All users (1)","anchor":"users-list-h"},
+  {"type":"table","caption":"All user accounts",
+   "columns":["Name","Access","Caseload","Last sign-in","Status","Actions"],
+   "rows":[{"title":"Avery Madeup avery@example.invalid",
+     "values":[{"label":"Access","text":"Legacy: admin authenticator"},{"label":"Caseload","text":"0"},
+               {"label":"Last sign-in","text":"never"},{"label":"Status","text":"Active"}],
+     "links":[{"type":"link","label":"Manage user Avery Madeup","section":"users","query":{"id":"1"}}],
+     "forms":[{"type":"form","id":"f9","section":"users","method":"post","query":{"id":"1"},"hidden":{"device_id":"7"},"fields":[],
+       "actions":[{"label":"Report lost and wipe Test phone","name":"device_lost","value":"1","style":"danger",
+                   "confirm":"Report Test phone lost? Entries not yet sent are lost.","proof":true}]}]}]},
+  {"type":"heading","level":2,"text":"Microsoft Graph email","anchor":"graph-h"},
+  {"type":"form","id":"f2","section":"settings","method":"post","query":{"id":"2"},"hidden":{"token":"abc","ids":["4","5"]},
+   "fields":[
+    {"type":"note","text":"Fields marked * are required."},
+    {"type":"text","id":"graph_tenant_id","name":"graph_tenant_id","label":"Directory (tenant) ID","help":"","required":true,"value":"","format":"email","limits":{"max_length":12}},
+    {"type":"multiline","id":"closure_reasons","name":"closure_reasons","label":"Why a case is closed (built-in)","help":"One per line.","required":false,"value":"Employed\nGoals met"},
+    {"type":"number","id":"auth_warn_pct","name":"auth_warn_pct","label":"Warn when an authorization has used this percent","help":"","required":false,"value":"","placeholder":"80","limits":{"min":"1","max":"100","step":"1"}},
+    {"type":"heading","text":"Sliding fee"},
+    {"type":"toggle","id":"recording_enabled","name":"recording_enabled","label":"Let staff record sessions","help":"","required":false,"on_value":"1","value":false},
+    {"type":"toggle","id":"already_on","name":"already_on","label":"Already on","help":"","required":false,"on_value":"yes","value":true},
+    {"type":"choice","id":"brand_hipaa","name":"brand_hipaa","label":"Show the HIPAA rights section","help":"","required":false,"multiple":false,
+     "options":[{"value":"","label":"Use config.php (no)"},{"value":"yes","label":"Yes"},{"value":"no","label":"No","group":"Other"}],"value":""},
+    {"type":"choice","id":"perms","name":"perms[]","label":"Permissions","help":"","required":false,"multiple":true,
+     "options":[{"value":"clients","label":"Clients"},{"value":"billing","label":"Invoices"},{"value":"admin","label":"User management"}],"value":["clients"]},
+    {"type":"date","id":"privacy_training_on","name":"privacy_training_on","label":"Privacy training completed on","help":"","required":false,"value":"","limits":{"max":"2026-12-08"}},
+    {"type":"time","id":"report_at","name":"report_at","label":"Send at","help":"","required":false,"value":"08:30"},
+    {"type":"datetime","id":"starts","name":"starts","label":"Starts","help":"","required":false,"value":"2026-12-08T14:30"},
+    {"type":"colour","id":"brand_color","name":"brand_color","label":"Main colour (#RRGGBB)","help":"","required":false,"value":"#123456","placeholder":"#1e40af"},
+    {"type":"secret","id":"graph_client_secret","name":"graph_client_secret","label":"Client secret (none set)","help":"","required":false,"stored":false},
+    {"type":"secret","id":"twilio_token","name":"twilio_token","label":"Auth token","help":"","required":false,"stored":true},
+    {"type":"file","id":"icon","name":"icon","label":"A square PNG or JPEG picture","help":"","required":false,"accept":["image/png","image/jpeg"]},
+    {"type":"text","id":"shown_sent","name":"shown_sent","label":"Shown and sent","help":"","required":false,"value":"kept","read_only":true,"send":true},
+    {"type":"text","id":"shown_only","name":"shown_only","label":"Shown only","help":"","required":false,"value":"left out","read_only":true,"send":false},
+    {"type":"slider","id":"odd","name":"odd","label":"A kind of field from a later server","help":"","required":false,"value":"5"},
+    {"type":"link","label":"Open the public form","url":"https://example.invalid/refer.php","external":true}
+   ],
+   "actions":[{"label":"Save microsoft graph email","name":"save_group","value":"graph","style":"primary","proof":true},
+              {"label":"Send a test email to me","name":"test_mail","value":"1","style":"secondary"},
+              {"label":"Reload","name":null,"style":"secondary"},
+              {"label":"Dimmed","name":"x","value":"1","style":"secondary","disabled":true},
+              {"label":"Download the app kit (zip)","name":"kit","value":"1","style":"primary","proof":true,"website_only":true,
+               "reason":"The app kit is a zip file for a computer.","url":"https://example.invalid/phone_apps.php"}]},
+  {"type":"form","id":"f3","section":"settings","method":"get","query":{"id":"2"},"hidden":{"tab":"log"},
+   "fields":[{"type":"text","id":"q","name":"q","label":"Find","help":"","required":false,"value":""},
+             {"type":"toggle","id":"only_open","name":"only_open","label":"Only open","help":"","required":false,"on_value":"1","value":false}],
+   "actions":[{"label":"Show","name":null,"style":"primary"}]},
+  {"type":"form","id":"f4","section":"qbo","method":"post","query":{},"hidden":{},"website_only":true,"url":"https://example.invalid/qbo.php","fields":[],
+   "actions":[{"label":"Connect","name":"connect","value":"1","style":"primary"}]}
+ ],
+ "proof":\#(notProved)}
+"""#
+let page = parseAdminPage(j(pageJSON))
+let forms = page.forms
+func form(_ id: String) -> AdminForm { forms.first { $0.id == id }! }
+func field(_ id: String) -> AdminField { forms.flatMap(\.fields).first { $0.id == id }! }
+let groups = AdminLayout.groups(page)
+var kinds: [String] = []
+for g in groups { for line in g.lines {
+    switch line.kind {
+    case .text: kinds.append("text")
+    case .link(let l): kinds.append("link:" + l.label)
+    case .row(let r): kinds.append("row:" + r.lines.joined(separator: ", "))
+    case .empty: kinds.append("empty")
+    case .formStart(let id): kinds.append("form:" + id)
+    case .field(_, let f): kinds.append("field:" + f.id)
+    case .action(_, let a): kinds.append("action:" + a.label)
+    }
+} }
+check(page.title == "Settings" && page.section == "settings" && page.query == ["id": "2"] && page.messages.map(\.text) == ["Read just now."]
+      && forms.map(\.id) == ["f9", "f2", "f3", "f4"] && page.anchors == ["users-list-h", "graph-h"],
+      "admin_section: the title, the page's own query, its notices, its forms (a table row's too) and its anchors are read")
+check(groups.compactMap(\.heading) == ["All users (1)", "All user accounts (1)", "Microsoft Graph email", "Sliding fee"]
+      && AdminLayout.group(groups, anchor: "graph-h")?.heading == "Microsoft Graph email" && AdminLayout.group(groups, anchor: "nowhere") == nil
+      && Set(groups.map(\.id)).count == groups.count,
+      "headings (the page's, a table's caption with its count, a form's own) are the screen's groups, each with an id of its own; a save's anchor finds its heading")
+check(!kinds.contains { $0.contains("chart") } && kinds.first == "text"
+      && kinds.contains("link:Open System health") && kinds.contains("link:My Account")
+      && kinds.contains("row:Avery Madeup avery@example.invalid, Access: Legacy: admin authenticator, Caseload: 0, Last sign-in: never, Status: Active"),
+      "a block of a kind this app does not know is skipped and the rest is drawn; a table row's text is one item: its title, then label: text")
+let rowAt = kinds.firstIndex { $0.hasPrefix("row:") }!
+check(Array(kinds[(rowAt + 1)...(rowAt + 3)]) == ["link:Manage user Avery Madeup", "form:f9", "action:Report lost and wipe Test phone"],
+      "a row's links and buttons are the next items after its text, each with the name the server gave it (which names the row)")
+check(field("odd").type == "text" && kinds.contains("field:odd") && field("graph_tenant_id").format == "email" && field("graph_tenant_id").maxLength == 12,
+      "a field of a kind this app does not know is a text box, so it can still be changed")
+let external = page.blocks.compactMap { b -> AdminLink? in if case .link(let l) = b.item { return l }; return nil }
+check(external.count == 3 && external[0].section == "system_health" && external[1].query == ["id": "1"] && external[2].url == "https://example.invalid/account.php" && external[2].external,
+      "a link opens a section (with the query the server gave) or a website page")
+check(AdminRules.label(field("graph_tenant_id")) == "Directory (tenant) ID (required)" && AdminRules.label(field("closure_reasons")) == "Why a case is closed (built-in)"
+      && AdminRules.hint(field("closure_reasons")) == "One per line" && AdminRules.hint(field("auth_warn_pct")) == "for example 80; from 1 to 100"
+      && AdminRules.hint(field("graph_tenant_id")) == "at most 12 characters" && AdminRules.hint(field("report_at")) == nil,
+      "required is said in the field's label; the help, an example and the limits are one hint for the label (no stop of their own)")
+check(AdminRules.secretNote(stored: true) == "A value is stored. Leave empty to keep it" && AdminRules.secretNote(stored: false) == "Nothing stored"
+      && AdminRules.hint(field("twilio_token")) == "A value is stored. Leave empty to keep it" && AdminRules.hint(field("graph_client_secret")) == "Nothing stored"
+      && AdminRules.text(field("twilio_token"), [:]) == "" && field("twilio_token").value == "",
+      "a secret says only whether one is stored, and its box starts empty")
+let danger = form("f9").actions[0]
+check(danger.danger && danger.proof && danger.confirm == "Report Test phone lost? Entries not yet sent are lost." && form("f9").hidden["device_id"] as? String == "7"
+      && form("f2").actions.map(\.label) == ["Save microsoft graph email", "Send a test email to me", "Reload", "Dimmed", "Download the app kit (zip)"]
+      && form("f2").actions[3].disabled && form("f2").actions[4].websiteOnly && form("f2").actions[4].url == "https://example.invalid/phone_apps.php"
+      && form("f2").mainAction?.label == "Save microsoft graph email" && form("f3").isFilter && form("f4").websiteOnly && form("f4").url == "https://example.invalid/qbo.php"
+      && AdminRules.websiteLabel("Connect") == "Connect (on the website)",
+      "buttons: danger, the confirmation sentence, needs-proof, dimmed and website-only are read; a filter form and a website-only form are known as such")
+
+// 3. What is sent (admin_save), and what is never sent.
+let f2 = form("f2")
+let untouched = AdminRules.post(f2, action: f2.actions[0], entered: [:])
+check(untouched["token"] as? String == "abc" && untouched["ids"] as? [String] == ["4", "5"] && untouched["save_group"] as? String == "graph"
+      && untouched["graph_tenant_id"] as? String == "" && untouched["closure_reasons"] as? String == "Employed\nGoals met"
+      && untouched["recording_enabled"] == nil && untouched["already_on"] as? String == "yes"
+      && untouched["brand_hipaa"] as? String == "" && untouched["perms[]"] as? [String] == ["clients"]
+      && untouched["privacy_training_on"] as? String == "" && untouched["report_at"] as? String == "08:30" && untouched["starts"] as? String == "2026-12-08T14:30"
+      && untouched["brand_color"] as? String == "#123456" && untouched["odd"] as? String == "5"
+      && untouched["shown_sent"] as? String == "kept" && untouched["shown_only"] == nil
+      && untouched["graph_client_secret"] == nil && untouched["twilio_token"] == nil && untouched["icon"] == nil
+      && untouched["test_mail"] == nil,
+      "an untouched form is sent as a browser sends it: hidden values back untouched, the pressed button's name, a switch that is off left out, a read-only box by its send, and no secret and no file")
+var entered: [String: AdminEntry] = [:]
+entered = AdminRules.setting(.text("tenant-1"), for: field("graph_tenant_id"), in: entered)
+entered = AdminRules.setting(.flag(true), for: field("recording_enabled"), in: entered)
+entered = AdminRules.setting(.flag(false), for: field("already_on"), in: entered)
+entered = AdminRules.setting(.text("yes"), for: field("brand_hipaa"), in: entered)
+entered = AdminRules.setting(.list(["clients", "admin"]), for: field("perms"), in: entered)
+entered = AdminRules.setting(.text("2026-12-01"), for: field("privacy_training_on"), in: entered)
+entered = AdminRules.setting(.text(AdminRules.dateTime(day: "2026-12-09", time: "09:05")), for: field("starts"), in: entered)
+entered = AdminRules.setting(.text("typed-secret"), for: field("twilio_token"), in: entered)
+entered = AdminRules.setting(.file(AdminFile(name: "icon.png", data: Data([1, 2, 3]))), for: field("icon"), in: entered)
+entered = AdminRules.setting(.text("changed"), for: field("shown_only"), in: entered)
+let body = AdminRules.saveBody(f2, action: f2.actions[2], entered: entered)
+let post = body["post"] as! [String: Any]
+check(body["section"] as? String == "settings" && body["query"] as? [String: String] == ["id": "2"]
+      && post["graph_tenant_id"] as? String == "tenant-1" && post["recording_enabled"] as? String == "1" && post["already_on"] == nil
+      && post["brand_hipaa"] as? String == "yes" && post["perms[]"] as? [String] == ["clients", "admin"]
+      && post["privacy_training_on"] as? String == "2026-12-01" && post["starts"] as? String == "2026-12-09T09:05"
+      && post["twilio_token"] as? String == "typed-secret" && post["graph_client_secret"] == nil
+      && post["shown_only"] == nil && post["save_group"] == nil && post["icon"] == nil
+      && ((body["files"] as? [String: Any])?["icon"] as? [String: String]) == ["name": "icon.png", "data": "AQID"],
+      "what was typed is sent: a secret only when typed, a chosen file under files (never in post), several choices as a list, a button with no name adds nothing")
+check(AdminRules.dateTimeParts("2026-12-08T14:30") == ("2026-12-08", "14:30") && AdminRules.dateTimeParts("") == ("", "")
+      && AdminRules.dateTime(day: "", time: "") == "",
+      "a date and time is typed as a date box and a time box and sent as one value")
+check(AdminRules.hasTyped(entered) && !AdminRules.hasTyped([:])
+      && AdminRules.setting(.text(""), for: field("graph_tenant_id"), in: entered)["graph_tenant_id"] == nil
+      && AdminRules.setting(.text(""), for: field("twilio_token"), in: entered)["twilio_token"] == nil,
+      "a value put back to what the server has, and an emptied secret, are no longer something not saved yet")
+let afterSave = AdminRules.withoutSecrets(f2.fields, entered)
+check(afterSave["twilio_token"] == nil && afterSave["icon"] == nil && afterSave["graph_tenant_id"] == .text("tenant-1")
+      && AdminRules.withoutForm(f2, entered).isEmpty,
+      "when a save returns the typed secrets and the chosen file are emptied (whatever the answer); a saved form's typed values give way to the server's")
+let f3 = form("f3")
+check(AdminRules.filterQuery(f3, action: f3.actions[0], entered: ["q": .text("avery"), "only_open": .flag(true)]) == ["id": "2", "tab": "log", "q": "avery", "only_open": "1"]
+      && AdminRules.readBody(section: "users", query: ["id": "2"])["query"] as? [String: String] == ["id": "2"] && AdminRules.readBody(section: "users", query: [:])["query"] == nil,
+      "a filter form reads the section again with its values as the page's query; nothing is saved")
+// Two forms of one page with the same field ids: what is typed in one never shows in the other.
+let twins = parseAdminPage(j(#"""
+{"ok":true,"section":"offices","query":{},"title":"Offices","messages":[],"blocks":[
+ {"type":"form","id":"f1","section":"offices","method":"post","query":{},"hidden":{"id":"3"},"fields":[{"type":"text","id":"name","name":"name","label":"Name","help":"","required":true,"value":"North office"}],"actions":[{"label":"Save North office","name":"save","value":"1","style":"primary"}]},
+ {"type":"form","id":"f2","section":"offices","method":"post","query":{},"hidden":{},"fields":[{"type":"text","id":"name","name":"name","label":"Name","help":"","required":true,"value":""}],"actions":[{"label":"Save the new office","name":"save","value":"1","style":"primary"}]}]}
+"""#))
+let twinKeys = twins.forms.map { $0.fields[0].key }
+check(twinKeys == ["f1/name", "f2/name"]
+      && AdminRules.post(twins.forms[1], action: nil, entered: ["f1/name": .text("Typed in the first")])["name"] as? String == ""
+      && AdminRules.fieldErrors(twins.forms[1], ["name": "Name: give the office a name.", "other": "x"]) == ["name": "Name: give the office a name."],
+      "two forms that share a field id keep what is typed apart; the server's errors go to the submitted form's fields by field id")
+
+// 4. What a save's answer means.
+func kind(_ o: AdminSaveOutcome) -> String {
+    switch o {
+    case .saved(let m, let next, let page, _): return "saved|\(m)|\(next?.section ?? "-")|\(next?.anchor ?? "-")|\(page == nil ? "-" : "blocks")"
+    case .refused(let s, let e, _): return "refused|\(s)|\(e.keys.sorted().joined(separator: ","))"
+    case .needsProof(let m, _): return "proof|\(m)"
+    case .website(let m, let url): return "website|\(m)|\(url ?? "-")"
+    case .leave(let m): return "leave|\(m)"
+    case .signedOut: return "signedOut"
+    case .unknown: return "unknown"
+    case .stopped(let m): return "stopped|\(m)"
+    }
+}
+func out(_ status: Int, _ s: String) -> String { kind(AdminRules.outcome(answer(status, s), section: "settings", query: [:])) }
+check(out(200, #"{"ok":true,"message":"Email addresses saved.","next":{"section":"settings","page":"settings.php","query":{},"anchor":"mail-h"}}"#) == "saved|Email addresses saved.|settings|mail-h|-"
+      && out(200, #"{"ok":true,"message":"Done.","next":null,"blocks":[{"type":"text","text":"What happened"}],"title":"Database upgrade"}"#) == "saved|Done.|-|-|blocks"
+      && out(422, #"{"ok":false,"error":"Name: give the office a name.","errors":{"name":"Name: give the office a name."}}"#) == "refused|Name: give the office a name.|name"
+      && out(403, #"{"ok":false,"error":"Confirm it is you first: this change needs your password and a code again. Nothing was changed.","proof_required":true,"proof":\#(notProved)}"#)
+          == "proof|Confirm it is you first: this change needs your password and a code again. Nothing was changed."
+      && out(403, #"{"ok":false,"error":"Your account does not have access to that area."}"#) == "leave|Your account does not have access to that area."
+      && out(409, #"{"ok":false,"error":"This is done on the website.","website_only":true,"url":"https://example.invalid/qbo.php"}"#) == "website|This is done on the website.|https://example.invalid/qbo.php"
+      && out(401, #"{"ok":false,"error":"Session expired."}"#) == "signedOut"
+      && kind(AdminRules.outcome(.lost("No connection."), section: "settings", query: [:])) == "unknown"
+      && kind(AdminRules.outcome(AdminAnswer(status: 504, reply: [:], network: false, message: "x"), section: "settings", query: [:])) == "unknown",
+      "a save's answer: saved (read next, or show the blocks sent), refused with its field errors, proof needed, the website, permission gone, signed out, and not known when no answer came")
+check(AdminRules.unknownResult.contains("It was not sent again") && AdminRules.unknownResult.contains("What you typed is still here"),
+      "no answer: the app says it is not known whether it was saved, that it was not sent again and that what was typed is still here")
+
+// 5. The proof of identity.
+let id1 = String(repeating: "ab12", count: 16), id2 = String(repeating: "cd34", count: 16)
+let proved = #"{"proved":true,"seconds_left":600,"lasts_minutes":10,"code_kind":"email","code_waiting":false,"code_seconds_left":0,"microsoft":false}"#
+check(AdminRules.isProofId(id1) && !AdminRules.isProofId(id1.uppercased()) && !AdminRules.isProofId(String(id1.dropLast())) && !AdminRules.isProofId(nil),
+      "a proof id is 64 small hex digits and nothing else")
+check(AdminRules.proofIdAfter(action: "admin_proof", answer: answer(200, #"{"ok":true,"step":"code_required","code_expires_minutes":10}"#), held: id1) == nil
+      && AdminRules.proofIdAfter(action: "admin_proof", answer: answer(200, #"{"ok":true,"step":"code_required","proof_id":"\#(id2)"}"#), held: nil) == nil
+      && AdminRules.proofIdAfter(action: "admin_proof", answer: answer(200, #"{"ok":true,"proved":true,"proof_id":"\#(id2)"}"#), held: id1) == id2
+      && AdminRules.proofIdAfter(action: "admin_proof", answer: answer(200, #"{"ok":true,"proved":true,"proof_id":"not-an-id"}"#), held: id1) == nil
+      && AdminRules.proofIdAfter(action: "admin_proof", answer: answer(422, #"{"ok":false,"error":"That code is not correct.","tries_left":4}"#), held: id1) == id1,
+      "the proof id is taken only from the answer that says proved: none from the password step (which ends the proof before it); a refused step changes nothing")
+check(AdminRules.proofIdAfter(action: "admin_save", answer: answer(200, #"{"ok":true,"message":"Saved.","proof":\#(proved)}"#), held: id1) == id1
+      && AdminRules.proofIdAfter(action: "admin_save", answer: answer(200, #"{"ok":true,"message":"Saved.","proof":\#(notProved)}"#), held: id1) == nil
+      && AdminRules.proofIdAfter(action: "admin_section", answer: answer(200, #"{"ok":true,"proof":\#(notProved)}"#), held: id1) == nil
+      && AdminRules.proofIdAfter(action: "admin_save", answer: answer(403, #"{"ok":false,"error":"Confirm it is you first.","proof_required":true}"#), held: id1) == nil
+      && AdminRules.proofIdAfter(action: "admin_update", answer: answer(401, #"{"ok":false,"error":"Session expired."}"#), held: id1) == nil
+      && AdminRules.proofIdAfter(action: "admin_update", answer: .lost("No connection."), held: id1) == id1
+      && AdminRules.proofIdAfter(action: "admin_save", answer: answer(422, #"{"ok":false,"error":"Name: too long.","proof":\#(proved)}"#), held: id1) == id1,
+      "the proof id is dropped when an answer says nothing is proved (a single-use step used it up), on proof_required and when the session ended; a refusal that keeps the proof keeps it")
+let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+let standing = parseAdminProof(j(proved))!
+var awaited = AdminProof(); awaited.codeWaiting = true; awaited.codeSecondsLeft = 300; awaited.codeKind = "email"
+let needs = form("f2").actions[0], free = form("f2").actions[1]
+check(AdminRules.provedNow(standing, receivedAt: t0, now: t0.addingTimeInterval(594)) && !AdminRules.provedNow(standing, receivedAt: t0, now: t0.addingTimeInterval(595))
+      && !AdminRules.provedNow(nil, receivedAt: t0, now: t0) && !AdminRules.provedNow(AdminProof(), receivedAt: t0, now: t0)
+      && AdminRules.askProofFirst(needs, proof: nil, receivedAt: t0, now: t0) && !AdminRules.askProofFirst(needs, proof: standing, receivedAt: t0, now: t0.addingTimeInterval(60))
+      && AdminRules.askProofFirst(needs, proof: standing, receivedAt: t0, now: t0.addingTimeInterval(700)) && !AdminRules.askProofFirst(free, proof: nil, receivedAt: t0, now: t0),
+      "a button that needs proof asks for it first unless one still stands (with a few seconds in hand); a button that needs none is sent")
+check(AdminRules.codeStillWaiting(awaited, receivedAt: t0, now: t0.addingTimeInterval(120)) && !AdminRules.codeStillWaiting(awaited, receivedAt: t0, now: t0.addingTimeInterval(296))
+      && !AdminRules.codeStillWaiting(standing, receivedAt: t0, now: t0) && !AdminRules.codeStillWaiting(nil, receivedAt: t0, now: t0),
+      "while the password step's code is awaited the sheet opens at the code field (back from the mail or the authenticator app, also after the app lock): the password is not asked again")
+check(AdminRules.codeDigits("123 456") == "123456" && AdminRules.codeDigits("12345") == nil && AdminRules.codeDigits("1234567") == nil
+      && AdminRules.codeHint(kind: "email") == "from the email just sent to you" && AdminRules.codeHint(kind: "authenticator") == "from your authenticator app",
+      "the code is six digits; its field says where the code comes from")
+check(AdminRules.proofFailure(answer(422, #"{"ok":false,"error":"That code is not correct. Check the newest email.","errors":{"code":"That code is not correct."},"tries_left":4}"#), step: "code", microsoft: false)
+          == .stay(message: "That code is not correct. Check the newest email. 4 tries left.", errors: ["code": "That code is not correct."], toPassword: false)
+      && AdminRules.proofFailure(answer(422, #"{"ok":false,"error":"That code is not correct. 1 try left.","errors":{"code":"x"},"tries_left":1}"#), step: "code", microsoft: false)
+          == .stay(message: "That code is not correct. 1 try left.", errors: ["code": "x"], toPassword: false)
+      && AdminRules.proofFailure(answer(422, #"{"ok":false,"error":"Start again with your password.","tries_left":0}"#), step: "code", microsoft: false)
+          == .stay(message: "Start again with your password.", errors: [:], toPassword: true)
+      && AdminRules.proofFailure(answer(422, #"{"ok":false,"error":"Password incorrect.","errors":{"password":"Password incorrect."}}"#), step: "password", microsoft: false)
+          == .stay(message: "Password incorrect.", errors: ["password": "Password incorrect."], toPassword: false)
+      && AdminRules.proofFailure(answer(502, #"{"ok":false,"error":"The code could not be emailed. Try again."}"#), step: "password", microsoft: false)
+          == .stay(message: "The code could not be emailed. Try again.", errors: [:], toPassword: false),
+      "a wrong code shows the server's message and the tries left (once) and stays; no tries left goes back to the password; an email that could not be sent stays")
+check(AdminRules.proofFailure(answer(429, #"{"ok":false,"error":"Too many incorrect codes. Wait 15 minutes."}"#), step: "code", microsoft: false) == .close(message: "Too many incorrect codes. Wait 15 minutes.", signedOut: false)
+      && AdminRules.proofFailure(answer(403, #"{"ok":false,"error":"Too many incorrect passwords, so you were signed out."}"#), step: "password", microsoft: false)
+          == .close(message: "Too many incorrect passwords, so you were signed out.", signedOut: true)
+      && AdminRules.proofFailure(answer(403, #"{"ok":false,"error":"Microsoft did not confirm that you just entered your password."}"#), step: "password", microsoft: true)
+          == .stay(message: "Microsoft did not confirm that you just entered your password.", errors: [:], toPassword: true)
+      && AdminRules.proofFailure(.lost("No connection."), step: "code", microsoft: false) == .stay(message: "No connection. Nothing was changed.", errors: [:], toPassword: false),
+      "locked for a while closes the sheet with the server's words; signed out everywhere hands over to the app's sign-in; a Microsoft refusal falls back to the password; nothing is sent again by itself")
+// A save that waits for the proof: the request as it was built, sent once more and never twice.
+let waiting = AdminPendingSave(form: f2, action: f2.actions[0], body: AdminRules.saveBody(f2, action: f2.actions[0], entered: entered))
+let again = waiting.takeForRetry()
+check(((again?["post"] as? [String: Any])?["graph_tenant_id"] as? String) == "tenant-1" && ((again?["post"] as? [String: Any])?["twilio_token"] as? String) == "typed-secret"
+      && waiting.retried && waiting.takeForRetry() == nil,
+      "after proof_required the same request, with everything that was typed, is sent once more; a second proof_required finds nothing to send (it is shown, not looped)")
+check(AdminRules.proofWhy(serverMessage: nil, proof: awaited, device: "Mac").contains("emailed") && AdminRules.proofWhy(serverMessage: nil, proof: AdminProof(), device: "Mac").contains("authenticator app")
+      && AdminRules.proofWhy(serverMessage: "Confirm it is you first: this change needs your password and a code again. Nothing was changed.", proof: nil, device: "phone").hasPrefix("Confirm it is you first: this change needs your password and a code again. Nothing was changed.")
+      && AdminRules.proofTitle == "Confirm it is you",
+      "the sheet says why it asks (the server's sentence when the server asked) and which code to expect")
+
+// 6. Software update.
+let statusJSON = #"""
+{"ok":true,"update":{
+  "installed_version":"4.44.1","source":"github","one_button":true,"available_version":"4.45.0",
+  "available_notes":"What the release changes, as plain text lines","last_checked":"today at 9:02 am",
+  "package":{"version":"4.45.0","notes":"- line\n- line","website_files":212,"job_files":9,"files_removed":1,
+             "kept":[".htaccess"],"problems":[],"can_install":true,"summary":"It replaces 212 website files and 9 scheduled-job files."},
+  "database":{"version":"4.42.0","needed":"4.42.0","upgrade_needed":false,"message":null},
+  "backup":{"newest":"December 8, 2026 at 2:10 am","fresh":true,"message":"The newest database backup on the server was made December 8, 2026 at 2:10 am."},
+  "interrupted":null,"installing":false,
+  "job":{"state":"done","step":"install","from":"4.44.0","to":"4.44.1","finished_at":"2026-12-01T22:40:11-06:00","message":"Updated to version 4.44.1."},
+  "minimum_app_build":null},
+ "proof":\#(notProved)}
+"""#
+func update(_ change: (inout [String: Any]) -> Void = { _ in }) -> AdminUpdate {
+    var u = j(statusJSON)["update"] as! [String: Any]
+    change(&u)
+    return parseAdminUpdate(u)!
+}
+let u = update()
+check(u.installed == "4.44.1" && u.available == "4.45.0" && u.oneButton && u.source == "github" && u.lastChecked == "today at 9:02 am"
+      && u.package?.version == "4.45.0" && u.package?.kept == [".htaccess"] && u.package?.canInstall == true && u.backupFresh && !u.upgradeNeeded
+      && u.interrupted == nil && !u.running && u.canInstall && !u.canRestore && u.job?.state == "done" && parseAdminUpdate(nil) == nil,
+      "admin_update_status: the installed and available versions, the package, the backup, the database and the last job are read")
+check(!update { $0["one_button"] = false }.canInstall && !update { $0["installing"] = true }.canInstall && update { $0["installing"] = true }.running
+      && !update { var p = $0["package"] as! [String: Any]; p["problems"] = ["The signature is not good."]; $0["package"] = p }.canInstall
+      && !update { var p = $0["package"] as! [String: Any]; p["can_install"] = false; $0["package"] = p }.canInstall
+      && !update { $0["package"] = NSNull() }.canInstall
+      && update { $0["interrupted"] = ["from": "4.44.1", "to": "4.45.0", "at": "today"] }.canRestore,
+      "Install is offered only for a downloaded package with no problems, with one-button updates on and nothing running; an install that was cut off offers putting the files back")
+let install = AdminUpdateRules.installBody(version: "4.45.0", haveBackup: true)
+check(Set(install.keys) == ["step", "confirm", "have_backup", "version"] && install["step"] as? String == "install" && install["confirm"] as? Bool == true
+      && install["have_backup"] as? Bool == true && install["version"] as? String == "4.45.0"
+      && Set(AdminUpdateRules.restoreBody.keys) == ["step", "confirm"] && AdminUpdateRules.restoreBody["step"] as? String == "restore",
+      "install sends confirm, have_backup and the version that was shown; restore sends confirm")
+check(AdminUpdateRules.installTitle("4.45.0") == "Install version 4.45.0?" && AdminUpdateRules.installText(u.package!, from: u.installed).contains("from version 4.44.1 to version 4.45.0")
+      && AdminUpdateRules.restoreTitle(AdminInterrupted(from: "4.44.1", to: "4.45.0", at: "today")).contains("4.44.1")
+      && AdminUpdateRules.restoreText(AdminInterrupted(from: "4.44.1", to: "4.45.0", at: "today")).contains("4.45.0")
+      && AdminUpdateRules.restoreText(AdminInterrupted(from: "4.44.1", to: "4.45.0", at: "today")).contains("4.44.1"),
+      "the confirmations name the versions: the one installed and the one to install; both versions when the previous files are put back")
+check(AdminUpdateRules.stepResult(answer(200, #"{"ok":true,"message":"Updated to version 4.45.0."}"#)) == .done(message: "Updated to version 4.45.0.")
+      && AdminUpdateRules.stepResult(.lost("No connection.")) == .watch
+      && AdminUpdateRules.stepResult(AdminAnswer(status: 504, reply: [:], network: false, message: "Gateway")) == .watch
+      && AdminUpdateRules.stepResult(answer(403, #"{"ok":false,"error":"Confirm it is you first.","proof_required":true}"#)) == .needsProof(message: "Confirm it is you first.")
+      && AdminUpdateRules.stepResult(answer(409, #"{"ok":false,"error":"An update is being installed right now. Wait for it to finish."}"#)) == .alreadyRunning(message: "An update is being installed right now. Wait for it to finish.")
+      && AdminUpdateRules.stepResult(answer(422, #"{"ok":false,"error":"Another update is being installed right now."}"#)) == .alreadyRunning(message: "Another update is being installed right now.")
+      && AdminUpdateRules.stepResult(answer(409, #"{"ok":false,"error":"Busy.","update":{"installed_version":"4.44.1","installing":true}}"#)) == .alreadyRunning(message: "Busy.")
+      && AdminUpdateRules.stepResult(answer(409, #"{"ok":false,"error":"A different package is waiting."}"#)) == .failed(message: "A different package is waiting.", leave: false)
+      && AdminUpdateRules.stepResult(answer(422, #"{"ok":false,"error":"The update could not be installed."}"#)) == .failed(message: "The update could not be installed.", leave: false)
+      && AdminUpdateRules.stepResult(answer(403, #"{"ok":false,"error":"No access."}"#)) == .failed(message: "No access.", leave: true)
+      && AdminUpdateRules.stepResult(answer(401, #"{"ok":false,"error":"Session expired."}"#)) == .signedOut(message: "Session expired. Nothing was changed."),
+      "an install's answer: done; no answer (or a gateway's) means ask the server how it is going, never send again; proof needed; another install running is followed; a refusal or a failure is said")
+// The marker of what this device started: four values, for the account that started it.
+let begun = AdminUpdateStarted(step: "install", version: "4.45.0", at: Date(timeIntervalSince1970: 1_796_797_433), owner: 7)
+let kept = j(begun.stored)
+check(Set(kept.keys) == ["step", "version", "at", "owner"] && begun.stored == #"{"at":1796797433,"owner":7,"step":"install","version":"4.45.0"}"#,
+      "what is kept on the device about an install it started: the step, the version, the time and the account's number, and nothing else")
+check(AdminUpdateStarted.parse(begun.stored, owner: 7)?.version == "4.45.0" && AdminUpdateStarted.parse(begun.stored, owner: 8) == nil
+      && AdminUpdateStarted.parse(begun.stored, owner: 0) == nil && AdminUpdateStarted.parse(nil, owner: 7) == nil && AdminUpdateStarted.parse("not json", owner: 7) == nil
+      && AdminUpdateStarted.parse(#"{"at":1,"owner":7,"step":"check","version":""}"#, owner: 7) == nil,
+      "the marker is read only for the account that started it, and only for an install or a restore")
+func report(_ r: AdminUpdateReport) -> String {
+    switch r {
+    case .running: return "running"
+    case .ended(let ok, let message, let canRestore): return "\(ok ? "ok" : "failed")|\(canRestore ? "restore" : "-")|\(message)"
+    }
+}
+let startedAt = "2026-12-09T06:23:54-06:00"
+func jobNow(_ state: String, _ message: String, to: String = "4.45.0", step: String = "install", at: String = "2026-12-09T06:24:40-06:00") -> [String: Any] {
+    ["state": state, "step": step, "from": "4.44.1", "to": to, "finished_at": at, "message": message]
+}
+let mine = AdminUpdateStarted(step: "install", version: "4.45.0", at: ISO8601DateFormatter().date(from: startedAt)!, owner: 7)
+check(report(AdminUpdateRules.report(mine, update { $0["installing"] = true })) == "running"
+      && report(AdminUpdateRules.report(mine, update { $0["job"] = jobNow("running", "") })) == "running"
+      && report(AdminUpdateRules.report(mine, update { $0["installed_version"] = "4.45.0"; $0["job"] = jobNow("done", "Updated to version 4.45.0.") })) == "ok|-|Updated to version 4.45.0."
+      && report(AdminUpdateRules.report(mine, update { $0["job"] = jobNow("failed", "The update could not be installed. The previous files were put back.") }))
+          == "failed|-|The update could not be installed. The previous files were put back."
+      && report(AdminUpdateRules.report(mine, update { $0["job"] = jobNow("interrupted", "The install was cut off."); $0["interrupted"] = ["from": "4.44.1", "to": "4.45.0", "at": "today"] }))
+          == "failed|restore|The install was cut off.",
+      "interrupted and resumed: on coming back the app says it is still running, or how the job this device started ended, with the server's own sentence")
+check(report(AdminUpdateRules.report(mine, update { $0["installed_version"] = "4.45.0" })) == "ok|-|Updated: the server is now version 4.45.0."
+      && report(AdminUpdateRules.report(mine, update())).hasPrefix("failed|-|The install of version 4.45.0 did not happen: the server is still version 4.44.1")
+      && report(AdminUpdateRules.report(mine, update { $0["interrupted"] = ["from": "4.44.1", "to": "4.45.0", "at": "today"] })).hasPrefix("failed|restore|The install of version 4.45.0 was cut off part way")
+      && report(AdminUpdateRules.report(mine, update { $0["job"] = jobNow("done", "Updated to version 4.44.1.", to: "4.44.1", at: "2026-12-01T22:40:11-06:00") })).hasPrefix("failed|-|The install of version 4.45.0 did not happen"),
+      "an older job of the server's (another version, or ended before this one began) is never taken for this install: the versions decide")
+let back = AdminUpdateStarted(step: "restore", version: "", at: mine.at, owner: 7)
+check(report(AdminUpdateRules.report(back, update { $0["job"] = jobNow("restored", "The files of version 4.44.1 were put back.", to: "4.44.1", step: "restore") })) == "ok|-|The files of version 4.44.1 were put back."
+      && report(AdminUpdateRules.report(back, update())).hasPrefix("ok|-|The previous files are back")
+      && report(AdminUpdateRules.report(back, update { $0["interrupted"] = ["from": "4.44.1", "to": "4.45.0", "at": "today"] })).hasPrefix("failed|restore|The previous files have not been put back yet")
+      && report(AdminUpdateRules.reportWithoutMarker(update { $0["installing"] = true })) == "running"
+      && report(AdminUpdateRules.reportWithoutMarker(update())) == "ok|-|Updated to version 4.44.1.",
+      "putting the previous files back is reported the same way; an install started somewhere else is followed too")
+let poll0 = Date(timeIntervalSince1970: 1_800_000_000)
+check(AdminUpdateRules.pollEvery == 5 && AdminUpdateRules.pollFor == 600 && AdminUpdateRules.keepPolling(since: poll0, now: poll0.addingTimeInterval(599))
+      && !AdminUpdateRules.keepPolling(since: poll0, now: poll0.addingTimeInterval(600))
+      && AdminRules.longWait == 600 && AdminRules.downloadWait == 120 && AdminRules.saveWait(section: "upgrade") == 600 && AdminRules.saveWait(section: "settings") == 120
+      && AdminUpdateRules.lostConnection.contains("was not sent again") && AdminUpdateRules.stillUnknown.count > 20,
+      "after a lost connection the status is asked every 5 seconds for up to 10 minutes; an install and the database upgrade wait 10 minutes for their one answer")
+check(AdminUpdateRules.newer("4.45.0", than: "4.44.1") && !AdminUpdateRules.newer("4.44.1", than: "4.44.1") && !AdminUpdateRules.newer("4.44.1 (76)", than: "4.45.0")
+      && AdminUpdateRules.newer("4.45", than: "4.44.9") && !AdminUpdateRules.newer(nil, than: "4.44.1")
+      && AdminUpdateRules.appsNote(appVersion: "4.44.1", serverVersion: "4.45.0").contains("update this app")
+      && AdminUpdateRules.appsNote(appVersion: "4.45.0", serverVersion: "4.45.0").contains("needs no update now")
+      && AdminUpdateRules.appsNote(appVersion: "4.45.0", serverVersion: nil).hasSuffix("This app is version 4.45.0."),
+      "the note about the apps compares the server's version with this app's")
+
+// 7. Who sees Administration, and where its links may go.
+check(AdminRules.entryShown(permsLoaded: true, perms: ["clients", "admin"]) && !AdminRules.entryShown(permsLoaded: false, perms: ["admin"])
+      && !AdminRules.entryShown(permsLoaded: true, perms: ["clients", "billing"]) && !AdminRules.entryShown(permsLoaded: true, perms: []),
+      "Administration is shown only once the server has said the account holds the Administration permission")
+check(AdminRules.linkKind("https://cms.example.invalid/qbo.php", apiBase: "https://cms.example.invalid/api.php") == .inApp
+      && AdminRules.linkKind("https://other.example.invalid/x", apiBase: "https://cms.example.invalid/api.php") == .browser
+      && AdminRules.linkKind("http://cms.example.invalid/qbo.php", apiBase: "https://cms.example.invalid/api.php") == nil
+      && AdminRules.linkKind("javascript:alert(1)", apiBase: "https://cms.example.invalid/api.php") == nil
+      && AdminRules.linkKind("file:///etc/hosts", apiBase: "https://cms.example.invalid/api.php") == nil
+      && AdminRules.linkKind("mailto:help@example.invalid", apiBase: "https://cms.example.invalid/api.php") == .other,
+      "the website's own https page opens inside the app, another https page in the browser, and nothing else is opened")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-admin-') as _adtmp:
+    (Path(_adtmp) / 'main.swift').write_text(run_admin)
+    (Path(_adtmp) / 'AdminModel.swift').write_text(_admodel)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_adtmp) / 'm'), str(Path(_adtmp) / 'main.swift'), str(Path(_adtmp) / 'AdminModel.swift'),
+                    '-o', str(Path(_adtmp) / 't')], check=True)
+    _adrun = subprocess.run([str(Path(_adtmp) / 't')], capture_output=True, text=True)
+    print(_adrun.stdout, end='')
+    static_check(_adrun.returncode == 0 and _adrun.stdout.count('PASS: ') >= 45,
+                 '4.45.0 administration: the block parsing, what is sent, the proof rules and the update rules run over the contract\'s examples as the app runs them')
+
+# Nothing of administration is written anywhere: no draft, no offline copy, no setting, no
+# keychain item, no log, no pasteboard, no saved state. The one exception is the marker of an
+# install this device started (four values, checked above), in AdminAPI.swift only.
+_adbanned = ['DraftStore', 'OfflineCache', 'Keychain', 'NSLog', 'os_log', 'Logger(', 'print(', 'debugPrint(', 'dump(', 'Pasteboard', '@SceneStorage', '@AppStorage',
+             'FileManager', '.write(to', 'NSUbiquitousKeyValueStore', 'restorationIdentifier', 'NSUserActivity', 'callCached', 'enqueue(', 'URLCache',
+             '.accessibilityHint(', '.navigationDestination(', 'DatePicker', 'TextEditor(', '.pickerStyle(.segmented)']
+_adfound = [f'{n}: {w}' for n, t in _adcode.items() for w in _adbanned if w in t]
+static_check(not _adfound, '4.45.0 administration: the administration files keep nothing (no draft, offline copy, keychain item, log, pasteboard or saved state) and follow the app\'s rules for hints, links and pickers (%s)' % ', '.join(_adfound))
+static_check(all('UserDefaults' not in _adcode[n] for n in ('AdminModel.swift', 'AdminViews.swift', 'AdminUpdateView.swift'))
+             and re.findall(r'UserDefaults\.standard\.(\w+)\(([^\n]*)', _adcode['AdminAPI.swift']) == [
+                 ('string', 'forKey: API.adminUpdateKey), owner: userId)'),
+                 ('set', 'AdminUpdateStarted(step: step, version: version, at: Date(), owner: userId).stored, forKey: API.adminUpdateKey)')]
+             and 'nonisolated static let adminUpdateKey = "adminUpdateStarted"' in _ad['API.swift']
+             and 'UserDefaults.standard.removeObject(forKey: API.adminUpdateKey)' in swift_func(_ad['API.swift'], 'func clearAdminUpdateStarted() {'),
+             '4.45.0 administration: the only thing kept on the device is the marker of an install it started (step, version, time, account number), under one key')
+# The proof id: memory only, in API; sent in a header with admin_ actions only; dropped on lock, sign-out and session end.
+_adsend = swift_func(_adapi, 'func admin(_ action: String, body: [String: Any]? = nil, wait: TimeInterval = AdminRules.wait) async -> AdminAnswer {')
+_adwhere = sorted(n for n, t in {**_ad, **_admac}.items() if 'adminProofId' in t)
+static_check(_adwhere == ['API.swift', 'AdminAPI.swift'] and 'private(set) var adminProofId: String?' in _ad['API.swift']
+             and sum(t.count('X-Admin-Proof') for t in {**_ad, **_admac}.values()) == 1
+             and 'guard action.hasPrefix("admin_")' in _adsend
+             and 'if let proof = adminProofId { request.setValue(proof, forHTTPHeaderField: "X-Admin-Proof") }' in _adsend
+             and 'queryItems = [URLQueryItem(name: "action", value: action)]' in _adsend
+             and 'keepAdminProof(AdminRules.proofIdAfter(action: action, answer: answer, held: adminProofId, carried: carried), sentAt: drops)' in _adsend
+             and 'adminProofId = drops == adminProofDrops ? id : nil' in swift_func(_ad['API.swift'], 'func keepAdminProof(_ id: String?, sentAt drops: Int) {')
+             and 'adminProofId = nil\n        adminProofDrops += 1' in swift_func(_ad['API.swift'], 'func dropAdminProof() {'),
+             '4.45.0 administration: the proof id is held in memory only, goes in the X-Admin-Proof header (never the address) with admin_ actions only, and an answer that arrives after a lock or sign-out never brings one back')
+static_check('dropAdminProof()\n        clearAdminUpdateStarted()' in swift_func(_ad['API.swift'], 'func clearIdentity() {')
+             and 'dropAdminProof()' in swift_func(_ad['API.swift'], 'func expireSession() {')
+             and 'if locked { api.dropAdminProof() }' in _ad['CaseManagementApp.swift']
+             and 'if status == 401 {\n            dropAdminProof()\n            expireSession()' in _adsend,
+             '4.45.0 administration: the proof is dropped when the app locks, at sign-out, and when the session ends')
+# One request, once: no wait-and-resend, no queue, no kept answer.
+static_check(_adsend.count('API.session.data(for: request)') == 1 and 'request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData' in _adsend
+             and not re.search(r'^\s*(?:while|for|repeat)\b|retry|idem|waitForSignIn|pendingSync', re.sub(r'//[^\n]*', '', _adsend), re.M | re.I)
+             and 'guard token == sessionToken else' in _adsend and 'wipeIfReportedLost(response, data: data, sessionToken: sessionToken)' in _adsend
+             and 'if reply.isEmpty, (200...299).contains(status) { return .lost(' in _adsend
+             and not re.search(r'api\.(call|callDict|callCached|upload|enqueue)\(', _adcode['AdminViews.swift'] + _adcode['AdminUpdateView.swift']),
+             '4.45.0 administration: an administration request is sent once (no resend, no offline queue, no kept answer), and an answer that cannot be read counts as none; the screens use nothing else of the API')
+# The proof sheet.
+_adsheet = _adviews[_adviews.index('struct AdminProofSheet: View {'):]
+static_check('SecureField(macCaptionedTitle(Self.passwordLabel), text: $password)' in _adsheet and '.textContentType(.password)' in _adsheet
+             and '.textContentType(.oneTimeCode)' in _adsheet and '@State private var password = ""' in _adsheet
+             and re.search(r'let typed = password\n(?:[^\n]*\n){0,6}?\s*password = ""\n(?:[^\n]*\n){0,4}?\s*let answer = await api\.admin\("admin_proof", body: \["password": typed\]\)', _adsheet)
+             and re.search(r'code = ""\n(?:[^\n]*\n){0,5}?\s*let answer = await api\.admin\("admin_proof", body: \["code": digits\]\)', _adsheet)
+             and re.search(r'\.onValueChange\(of: lock\.locked\) \{ locked in\n(?:[^\n]*\n){0,3}?\s*password = ""\n\s*code = ""', _adsheet)
+             and _adsheet.count('api.admin("admin_proof"') == 3 and 'body: ["microsoft_code": code, "code_verifier": verifier]' in _adsheet
+             and 'MicrosoftSignIn.startURL(website: API.base, appId: appId,' in _adsheet and 'MicrosoftSignIn.callbackCode(url, appId: appId, pendingState: state)' in _adsheet
+             and 'if request.proof?.microsoft == true {' in _adsheet
+             and '.errorField(' in _adsheet and not re.search(r'^\s*(?:while|for|repeat)\b', re.sub(r'//[^\n]*', '', _adsheet), re.M),
+             '4.45.0 administration: Confirm it is you: a secure password box that is never filled in and is emptied as it is sent (the system\'s password manager may offer it), then the code as its own request; both emptied under the lock; Microsoft through the app\'s own sign-in flow; nothing is tried again by itself')
+# The section screen: one screen for every section, with the app's form and Mac conventions.
+_adscreen = _adviews[_adviews.index('struct AdminSectionView: View {'):_adviews.index('struct AdminFieldView: View {')]
+_admodelui = _adviews[_adviews.index('final class AdminSectionModel: ObservableObject {'):_adviews.index('struct AdminSectionView: View {')]
+static_check(all(t in _adscreen for t in ('.macScrollingForm()', 'ErrorFocusing(error: model.error, proxy: proxy, bannerID: AdminRowID.error', '.macUnsavedChanges(model.hasEdits',
+                                          '.macCommands(', 'ReadablePickers', '.accessibilityAddTraits(.isHeader)', '.destructiveTint()', '.navigationBarBackButtonHidden(',
+                                          '.sheet(item: $model.proofRequest', '.fileImporter('))
+             and 'AdminPendingSave(form: form, action: action, body: AdminRules.saveBody(form, action: action, entered: entered))' in _admodelui
+             and 'if let waiting = pending, let body = waiting.takeForRetry() { send(waiting, body, api: api) } else { pending = nil }' in _admodelui
+             and _admodelui.count('api.admin("admin_save"') == 1 and 'AdminRules.proofAgain' in _admodelui
+             and 'if action.confirm != nil || action.danger {' in _admodelui
+             and 'AdminRules.withoutSecrets(' in swift_func(_admodelui, 'private func clearSecrets(_ form: AdminForm) -> Bool {'),
+             '4.45.0 administration: one screen draws every section: a scrolling form with one error summary, headings, an unsaved-changes guard, Command-S on the Mac, a confirmation for a destructive step, the proof sheet, and a save that is sent once more after proof with what was typed')
+static_check('if nowLocked {\n            proof = nil' in swift_func(_admodelui, 'func lockChanged(_ nowLocked: Bool, api: API) {')
+             and 'if page != nil, busy == nil { dropUnderLock() }' in swift_func(_admodelui, 'func lockChanged(_ nowLocked: Bool, api: API) {')
+             and 'page = nil\n        groups = []' in swift_func(_admodelui, 'private func dropUnderLock() {')
+             and 'entered' not in re.sub(r'//[^\n]*', '', swift_func(_admodelui, 'func lockChanged(_ nowLocked: Bool, api: API) {'))
+             and 'place.lock(order: rowOrder)\n                home = nil' in _adviews
+             and 'await load()\n                    if home != nil { restored += 1 }' in _adviews
+             and 'update = nil' in swift_func(_adupdate, 'func lockChanged(_ nowLocked: Bool, api: API) {'),
+             '4.45.0 administration: the server\'s answer is dropped when the app locks and read again after the unlock; what was typed stays in memory under the lock')
+_adfield = _adviews[_adviews.index('struct AdminFieldView: View {'):_adviews.index('struct AdminProofRequest: Identifiable {')]
+static_check(all(t in _adfield for t in ('TypedDateField(', 'TypedOptionalTimeField(', 'SecureField(', 'CaptionedField(label: label, text: text, prompt: "", lines: 3...12',
+                                         'let entries: TypedEntries', '.helpInLabel(', '.errorField(', 'Picker(', 'Toggle('))
+             and 'default:\n            CaptionedField(label: label, text: text, prompt: "", keyboard: keyboard, hint: hint, errorName: errorName)' in _adfield
+             and 'struct TypedOptionalTimeField: View {' in _ad['TypedDates.swift']
+             and 'entries(form.id).problem' in _admodelui,
+             '4.45.0 administration: each kind of field has its control (typed date and time boxes, quiet pickers, switches, a secure box for a secret, long text), help is part of the label, and a kind this app does not know is a text box')
+# Software update.
+_adrun = swift_func(_adupdate, 'private func run(_ api: API, step confirmed: AdminConfirmedStep, retried: Bool) {')
+_adwatch = swift_func(_adupdate, 'func watch(_ api: API, step: String) {')
+static_check(_adrun.count('api.admin("admin_update"') == 1 and _adupdate.count('api.admin("admin_update"') == 2
+             and _adrun.index('api.noteAdminUpdateStarted(step: step') < _adrun.index('api.admin("admin_update"')
+             and 'let body = confirmed.body' in _adrun and 'AdminUpdateRules.installBody(version: version, haveBackup: haveBackup)' in _admodel
+             and 'wait: AdminRules.longWait' in _adrun
+             and 'case .watch:' in _adrun and 'watch(api, step: step)' in _adrun
+             and 'if retried { fail(message + AdminRules.proofAgain) } else { askProof(step: confirmed, message: message) }' in _adrun
+             and 'admin_update"' not in _adwatch and 'api.admin("admin_update_status")' in _adwatch
+             and 'AdminUpdateRules.pollEvery' in _adwatch and 'AdminUpdateRules.keepPolling(since: since, now: Date())' in _adwatch
+             and 'AdminUpdateRules.report(begun, u)' in swift_func(_adupdate, 'func load(_ api: API, afterUnlock: Bool = false) async {')
+             and 'showFormError(AdminUpdateRules.backupMissing, in: &error, field: AdminUpdateModel.backupLabel)' in _adupdate
+             and all(t in _adupdate for t in ('AdminUpdateRules.installTitle($0.version)', 'AdminUpdateRules.restoreTitle($0)', 'KBBlocksView(text:', '.macScrollingForm()',
+                                              'AdminUpdateLink(title: "Open Settings", section: "settings")', 'AdminUpdateLink(title: "Open Database upgrade", section: "upgrade")',
+                                              '"Installed version: \\(u.installed)"', 'AdminUpdateRules.appsNote(appVersion: appVersion, serverVersion: api.serverVersion)')),
+             '4.45.0 administration: Software update: the versions, the notes with headings, the backup tick, a confirmation naming the version, the proof; install and restore are sent once, noted first, and followed by asking the status (never sent again); what happened is said on coming back')
+# Who sees it, and where.
+_addash = _ad['DashboardView.swift']
+_admacapp = _admac['MacApp.swift']
+static_check('var showsAdministration: Bool { AdminRules.entryShown(permsLoaded: permsLoaded, perms: perms) }' in _adapi
+             and re.search(r'if api\.showsAdministration \{\n\s*MoreToolLink\(title: "Administration", subtitle: AdminRules\.entrySummary, systemImage: "gearshape\.2"\) \{ AdminHomeView\(\) \}\.onMac\("administration"\)', _addash)
+             and 'case .administration: return api.showsAdministration' in _admacapp
+             and 'if api.showsAdministration { row("Administration", "gearshape.2", .administration) }' in _admacapp
+             and 'if api.showsAdministration {\n                Button("Administration") { MacActions.shared.request(.section(.administration)) }.disabled(!canSwitch)' in _admacapp
+             and 'case .administration: AdminHomeView()' in _admacapp and '.account, .administration]' in _admacapp
+             and 'section != .administration { stored = section.storageKey }' in _admacapp
+             and 'guard api.showsAdministration, !loading, !lock.locked else { return }' in _adviews and 'Text(AdminRules.noPermission)' in _adviews
+             and 'if answer.status == 403 { await api.refreshMe() }' in _adviews,
+             '4.45.0 administration: the entry (the iPhone\'s More tools, the Mac\'s sidebar and Go menu) is shown only when `me` grants the Administration permission, the screens ask nothing without it, and the Mac never reopens at Administration')
+_adhome = _adviews[_adviews.index('struct AdminHomeView: View {'):_adviews.index('struct AdminWebsiteStepView: View {')]
+static_check('OpeningList(AdminRoute.self) {' in _adhome and '.routeDestination(for: AdminRoute.self) { AdminRouteScreen(route: $0) }' in _adhome
+             and 'HeadedSection(group.title' in _adhome and 'HeadedSection(AdminRules.websiteGroup)' in _adhome and 'NavigationLink' not in _adhome
+             and _adhome.count('OpenRow(value: AdminRoute.') == 2 and 'ScopedForEach(' in _adhome and not re.search(r'(?<!Scoped)(?<!ScopedIndexed)\bForEach\(', _adcode['AdminViews.swift'] + _adcode['AdminUpdateView.swift'])
+             and 'if id == "update" { AdminUpdateView() } else { AdminSectionView(section: id, query: query, anchor: anchor) }' in _adviews
+             and 'AdminRules.linkKind(text, apiBase: API.base.absoluteString)' in _adviews and 'InAppWebView(url: page.url)' in _adviews,
+             '4.45.0 administration: the list of sections is an OpeningList under the server\'s group headings with "Done on the website" last; every loop is scoped; a website step opens the website\'s own https page inside the app')
+
+
+# ---------------------------------------------------------------------------------------------
+# 4.45.0 practice quizzes: a staff member writes a quiz for a client on a training track (or has
+# AI draft one), reads and ticks every question, and assigns it; the client answers it in the
+# portal; staff read every attempt. The iPhone and Mac screens are ClientQuizzes.swift. Its first
+# part (the models and QuizRules) is Foundation only, so it is compiled and run here over the
+# replies the contract captured (made-up people), as the Android app's unit tests run its rules.
+_qz = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_qzfile = _qz['ClientQuizzes.swift']
+_qzmodel = _qzfile[_qzfile.index('// MARK: - Models and rules (Foundation only)'):_qzfile.index('// MARK: - Screens')]
+_qzui = _qzfile[_qzfile.index('// MARK: - Screens'):]
+_qzcode = re.sub(r'//[^\n]*', '', _qzui)       # the screens without comments
+static_check(all(w not in re.sub(r'//[^\n]*', '', _qzmodel) for w in ('api.', 'APIDate', 'formatDate', 'Color.', ': View', '@State', 'announce(', 'DraftStore', 'UserDefaults'))
+             and re.findall(r'^import (\w+)', _qzfile, re.M) == ['SwiftUI'],
+             '4.45.0 quizzes: the models and rules of ClientQuizzes.swift use Foundation only (nothing of the app), so they run here as written')
+
+run_quiz = 'import Foundation\n' + r'''func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+func decode<T: Decodable>(_ type: T.Type, _ json: String) -> T? { try? decoder.decode(type, from: Data(json.utf8)) }
+func j(_ s: String) -> [String: Any] { (try! JSONSerialization.jsonObject(with: Data(s.utf8))) as! [String: Any] }
+let limits = #""limits": {"questions_max": 10, "questions_new_min": 3, "title": 190, "intro": 2000, "prompt": 1000, "option": 300, "explanation": 1000, "topic": 500, "technology": 120, "note": 500, "options_min": 2, "options_max": 4}"#
+
+// 1. quizzes: a track's list (the contract's captured reply).
+let listJSON = #"""
+{"ok": true, "client_id": 5, "quizzes": [
+  {"id": 9, "track_id": 5, "track_title": "JAWS for the web", "title": "Headings on a web page", "language": "en", "source": "skill",
+   "status": "Draft", "due_date": null, "assigned_at": null, "created_at": "2026-12-09 00:18:49", "questions": 3, "reviewed": 2, "attempts": 0,
+   "latest_score": null, "latest_total": null, "latest_at": null, "latest_text": "", "best_score": null},
+  {"id": 8, "track_id": 5, "track_title": "JAWS for the web", "title": "Headings on a web page", "language": "es", "source": "skill",
+   "status": "Assigned", "due_date": "2026-12-23", "assigned_at": "2026-12-09 00:18:49", "created_at": "2026-12-09 00:18:48",
+   "questions": "3", "reviewed": "3", "attempts": 2, "latest_score": 3, "latest_total": 3, "latest_at": "2026-12-09 00:18:49",
+   "latest_text": "3 of 3 right", "best_score": "3"}
+ ], "ai_available": true, \#(limits)}
+"""#
+let list = decode(QuizListResponse.self, listJSON)
+check(list?.quizzes.count == 2 && list?.aiAvailable == true && list?.limits.intro == 2000 && list?.limits.questionsMax == 10, "quizzes decodes with ai_available and the limits")
+let draftRow = list!.quizzes[0], assignedRow = list!.quizzes[1]
+check(draftRow.status == "Draft" && draftRow.reviewed == 2 && draftRow.questions == 3 && draftRow.dueDate == nil && draftRow.latestScore == nil && draftRow.bestScore == nil,
+      "a draft row: its ticks, no due date, no score")
+check(assignedRow.questions == 3 && assignedRow.bestScore == 3 && assignedRow.latestText == "3 of 3 right" && assignedRow.dueDate == "2026-12-23" && assignedRow.language == "es" && assignedRow.attempts == 2,
+      "an assigned row, with numbers the server sent as text: its due date, attempts, latest and best score")
+check(QuizRules.rowLines(draftRow, showTrack: false, day: { "D" + $0 }) == ["Draft, 2 of 3 questions reviewed", "Not assigned"]
+      && QuizRules.rowLines(assignedRow, showTrack: true, day: { "D" + $0 })
+         == ["Assigned, 3 questions", "Due D2026-12-23", "Latest: 3 of 3 right, D2026-12-09 (2 attempts)", "Best: 3 of 3", "Track: JAWS for the web"],
+      "a row's words: status, ticks or questions, due date, latest and best score, and the track on a client's record")
+check(decode(QuizListResponse.self, #"{"ok": true, "quizzes": [{"title": "No id"}]}"#) == nil && decode(QuizListResponse.self, #"{"ok": true, "quizzes": []}"#)?.limits.title == 190,
+      "a quiz without its id is refused, and a reply without limits uses the server's own sizes")
+
+// 2. quiz_choices.
+let choicesJSON = #"""
+{"ok": true, "track_id": 5, "track_title": "JAWS for the web", "client_id": 5, "client_name": "Tamsin Okonkwo-Reyes", "default_language": "es",
+ "languages": [{"value": "en", "label": "English"}, {"value": "es", "label": "Spanish"}], "ai_available": true, "ai_notes_available": false,
+ "sources": [{"value": "topic", "label": "A topic I type"}, {"value": "skill", "label": "A curriculum skill"}, {"value": "notes", "label": "This track’s last 3 session notes"}],
+ "types": [{"value": "choice", "label": "Multiple choice"}, {"value": "truefalse", "label": "True or false"}, {"value": "mix", "label": "A mix of both"}],
+ "counts": [3, 4, 5, 6, 7, 8, 9, 10], "skills": [{"id": 1, "label": "JAWS basics: Move by heading on a web page"}], \#(limits)}
+"""#
+let choices = decode(QuizChoicesResponse.self, choicesJSON)
+check(choices?.clientName == "Tamsin Okonkwo-Reyes" && choices?.defaultLanguage == "es" && choices?.languages.count == 2 && choices?.types.count == 3
+      && choices?.counts == [3, 4, 5, 6, 7, 8, 9, 10] && choices?.skills.first?.id == 1 && choices?.aiAvailable == true && choices?.aiNotesAvailable == false,
+      "quiz_choices decodes: the client, their language, the languages, kinds, counts and skills")
+check(QuizRules.sources(choices!).map(\.value) == ["topic", "skill"]
+      && QuizRules.sources(decode(QuizChoicesResponse.self, choicesJSON.replacingOccurrences(of: #""ai_notes_available": false"#, with: #""ai_notes_available": true"#)
+                                                                        .replacingOccurrences(of: #"[{"id": 1, "label": "JAWS basics: Move by heading on a web page"}]"#, with: "[]"))!).map(\.value) == ["topic", "notes"],
+      "session notes are offered only when the server says they can be used, and a curriculum skill only when there is one")
+check(QuizRules.languageChoices([], current: "fr").map(\.value) == ["en", "es", "fr"] && QuizRules.languageChoices(choices!.languages, current: "es").count == 2,
+      "the language picker keeps the quiz's own language choosable")
+
+// 3. quiz: one quiz in full, with its attempts and the competency it can record.
+let questionsJSON = #"""
+[{"id": 14, "number": 1, "prompt": "Which key moves to the next heading on a web page?", "options": ["H", "T", "B", "F"], "correct": 1,
+  "explanation": "H moves to the next heading. Shift+H moves to the one before.", "reviewed": true},
+ {"id": 15, "number": 2, "prompt": "Which keys move to the previous heading?", "options": ["Shift+H", "Control+H", "Alt+H"], "correct": 1,
+  "explanation": "Shift with a quick key moves backwards.", "reviewed": true},
+ {"id": 16, "number": 3, "prompt": "True or false: pressing 2 moves to the next level 2 heading.", "options": ["True", "False"], "correct": 1,
+  "explanation": "The number keys 1 to 6 move to the next heading of that level.", "reviewed": true}]
+"""#
+func quizJSON(status: String = "Assigned", canEdit: Bool = false, questions: String = questionsJSON, extra: String = "") -> String {
+    #"""
+    {"id": 8, "track_id": 5, "track_title": "JAWS for the web", "client_id": 5, "client_name": "Tamsin Okonkwo-Reyes", "title": "Headings on a web page",
+     "intro": "Three questions about moving by heading with JAWS.", "language": "en", "source": "skill", "status": "\#(status)", "due_date": "2026-12-23",
+     "assigned_at": "2026-12-09 00:18:49", "reviewed_at": "2026-12-09 00:18:49", "created_at": "2026-12-09 00:18:48", "can_edit": \#(canEdit),
+     "questions": \#(questions), "unreviewed": [], "edit_token": "b329cd271bbfd28afab68c08281af71b9f473cd8b40b37c48ff199991625c2c9",
+     "attempts": [
+       {"id": 2, "submitted_at": "2026-12-09 00:18:49", "score": 3, "total": 3, "score_text": "3 of 3 right", "answers": [
+         {"question_id": 14, "number": 1, "chosen": 1, "correct": 1, "right": true}, {"question_id": 15, "number": 2, "chosen": 1, "correct": 1, "right": true},
+         {"question_id": 16, "number": 3, "chosen": 1, "correct": 1, "right": true}]},
+       {"id": 1, "submitted_at": "2026-12-07 00:18:49", "score": 2, "total": 3, "score_text": "2 of 3 right", "answers": [
+         {"question_id": 14, "number": 1, "chosen": 1, "correct": 1, "right": true}, {"question_id": 15, "number": 2, "chosen": 2, "correct": 1, "right": false},
+         {"question_id": 16, "number": 3, "chosen": 0, "correct": 1, "right": false}]}],
+     "in_progress": false,
+     "competency": {"skill_id": 1, "skill": "Move by heading on a web page", "curriculum": "JAWS basics", "level": null,
+       "note": "Practice quiz “Headings on a web page”: 3 of 3 right on Dec 9, 2026.",
+       "levels": [{"value": 0, "label": "Not introduced"}, {"value": 1, "label": "Introduced"}, {"value": 2, "label": "With prompts"}, {"value": 3, "label": "Independent"}, {"value": 4, "label": "Mastered"}]}\#(extra)}
+    """#
+}
+let full = decode(QuizResponse.self, #"{"ok": true, "quiz": \#(quizJSON()), "ai_available": true, \#(limits)}"#)
+let quiz = full!.quiz
+check(full?.aiAvailable == true && quiz.id == 8 && quiz.clientName == "Tamsin Okonkwo-Reyes" && quiz.status == "Assigned" && !quiz.canEdit && quiz.questions.count == 3
+      && quiz.editToken.hasPrefix("b329cd27") && quiz.dueDate == "2026-12-23" && quiz.unreviewed.isEmpty,
+      "quiz decodes: the client, the status, can_edit, the questions and the edit token")
+check(quiz.questions[0].correct == 1 && quiz.questions[0].options == ["H", "T", "B", "F"] && quiz.questions[2].options.count == 2 && quiz.questions.allSatisfy { $0.reviewed },
+      "a question's right answer is 1-based: correct 1 is the first answer")
+check(quiz.attempts.count == 2 && quiz.attempts[0].scoreText == "3 of 3 right" && quiz.attempts[1].score == 2 && quiz.attempts[1].answers[1].chosen == 2
+      && !quiz.attempts[1].answers[1].right && quiz.attempts[1].answers[2].chosen == 0,
+      "every attempt decodes with its date, score and each answer chosen (0 is no answer)")
+check(quiz.competency?.skill == "Move by heading on a web page" && quiz.competency?.level == nil && quiz.competency?.levels.map(\.value) == [0, 1, 2, 3, 4]
+      && quiz.competency?.levels[3].label == "Independent" && quiz.competency?.note.contains("3 of 3 right") == true,
+      "the competency a skill quiz can record: no level set by the score, the site's own level labels, a note to start from")
+check(decode(QuizResponse.self, #"{"ok": true, "quiz": {"id": 8, "title": "No questions key", "status": "Draft"}}"#) == nil,
+      "a quiz reply without its questions is refused, never shown as a quiz with none")
+let wrong = QuizRules.answerWords(quiz.attempts[1].answers[1], in: quiz.questions)
+let none = QuizRules.answerWords(quiz.attempts[1].answers[2], in: quiz.questions)
+let right = QuizRules.answerWords(quiz.attempts[0].answers[0], in: quiz.questions)
+check(wrong.prompt == "Which keys move to the previous heading?" && wrong.chosen == "Control+H" && wrong.verdict == "Not right." && wrong.rightAnswer == "Shift+H"
+      && none.chosen == nil && none.verdict == "Not right." && none.rightAnswer == "True"
+      && right.chosen == "H" && right.verdict == "Right." && right.rightAnswer == nil,
+      "an answer in words: what was chosen (1-based) or no answer, Right. or Not right., and the right answer when it was not")
+check(QuizRules.resultsSummary(quiz.attempts, dateTime: { "T" + $0.prefix(10) }) == "Latest: 3 of 3 right on T2026-12-09. Best: 3 of 3. Every attempt is kept."
+      && QuizRules.attemptTitle(quiz.attempts[0], latest: true, dateTime: { "T" + $0.prefix(10) }) == "Latest attempt, T2026-12-09: 3 of 3 right"
+      && QuizRules.attemptTitle(quiz.attempts[1], latest: false, dateTime: { "T" + $0.prefix(10) }) == "Attempt, T2026-12-07: 2 of 3 right",
+      "the results line gives the latest and the best score, and each attempt its date and score")
+
+// 4. Replies to changes.
+let draftJSON = quizJSON(status: "Draft", canEdit: true)
+let saved = decode(QuizWriteReply.self, #"{"ok": true, "id": 8, "message": "Quiz saved as a draft. The client cannot see it until you assign it.", "quiz": \#(draftJSON)}"#)
+check(saved?.quiz?.canEdit == true && saved?.quiz?.status == "Draft" && saved?.message?.hasPrefix("Quiz saved as a draft.") == true && saved?.repeated == false,
+      "save_quiz's reply carries the saved draft with its new edit token")
+let assigned = decode(QuizWriteReply.self, #"{"ok": true, "id": 8, "status_now": "Assigned", "emailed": true, "why": "", "message": "Quiz assigned: “Headings on a web page”.", "quiz": \#(quizJSON()), "repeat": true}"#)
+check(assigned?.statusNow == "Assigned" && assigned?.emailed == true && assigned?.quiz?.canEdit == false && assigned?.repeated == true,
+      "assign_quiz's reply: the status, whether the client was emailed, and a repeat of a request sent twice")
+let regen = decode(QuizWriteReply.self, #"{"ok": true, "id": 8, "question_id": 15, "message": "Question drafted again.", "quiz": \#(draftJSON)}"#)
+let deleted = decode(QuizWriteReply.self, #"{"ok": true, "id": 9, "message": "Draft deleted: “Headings on a web page”."}"#)
+let level = decode(QuizWriteReply.self, #"{"ok": true, "skill_id": 1, "level": 3, "message": "Competency level recorded for “Move by heading on a web page”."}"#)
+check(regen?.questionId == 15 && deleted?.quiz == nil && deleted?.id == 9 && level?.level == 3 && level?.message?.hasPrefix("Competency level recorded") == true,
+      "the replies to a question drafted again, a deleted draft and a recorded level decode")
+check(decode(QuizWriteReply.self, #"{"ok": true, "id": 8, "quiz": {"id": 8, "title": "Broken"}}"#) == nil,
+      "a change whose quiz cannot be read is an error (the form would otherwise keep an old edit token)")
+
+// 5. What is sent.
+var form = QuizRules.form(from: saved!.quiz!)
+check(form.title == "Headings on a web page" && form.dueDate == "2026-12-23" && form.questions.count == 3 && form.questions[1].answers == ["Shift+H", "Control+H", "Alt+H", ""]
+      && form.questions[0].correct == 1 && form.questions[0].serverId == 14 && form.questions.allSatisfy { $0.reviewed && !$0.remove },
+      "the edit form holds the draft: four answer places for each question, the 1-based right answer, each tick as saved")
+form.questions[1].correct = 3
+form.questions[1].reviewed = false
+let existing = QuizRules.saveBody(form, quizId: 8, trackId: 5, editToken: "tok-1")
+let sentQuestions = existing["questions"] as! [[String: Any]]
+check(existing["id"] as? Int == 8 && existing["edit_token"] as? String == "tok-1" && existing["track_id"] == nil && existing["idem_key"] == nil
+      && existing["status"] == nil && existing["reviewed_by"] == nil && existing["due_date"] as? String == "2026-12-23" && existing["language"] as? String == "en",
+      "an existing draft is saved with its id and the edit token it was opened with, and nothing that could assign it")
+check(sentQuestions.count == 3 && sentQuestions[1]["id"] as? Int == 15 && sentQuestions[1]["correct"] as? Int == 3 && sentQuestions[1]["reviewed"] as? Bool == false
+      && (sentQuestions[1]["options"] as? [String]) == ["Shift+H", "Control+H", "Alt+H", ""] && sentQuestions[0]["correct"] as? Int == 1
+      && sentQuestions[0]["reviewed"] as? Bool == true,
+      "the whole list of questions is sent in order, each with its id, its 1-based right answer and its own tick")
+var fresh = QuizForm()
+fresh.title = "Typing"
+fresh.questions[0].prompt = "Which finger rests on F?"
+fresh.questions[0].answers = ["Left index", "Right index", "", ""]
+fresh.questions[0].correct = 1
+let created = QuizRules.saveBody(fresh, quizId: nil, trackId: 5, editToken: nil)
+check(created["track_id"] as? Int == 5 && created["id"] == nil && created["edit_token"] == nil && ((created["questions"] as? [[String: Any]])?.first?["id"] as? Int) == 0,
+      "a new quiz is saved to its track, with no id or edit token (the screen adds a fresh idem_key)")
+form.questions[0].remove = true
+check((QuizRules.saveBody(form, quizId: 8, trackId: 5, editToken: "tok-1")["questions"] as! [[String: Any]]).map { $0["id"] as? Int } == [15, 16]
+      && QuizRules.sentNumbers(form) == [2, 3],
+      "a question ticked “Remove question n when I save” stays in the form and is left out of what is saved")
+form.questions[0].remove = false
+let ai = QuizRules.aiBody(trackId: 5, source: "skill", topic: "typed but not used", skillId: 1, technology: "", count: 3, type: "mix", language: "en")
+let aiTopic = QuizRules.aiBody(trackId: 5, source: "topic", topic: "Reading tables", skillId: 1, technology: "JAWS", count: 5, type: "choice", language: "es")
+check(ai["track_id"] as? Int == 5 && ai["source"] as? String == "skill" && ai["skill_id"] as? Int == 1 && ai["topic"] as? String == "" && ai["count"] as? Int == 3
+      && ai["type"] as? String == "mix" && aiTopic["topic"] as? String == "Reading tables" && aiTopic["skill_id"] == nil && aiTopic["language"] as? String == "es",
+      "an AI draft is asked for with the track, the source and only that source's own field")
+let again = QuizRules.regenerateBody(quizId: 8, questionId: 15)
+check(again["quiz_id"] as? Int == 8 && again["question_id"] as? Int == 15 && again.count == 2, "one question is drafted again by quiz_id and question_id")
+
+// 6. The assign gate: nothing is sent while a question is not ticked.
+let gate = QuizRules.assignGate(form)
+check(!gate.canAssign && gate.unreviewed == [2]
+      && gate.reason == "Tick “I reviewed this question” on every question before assigning. Not reviewed: question 2."
+      && QuizRules.gateFields(gate) == ["Question 2, reviewed": "Not ticked as reviewed."],
+      "assign is refused in the app while a question is not ticked, in the server's own sentence, and that tick is marked")
+var all = form
+all.questions[1].reviewed = true
+all.questions.append(QuizFormQuestion())
+check(QuizRules.assignGate(all).canAssign && all.questions[3].isBlank, "every question ticked can be assigned; a question left completely empty is not counted")
+all.questions[3].prompt = "A new question"
+check(QuizRules.assignGate(all).unreviewed == [4], "a question just written is not ticked: the app never ticks one itself")
+all.questions[3].remove = true
+check(QuizRules.assignGate(all).canAssign, "a question ticked to be removed is not counted")
+
+// 7. Refusals.
+let two = QuizRules.refusal(j(#"{"ok": false, "error": "Enter a title for the quiz.", "errors": {"title": "Enter a title for the quiz.", "q1_a2": "Enter answer 2. A question needs at least two answers."}}"#), fallback: "x")
+check(two.summary == "Please fix the following. Title: Enter a title for the quiz. Question 1, answer 2: Enter answer 2. A question needs at least two answers."
+      && two.field == nil && two.fields == ["Title": "Enter a title for the quiz.", "Question 1, answer 2": "Enter answer 2. A question needs at least two answers."] && !two.conflict,
+      "several refused fields: one summary in the form's order, and each sentence tied to its field")
+let one = QuizRules.refusal(j(#"{"ok": false, "error": "Choose the right answer.", "errors": {"q2_correct": "Choose the right answer."}}"#), fallback: "x", numbers: [1, 3])
+check(one.summary == "Question 3, right answer: Choose the right answer." && one.field == "Question 3, right answer" && one.fields.count == 1,
+      "one refused field is named with the number the form shows (a question ticked for removal is not sent), and takes VoiceOver")
+let conflict = QuizRules.refusal(j(#"{"ok": false, "error": "This quiz changed. Reload it before saving.", "conflict": true}"#), fallback: "x")
+check(conflict.conflict && conflict.summary == "This quiz changed. Reload it before saving." && conflict.fields.isEmpty, "a 409 with conflict true is the edit-token conflict")
+check(QuizRules.conflictText(saved!.quiz!) == "This quiz changed after you opened it, so your changes were not saved. What you typed is still in the form below. The saved version now has the title “Headings on a web page”, 3 questions and the status Draft."
+      && QuizRules.conflictText(quiz).hasSuffix("It is no longer a draft, so it cannot be changed.") && QuizRules.conflictText(nil).hasSuffix("still in the form below."),
+      "after a conflict the form says what was typed is kept and what the saved version holds now")
+let unreviewed = QuizRules.refusal(j(#"{"ok": false, "error": "Tick “I reviewed this question” on every question before assigning. Not reviewed: question 1, question 2.", "unreviewed": [1, 2], "unreviewed_ids": [14, 15]}"#), fallback: "x")
+check(unreviewed.unreviewed == [1, 2] && unreviewed.unreviewedIds == [14, 15] && unreviewed.field == nil && unreviewed.summary.hasSuffix("Not reviewed: question 1, question 2.")
+      && QuizRules.unreviewedFields(unreviewed, in: form) == ["Question 1, reviewed": "Not ticked as reviewed.", "Question 2, reviewed": "Not ticked as reviewed."],
+      "the server's refusal to assign names the questions, and each of their ticks is marked")
+check(QuizRules.refusal(nil, fallback: "Quiz not found on your caseload.").summary == "Quiz not found on your caseload."
+      && QuizRules.refusal(j(#"{"ok": false, "error": "Type the topic the quiz should cover.", "errors": {"topic": "Type the topic the quiz should cover."}}"#), fallback: "x").field == "Topic",
+      "a refusal with no fields is shown as it comes, and an AI request's field is named")
+check(QuizRules.unanswered(.save).contains("Practice quizzes are saved on the server only: nothing is kept on this") && QuizRules.unanswered(.create).contains("What you typed is still here.")
+      && QuizRules.unanswered(.change).contains("to send later."),
+      "with no answer from the server the words say that quizzes are saved on the server only and nothing waits to be sent")
+
+// 8. A question drafted again: only that question changes, and its tick is cleared.
+var typedForm = QuizRules.form(from: saved!.quiz!)
+typedForm.title = "A title typed since"
+typedForm.questions[0].prompt = "Typed elsewhere and kept"
+let uids = typedForm.questions.map(\.uid)
+let regenerated = decode(PracticeQuiz.self, quizJSON(status: "Draft", canEdit: true, questions: questionsJSON
+    .replacingOccurrences(of: "Which keys move to the previous heading?", with: "Which keys open the list of headings?")))!
+check(QuizRules.applyRegenerated(&typedForm, from: regenerated, questionId: 15)
+      && typedForm.questions[1].prompt == "Which keys open the list of headings?" && !typedForm.questions[1].reviewed
+      && typedForm.title == "A title typed since" && typedForm.questions[0].prompt == "Typed elsewhere and kept" && typedForm.questions[0].reviewed
+      && typedForm.questions.map(\.uid) == uids && !QuizRules.applyRegenerated(&typedForm, from: regenerated, questionId: 99),
+      "drafting one question again replaces that question only and clears its tick; nothing typed elsewhere is touched")
+let kept = QuizRules.form(from: saved!.quiz!, keeping: typedForm)
+check(kept.questions.map(\.uid) == uids && QuizRules.signature(kept) == QuizRules.signature(QuizRules.form(from: saved!.quiz!)),
+      "after a save the questions keep their place on the screen, and the form reads as unchanged")
+var order = QuizRules.form(from: saved!.quiz!)
+check(QuizRules.move(&order, at: 0, by: 1) && order.questions.map(\.serverId) == [15, 14, 16] && !QuizRules.move(&order, at: 0, by: -1) && !QuizRules.move(&order, at: 2, by: 1),
+      "questions are put in order with buttons, one place at a time")
+
+// 9. Words.
+let sizes = QuizLimits()
+check(QuizRules.grouped(2000) == "2,000" && QuizRules.grouped(190) == "190" && QuizRules.introHint(sizes) == "(optional) Shown to the client above the questions. Up to 2,000 characters."
+      && QuizRules.titleHint(sizes) == "Up to 190 characters. The client sees it." && QuizRules.questionGroupHint(sizes) == "Two to four answers, each up to 300 characters.",
+      "the sizes allowed are said inside each field's label, as the website writes them")
+check(QuizRules.askAssign(title: "Headings on a web page", clientName: "Tamsin Okonkwo-Reyes") == "Save and assign this quiz to Tamsin Okonkwo-Reyes? They will see it in their portal: Headings on a web page."
+      && QuizRules.askDelete(title: "Headings", clientName: "Tamsin Okonkwo-Reyes") == "Delete the draft quiz “Headings” for Tamsin Okonkwo-Reyes? This cannot be undone."
+      && QuizRules.askClose(title: "Headings", clientName: "").hasPrefix("Close the quiz “Headings” for this client?")
+      && QuizRules.askReopen(title: "Headings", clientName: "Tamsin Okonkwo-Reyes") == "Reopen the quiz “Headings” for Tamsin Okonkwo-Reyes? They will be able to take it again."
+      && QuizRules.askRegenerate(number: 2, title: "Headings").hasPrefix("Draft question 2 of “Headings” again with AI? Your other changes are saved first."),
+      "every confirmation names the quiz and the client, in the website's words")
+check(QuizRules.regenerated(2) == "Your changes were saved, and question 2 was drafted again with AI. Read it and tick “I reviewed this question” when it is right."
+      && QuizRules.removeTick(3) == "Remove question 3 when I save" && QuizRules.titleEdit("Headings", "Tamsin Okonkwo-Reyes") == "Edit practice quiz: Headings — Tamsin Okonkwo-Reyes"
+      && QuizRules.draftNotice("Tamsin Okonkwo-Reyes", ai: true).hasSuffix("This draft was written by AI and can be wrong: check each right answer."),
+      "the website's sentences for a question drafted again, the remove tick, the screen title and an AI draft")
+let copies = QuizRules.copyChoices(own: (id: 5, label: "Tamsin Okonkwo-Reyes: JAWS for the web"),
+                                   tracks: [(id: 5, client: "Tamsin Okonkwo-Reyes", title: "JAWS for the web"), (id: 7, client: "Ilse Brandvold", title: "Braille display")])
+check(copies.map(\.id) == [5, 7] && copies[1].label == "Ilse Brandvold: Braille display", "a quiz can be copied to its own track or to another client's, each listed once")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-quiz-') as _qztmp:
+    (Path(_qztmp) / 'main.swift').write_text(run_quiz)
+    (Path(_qztmp) / 'QuizModel.swift').write_text('import Foundation\n' + _qzmodel)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_qztmp) / 'm'), str(Path(_qztmp) / 'main.swift'), str(Path(_qztmp) / 'QuizModel.swift'),
+                    '-o', str(Path(_qztmp) / 't')], check=True)
+    _qzrun = subprocess.run([str(Path(_qztmp) / 't')], capture_output=True, text=True)
+    print(_qzrun.stdout, end='')
+    static_check(_qzrun.returncode == 0 and _qzrun.stdout.count('PASS: ') >= 35,
+                 '4.45.0 quizzes: the contract\'s replies decode, what is sent is right (1-based answers, the edit token), and the assign gate, the refusals and the words run as the app runs them')
+    # tests/ios_models.py builds every Decodable struct of the app alone: the quiz models, taken
+    # out the same way, must build without QuizRules or anything of the app.
+    _qzalone = ['import Foundation\n']
+    for _m in re.finditer(r'\bstruct\s+\w+\s*:\s*[^\n{]*\bDecodable\b[^\n{]*\{', _qzfile):
+        _depth, _end = 1, _m.end()
+        while _depth:
+            _depth += {'{': 1, '}': -1}.get(_qzfile[_end], 0)
+            _end += 1
+        _qzalone.append(_qzfile[_m.start():_end])
+    (Path(_qztmp) / 'alone.swift').write_text('\n'.join(_qzalone))
+    _qzcheck = subprocess.run(['swiftc', '-module-cache-path', str(Path(_qztmp) / 'm'), '-typecheck', str(Path(_qztmp) / 'alone.swift')], capture_output=True, text=True)
+    static_check(_qzcheck.returncode == 0 and len(_qzalone) == 17,
+                 '4.45.0 quizzes: the 16 Decodable models build alone, as tests/ios_models.py builds them (%s)' % _qzcheck.stderr.strip()[:300])
+
+# Where the quizzes are shown, and to whom.
+_qzsection = between(_qzui, 'struct PracticeQuizzesSection: View {', '// MARK: The sheet')
+_qzhw = _qz['DocumentsAndHomework.swift']
+_qztrack = _qz['TrackDetailView.swift']
+static_check('private var offered: Bool { api.quizzesOffered }' in _qzsection
+             and 'QuizRules.offered(serverSays: quizzesEnabled, canClients: can("clients"), server445: serverAtLeast(4, 45))' in _qzcode
+             and 'if offered {' in _qzsection and 'guard offered else { return }' in _qzsection
+             and 'PracticeQuizzesSection(clientId: clientId,' in between(_qzhw, 'struct HomeworkSection: View {', 'private func homeworkSpoken(')
+             and 'clientName: clientName, reloadToken: reloadToken)' in _qzhw
+             and 'HomeworkSection(clientId: clientId, tracks: detail.tracks, reloadToken: sectionReload, clientName: detail.client.name)' in _qz['ClientsView.swift']
+             and re.search(r'hoursSection\n(\s*//[^\n]*\n)*\s*PracticeQuizzesSection\(trackId: track\.id,', _qztrack)
+             and _qzhw.count('.sectionLoad(id: reloadToken) { await load() }') == 2,
+             '4.45.0 quizzes: "Practice quizzes" is a section under a client\'s homework and on a track, only with client access and on a server that has quizzes (4.45.0)')
+static_check('        .macNewCommand("Write a Practice Quiz", enabled: api.quizzesOffered) { showingNewQuiz = true }\n        #endif' in _qztrack
+             and 'Write a Practice Quiz (on a training track)' in (root / 'MAC-APP.md').read_text() and 'New Practice Quiz' not in _qztrack and 'static let write = "Write a practice quiz"' in _qzfile
+             and '.sheet(isPresented: $showingNewQuiz, onDismiss: {\n            announceSheetResult()\n            quizReload += 1' in _qztrack
+             and 'QuizSheet(start: .write, trackId: track.id,' in _qztrack,
+             '4.45.0 quizzes: File › Write a Practice Quiz (Command-N, the button\'s own words) while a track is in front on the Mac, in a sheet the track\'s screen owns')
+static_check('|| action == "quiz_ai_draft"' in swift_func(_qz['API.swift'], 'private static func waitsOnAI(_ action: String, body: [String: Any]?) -> Bool {'),
+             '4.45.0 quizzes: a quiz drafted by AI is waited for as the other AI requests are')
+static_check('let reply: QuizListResponse = try await api.call("quizzes", query: query)' in _qzsection
+             and 'HeadedSection(loaded ? "\\(QuizRules.name) (\\(quizzes.count))" : QuizRules.name)' in _qzsection
+             and 'ScopedForEach("quiz", quizzes) { quiz in' in _qzsection and 'Text(QuizRules.empty)' in _qzsection
+             and 'QuizRules.rowLines(quiz, showTrack: trackId == nil, day: { formatDate($0) })' in _qzsection
+             and '.accessibilityElement(children: .ignore)\n            .accessibilityLabel(Text(quizText(quiz.title, language: quiz.language)' in _qzsection
+             and all(('.accessibilityLabel(quizNamed(%s, quiz.title, language: quiz.language))' % w) in _qzsection
+                     for w in ('openText', '"Delete draft"', '"Close the quiz"', '"Reopen the quiz"'))
+             and _qzsection.count('.controlSize(.largeTarget)') == 4 and '.destructiveTint()' in _qzsection
+             and all(('QuizRules.%s(title: quiz.title, clientName: client(of: quiz))' % a) in _qzsection for a in ('askDelete', 'askClose', 'askReopen'))
+             and 'if aiAvailable {\n                        Button { open(.draftWithAI) }' in _qzsection and 'aiAvailable = reply.aiAvailable' in _qzsection
+             and 'announceAfterDismiss(reply.message ?? done)' in _qzsection,
+             '4.45.0 quizzes: each quiz is its words as one item (status, due date, latest and best score) and then visible buttons named with the quiz; delete, close and reopen ask first, naming the quiz and the client; "Draft with AI" only when the server says it is on')
+# The app's rules for forms, lists and the Mac, kept in the new screens.
+_qzbanned = ['.accessibilityHint(', '.navigationDestination(', 'NavigationLink', 'DatePicker', 'TextEditor(', '.pickerStyle(.segmented)', '.controlSize(.large)',
+             '.buttonStyle(.borderedProminent)', '.background(.quaternary', '.task(id: reloadToken)', 'enqueue(', 'callCached', 'OfflineCache', 'UserDefaults', '.onChange(']
+_qzfound = [w for w in _qzbanned if w in _qzcode]
+_qzloops = [l.strip() for l in _qzcode.split('\n') if re.search(r'(?<!Scoped)(?<!ScopedIndexed)\bForEach\(', l)]
+static_check(not _qzfound and len(_qzloops) == 10 and all(re.search(r'\{ \w+ in Text\(.*\)\.tag\(', l) for l in _qzloops),
+             '4.45.0 quizzes: no hints, links, date pickers or text editors of its own, no offline queue or kept copy for quizzes, and every loop is scoped (a plain ForEach only lists a picker\'s choices) (%s)' % ', '.join(_qzfound))
+static_check(_qzcode.count('ErrorFocusForm(inNavigationStack: true, error: error, title:') == 4 and _qzcode.count('.discardChangesGuard(hasChanges: hasChanges, busy: busy') == 3
+             and _qzcode.count('RoutedStack {') == 1 and 'if typed.refuses(&error) { return nil }' in _qzcode
+             and 'TypedDateField("Due date", day: $form.dueDate, entries: typed, allowsEmpty: true)' in _qzcode
+             and _qzcode.count('CaptionedField(label:') >= 8 and 'lines: 2...6' in _qzcode and _qzcode.count('.helpInLabel(') + _qzcode.count('HelpedPicker(') >= 12
+             and _qzcode.count('.quizFieldError(') >= 16 and 'transformEnvironment(\\.formErrorTarget)' in _qzcode and 'transformEnvironment(\\.formErrorClaim)' in _qzcode
+             and 'showFormError(refusal.summary, in: &error, field: field)' in _qzcode and 'showFormError(prefix + refusal.summary, in: &error)' in _qzcode,
+             '4.45.0 quizzes: each screen is a scrolling form with one error summary that takes VoiceOver, errors tied to their fields, help inside labels, a typed date box, multi-line boxes and a discard guard')
+# Seen in the running iPhone app's accessibility tree: a picker with help added to its label was read
+# with its name and its choice twice, and a ticked box kept "Not ticked as reviewed." So a picker's
+# help is in its label on the Mac only (on the iPhone it is said with the notice or the button beside
+# it, never as a new stop), and a tick's error goes as soon as the box is ticked.
+static_check('quizPickerHelp' not in _qzcode and 'phoneNotesHelp' not in _qzcode
+             # Round 1 (WI1, WI7): every quiz picker is a HelpedPicker (help in its title on the iPhone, in its label on the Mac).
+             and not re.search(r'(?<![A-Za-z])Picker\(', _qzcode) and _qzcode.count('HelpedPicker(') >= 10
+             and not re.search(r'Picker\([^\n]*\{\n(?:[^\n]*\n){1,4}?\s*\}\n\s*\.helpInLabel\(', _qzcode)
+             and 'HelpedPicker("Copy to (required)", help: QuizRules.copyHelp, errorName: "Copy to", selection: $copyTo)' in _qzcode
+             and 'errors: shownFieldErrors,' in _qzcode and 'for (index, question) in form.questions.enumerated() where question.reviewed {' in _qzcode
+             and 'if !fieldErrors.isEmpty { fieldErrors = [:]; error = nil }\n        askingAssign = true' in _qzcode,
+             '4.45.0 quizzes: a picker is read once on the iPhone (its help is in its label on the Mac only and is said with the notice or the button on the iPhone), and a ticked box no longer carries "Not ticked as reviewed."')
+_qzq = between(_qzui, 'private struct QuizQuestionSection: View {', '/// The editor of a draft')
+static_check('HeadedSection("Question \\(number)")' in _qzq and 'Text("Choose the right answer").tag(0)' in _qzq
+             and all(('Text("Answer %d").tag(%d)' % (n, n)) in _qzq for n in (1, 2, 3, 4))
+             and 'Toggle(QuizRules.reviewedTick, isOn: $question.reviewed)\n                .accessibilityLabel("\\(QuizRules.reviewedTick) (question \\(number))")' in _qzq
+             and 'Toggle(QuizRules.removeTick(number), isOn: $question.remove)' in _qzq
+             and 'Button("Move question \\(number) up") { move(-1) }' in _qzq and 'Button("Move question \\(number) down") { move(1) }' in _qzq
+             and 'Button("Draft question \\(number) again with AI") { askingRegenerate = true }' in _qzq
+             and 'QuizRules.askRegenerate(number: number, title: quizTitle)' in _qzq and '.onMove' not in _qzcode and '.onDrag' not in _qzcode
+             and not re.search(r'\breviewed\s*=\s*true\b', _qzfile) and 'tick all' not in _qzcode.lower(),
+             '4.45.0 quizzes: each question is a headed section with a quiet right-answer picker ("Answer 1" to "Answer 4"), its own "I reviewed this question" tick that only a person sets, the website\'s remove tick, and buttons (not dragging) to move it or draft it again')
+_qzedit = between(_qzui, 'private struct QuizEditForm: View {', '// MARK: An assigned or closed quiz')
+_qzpress = swift_func(_qzedit, 'private func pressAssign() {')
+_qzassign = swift_func(_qzedit, 'private func assign() async {')
+_qzregen = swift_func(_qzedit, 'private func regenerate(_ uid: String) async {')
+_qzsave = swift_func(_qzedit, 'private func save(knownDraft: Bool = false) async -> String? {')
+static_check('Button("Save and assign to \\(them)") { pressAssign() }' in _qzedit and 'api.call' not in _qzpress
+             and _qzpress.index('guard gate.canAssign else {') < _qzpress.index('showFormError(gate.reason, in: &error)') < _qzpress.index('askingAssign = true')
+             and 'fieldErrors = QuizRules.gateFields(gate)' in _qzpress
+             and 'QuizRules.askAssign(title: form.title.trimmingCharacters(in: .whitespacesAndNewlines), clientName: clientName)' in _qzedit
+             and _qzassign.index('guard await save(knownDraft: true) != nil else { return }') < _qzassign.index('api.call("assign_quiz"')
+             and 'body["idem_key"] = assignIdem.key(for: body)' in _qzassign and 'fieldErrors = QuizRules.unreviewedFields(refusal, in: form)' in _qzassign
+             and 'showFormError(QuizRules.savedNotAssigned + refusal.summary, in: &self.error)' in _qzassign
+             and 'assigned(reply.message ?? "Quiz assigned to \\(them).", changesLost: changesLost)' in _qzassign
+             and (lambda f: f.index('onDone(message') < f.index('dismiss()'))(swift_func(_qzedit, 'private func assigned(_ message: String, changesLost: Bool) {')),
+             '4.45.0 quizzes: "Save and assign" sends nothing while a question is not ticked (the server\'s sentence in the one summary, each tick marked), asks first naming the quiz and the client, saves, then assigns; the server\'s own refusal is shown the same way')
+static_check('QuizRules.saveBody(form, quizId: quiz?.id, trackId: track, editToken: editToken)' in _qzsave and 'if isNew { body["idem_key"] = saveIdem.key(for: body) }' in _qzsave
+             and 'if refusal.conflict {\n                await showConflict()' in _qzsave and 'numbers: sent)' in _qzsave
+             and 'showFormError(QuizRules.conflictText(saved), in: &error)' in _qzedit
+             and 'Button("Save my version over the saved one") { Task { await saveOver() } }' in _qzedit and 'editToken = saved.editToken' in swift_func(_qzedit, 'private func saveOver() async {')
+             and '"Load the saved version" : "Discard my changes and load the saved version"' in _qzedit
+             and 'form = ' not in swift_func(_qzedit, 'private func showConflict() async {'),
+             '4.45.0 quizzes: a draft is saved with its edit token; after "this quiz changed" what was typed stays, and the saved version is loaded or replaced only when the person says so')
+static_check(_qzregen.index('guard await save() != nil else { return }') < _qzregen.index('api.call("quiz_ai_draft"')
+             and 'QuizRules.regenerateBody(quizId: quizId, questionId: questionId)' in _qzregen and 'QuizRules.applyRegenerated(&form, from: fresh' in _qzregen
+             and 'form = QuizRules.form(' not in _qzregen and 'let message = QuizRules.regenerated(number)' in _qzregen
+             and 'showFormError(QuizRules.savedNotDrafted + refusal.summary, in: &self.error)' in _qzregen,
+             '4.45.0 quizzes: a question is drafted again after the other changes are saved; only that question is replaced in the form, and the website\'s sentence says so')
+static_check('DraftStore.save(["form": String(decoding: data, as: UTF8.self), "token": editToken, "track": trackId.map(String.init) ?? ""]' in _qzedit
+             and '.onValueChange(of: form) { _ in keepDraft() }' in _qzedit and 'DraftStore.load(key: draftKey, owner: api.userId)' in _qzedit
+             and 'Text(QuizRules.restoredDraft)' in _qzedit and 'announceAfterDismiss("Your unsaved changes to this practice quiz were restored.")' in _qzedit
+             and _qzedit.count('DraftStore.clear(key: draftKey, owner: api.userId)') >= 6
+             and 'Button("Delete this draft", role: .destructive) { askingDelete = true }\n                    .destructiveTint()' in _qzedit
+             and 'QuizRules.askDelete(title: quiz.title, clientName: clientName)' in _qzedit,
+             '4.45.0 quizzes: what is typed in a draft is kept on the device until it is saved or discarded and comes back when the quiz is opened again; deleting a draft asks first, naming it')
+_qzai = between(_qzui, 'private struct QuizAIDraftForm: View {', '// MARK: The editor (a draft)')
+static_check('QuizRules.aiBody(trackId: trackId, source: source, topic: topic, skillId: skillId, technology: technology,' in _qzai and 'body["idem_key"] = idem.key(for: body)' in _qzai
+             and 'ForEach(QuizRules.sources(choices)) { choice in Text(choice.label).tag(choice.value) }' in _qzai
+             and 'return QuizRules.notesHelp(available: choices.aiNotesAvailable, reason: choices.notesUnavailableReason, redaction: api.aiRedaction)' in _qzai
+             and 'if first { language = reply.defaultLanguage }' in _qzai and 'Text(QuizRules.aiNotice(clientName) + " " + QuizRules.aiSends)' in _qzai
+             and 'announce(QuizRules.aiDrafting)' in _qzai and 'show(.edit(quiz, aiAvailable: true' in _qzai
+             and 'showQuizRefusal(QuizRules.refusal(refused, fallback: fallback), error: &self.error, fields: &fieldErrors)' in _qzai
+             and 'let fallback = API.isAITimeout(error) ? QuizRules.aiDraftTimedOut : quizFailure(error, .create)' in _qzai,
+             '4.45.0 quizzes: "Draft with AI" offers what the server offers for the track, starts in the client\'s language, says what is sent to the AI service, shows the server\'s refusals as they come, and opens the draft in the editor to be reviewed')
+_qzread = _qzui[_qzui.index('private struct QuizReadView: View {'):]
+static_check('HeadedSection("Results (\\(quiz.attempts.count))")' in _qzread and 'QuizRules.answerWords(answer, in: quiz.questions)' in _qzread
+             and 'Image(systemName: words.right ? "checkmark.circle" : "xmark.circle").accessibilityHidden(true)' in _qzread
+             and 'AttributedString(". \\(words.verdict)")' in _qzread and 'AttributedString(" The right answer: ")' in _qzread and 'AttributedString("no answer")' in _qzread
+             and 'HeadedSection("Record competency")' in _qzread and 'Text("Choose a level").tag(nil as Int?)' in _qzread and '@State private var level: Int?' in _qzread
+             and 'ForEach(competency.levels) { choice in Text(choice.label).tag(choice.value as Int?) }' in _qzread
+             and not re.search(r'\blevel\s*=\s*[^=n\s]', re.sub(r'self\.level = nil', '', _qzread)) and 'QuizRules.scoreSetsNoLevel' in _qzread
+             and 'api.call("quiz_competency", body: ["id": shown.id, "level": level, "note": note]' in _qzread
+             and 'HelpedPicker("Copy to (required)", help: QuizRules.copyHelp, errorName: "Copy to", selection: $copyTo)' in _qzread and 'var body: [String: Any] = ["id": shown.id, "track_id": copyTo]' in _qzread
+             and 'Button("Close this quiz") { askingClose = true }' in _qzread and 'Button("Reopen this quiz") { askingReopen = true }' in _qzread
+             and 'inProgress' not in _qzread,
+             '4.45.0 quizzes: results give every attempt with its date and score and each answer in words (the symbol only decorates); a competency level is chosen by the person, never set from the score; close, reopen and copy as a draft')
+
+
+# 4.45.0 round 1: Mac navigation and keyboard
+import json as _fm_json
+_fm_nav = (root / 'ios/Sources/MacNavigation.swift').read_text()
+_fm_app = (root / 'ios/Mac/MacApp.swift').read_text()
+_fm_keys = (root / 'ios/Mac/MacRowKeys.swift').read_text()
+_fm_web = (root / 'ios/Mac/MacWebView.swift').read_text()
+_fm_size = (root / 'ios/Mac/MacTextSize.swift').read_text()
+_fm_doc = (root / 'MAC-APP.md').read_text()
+_fm_src = {p.name: p.read_text() for p in (root / 'ios/Sources').glob('*.swift')}
+_fm_back = between(_fm_nav, '@MainActor final class MacBack: ObservableObject {', '\n}\n')
+_fm_unsaved = between(_fm_nav, '@MainActor final class MacUnsaved: ObservableObject {', '\n}\n')
+static_check('while let sheet = window.attachedSheet { window = sheet }' in _fm_back
+             and 'NSWindow.willBeginSheetNotification' in _fm_back and 'NSWindow.didEndSheetNotification' in _fm_back
+             and 'if self.canGoBack { self.canGoBack = false }' in _fm_back and 'guard answering != nil || opening == 0 else { return nil }' in _fm_back
+             and 'ask(item.what, on: front) { [weak front] in MacBack.shared.whileAnswering(for: front, action) }' in _fm_unsaved
+             and 'guard let target = front, can(target) else { refresh(); return }' in _fm_back
+             and 'if let box = windows[target.id] { return box.window != nil && box.window === window }' in _fm_back
+             and 'routers.last' not in _fm_nav
+             and 'back.refresh()\n            guard back.canGoBack else { return }' in _fm_unsaved
+             and 'guard !back.sheetInFront else { return }' in _fm_unsaved and 'guard !asking, !alertUp else { return }' in _fm_unsaved
+             and 'sheetOpen' not in _fm_unsaved
+             and 'alert.beginSheetModal(for: window)' in _fm_unsaved and 'alert.addButton(withTitle: keepTitle)' in _fm_unsaved
+             and '.background(MacWindowOf { [id] window in MacBack.shared.setWindow(id, window) }' in between(_fm_nav, 'struct MacBackTarget: ViewModifier {', '\n}\n')
+             and _fm_web.count('.macBackAction(canGoBack: model.canGoBack) { model.back() }') == 2
+             and 'Button("Back") { MacUnsaved.shared.leaving(backOnly: true) { MacBack.shared.back() } }\n                .keyboardShortcut("[", modifiers: .command)\n                .disabled(!ready || !back.canGoBack)' in _fm_app,
+             '4.45.0 W1: Go › Back (Command-[) belongs to the window in front (the app\'s window or the sheet on top): under a question, an alert or a sheet with nothing to go back to it is off and does nothing, so a second Command-[ cannot discard unsaved work or pop the screen under a website page')
+_fm_guard = between(_fm_nav, 'private struct MacUnsavedChanges: ViewModifier {', '\n}\n')
+static_check('.navigationBarBackButtonHidden(ownBack)' in _fm_guard
+             and 'Button { MacUnsaved.shared.leaving(backOnly: true) { MacBack.shared.back() } } label: {\n                            Label("Back", systemImage: "chevron.backward")' in _fm_guard
+             and 'private var ownBack: Bool { has && askBack == nil && visible && back.stackCanGoBack(in: token.window) }' in _fm_guard,
+             '4.45.0 IC-5: a screen that holds unsaved changes and has no question of its own replaces the toolbar\'s Back with one that asks first')
+static_check('let _ = (latest.commands = commands)' in _fm_nav and 'latest.run(command.title)' in _fm_nav
+             and 'guard let command = commands.first(where: { $0.title == title }), command.enabled else { return }' in _fm_nav
+             and 'let _ = (latest.action = action)' in _fm_app and '{ [latest] in latest.action() }' in _fm_app,
+             '4.45.0 IC-3: a menu command (Actions, File › New) runs the action the screen built last, so Command-S saves the form in front, not the one that was in front when the screen appeared')
+_fm_handle = between(_fm_app, '    static func handle(_ event: NSEvent) -> NSEvent? {\n        // A list has the keyboard', '\n    }\n')
+static_check('guard let event = MacRowKeys.handle(event) else { return nil }' in _fm_handle and 'MacRowKeys.install()' in _fm_app
+             and _fm_nav.count('.accessibilityIdentifier(MacRowKeys.rowIdentifier)') == 2
+             and '.accessibilityIdentifier(MacRowKeys.rowIdentifier)' in between(_fm_app, 'private func sectionRow(_ title: String', '\n    }\n')
+             and all(role in _fm_keys for role in ('"AXButton"', '"AXCheckBox"', '"AXPopUpButton"', '"AXMenuButton"', '"AXLink"'))
+             and 'as? NSTableView' in _fm_keys,
+             '4.45.0 W2/MC5/MR5: with a list in front, Tab goes to the controls inside the selected row (bordered or not), the arrows move among them and Space or Return presses; a row that is itself opened with Return is not taken for a control')
+static_check('"accessibilityPerformPress"' in _fm_keys and 'static var voiceOverRunning: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }' in _fm_keys
+             and 'final class MacRowRing: NSView' in _fm_keys
+             and 'CGEvent' not in _fm_keys and 'NSEvent.addGlobalMonitor' not in _fm_keys and '.post(' not in _fm_keys,
+             '4.45.0 W2: the row controls are pressed through their own accessibility press, with a ring drawn round the one in focus; it is off while VoiceOver runs, and no key event is ever posted')
+_fm_goal = between(_fm_src['TrackDetailView.swift'], 'struct GoalTemplatePicker: View {', '    private func load(announceResult: Bool) async {')
+_fm_clients = between(_fm_src['BookingsView.swift'], 'private struct NewRecordClientList: View {', '    private func choice(_ name: String, id: Int?) -> some View {')
+static_check('#if os(macOS)\n        // 4.45.0 (W3)' in _fm_clients and '.macChooserSearch(text: $query, prompt: "Search clients by name")\n        #else\n        .searchable(' in _fm_clients
+             and '.macChooserSearch(text: $query, prompt: "Tool, task or keyword") {' in _fm_goal
+             and '#if os(macOS)\n                .accessibilityLabel("Area")\n                #else\n                .pickerStyle(.navigationLink)\n                #endif' in _fm_goal and '.pickerStyle(.menu)' not in _fm_goal
+             and 'Button("Back to the goal") { dismiss() }.keyboardShortcut(.cancelAction)' in _fm_goal
+             and 'ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosing = false } }' in _fm_src['BookingsView.swift']
+             and 'TextField("", text: $text)' in _fm_nav and '.accessibilityLabel(prompt)' in _fm_nav and '.onSubmit { onSubmit() }' in _fm_nav,
+             '4.45.0 W3: on the Mac both choosers have a search box that is always shown and named, Escape presses Cancel or Back to the goal, and the goal templates\' Area is a pop-up menu in its row (no pushed list without a Cancel)')
+
+
+def _fm_lum(rgb):
+    def lin(v):
+        v = v / 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+
+
+def _fm_ratio(a, b):
+    x, y = sorted((_fm_lum(a), _fm_lum(b)), reverse=True)
+    return (x + 0.05) / (y + 0.05)
+
+
+_fm_fill = tuple(int(h, 16) for h in re.search(
+    r'static let fill = Color\(\.sRGB, red: 0x(\w\w) / 255\.0, green: 0x(\w\w) / 255\.0, blue: 0x(\w\w) / 255\.0, opacity: 1\)', _fm_nav).groups())
+_fm_dark_secondary = [tuple(int(c['color']['components'][k], 16) for k in ('red', 'green', 'blue'))
+                      for c in _fm_json.loads((root / 'ios/Sources/Assets.xcassets/CMSSecondaryText.colorset/Contents.json').read_text())['colors']
+                      if any(a.get('value') == 'dark' for a in c.get('appearances', []))]
+static_check(_fm_ratio((255, 255, 255), _fm_fill) >= 7 and _fm_dark_secondary and all(_fm_ratio(c, _fm_fill) >= 7 for c in _fm_dark_secondary)
+             and _fm_ratio((0xFF, 0xB0, 0xA9), _fm_fill) >= 7
+             and '.environment(\\.colorScheme, keyboard ? .dark : scheme)' in _fm_nav
+             and '.listRowBackground(selected ? MacRowFill(keyboard: keyboard, dark: scheme == .dark) : nil)' in _fm_nav
+             and _fm_nav.count('.modifier(MacRowHighlight(value: AnyHashable(value)))') == 2
+             and _fm_nav.count('.modifier(MacListSelection(selection: ') == 2,
+             '4.45.0 W4: the selected row of a list draws its own highlight (navy with the dark-appearance colours when the list has the keyboard, an outline when it does not), so its second-level and red text reach 7:1: white %.1f, second level %.1f, red %.1f'
+             % (_fm_ratio((255, 255, 255), _fm_fill), min([_fm_ratio(c, _fm_fill) for c in _fm_dark_secondary] or [0]), _fm_ratio((0xFF, 0xB0, 0xA9), _fm_fill)))
+static_check(all(('func webView(_ webView: WKWebView, ' + name) in _fm_web for name in
+                 ('runJavaScriptAlertPanelWithMessage message: String', 'runJavaScriptConfirmPanelWithMessage message: String',
+                  'runJavaScriptTextInputPanelWithPrompt prompt: String', 'runOpenPanelWith parameters: WKOpenPanelParameters'))
+             and 'guard let url = frame.request.url ?? web.url, isOwnPage(url) else { return nil }' in _fm_web
+             and _fm_web.count('guard let window = askingWindow(frame) else {') == 4
+             and 'alert.addButton(withTitle: "OK")\n        alert.addButton(withTitle: "Cancel")' in _fm_web
+             and 'field.setAccessibilityLabel(question)' in _fm_web and 'let panel = NSOpenPanel()' in _fm_web
+             and 'panel.beginSheetModal(for: window)' in _fm_web and 'runModal' not in _fm_web
+             and 'Button("Done") { onDone() }.keyboardShortcut(.cancelAction)' in _fm_web
+             and 'private func isOwnPage(_ url: URL) -> Bool { url.scheme == "https" && url.host == home.host }' in _fm_web,
+             '4.45.0 IC-6: a website page shown in the Mac app can ask (confirm, alert, prompt) and choose a file: each is a dialog on the page\'s own window with named buttons, only for the website\'s own pages; Done and Escape still close the sheet')
+static_check('MacWebContent(web: model.web, hidden: lock.locked)' in _fm_web and 'if view.isHidden != hidden { view.isHidden = hidden }' in _fm_web,
+             '4.45.0 W13: under the app lock the website page in the window is hidden as a view, so VoiceOver cannot read it and a click cannot reach it')
+_fm_sidebar = between(_fm_app, 'struct MacSidebar: View {', '/// "A newer Mac app, <version>, is available."')
+static_check('@FocusState private var focused: Bool' in _fm_sidebar and '.focused($focused)' in _fm_sidebar
+             and '.onChange(of: focused) { _, has in if !has, highlighted != shown { highlighted = shown } }' in _fm_sidebar,
+             '4.45.0 W8: when the sidebar gives up the keyboard its highlight returns to the section shown')
+static_check('Text(title)\n                .font(MacTextSize.sidebarRow)' in _fm_sidebar and 'Image(systemName: systemImage).font(MacTextSize.sidebarRow)' in _fm_sidebar
+             and '.fixedSize(horizontal: false, vertical: true)' in _fm_sidebar and 'minHeight: MacTextSize.current.minRowHeight' in _fm_sidebar
+             and 'max: (360 * MacTextSize.current.scale).rounded())' in _fm_app
+             and 'static var sectionHeading: Font? { current == .standard ? nil : .headline }' in _fm_size
+             and 'static var sidebarRow: Font? { current == .standard ? nil : .body }' in _fm_size
+             and 'extension Section where Parent == MacSectionTitle, Content: View, Footer == EmptyView {\n    init(_ title: String, @ViewBuilder content: () -> Content) {\n        self.init(content: content, header: { MacSectionTitle(title: title) })' in _fm_size
+             and 'Text(title).font(MacTextSize.sectionHeading).accessibilityAddTraits(.isHeader)' in swift_decl(_fm_size, 'struct MacSectionTitle: View')
+             and 'Section { content } header: { Text(title).font(MacTextSize.sectionHeading).accessibilityAddTraits(.isHeader) }' in _fm_nav
+             and 'rows, the sidebar and section headings larger together' in _fm_size and 'the sidebar\'s rows and the section headings of lists too' in _fm_doc,
+             '4.45.0 MR3/W9: the Text size also sizes the sidebar\'s rows and the section headings of lists (nothing at Standard); a long sidebar name wraps and the sidebar can be made wider with the step')
+_fm_new = {m.group(1) for name, text in _fm_src.items() for m in re.finditer(r'\.macNewCommand\("([^"]+)"', text)}
+_fm_actions = {m.group(1) for name, text in list(_fm_src.items()) + [('MacWebView.swift', _fm_web)]
+               for m in re.finditer(r'MacCommand\("([^"]+)"', text)}
+static_check({'Add Client', 'Add Task', 'Add Equipment', 'Add Reservation', 'Add Booking', 'Add Contract', 'Add Device Request', 'Add Cohort',
+              'Add Article', 'Add Worksite Assessment', 'Report an Incident', 'New Session', 'New Message'} <= _fm_new
+             and all(('"%s"' % title) in _fm_src[name] and ('.macNewCommand("%s"' % title.title().replace(' An ', ' an ')) in _fm_src[name]
+                     for name, title in (('ClientsView.swift', 'Add client'), ('TasksView.swift', 'Add task'), ('EquipmentView.swift', 'Add equipment'),
+                                         ('EquipmentView.swift', 'Add reservation'), ('BookingsView.swift', 'Add booking'), ('ContractsView.swift', 'Add contract'),
+                                         ('ProcurementView.swift', 'Add device request'), ('ProgramsView.swift', 'Add cohort'), ('KnowledgeView.swift', 'Add article'),
+                                         ('AccommodationsView.swift', 'Add worksite assessment'), ('IncidentsView.swift', 'Report an incident'),
+                                         ('ScheduleView.swift', 'New session'), ('MessagesView.swift', 'New message')))
+             and 'MacCommand(showClosed ? "Hide Closed" : "Show Closed")' in _fm_src['IncidentsView.swift']
+             and 'Button(showClosed ? "Hide closed" : "Show closed")' in _fm_src['IncidentsView.swift'],
+             '4.45.0 W10: each File › New command and the Incidents command carry their button\'s own words')
+static_check('guard owner != nil, windowKnown else { return true }' in _fm_app and 'return window == nil || MacBack.shared.frontWindow === window' in _fm_app
+             and 'func runMic() { if inFront() { mic?() } }' in _fm_app
+             and '.disabled(!ready || !voice.micEnabled || !voice.inFront(sheets: back.sheetDepth))' in _fm_app,
+             '4.45.0 W12: Command-Shift-M is not the assistant\'s microphone while another sheet is in front of the assistant')
+_fm_keys_doc = ['Command-N', 'Command-F', 'Command-[', 'Command-R', 'Command-1 to Command-5', 'Shift-Command-N', 'Command-E', 'Command-U', 'Command-L',
+                'Command-S', 'Shift-Command-M', 'Shift-Command-S', 'Shift-Command-P', 'Command-Return', 'Option-Tab', 'Command-Colon', 'Command-Semicolon',
+                'Space or Return presses', 'Escape, or Shift-Tab on the first control', 'Return starts a new line', 'Keyboard navigation']
+_fm_keyed = {(m.group(1), m.group(2)) for name, text in _fm_src.items() for m in re.finditer(r'MacCommand\("([^"]+)", key: "(\w)"(, shift: true)?', text)}
+static_check(all(k in _fm_doc for k in _fm_keys_doc)
+             and all(title in _fm_doc for title in _fm_new if 'Practice Quiz' not in title)
+             and all(title in _fm_doc for title in _fm_actions)
+             and all(title in _fm_doc for title in ('Show All Tasks, Including Done', 'Show Open Tasks Only', 'Show Closed', 'Hide Closed', 'Filters',
+                                                    'Stop the Voice Assistant', 'Pause Recording', 'Resume Recording', 'Stop Recording',
+                                                    'Sign Out…', 'User Guide', 'Privacy Policy', 'Refresh', 'Administration'))
+             and {key for _, key in _fm_keyed} <= {'n', 'e', 'u', 'l'}
+             and 'every control is reachable with Tab' not in _fm_doc and 'In sheets, Return chooses the default button and Escape cancels.' not in _fm_doc,
+             '4.45.0 W6: MAC-APP.md says what Tab reaches, what Return does in a sheet and in a box with several lines, and lists every shortcut and menu command the code has')
+
+
+# 4.45.0 round 1: iPhone and shared
+# The round-1 review findings in the iPhone app and in the code both apps share (ios-code.md,
+# wcag-iphone.md, mac-rig.md). The pure rules (the spoken name, the bordered-button colours, where
+# the focus lands in the quiz editor, the administration answers) are compiled and run here.
+_fs = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_fs_help = _fs['AccessibilityHelpers.swift']
+_fs_quiz = _fs['ClientQuizzes.swift']
+_fs_quizcode = re.sub(r'//[^\n]*', '', _fs_quiz)
+_fs_admin = _fs['AdminViews.swift']
+_fs_update = _fs['AdminUpdateView.swift']
+_fs_admodel = _fs['AdminModel.swift']
+_fs_docs = _fs['DocumentsAndHomework.swift']
+_fs_edit = _fs['ClientEditSheet.swift']
+_fs_clients = _fs['ClientsView.swift']
+_fs_track = _fs['TrackDetailView.swift']
+
+
+def _fs_presenters(text):
+    """(line, modifier, the first line of the view it is put on) for every sheet, question, alert,
+    file importer and preview in a Swift file, found by walking back over the modifier chain."""
+    lines, out = text.split('\n'), []
+    for i, line in enumerate(lines):
+        m = re.match(r'^(\s*)\.(sheet|fullScreenCover|confirmationDialog|alert|fileImporter|fileExporter|quickLookPreview|popover)\(', line)
+        if not m:
+            continue
+        depth, j, owner = len(m.group(1)), i - 1, ''
+        while j >= 0:
+            s = lines[j].strip()
+            indent = len(lines[j]) - len(lines[j].lstrip())
+            if not s or indent > depth or s.startswith('//') or s.startswith('#'):
+                j -= 1
+            elif s[0] in '.})':
+                depth = min(depth, indent)
+                j -= 1
+            else:
+                owner = s
+                break
+        out.append((i + 1, m.group(2), owner))
+    return out
+
+
+# IC-1, MR6: a modifier on a Section or a ForEach inside a List is given to every row, so a sheet
+# put there was owned by a row and was built again (or closed) when that row was. Sheets opened
+# from a list's section belong to the screen (ScreenSheets); questions and previews to their button.
+_fs_all_presenters = [(name, line, kind, owner) for name, text in _fs.items() for line, kind, owner in _fs_presenters(text)]
+_fs_row_owned = [p for p in _fs_all_presenters if re.match(r'(Section|HeadedSection|ForEach|ScopedForEach|ScopedIndexedForEach)\b', p[3])]
+static_check(_fs_row_owned == [] and len(_fs_all_presenters) >= 150,
+             '4.45.0 round 1 IC-1: no sheet, question, alert, file importer or preview is put on a Section or a ForEach of a list (%s)' % _fs_row_owned[:3])
+_fs_sheets = _fs['ScreenSheets.swift']
+static_check(_fs_sheets.count('.sheet(item:') == 1 and 'guard shown == nil else { return }' in _fs_sheets
+             and '.environment(\\.screenSheets, sheets)' in _fs_sheets and 'onDismiss: { sheets.didClose() }' in _fs_sheets
+             and '@StateObject private var sheets = ScreenSheets()' in _fs_sheets
+             and _fs_clients.count('.screenSheets()') == 1 and _fs_track.count('.screenSheets()') == 1
+             and all(_fs[name].count('@Environment(\\.screenSheets) private var sheets') == n and _fs[name].count('sheets?.open(') >= opens
+                     for name, n, opens in (('ClientQuizzes.swift', 1, 1), ('DocumentsAndHomework.swift', 1, 2), ('ClientEditSheet.swift', 1, 2), ('ClientsView.swift', 1, 2)))
+             and '.sheet(' not in between(_fs_quiz, 'struct PracticeQuizzesSection: View {', '// MARK: The sheet')
+             and '.sheet(' not in between(_fs_docs, 'struct HomeworkSection: View {', 'private func homeworkSpoken(')
+             and '.sectionLoad(id: reloadToken) { await load() }' in between(_fs_quiz, 'struct PracticeQuizzesSection: View {', '// MARK: The sheet'),
+             '4.45.0 round 1 IC-1, MR6: the client record and the track screen own one sheet for their sections (practice quizzes, homework, tech assessments, after closure), so an open editor is not built again when its row is')
+
+# WI1, WI7, MR1, W7, IP19: a control's spoken name is built once by one function.
+static_check('static func of(_ title: String, help: String = "", error: String? = nil) -> String' in _fs_help
+             and 'func helpInLabel(_ help: String, label: String? = nil, inputLabels: [String]? = nil) -> some View' in _fs_help
+             and 'struct HelpedPicker<Selection: Hashable, Content: View>: View' in _fs_help and 'struct PickerTitle: View' in _fs_help
+             and 'content.accessibilityLabel(SpokenLabel.of(spokenLabel, error: error))' in _fs_edit
+             and sum(t.count('HelpedPicker(') for t in _fs.values()) >= 45
+             and sum(len(re.findall(r'\.helpInLabel\([^\n]*, label: ', t)) for t in _fs.values()) >= 70
+             # No picker takes its help or its error through its accessibility label any more.
+             and not any(re.search(r'\n(\s*)(?:Picker|HelpedPicker)\([^\n]*\{\n(?:\1\s+[^\n]*\n)*\1\}\n\s*\.(?:helpInLabel|errorField)\(', t) for t in _fs.values())
+             and not any(re.search(r'\n\s*Picker\([^\n]*\}\n\s*\.(?:helpInLabel|errorField)\(', t) for t in _fs.values()),
+             '4.45.0 round 1 WI1, MR1: help and an error are put into a control\'s name once (SpokenLabel); a picker says them in its title (HelpedPicker), so its name and choice are not read twice and a switch gains no copy of its name')
+
+# WI3, IP8: a bordered button's words at 7:1 on the button's own fill.
+_fs_bordered = [(name, i + 1) for name, text in _fs.items() if name != 'AccessibilityHelpers.swift'
+                for i, line in enumerate(text.split('\n')) if '.buttonStyle(.bordered)' in line
+                and not any(k in ' '.join(text.split('\n')[max(0, i - 3):i + 4]) for k in ('destructive', '.tint(', 'borderedMenu'))]
+static_check(_fs_bordered == [] and sum(t.count('.borderedButton()') for t in _fs.values()) >= 40
+             and 'buttonStyle(AppBorderedButtonStyle())' in _fs_help and 'static func pick(brand: RGB, dark: Bool, atLeast: Double = 7) -> (tint: RGB, label: RGB)' in _fs_help,
+             '4.45.0 round 1 WI3: every bordered button in the brand colour goes through borderedButton() (%s)' % _fs_bordered[:3])
+# WI2: a list footer is drawn in the app's secondary text colour, not the system's grey.
+_fs_footers = []
+for _fs_name, _fs_text in _fs.items():
+    for _fs_m in re.finditer(r'\} footer: \{', _fs_text):
+        _fs_depth, _fs_end = 1, _fs_m.end()
+        while _fs_depth:
+            _fs_depth += {'{': 1, '}': -1}.get(_fs_text[_fs_end], 0)
+            _fs_end += 1
+        if 'Text(' in _fs_text[_fs_m.end():_fs_end] and 'secondaryText' not in _fs_text[_fs_m.end():_fs_end]:
+            _fs_footers.append((_fs_name, _fs_text.count('\n', 0, _fs_m.start()) + 1))
+static_check(_fs_footers == [], '4.45.0 round 1 WI2: every list footer with text sets Color.secondaryText (%s)' % _fs_footers[:3])
+
+# MR2: a folded part of a form is a real button on the Mac.
+static_check(sum(t.count('FoldedRows(show: ') for t in _fs.values()) == 4
+             and [name for name, t in _fs.items() if 'DisclosureGroup' in re.sub(r'//[^\n]*', '', t)] == ['AccessibilityHelpers.swift', 'VoiceAssistant.swift']
+             and 'Button(open.wrappedValue ? hide : show) { open.wrappedValue.toggle() }' in _fs_help
+             and 'FoldedRows(show: "Show the text of the recording", hide: "Hide the text of the recording", isExpanded: $showingText)' in _fs['SessionRecording.swift']
+             and 'FoldedRows(show: "Show the email as received", hide: "Hide the email as received")' in _fs['AuthorizationsView.swift'],
+             '4.45.0 round 1 MR2: "Generate from messy notes", "More than one session", "Text of the recording" and "The email as received" are Show/Hide buttons on the Mac (a folded group in a form could not be opened there); the iPhone keeps its folded rows')
+
+# The quiz editor and its lists (IC-4, IC-8, WI4, W5, MR4, WI6).
+static_check(_fs_quizcode.count('.task(id: trackId) { [id = trackId] in await loadChoices(for: id) }') == 2
+             and _fs_quizcode.count('guard !busy') >= 8
+             and 'struct QuizLanding: Equatable' in _fs_quiz and 'A11y.announce(landing.words, queued: true)' in _fs_quizcode
+             and '.focused($keys, equals:' in _fs_quizcode and '.accessibilityFocused($spoken, equals:' in _fs_quizcode
+             and 'statusTakesFocus = true' in _fs_quizcode and 'QuizRules.notesHelp(available: choices.aiNotesAvailable, reason: choices.notesUnavailableReason' in _fs_quizcode
+             and 'private enum CodingKeys: String, CodingKey { case quizzes, aiAvailable, limits, clientName }' in _fs_quiz and 'notesUnavailableReason' in _fs_quiz,
+             '4.45.0 round 1 quizzes: the choices of a track are loaded for the track they were asked for, a second press does nothing while one is being sent, a moved or added question keeps the keyboard and VoiceOver on it, and the server\'s client name and notes reason are used')
+
+# Administration (IC-2, IC-7, WI5, W11, WI10, WI11, MR7, MR8 and the server's round-1 answers).
+static_check('@Published var asking: AdminConfirmedStep?' in _fs_update and 'confirmInstall' not in _fs_update and 'model.confirmRestore' not in _fs_update
+             and 'asking = AdminUpdateRules.confirming(install: update, haveBackup: haveBackup)' in _fs_update
+             and 'AdminUpdateRules.withdrawn(' in _fs_update and 'let body = confirmed.body' in _fs_update
+             and 'api.noteAdminUpdateStarted(step: step, version: confirmed.version)' in _fs_update,
+             '4.45.0 round 1 IC-2: Software update sends the version that was confirmed (kept from the question through the proof and a lock), and says so instead of installing when the server no longer offers it')
+static_check('dropUnderLock()' in swift_func(_fs_admin, 'func lockChanged(_ nowLocked: Bool, api: API) {')
+             and re.search(r'await ended\(AdminRules\.outcome\(answer, section: section, query: query\), p, api: api\)\n\s*//[^\n]*\n\s*dropUnderLock\(\)', _fs_admin)
+             and 'guard locked, page != nil else { return }' in swift_func(_fs_admin, 'private func dropUnderLock() {')
+             and 'if page != nil { restored += 1 }' in _fs_admin and '.onValueChange(of: model.restored) { _ in putBack(proxy) }' in _fs_admin
+             and 'if locked { place.lock(order: model.groups.flatMap { $0.lines.map(\\.id) }) }' in _fs_admin
+             and '.focused($keyLine, equals: line.id)' in _fs_admin and '.accessibilityFocused($spokenLine, equals: line.id)' in _fs_admin,
+             '4.45.0 round 1 IC-7, WI5, W11: a save answered under the lock drops its page too, and after the unlock the section is read again with the keyboard, VoiceOver and the scroll position back on the row they were on')
+static_check('actionButton(form, action, spoken: model.actionNames[line.id])' in _fs_admin and 'actionNames = AdminLayout.spokenActionNames(groups)' in _fs_admin
+             and '.accessibilityLabel(AdminRules.choiceName(field: label, option: option.shown, help: option.help, error: error))' in _fs_admin
+             and 'AdminRules.codeHint(kind: codeKind, emailSent: emailSent, minutes: codeMinutes)' in _fs_admin
+             and 'let next = AdminRules.codeStep(reply: answer.reply, kind: codeKind)' in _fs_admin and 'note = next.note' in _fs_admin
+             and 'case .stopped(let message):' in _fs_admin
+             and not re.search(r'print\(|NSLog\(|os_log|Logger\(', re.sub(r'//[^\n]*', '', _fs_admin + _fs_update + _fs_admodel)),
+             '4.45.0 round 1 administration: a repeated button is named with its heading, a several-choices switch with its field, the code box says how long the code works and whether a new one was emailed, a page that stopped part way is an error of its own, and nothing is logged')
+
+# The smaller ones (WI9, the consent sentence, the signature buttons at the largest text, three older names).
+static_check('There is a 30-day limit: an entry that has waited that long is removed from this phone.' in _fs['DashboardView.swift']
+             and 'static let limitInConsent = "One recording can be up to 6 hours long; it stops by itself then and is kept."' in _fs['SessionRecording.swift']
+             and 'One recording can be up to 6 hours long.' in (root / 'android/app/src/main/java/org/casemanagement/app/Recording.kt').read_text()
+             and _fs['SignatureView.swift'].count('SignatureButtons(stacked: typeSize.isAccessibilitySize) {') == 2
+             and '.accessibilityLabel("Type a request")' in _fs['VoiceAssistant.swift']
+             and 'ParagraphField("Note (required)", text: $body_, lines: 5...12, caption: false)' in _fs_clients
+             and 'if error == Self.nameMissing, !typedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { error = nil }' in _fs_edit,
+             '4.45.0 round 1: the 30-day sentence reads right, the recording limit is worded as on Android, Clear and Save signature stack at the accessibility text sizes, and the typed request, the note box and a corrected client name say what they are')
+
+# The pure rules, run as written.
+_fs_run = 'import Foundation\n' + swift_decl(_fs_help, 'enum SpokenLabel') + '\n' + swift_decl(_fs_help, 'enum BorderedColours') + '\n' \
+    + swift_decl(_fs_quiz, 'struct QuizLanding: Equatable') + '\n' + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+
+// The spoken name.
+check(SpokenLabel.of("Language of the quiz (required)") == "Language of the quiz (required)"
+      && SpokenLabel.of("Level", help: "Chosen by you, never set from the score.") == "Level, Chosen by you, never set from the score."
+      && SpokenLabel.of("Level", help: "  ", error: "Error: Choose a level.") == "Level, Error: Choose a level."
+      && SpokenLabel.of("Level", help: "Asks first.", error: "Error: Choose a level.") == "Level, Asks first., Error: Choose a level."
+      && SpokenLabel.of("Back", help: "Back") == "Back" && SpokenLabel.of("", help: "Only help") == "Only help",
+      "a spoken name is the title, the help and the error, each once; an empty or repeated part is left out")
+var grown = "Hands-free"
+for _ in 0..<5 { grown = SpokenLabel.of("Hands-free", help: "Listens again after each reply.") }
+check(grown == "Hands-free, Listens again after each reply.", "building a name again and again gives the same name (a switch gains no copy each time it changes)")
+check(SpokenLabel.continuing("Due by Friday, October 3, 2027") == "due by Friday, October 3, 2027" && SpokenLabel.continuing("Not taken yet") == "not taken yet"
+      && SpokenLabel.continuing("HIPAA training expires October 3, 2027") == "HIPAA training expires October 3, 2027" && SpokenLabel.continuing("") == "" && SpokenLabel.continuing("A") == "a",
+      "a server sentence put after the app's own words has only its first letter made small: the month and weekday names the server writes out keep their capitals")
+
+// A bordered button's colours, for any brand.
+typealias RGB = BorderedColours.RGB
+func hex(_ s: String) -> RGB {
+    let v = Int(s, radix: 16)!
+    return RGB(Double((v >> 16) & 255) / 255, Double((v >> 8) & 255) / 255, Double(v & 255) / 255)
+}
+check(abs(BorderedColours.contrast(.black, .white) - 21) < 0.001 && abs(BorderedColours.contrast(hex("1E3A8A"), .white) - 10.36) < 0.01,
+      "the contrast ratio is WCAG's (black on white 21:1, the default brand on white 10.36:1)")
+let brands = ["1E3A8A", "C2D0FB", "B91C1C", "FFD60A", "6B7280", "047857", "000000", "FFFFFF", "FF6A00", "7C3AED"]
+var lowest = 21.0
+for brand in brands {
+    for dark in [false, true] {
+        let picked = BorderedColours.pick(brand: hex(brand), dark: dark)
+        lowest = min(lowest, BorderedColours.worst(label: picked.label, tint: picked.tint, dark: dark))
+    }
+}
+check(lowest >= 7, "for ten brand colours, light and dark, the words are 7:1 or more on the button's fill over every backdrop (lowest \(lowest))")
+let lightBrand = BorderedColours.pick(brand: hex("1E3A8A"), dark: false)
+let darkBrand = BorderedColours.pick(brand: hex("C2D0FB"), dark: true)
+check(lightBrand.tint == hex("1E3A8A") && BorderedColours.worst(label: hex("1E3A8A"), tint: hex("1E3A8A"), dark: false) < 7
+      && darkBrand.label == hex("C2D0FB") && BorderedColours.worst(label: hex("C2D0FB"), tint: hex("C2D0FB"), dark: true) < 7,
+      "the default brand failed 7:1 on its own fill in both appearances; the light fill keeps the brand tint and the dark words keep the brand colour")
+
+// Where the focus lands after a question moves.
+check(QuizLanding.spot(afterMoving: 1, by: -1, count: 3) == .down && QuizLanding.spot(afterMoving: 2, by: -1, count: 3) == .up
+      && QuizLanding.spot(afterMoving: 1, by: 1, count: 3) == .up && QuizLanding.spot(afterMoving: 0, by: 1, count: 3) == .down
+      && QuizLanding.spot(afterMoving: 0, by: 1, count: 2) == .up && QuizLanding.spot(afterMoving: 1, by: -1, count: 2) == .down,
+      "after a move the focus stays on the same move button while the question still has it, else on its other one (the first has no up, the last no down)")
+check(QuizLanding(uid: "a", spot: .up, words: "w", serial: 1) != QuizLanding(uid: "a", spot: .up, words: "w", serial: 2),
+      "the same move twice is two landings")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-r1shared-') as _fs_tmp:
+    (Path(_fs_tmp) / 'main.swift').write_text(_fs_run)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_fs_tmp) / 'm'), str(Path(_fs_tmp) / 'main.swift'), '-o', str(Path(_fs_tmp) / 't')], check=True)
+    _fs_ran = subprocess.run([str(Path(_fs_tmp) / 't')], capture_output=True, text=True)
+    print(_fs_ran.stdout, end='')
+    static_check(_fs_ran.returncode == 0 and _fs_ran.stdout.count('PASS: ') == 8
+                 and '"To take: " + SpokenLabel.continuing(m["why"] as? String ?? "")' in _fs['TrainingView.swift']
+                 and '"Needs your signature: " + SpokenLabel.continuing(a["why"] as? String ?? "")' in _fs['AgreementsView.swift']
+                 and not any(re.search(r'\] as\? String \?\? ""\)\.lowercased\(\)', t) for t in _fs.values()),
+                 '4.45.0 round 1: the spoken name, the bordered-button colours and the quiz editor\'s landing rule run as the app runs them; no screen makes a whole server sentence lower case')
+
+# The quiz rules added in round 1, over the same Foundation-only part of ClientQuizzes.swift.
+_fs_quizmodel = _fs_quiz[_fs_quiz.index('// MARK: - Models and rules (Foundation only)'):_fs_quiz.index('// MARK: - Screens')]
+_fs_quizrun = 'import Foundation\n' + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+check(QuizRules.offered(serverSays: false, canClients: true, server445: true) == false
+      && QuizRules.offered(serverSays: true, canClients: false, server445: false) == true
+      && QuizRules.offered(serverSays: nil, canClients: true, server445: true) == true
+      && QuizRules.offered(serverSays: nil, canClients: true, server445: false) == false
+      && QuizRules.offered(serverSays: nil, canClients: false, server445: true) == false,
+      "practice quizzes are offered as the server says (quizzes_enabled); a server that does not say is asked by permission and version")
+check(QuizRules.notesHelp(available: true, reason: "Anything", redaction: false) == ""
+      && QuizRules.notesHelp(available: false, reason: "Session notes are off for this track.", redaction: true) == "Session notes are off for this track."
+      && QuizRules.notesHelp(available: false, reason: nil, redaction: false) == QuizRules.notesNeedRedaction
+      && QuizRules.notesHelp(available: false, reason: "  ", redaction: true) == QuizRules.noNotesYet,
+      "why session notes are not a choice is the server's own sentence where it sends one, else the app's reading of the settings")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-r1quiz-') as _fs_tmp:
+    (Path(_fs_tmp) / 'main.swift').write_text(_fs_quizrun)
+    (Path(_fs_tmp) / 'QuizModel.swift').write_text('import Foundation\n' + _fs_quizmodel)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_fs_tmp) / 'm'), str(Path(_fs_tmp) / 'main.swift'), str(Path(_fs_tmp) / 'QuizModel.swift'),
+                    '-o', str(Path(_fs_tmp) / 't')], check=True)
+    _fs_ran = subprocess.run([str(Path(_fs_tmp) / 't')], capture_output=True, text=True)
+    print(_fs_ran.stdout, end='')
+    static_check(_fs_ran.returncode == 0 and _fs_ran.stdout.count('PASS: ') == 2, '4.45.0 round 1: the quiz rules for quizzes_enabled and notes_unavailable_reason run as written')
+
+# The administration answers the server changed in round 1 (fix-admin.md, "What an app would notice").
+_fs_adminrun = 'import Foundation\n' + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+func j(_ s: String) -> [String: Any] { (try! JSONSerialization.jsonObject(with: Data(s.utf8))) as! [String: Any] }
+func answer(_ status: Int, _ s: String) -> AdminAnswer {
+    let reply = j(s)
+    return AdminAnswer(status: status, reply: reply, network: false, message: (reply["error"] as? String) ?? "")
+}
+func kind(_ o: AdminSaveOutcome) -> String {
+    switch o {
+    case .saved(let m, _, _, _): return "saved|\(m)"
+    case .refused(let s, let e, _): return "refused|\(s)|\(e.count)"
+    case .needsProof(let m, _): return "proof|\(m)"
+    case .website(let m, _): return "website|\(m)"
+    case .leave(let m): return "leave|\(m)"
+    case .signedOut: return "signedOut"
+    case .unknown: return "unknown"
+    case .stopped(let m): return "stopped|\(m)"
+    }
+}
+func out(_ status: Int, _ s: String) -> String { kind(AdminRules.outcome(answer(status, s), section: "settings", query: [:])) }
+
+// 2. "Nothing was changed: …" is a refusal in the server's words, never "saved".
+check(out(422, #"{"ok":false,"error":"Nothing was changed: that holiday is already on the list.","errors":{}}"#) == "refused|Nothing was changed: that holiday is already on the list.|0",
+      "422 'Nothing was changed: …' is shown as the error it is, once, with no field marked")
+// 4. A page that stopped part way.
+check(out(500, #"{"ok":false,"error":"The page stopped with a server error before it finished. Read the section again to see what was saved."}"#)
+        == "stopped|The page stopped with a server error before it finished. Read the section again to see what was saved."
+      && out(500, #"{"ok":false}"#) == "stopped|" + AdminRules.stoppedPartWay
+      && out(502, #"{}"#) == "unknown" && out(500, #"{"ok":false,"error":"x"}"#) != "refused|x|0",
+      "a 500 with the server's own sentence is a step that stopped part way (its sentence, not 'no answer came'); a gateway's 5xx is still 'not known'")
+// 6. Limits with a wait.
+check(AdminRules.waitWords(seconds: 30) == "in about a minute" && AdminRules.waitWords(seconds: 61) == "in about 2 minutes" && AdminRules.waitWords(seconds: 840) == "in about 14 minutes",
+      "a wait is said in whole minutes, rounded up")
+check(AdminRules.withRetry("Too many test emails from this device.", reply: j(#"{"retry_after_seconds":840}"#)) == "Too many test emails from this device. Try again in about 14 minutes."
+      && AdminRules.withRetry("The next one can be sent in about 14 minutes, at 3:42 pm.", reply: j(#"{"retry_after_seconds":840}"#)) == "The next one can be sent in about 14 minutes, at 3:42 pm."
+      && AdminRules.withRetry("Refused.", reply: j(#"{}"#)) == "Refused." && AdminRules.withRetry("Refused.", reply: j(#"{"retry_after_seconds":0}"#)) == "Refused."
+      && out(429, #"{"ok":false,"error":"Too many test emails from this device.","retry_after_seconds":120}"#) == "refused|Too many test emails from this device. Try again in about 2 minutes.|0",
+      "429 with retry_after_seconds says when to try again, once: nothing is added to a sentence that already says it")
+if case .close(let message, let signedOut) = AdminRules.proofFailure(answer(429, #"{"ok":false,"error":"Too many codes were asked for from this device.","retry_after_seconds":600}"#), step: "password", microsoft: false) {
+    check(message == "Too many codes were asked for from this device. Try again in about 10 minutes." && !signedOut, "a limit on the proof steps closes the sheet with when to try again; the person stays signed in")
+} else { check(false, "a limit on the proof steps closes the sheet") }
+let sent = AdminRules.codeStep(reply: j(#"{"ok":true,"proved":false,"step":"code_required","code_kind":"email","email_sent":true,"code_expires_minutes":10,"message":"A 6-digit code was emailed to you."}"#), kind: "authenticator")
+let notSent = AdminRules.codeStep(reply: j(#"{"ok":true,"proved":false,"step":"code_required","code_kind":"email","email_sent":false,"code_expires_minutes":7,"retry_after_seconds":900,"message":"No new code was sent: use the code already emailed to you."}"#), kind: "email")
+let older = AdminRules.codeStep(reply: j(#"{"ok":true,"step":"code_required","code_kind":"email"}"#), kind: "email")
+let app = AdminRules.codeStep(reply: j(#"{"ok":true,"step":"code_required","code_expires_minutes":5,"email_sent":false}"#), kind: "authenticator")
+check(sent.kind == "email" && sent.emailSent && sent.minutes == 10 && sent.note == nil && sent.hint == "from the email just sent to you. It works for 10 minutes"
+      && !notSent.emailSent && notSent.minutes == 7 && notSent.hint == "from the last email sent to you; no new one was sent. It works for 7 minutes"
+      && notSent.note == "No new code was sent: use the code already emailed to you. The next one can be sent in about 15 minutes." && notSent.message == notSent.note
+      && older.emailSent && older.minutes == nil && older.hint == "from the email just sent to you" && older.message == "Enter the 6-digit code to finish."
+      && app.kind == "authenticator" && app.emailSent && app.hint == "from your authenticator app. Enter it within 5 minutes",
+      "the code step says how long the code works (WI10) and, when no new email was sent, says so and keeps the server's sentence on screen with when the next can be sent")
+check(AdminRules.codeHint(kind: "email") == "from the email just sent to you" && AdminRules.codeHint(kind: "authenticator") == "from your authenticator app"
+      && AdminRules.codeHint(kind: "email", minutes: 1) == "from the email just sent to you. It works for about a minute",
+      "the code hint is as before when the server gives no limit")
+
+// 7. A table with no caption has no heading; an empty one still says so.
+let page = parseAdminPage(j(#"""
+{"ok":true,"section":"admin","query":{},"title":"Administration","messages":[],"blocks":[
+ {"type":"heading","level":2,"text":"Holidays"},
+ {"type":"table","caption":"","columns":["Day"],"rows":[]},
+ {"type":"heading","level":2,"text":"Nightly Microsoft 365 switch-off"},
+ {"type":"form","id":"f1","section":"admin","method":"post","query":{},"hidden":{},"fields":[{"type":"toggle","id":"off","name":"off","label":"Switch off at night","help":"","required":false,"on_value":"1","value":false}],"actions":[{"label":"Save","name":"save","value":"1","style":"primary"}]},
+ {"type":"heading","level":2,"text":"Case note lock"},
+ {"type":"form","id":"f2","section":"admin","method":"post","query":{},"hidden":{},"fields":[{"type":"number","id":"days","name":"days","label":"Days","help":"","required":false,"value":"7"}],"actions":[{"label":"Save","name":"save","value":"1","style":"primary"}]},
+ {"type":"heading","level":2,"text":"Fiscal year"},
+ {"type":"form","id":"f3","section":"admin","method":"post","query":{},"hidden":{},"fields":[{"type":"text","id":"m","name":"m","label":"First month","help":"","required":false,"value":"July"}],"actions":[{"label":"Save fiscal year","name":"save","value":"1","style":"primary"}]},
+ {"type":"heading","level":2,"text":"Save"},
+ {"type":"form","id":"f4","section":"admin","method":"post","query":{},"hidden":{},"fields":[],"actions":[{"label":"Save","name":"save","value":"1","style":"primary"},{"label":"Save","name":"again","value":"1","style":"default"}]}]}
+"""#))
+let groups = AdminLayout.groups(page)
+let names = AdminLayout.spokenActionNames(groups)
+let headings = groups.compactMap { $0.heading }
+check(headings.first == "Holidays" && !headings.contains { $0.contains("(0)") }
+      && groups[0].lines.contains { if case .empty = $0.kind { return true } else { return false } },
+      "a table whose caption the server left out (it is under a heading of the same name) gets no '(count)' heading of its own, and an empty one still says nothing is listed")
+check(Set(names.values) == ["Save: Nightly Microsoft 365 switch-off", "Save: Case note lock"] && names.count == 2,
+      "a button whose label is used more than once on the page is spoken with its heading (MR7); one used once, one under a heading of the same words, and two still alike keep their label (\(names.values.sorted()))")
+
+// MR8 and WI11.
+check(AdminRules.helpSaysStored("A key is saved — leave blank to keep it. Stored in the private settings table and never shown again.")
+      && AdminRules.helpSaysStored("A value is stored. Leave empty to keep it.") && !AdminRules.helpSaysStored("Stored in the private settings table.")
+      && !AdminRules.helpSaysStored("Leave blank for none."),
+      "a secret's own help that already says a value is kept and that an empty box keeps it is recognised")
+check(AdminRules.choiceName(field: "Days the office is open (required)", option: "Monday", help: nil, error: nil) == "Days the office is open (required), Monday"
+      && AdminRules.choiceName(field: "Reports", option: "Weekly", help: "Sent on Mondays", error: "Choose at least one.") == "Reports, Weekly, Sent on Mondays, Error: Choose at least one.",
+      "a switch of a several-choices field is named with its field, then the option, its help and the field's error (WI11)")
+
+// 5, 8 and IC-2: Software update.
+let statusJSON = #"""
+{"installed_version":"4.45.0","source":"github","one_button":true,"available_version":"4.45.1","available_notes":"",
+ "last_checked":"today at 9:02 am",
+ "package":{"version":"4.45.1","notes":"- line","website_files":212,"job_files":9,"files_removed":1,"kept":[],"problems":[],"can_install":true,"summary":"It replaces 212 website files."},
+ "database":{"version":"4.45.0","needed":"4.45.0","upgrade_needed":false,"message":null},
+ "backup":{"newest":"December 8, 2026 at 2:10 am","fresh":true,"message":"The newest database backup on the server was made December 8, 2026 at 2:10 am."},
+ "interrupted":null,"installing":false,
+ "job":{"state":"done","step":"install","from":"4.44.1","to":"4.45.0","finished_at":"2026-12-01T22:40:11-06:00","message":"Updated to version 4.45.0."},
+ "minimum_app_build":null}
+"""#
+func update(_ change: (inout [String: Any]) -> Void = { _ in }) -> AdminUpdate {
+    var u = j(statusJSON)
+    change(&u)
+    return parseAdminUpdate(u)!
+}
+let u = update()
+check(u.availableNotes == "" && u.job?.state == "done" && u.job?.to == "4.45.0" && u.package?.version == "4.45.1",
+      "empty available_notes (the package's own notes are shown instead) and a job record without `run` are read")
+let confirmed = AdminUpdateRules.confirming(install: u, haveBackup: true)!
+let newer = update { var p = $0["package"] as! [String: Any]; p["version"] = "4.45.2"; $0["package"] = p }
+let gone = update { $0["package"] = NSNull() }
+check(confirmed.step == "install" && confirmed.version == "4.45.1" && confirmed.haveBackup && confirmed.title == AdminUpdateRules.installTitle("4.45.1")
+      && (confirmed.body["version"] as? String) == "4.45.1" && (confirmed.body["step"] as? String) == "install"
+      && AdminUpdateRules.withdrawn(confirmed, now: u) == nil
+      && AdminUpdateRules.withdrawn(confirmed, now: newer)?.contains("4.45.2") == true && AdminUpdateRules.withdrawn(confirmed, now: newer)?.contains("Nothing was installed") == true
+      && AdminUpdateRules.withdrawn(confirmed, now: gone)?.contains("no longer downloaded") == true
+      && AdminUpdateRules.confirming(install: gone, haveBackup: true) == nil && AdminUpdateRules.confirming(install: nil, haveBackup: true) == nil,
+      "what is sent is built from what was confirmed: the version named in the question, and nothing when the server now offers another version or none (IC-2)")
+let cut = AdminInterrupted(from: "4.45.0", to: "4.45.1", at: "today at 9:10 am")
+let restore = AdminUpdateRules.confirming(restore: cut)
+check(restore.step == "restore" && restore.version == "" && (restore.body["step"] as? String) == (AdminUpdateRules.restoreBody["step"] as? String)
+      && restore.restoring == cut && AdminUpdateRules.withdrawn(restore, now: newer) != nil && restore.title == AdminUpdateRules.restoreTitle(cut),
+      "a restore is confirmed and sent as its own step, for the interrupted install named in the question (round 2: not when nothing is waiting any more)")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-r1admin-') as _fs_tmp:
+    (Path(_fs_tmp) / 'main.swift').write_text(_fs_adminrun)
+    (Path(_fs_tmp) / 'AdminModel.swift').write_text(_fs_admodel)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_fs_tmp) / 'm'), str(Path(_fs_tmp) / 'main.swift'), str(Path(_fs_tmp) / 'AdminModel.swift'),
+                    '-o', str(Path(_fs_tmp) / 't')], check=True)
+    _fs_ran = subprocess.run([str(Path(_fs_tmp) / 't')], capture_output=True, text=True)
+    print(_fs_ran.stdout, end='')
+    static_check(_fs_ran.returncode == 0 and _fs_ran.stdout.count('PASS: ') == 14,
+                 '4.45.0 round 1 administration: the server\'s new answers (nothing changed, stopped part way, limits with a wait, no new code emailed, no caption, no notes, no run) and the confirmed update step are read as the app reads them')
+
+# MR3 (fix-mac's note): a section header a screen builds itself takes the Mac's Text size: it sets
+# a font of its own, or asks for macSectionHeading() (nothing on the iPhone, nothing at Standard).
+_fs_plain_headers = []
+for _fs_name, _fs_text in _fs.items():
+    if _fs_name == 'MacNavigation.swift':
+        continue
+    for _fs_m in re.finditer(r'header: \{', _fs_text):
+        _fs_depth, _fs_end = 1, _fs_m.end()
+        while _fs_depth:
+            _fs_depth += {'{': 1, '}': -1}.get(_fs_text[_fs_end], 0)
+            _fs_end += 1
+        _fs_block = _fs_text[_fs_m.end():_fs_end - 1]
+        if re.match(r'\s*(?://[^\n]*\n\s*)*Text\(', _fs_block) and '.font(' not in _fs_block and '.macSectionHeading()' not in _fs_block:
+            _fs_plain_headers.append((_fs_name, _fs_text.count('\n', 0, _fs_m.start()) + 1))
+static_check(_fs_plain_headers == [] and sum(t.count('.macSectionHeading()') for n, t in _fs.items() if n != 'MacNavigation.swift') >= 14,
+             '4.45.0 round 1 MR3: every section header written as a bare Text asks for the Mac heading size (%s)' % _fs_plain_headers[:3])
+
+# 4.45.0 round 2: iPhone and Mac
+# (.audit_work/release-4.45.0/r2/ios.md). Behaviour first: the pure rules are compiled and run as
+# written, the release script's widget check is run against made-up app bundles, and the Mac's
+# alert keys are sent to the real helper in a process that shows nothing. The text checks that
+# follow pin where each rule is used.
+import os
+import plistlib
+_r2 = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_r2mac = {p.name: p.read_text() for p in sorted((root / 'ios/Mac').glob('*.swift'))}
+_r2yml = (root / 'ios/project.yml').read_text()
+_r2rel = (root / 'ios/mac-release.sh').read_text()
+_r2ci = (root / '.github/workflows/ci.yml').read_text()
+_r2keys = _r2mac['MacRowKeys.swift']
+_r2quiz = _r2['ClientQuizzes.swift']
+_r2upd = _r2['AdminUpdateView.swift']
+
+# IOS2-3, 9, 10, 17: Software update's rules (AdminModel.swift, Foundation only), run.
+_r2adminrun = 'import Foundation\n' + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+func j(_ s: String) -> [String: Any] { (try! JSONSerialization.jsonObject(with: Data(s.utf8))) as! [String: Any] }
+let statusJSON = #"""
+{"installed_version":"4.45.0","source":"github","one_button":true,"available_version":"4.45.1","available_notes":"",
+ "last_checked":"today at 9:02 am",
+ "package":{"version":"4.45.1","notes":"- line","website_files":212,"job_files":9,"files_removed":1,"kept":[],"problems":[],"can_install":true,"summary":"It replaces 212 website files."},
+ "database":{"version":"4.45.0","needed":"4.45.0","upgrade_needed":false,"message":null},
+ "backup":{"newest":"December 8, 2026 at 2:10 am","fresh":true,"message":"The newest database backup."},
+ "interrupted":{"from":"4.45.0","to":"4.45.1","at":"today at 9:10 am"},"installing":false,"job":null,"minimum_app_build":null}
+"""#
+func update(_ change: (inout [String: Any]) -> Void = { _ in }) -> AdminUpdate {
+    var u = j(statusJSON)
+    change(&u)
+    return parseAdminUpdate(u)!
+}
+
+// IOS2-3: a result that arrives while the app is locked.
+var kept = AdminLockedResults()
+let first = kept.arrived(.notice("Updated to version 4.45.1."), locked: true)
+check(first == nil && kept.holding, "a Software update result that arrives while the app is locked is kept, not shown under the lock")
+let second = kept.arrived(.failure("The install did not finish."), locked: true)
+check(second == nil && kept.release() == .failure("The install did not finish.") && kept.release() == nil && !kept.holding,
+      "after the unlock the kept result (the latest) is handed over once, and only once")
+var unread = AdminLockedResults()
+_ = unread.arrived(.notice("Updated to version 4.45.1."), locked: true)
+check(unread.release(readFailure: "Could not reach the server.")
+        == .failure("Updated to version 4.45.1. " + AdminUpdateRules.notReadAgain + " Could not reach the server.") && unread.release() == nil,
+      "when the status cannot be read again after the unlock, the kept result is still said, first, in the one error message")
+var fresh = AdminLockedResults()
+_ = fresh.arrived(.notice("old"), locked: true)
+check(fresh.arrived(.notice("new"), locked: false) == .notice("new") && !fresh.holding && fresh.release() == nil,
+      "a result that arrives unlocked is shown at once and nothing older is said after it")
+
+// IOS2-17: the proof id, and an answer to a request that carried an older one.
+let older = String(repeating: "a", count: 64), newer = String(repeating: "b", count: 64)
+let needsProof = AdminAnswer(status: 403, reply: ["ok": false, "proof_required": true], network: false, message: "")
+let notProved = AdminAnswer(status: 200, reply: ["ok": true, "proof": ["proved": false]], network: false, message: "")
+let signedOut = AdminAnswer(status: 401, reply: [:], network: false, message: "")
+check(AdminRules.proofIdAfter(action: "admin_save", answer: needsProof, held: newer, carried: older) == newer
+      && AdminRules.proofIdAfter(action: "admin_page", answer: notProved, held: newer, carried: older) == newer
+      && AdminRules.proofIdAfter(action: "admin_save", answer: needsProof, held: older, carried: older) == nil
+      && AdminRules.proofIdAfter(action: "admin_page", answer: notProved, held: older, carried: older) == nil
+      && AdminRules.proofIdAfter(action: "admin_save", answer: needsProof, held: older) == nil
+      && AdminRules.proofIdAfter(action: "admin_save", answer: signedOut, held: newer, carried: older) == nil
+      && AdminRules.proofIdAfter(action: "admin_save", answer: needsProof, held: newer, carried: nil) == newer,
+      "a slow \"nothing is proved\" answer to a request that carried an older proof id does not drop the newer one; about the id held it still does, and a 401 always does")
+
+// IOS2-10: Restore is tied to what was confirmed, as Install is.
+let stopped = update()
+let cut = stopped.interrupted!
+let restore = AdminUpdateRules.confirming(restore: cut)
+let nothingWaiting = update { $0["interrupted"] = NSNull() }
+let another = update { $0["interrupted"] = ["from": "4.44.1", "to": "4.45.1", "at": "today at 9:40 am"] }
+let running = update { $0["installing"] = true }
+check(restore.step == "restore" && restore.restoring == cut && stopped.canRestore && AdminUpdateRules.withdrawn(restore, now: stopped) == nil,
+      "a confirmed restore is sent while the same interrupted install is still waiting")
+check(AdminUpdateRules.withdrawn(restore, now: nothingWaiting)?.contains("Nothing was changed") == true
+      && AdminUpdateRules.withdrawn(restore, now: another)?.contains("4.44.1") == true
+      && AdminUpdateRules.withdrawn(restore, now: another)?.contains("Nothing was put back") == true
+      && AdminUpdateRules.withdrawn(restore, now: running)?.contains("Nothing was sent") == true && !running.canRestore,
+      "a confirmed restore is not sent when nothing is waiting any more, when what can be put back is another version's files, or while an install runs; each says nothing was done")
+// IOS2-9: a confirmed step that could not be sent says so.
+let install = AdminUpdateRules.confirming(install: stopped, haveBackup: true)!
+check(AdminUpdateRules.notSent(install).hasPrefix("Nothing was sent") && AdminUpdateRules.notSent(install).contains(install.yes)
+      && AdminUpdateRules.notSent(restore).contains(AdminUpdateRules.restoreYes),
+      "a confirmed step that could not be sent yet says nothing was sent and names the button to press again")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-r2admin-') as _r2tmp:
+    (Path(_r2tmp) / 'main.swift').write_text(_r2adminrun)
+    (Path(_r2tmp) / 'AdminModel.swift').write_text(_r2['AdminModel.swift'])
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_r2tmp) / 'm'), str(Path(_r2tmp) / 'main.swift'), str(Path(_r2tmp) / 'AdminModel.swift'),
+                    '-o', str(Path(_r2tmp) / 't')], check=True)
+    _r2ran = subprocess.run([str(Path(_r2tmp) / 't')], capture_output=True, text=True)
+    print(_r2ran.stdout, end='')
+    static_check(_r2ran.returncode == 0 and _r2ran.stdout.count('PASS: ') == 8,
+                 '4.45.0 round 2 Software update: a result that arrives under the lock is kept and said once after the unlock (IOS2-3), Restore is tied to what was confirmed (IOS2-10), a step that could not be sent says so (IOS2-9), and a newer proof id survives a slow answer about an older one (IOS2-17), compiled and run')
+
+# IOS2-4, 15: the practice quiz's rules (the Foundation-only part of ClientQuizzes.swift), run.
+_r2quizmodel = _r2quiz[_r2quiz.index('// MARK: - Models and rules (Foundation only)'):_r2quiz.index('// MARK: - Screens')]
+_r2quizrun = 'import Foundation\n' + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+check(QuizRules.assignStep(unanswered: false, hasChanges: false) == .saveThenAssign && QuizRules.assignStep(unanswered: false, hasChanges: true) == .saveThenAssign,
+      "Save and assign saves first, then assigns, as on the website")
+check(QuizRules.assignStep(unanswered: true, hasChanges: false) == .assignAgain,
+      "after an assign that got no answer, pressing it again with nothing changed sends the assign again (its kept retry key), without a save the server would refuse")
+check(QuizRules.assignStep(unanswered: true, hasChanges: true) == .checkFirst
+      && QuizRules.assignStep(afterCheck: true) == .saveThenAssign && QuizRules.assignStep(afterCheck: false) == .assignAgain,
+      "with changes made since, the server is asked first: still a draft, save then assign; already assigned, the repeat is sent for its answer")
+let said = [QuizRules.assignUnknown, QuizRules.assignStillUnknown, QuizRules.assignedByEarlierTry("Dana Lee"), QuizRules.changesAfterAssign,
+            QuizRules.regenerateUnknown(2, timedOut: false), QuizRules.regenerateUnknown(2, timedOut: true), QuizRules.aiDraftTimedOut]
+check(said.allSatisfy { !$0.lowercased().contains("copy") } && !QuizRules.assignUnknown.contains("was not assigned")
+      && QuizRules.assignUnknown.contains("isn’t known whether the quiz was assigned") && QuizRules.assignUnknown.contains("not given it twice")
+      && QuizRules.assignedByEarlierTry("Dana Lee").contains("was assigned by your earlier try") && QuizRules.assignedByEarlierTry("Dana Lee").contains("Save and assign to"),
+      "a lost reply to Save and assign says it is not known whether the quiz was assigned and how to find out; nothing tells the person to copy the quiz")
+check(QuizRules.regenerateUnknown(3, timedOut: true).contains("question 3") && QuizRules.regenerateUnknown(3, timedOut: true).contains("not drafted a second time")
+      && QuizRules.regenerateUnknown(3, timedOut: true).contains("longer than this app waits") && QuizRules.regenerateUnknown(3, timedOut: false).contains("No answer came")
+      && QuizRules.aiDraftTimedOut.contains("not drafted a second time"),
+      "an AI draft that got no answer, or that the app stopped waiting for, says it is not known, and that trying again does not draft twice")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-r2quiz-') as _r2tmp:
+    (Path(_r2tmp) / 'main.swift').write_text(_r2quizrun)
+    (Path(_r2tmp) / 'Quiz.swift').write_text('import Foundation\n' + _r2quizmodel)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_r2tmp) / 'm'), str(Path(_r2tmp) / 'main.swift'), str(Path(_r2tmp) / 'Quiz.swift'),
+                    '-o', str(Path(_r2tmp) / 't')], check=True)
+    _r2ran = subprocess.run([str(Path(_r2tmp) / 't')], capture_output=True, text=True)
+    print(_r2ran.stdout, end='')
+    static_check(_r2ran.returncode == 0 and _r2ran.stdout.count('PASS: ') == 5,
+                 '4.45.0 round 2 quizzes: what Save and assign does after a lost reply, and what is said, compiled and run (IOS2-4, IOS2-15)')
+
+# IOS2-4, 5, 13, 14, 15: where the quiz screens use those rules.
+_r2assign = swift_func(_r2quiz, 'private func assign() async {')
+_r2save = swift_func(_r2quiz, 'private func save(knownDraft: Bool = false) async -> String? {')
+_r2regen = swift_func(_r2quiz, 'private func regenerate(_ uid: String) async {')
+static_check('var step = QuizRules.assignStep(unanswered: assignUnanswered && quiz != nil, hasChanges: hasChanges)' in _r2assign
+             and 'if step == .saveThenAssign {\n            guard await save(knownDraft: true) != nil else { return }\n        }' in _r2assign
+             and _r2assign.index('if step == .saveThenAssign {') < _r2assign.index('body["idem_key"] = assignIdem.key(for: body)') < _r2assign.index('api.call("assign_quiz"')
+             and 'assignIdem.failed(error)\n            // No answer, or the server is still working on the first try: not known.\n            assignUnanswered = IdemKey.keeps(error)' in _r2assign
+             and _r2assign.index('showFormError(QuizRules.assignUnknown, in: &self.error)\n                return') < _r2assign.index('QuizRules.savedNotAssigned')
+             and 'now.quiz.status == "Assigned"' in _r2assign and 'showFormError(QuizRules.assignStillUnknown, in: &error)' in _r2assign
+             and 'if assignUnanswered, !knownDraft, let id = quiz?.id' in _r2save and 'showFormError(QuizRules.assignedByEarlierTry(clientName), in: &error)' in _r2save
+             and _r2save.index('QuizRules.assignedByEarlierTry') < _r2save.index('api.call("save_quiz"')
+             and 'Copy it' not in _r2quiz and 'copy it' not in _r2quiz,
+             '4.45.0 round 2 IOS2-4: after an assign that got no answer the retry goes to assign_quiz with the kept key (no save in between that the server would refuse), a save asks the server first whether the quiz is still a draft, and the app never advises copying the quiz')
+static_check('let again = form.questions[place].serverId > 0 && regenerateUnanswered == form.questions[place].serverId && !hasChanges' in _r2regen
+             and 'if !again {\n            guard await save() != nil else { return }\n        }' in _r2regen
+             and 'let unknown = quizDraftFailed(error, &regenerateIdem)' in _r2regen and 'regenerateUnanswered = unknown ? questionId : nil' in _r2regen
+             and 'if API.isAITimeout(error) { return true }\n    idem.failed(error)\n    return IdemKey.keeps(error)' in _r2quiz
+             and '_ = quizDraftFailed(error, &idem)' in _r2quiz
+             and 'static func isAITimeout(_ error: Error) -> Bool {' in _r2['API.swift']
+             and 'private static let aiTimedOut = APIError.server(aiTimedOutMessage)' in _r2['API.swift'],
+             '4.45.0 round 2 IOS2-4, IOS2-15: a question drafted again, and a new AI draft, keep their retry key when no answer came and when the app itself stopped waiting, so the retry is recognised and nothing is drafted twice')
+_r2notice = swift_decl(_r2quiz, 'private struct QuizNotice: View')
+static_check(_r2quiz.count('QuizNotice(text: notice, takesFocus: !noticeTaken) { noticeTaken = true }') == 2
+             and 'QuizNotice(text: notice, takesFocus: true)' not in _r2quiz
+             and '.onValueChange(of: status != nil || error != nil) { shown in if shown { noticeTaken = true } }' in _r2quiz
+             and 'guard !Task.isCancelled else { return }\n                focused = true\n                taken()' in _r2notice,
+             '4.45.0 round 2 IOS2-5: the notice a quiz screen opens with takes VoiceOver once; when it comes back after a later result or error it is shown but does not take VoiceOver from the error being read')
+_r2land = swift_func(_r2quiz, 'private func land(on spot: QuizLanding.Spot) async {') if 'private func land(on spot: QuizLanding.Spot) async {' in _r2quiz else _r2quiz
+static_check('guard !Task.isCancelled else { return }\n        A11y.announce(landing.words, queued: true)' in _r2land and 'landed(landing)' in _r2land
+             and 'landed: { done in if landing == done { landing = nil } })' in _r2quiz and 'var landed: (QuizLanding) -> Void = { _ in }' in _r2quiz,
+             '4.45.0 round 2 IOS2-13: a second move of a question soon after the first keeps its own focus and words (the first move\'s task stops, and clears only its own landing)')
+static_check(_r2save.index('status = nil') < _r2save.index('if typed.refuses(&error) { return nil }')
+             and all('status = nil\n        error = nil' in swift_func(_r2quiz, sig) for sig in (
+                 'private func change(_ action: String, done: String) async {', 'private func recordCompetency() async {', 'private func copy() async {')),
+             '4.45.0 round 2 IOS2-14: an older result is taken down when a new save, close, reopen, copy or competency level starts, so it never stands above the new error')
+
+# IOS2-3, 8, 9, 10, 16, 17: where the Software update screen uses its rules.
+static_check('var results = AdminLockedResults()' in _r2upd and _r2upd.count('results.arrived(') == 2 and 'await load(api, afterUnlock: true)' in _r2upd
+             and 'if afterUnlock { releaseHeld() }' in _r2upd and 'releaseHeld(readFailure:' in _r2upd and 'if errorSerial == errorsBefore' in _r2upd
+             and 'dropped || results.holding' in _r2upd,
+             '4.45.0 round 2 IOS2-3: the Software update screen keeps a result that arrives under the lock, reads the status again after the unlock without wiping it, and then shows and says it once')
+static_check('if !closed { fail(AdminUpdateRules.notSent(confirmed)) }' in _r2upd
+             and 'if let u = update, let why = AdminUpdateRules.withdrawn(confirmed, now: u) {' in _r2upd
+             and 'guard idle, let u = update, u.canRestore, let cut = u.interrupted else { return }' in _r2upd
+             and 'if let cut = u.interrupted, u.canRestore' in _r2upd and re.search(r'if Task\.isCancelled, !answer\.ok \{\s*shown = false\s*return\s*\}', _r2upd)
+             and 'gone = true' in swift_func(_r2upd, 'func left() {') and 'gone = false' in _r2upd and 'if gone { return }' in _r2upd
+             and 'let carried = adminProofId' in _r2['AdminAPI.swift']
+             and _r2['AdminAPI.swift'].index('let carried = adminProofId') < _r2['AdminAPI.swift'].index('request.setValue(proof, forHTTPHeaderField: "X-Admin-Proof")'),
+             '4.45.0 round 2 IOS2-8, 9, 10, 16, 17: a step that cannot be sent says so, Restore is offered and sent only while it can be done, a screen that was left reports on the next visit, a cancelled read is not shown as a failure, and the proof id a request carried is remembered')
+
+# IOS2-2: the Mac widget's version comes from build settings shared with the Mac app (one more
+# place would be a fourth literal: the count stays 3), and the release script refuses a mismatch.
+def _r2target(name):
+    """One target of project.yml: from its name to the next target (or the end)."""
+    targets = _r2yml[_r2yml.index('\ntargets:\n'):]
+    rest = targets[targets.index('\n  %s:\n' % name) + 1:]
+    following = re.search(r'\n {0,2}\S', rest)
+    return rest[:following.start()] if following else rest
+_r2macapp, _r2macwidget = _r2target('CaseManagementMac'), _r2target('CaseManagementMacWidget')
+_r2pbx = (root / 'ios/CaseManagement.xcodeproj/project.pbxproj').read_text()
+_r2widgetplist = plistlib.loads((root / 'ios/MacWidget/Info.plist').read_bytes())
+static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.45\.0"\n    CURRENT_PROJECT_VERSION: "77"\n', _r2yml)
+             and 'groups: [macVersion]' in _r2macapp and 'groups: [macVersion]' in _r2macwidget
+             and 'MARKETING_VERSION:' not in _r2macapp and 'MARKETING_VERSION:' not in _r2macwidget
+             and 'CFBundleShortVersionString: $(MARKETING_VERSION)' in _r2macwidget and 'CFBundleVersion: $(CURRENT_PROJECT_VERSION)' in _r2macwidget
+             and 'postBuildScripts' not in _r2macwidget and 'PlistBuddy' not in _r2yml
+             and _r2yml.count('MARKETING_VERSION: "4.45.0"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "77"') == 3,
+             '4.45.0 round 2 IOS2-2: the Mac app and its widget take one version setting group, the widget\'s Info.plist is filled from build settings (no script writes into the built widget), and the version is still written in three places')
+static_check(_r2pbx.count('MARKETING_VERSION = 4.45.0;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 77;') == 8
+             and not re.search(r'MARKETING_VERSION = (?!4\.45\.0;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!77;)', _r2pbx)
+             and _r2widgetplist.get('CFBundleShortVersionString') == '$(MARKETING_VERSION)' and _r2widgetplist.get('CFBundleVersion') == '$(CURRENT_PROJECT_VERSION)'
+             and 'Version as the Mac app' not in _r2pbx
+             and all(name in _r2pbx for name in list(_r2) + list(_r2mac)),
+             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.45.0 (77) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
+_r2check = _r2rel[_r2rel.index('plist_value() {'):_r2rel.index('# Asks a yes/no question')]
+with tempfile.TemporaryDirectory(prefix='cms-r2widget-') as _r2tmp:
+    def _r2bundle(name, app, widget):
+        base = Path(_r2tmp) / name / 'Case.app' / 'Contents'
+        (base / 'PlugIns/CaseManagementMacWidget.appex/Contents').mkdir(parents=True)
+        (base / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleShortVersionString': app[0], 'CFBundleVersion': app[1]}))
+        if widget is not None:
+            (base / 'PlugIns/CaseManagementMacWidget.appex/Contents/Info.plist').write_bytes(
+                plistlib.dumps({'CFBundleShortVersionString': widget[0], 'CFBundleVersion': widget[1]}))
+        return str(base.parent)
+    def _r2widget_check(app):
+        script = 'stop() { printf \'%s\\n\' "$1" >&2; exit 1; }\n' + _r2check + '\ncheck_widget_version "$1" "built app"\necho CHECKED\n'
+        return subprocess.run(['bash', '-c', script, 'check', app], capture_output=True, text=True)
+    _r2same = _r2widget_check(_r2bundle('same', ('4.45.0', '77'), ('4.45.0', '77')))
+    _r2oldv = _r2widget_check(_r2bundle('oldversion', ('4.45.0', '77'), ('4.44.1', '77')))
+    _r2oldb = _r2widget_check(_r2bundle('oldbuild', ('4.45.0', '77'), ('4.45.0', '76')))
+    _r2none = _r2widget_check(_r2bundle('unstamped', ('4.45.0', '77'), None))
+    static_check(_r2same.returncode == 0 and _r2same.stdout.strip() == 'CHECKED'
+                 and _r2oldv.returncode == 1 and 'CHECKED' not in _r2oldv.stdout and 'version 4.44.1 (build 77)' in _r2oldv.stderr
+                 and 'the app is version 4.45.0 (build 77)' in _r2oldv.stderr and 'Nothing was sent to Apple' in _r2oldv.stderr
+                 and _r2oldb.returncode == 1 and 'version 4.45.0 (build 76)' in _r2oldb.stderr
+                 and _r2none.returncode == 1 and 'version none (build none)' in _r2none.stderr,
+                 '4.45.0 round 2 IOS2-2: mac-release.sh\'s widget check, run against made-up apps: the same version and build pass; another version, another build or a widget with none stop the release with a sentence naming both')
+static_check(_r2rel.index('-allowProvisioningUpdates archive') < _r2rel.index('check_widget_version "$ARCHIVED" "built app"') < _r2rel.index('xcodebuild -exportArchive')
+             and _r2rel.index('check_widget_version "$APP" "signed app"') < _r2rel.index('xcrun notarytool submit'),
+             '4.45.0 round 2 IOS2-2: the release script checks the widget\'s version in the built app before it is exported and signed, and again in the signed app before anything is sent to Apple')
+
+# IOS2-1, IOS2-6 and the text boxes in rows: the Mac's row keys. What they do is run for real by
+# tests/mac_rowkeys_probe (its own step in ci.yml, on a Mac with VoiceOver off); here, where they
+# are wired.
+_r2enter = swift_func(_r2keys, 'private static func enter(_ list: NSTableView, _ event: NSEvent) -> NSEvent? {')
+_r2handle = swift_func(_r2keys, 'static func handle(_ event: NSEvent) -> NSEvent? {')
+_r2probe = (root / 'tests/mac_rowkeys_probe/Probe.swift').read_text()
+_r2runsh = (root / 'tests/mac_rowkeys_probe/run.sh').read_text()
+_r2iosjob = _r2ci[_r2ci.index('\n  ios:'):]
+static_check('func rowControlsPublished() -> some View { modifier(RowControlsPublished()) }' in _r2keys
+             and 'if MacRowKeys.publishes(voiceOver: voiceOver) { enabled = true }' in _r2keys
+             and 'nonisolated static func publishes(voiceOver: Bool) -> Bool { !voiceOver }' in _r2keys
+             and 'environment(\\.accessibilityEnabled, true)' not in _r2keys
+             and re.search(r'RootView\(\)[^}]*?\.rowControlsPublished\(\)', _r2mac['MacApp.swift'], re.S)
+             and _r2keys.count('asked.add(list)') == 1 and 'asked.add(list)' in _r2enter
+             and 'asked' not in swift_func(_r2keys, 'private static func startRow(_ list: NSTableView) -> (row: Int, index: Int)? {')
+             and 'guard !asked.contains(list), list.rows(in: list.visibleRect).length > 0, !published(list) else { return event }' in _r2enter
+             and 'if !Task.isCancelled, pending?.list === list { settle() }' in _r2enter
+             and 'passing = true\n        pass(waiting.event)\n        passing = false' in _r2keys
+             and 'CGEvent' not in _r2keys and '.post(' not in _r2keys and 'postEvent' not in _r2keys,
+             '4.45.0 round 2 IOS2-1: the Mac window asks SwiftUI to build its rows\' accessibility elements itself (no assistive app needed), a list is asked again once after the Tab and not marked as asked before that, and a Tab that found nothing is handed on as the same key press: never posted, never lost')
+static_check('if event.isARepeat, heldKey == event.keyCode { return nil }' in _r2handle and 'if !event.isARepeat { heldKey = nil }' in _r2handle
+             and 'if !event.isARepeat {\n                heldKey = event.keyCode\n                press()\n            }\n            return nil' in _r2handle,
+             '4.45.0 round 2 IOS2-6: holding Space or Return on a row\'s control presses it once; the key\'s repeats press nothing, there or wherever the keyboard went')
+static_check('if let field = editedField(window.firstResponder), let list = enclosingList(field) {' in _r2handle
+             and 'guard event.keyCode == 48 else { return event }' in _r2handle
+             and 'if editor.hasMarkedText() { return nil }' in _r2keys
+             and 'guard field.isEditable, field.isEnabled, field.acceptsFirstResponder' in _r2keys
+             and 'guard found[index].field == nil else { end(forget: false); return }' in _r2keys
+             and 'let before = window.firstResponder\n        window.selectKeyView(following: list)' in _r2keys,
+             '4.45.0 round 2 (older finding): a text box in a Mac list row is a keyboard stop: Tab puts the cursor in it, Tab and Shift-Tab move on from it, every other key stays the box\'s own (also while an input method is composing), and leaving the list works when AppKit has not worked out the Tab order yet')
+static_check(os.access(root / 'tests/mac_rowkeys_probe/run.sh', os.X_OK)
+             and '"$here/Probe.swift" "$root/ios/Mac/MacRowKeys.swift"' in _r2runsh and 'PROBE_UNSERVED=1' in _r2runsh
+             and 'MacRowKeys.handle(' in _r2probe and 'enum MacRowKeys' not in _r2probe
+             and 'CGEvent' not in _r2probe and '.post(' not in _r2probe and 'postEvent' not in _r2probe and 'activate(' not in _r2probe
+             and 'guard app.activationPolicy() == .prohibited else {' in _r2probe and 'window.setFrameOrigin(NSPoint(x: -30000, y: -30000))' in _r2probe
+             and 'override var canBecomeKey: Bool { false }' in _r2probe and 'makeKey' not in _r2probe and 'orderFront' not in _r2probe
+             and 'print("VoiceOver: off")' in _r2probe and 'let label = "VoiceOver off: the case this test is for"' in _r2probe
+             and 'voiceOverRunning = {' not in _r2probe
+             and _r2iosjob.index('-scheme CaseManagementMac') < _r2iosjob.index('run: bash tests/mac_rowkeys_probe/run.sh'),
+             '4.45.0 round 2 IOS2-1: tests/mac_rowkeys_probe compiles the app\'s own MacRowKeys.swift (no copy), sends keys only to its own entry point, cannot be activated, keeps its window off every screen, tests only the case with VoiceOver off, and runs in the iOS job after the Mac build')
+_r2guide = (root / 'MAC-APP.md').read_text()
+static_check("It is checked by an automated test on GitHub's Mac with VoiceOver off (`tests/mac_rowkeys_probe`, part of every build there), not by a person, and that test is never run on a person's own Mac." in _r2guide
+             and 'It was checked by' not in _r2guide and 'Checked by the same automated test' not in _r2guide
+             and 'the key press is passed on to macOS, never lost' in _r2guide and 'Holding Space or Return down presses the control once.' in _r2guide
+             and 'A text box inside a list row' in _r2guide and 'Command-D discards' in _r2guide,
+             '4.45.0 round 2 IOS2-1: MAC-APP.md says how Tab into a row\'s controls is checked (by an automated test on GitHub\'s Mac, not by a person; nothing is claimed as already done) and what Tab does when no control is found')
+
+# IOS2-11: the question on a sheet's own screens. The real helper, given the alert the app
+# builds, and the keys sent to that alert's window. Nothing is shown: the alert is never opened
+# and the program is never launched as an app.
+_r2alertrun = r'''
+import AppKit
+final class Recorder: NSObject {
+    var log: [String] = []
+    @objc func keep(_ sender: Any?) { log.append("keep") }
+    @objc func discard(_ sender: Any?) { log.append("discard") }
+}
+@MainActor func key(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], _ window: NSWindow) -> NSEvent {
+    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                     windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                     isARepeat: false, keyCode: code)!
+}
+func buttons(_ element: Any, _ depth: Int, _ found: inout [String]) {
+    guard depth < 8, let object = element as? NSObject, let ax = object as? NSAccessibilityProtocol else { return }
+    if ax.accessibilityRole() == .button, ax.isAccessibilityElement() {
+        found.append((object as? NSButton)?.title ?? (object as? NSButtonCell)?.title ?? "?")
+    }
+    for child in ax.accessibilityChildren() ?? [] { buttons(child, depth + 1, &found) }
+}
+@main struct Main {
+    static func main() {
+        MainActor.assumeIsolated {
+            func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+            _ = NSApplication.shared
+            let recorder = Recorder()
+            let alert = NSAlert()
+            alert.messageText = "Leave without saving your changes to this note?"
+            alert.informativeText = "To keep them, choose Keep editing, then save. Return or Escape keeps editing. Command-D discards."
+            let keep = alert.addButton(withTitle: "Keep editing")
+            let discard = alert.addButton(withTitle: "Discard changes")
+            discard.hasDestructiveAction = true
+            MacAlertKeys.give(alert, safe: keep, other: discard)
+            keep.target = recorder; keep.action = #selector(Recorder.keep(_:))
+            discard.target = recorder; discard.action = #selector(Recorder.discard(_:))
+            let window = alert.window
+            func sent(_ event: NSEvent) -> [String] { recorder.log = []; window.sendEvent(event); return recorder.log }
+            check(sent(key("\u{1b}", 53, [], window)) == ["keep"], "Escape at the question keeps editing")
+            check(sent(key("\r", 36, [], window)) == ["keep"], "Return at the question still keeps editing")
+            check(sent(key("d", 2, [.command], window)) == ["discard"], "Command-D at the question discards the changes")
+            check(sent(key("d", 2, [], window)) == [] && sent(key(" ", 49, [], window)) == [], "a plain letter or Space answers nothing")
+            var found: [String] = []
+            buttons(window, 0, &found)
+            check(found.sorted() == ["Discard changes", "Keep editing"], "VoiceOver finds the same two buttons and no third")
+            // A question that also offers to save (three answers).
+            let alert3 = NSAlert()
+            alert3.messageText = "Your changes to this assessment are not saved yet."
+            alert3.informativeText = "Return or Escape keeps editing. Command-S saves. Command-D discards."
+            let keep3 = alert3.addButton(withTitle: "Keep editing")
+            let save3 = alert3.addButton(withTitle: "Save, then go back")
+            let discard3 = alert3.addButton(withTitle: "Discard changes")
+            discard3.hasDestructiveAction = true
+            MacAlertKeys.give(alert3, safe: keep3, other: discard3, save: save3)
+            final class Recorder3: NSObject {
+                var log: [String] = []
+                @objc func save(_ sender: Any?) { log.append("save") }
+            }
+            let recorder3 = Recorder3()
+            keep3.target = recorder; keep3.action = #selector(Recorder.keep(_:))
+            discard3.target = recorder; discard3.action = #selector(Recorder.discard(_:))
+            save3.target = recorder3; save3.action = #selector(Recorder3.save(_:))
+            let window3 = alert3.window
+            func sent3(_ event: NSEvent) -> [String] { recorder.log = []; recorder3.log = []; window3.sendEvent(event); return recorder.log + recorder3.log }
+            check(sent3(key("s", 1, [.command], window3)) == ["save"] && sent3(key("d", 2, [.command], window3)) == ["discard"]
+                  && sent3(key("\u{1b}", 53, [], window3)) == ["keep"] && sent3(key("\r", 36, [], window3)) == ["keep"]
+                  && sent3(key("s", 1, [], window3)) == [],
+                  "with a third answer: Command-S saves, Command-D discards, Escape and Return keep editing")
+            check(!window.isVisible && !window3.isVisible && !NSApp.isActive, "nothing was shown")
+        }
+    }
+}
+'''
+# This program makes an AppKit application object and an alert (never shown). It runs ONLY on
+# GitHub's test Mac (GITHUB_ACTIONS is "true" and VoiceOver is not running). It never runs on a
+# person's own Mac, whatever else is set: a blind person's screen reader must never be put at
+# risk by a test, and "VoiceOver is not running" cannot be trusted there (it may be restarting).
+_r2voiceover = subprocess.run(['pgrep', '-x', 'VoiceOver'], capture_output=True).returncode == 0
+if os.environ.get('GITHUB_ACTIONS') != 'true' or _r2voiceover:
+    print('SKIPPED: the "Leave without saving" key test makes an AppKit alert; it runs only on GitHub\'s test Mac')
+else:
+  with tempfile.TemporaryDirectory(prefix='cms-r2alert-') as _r2tmp:
+      (Path(_r2tmp) / 'Main.swift').write_text(_r2alertrun)
+      (Path(_r2tmp) / 'MacAlertKeys.swift').write_text(_r2mac['MacAlertKeys.swift'])
+      subprocess.run(['swiftc', '-module-cache-path', str(Path(_r2tmp) / 'm'), '-parse-as-library', str(Path(_r2tmp) / 'Main.swift'),
+                      str(Path(_r2tmp) / 'MacAlertKeys.swift'), '-o', str(Path(_r2tmp) / 't')], check=True)
+      _r2ran = subprocess.run([str(Path(_r2tmp) / 't')], capture_output=True, text=True, timeout=60)
+      print(_r2ran.stdout, end='')
+      static_check(_r2ran.returncode == 0 and _r2ran.stdout.count('PASS: ') == 7,
+                   '4.45.0 round 2 IOS2-11: the "Leave without saving" question on a sheet\'s own screens, with the app\'s own key helper: Escape and Return keep editing, Command-D discards, and no extra button is added for VoiceOver (compiled and run, nothing shown)')
+_r2unsaved = between(_r2['MacNavigation.swift'], '@MainActor final class MacUnsaved: ObservableObject {', '\n}\n')
+static_check('keep keepTitle: String = "Keep editing"' in _r2unsaved
+             and _r2unsaved.index('let keep = alert.addButton(withTitle: keepTitle)') < _r2unsaved.index('MacAlertKeys.give(alert, safe: keep, other: discard, save: save)')
+             < _r2unsaved.index('alert.beginSheetModal(for: window)'),
+             '4.45.0 round 2 IOS2-11: the question shown on a sheet is given its keys before it opens')
+
+# IOS2-12: a bordered button is one view whether it is on or off.
+_r2bordered = swift_decl(_r2['AccessibilityHelpers.swift'], 'private struct BrandBorderedLook<Label: View>: View')
+_r2bordered = _r2bordered[_r2bordered.index('        label\n'):]
+static_check('.foregroundStyle(enabled ? colours.label : colours.dimmedLabel)' in _r2bordered
+             and '.background(shape.fill(enabled ? (pressed ? colours.pressed : colours.fill) : colours.dimmedFill))' in _r2bordered
+             and 'if enabled' not in _r2bordered and 'else' not in _r2bordered,
+             '4.45.0 round 2 IOS2-12: the iPhone\'s bordered button stays the same view when it turns on or off (only its colours change), so VoiceOver keeps its place on a button that dims itself when pressed')
+
+# ---------------------------------------------------------------------------------------------
+# 4.45.0 round 2, accessibility (WCAG 2.2): the iPhone findings WI2-1 to WI2-10 and the Mac
+# findings WM2-0 to WM2-5 with the older ones. Text pins, and the pure rules compiled and run
+# (Foundation only: nothing here makes a window, an app object or an accessibility query).
+_w2 = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_w2mac = {p.name: p.read_text() for p in sorted((root / 'ios/Mac').glob('*.swift'))}
+_w2help, _w2quiz, _w2admin = _w2['AccessibilityHelpers.swift'], _w2['ClientQuizzes.swift'], _w2['AdminViews.swift']
+_w2update, _w2lock, _w2keys = _w2['AdminUpdateView.swift'], _w2mac['MacAppLock.swift'], _w2mac['MacRowKeys.swift']
+_w2probe = (root / 'tests/mac_rowkeys_probe/Probe.swift').read_text()
+_w2runsh = (root / 'tests/mac_rowkeys_probe/run.sh').read_text()
+_w2guide = (root / 'MAC-APP.md').read_text()
+_w2self = Path(__file__).read_text()
+
+
+def _w2calls(text, name):
+    """Every `.name(…)` call in `text`, whole (parentheses matched, strings skipped)."""
+    out = []
+    for m in re.finditer(r'\.' + name + r'\(', text):
+        i, depth, quoted = m.end(), 1, False
+        while depth:
+            c = text[i]
+            if c == '"' and text[i - 1] != '\\':
+                quoted = not quoted
+            elif not quoted:
+                depth += (c == '(') - (c == ')')
+            i += 1
+        out.append(text[m.start():i])
+    return out
+
+
+# WI2-1: a notice that takes VoiceOver takes it once, not each time its row is drawn again.
+static_check('QuizNotice(text: status, takesFocus: statusTakesFocus) { statusTakesFocus = false }' in _w2quiz
+             and '.onAppear { if OfflineNoticeSaid.shouldSay(text, last: OfflineNoticeSaid.last) { say() } }' in _w2['OfflineCache.swift']
+             and '.onValueChange(of: savedAt) { _ in say() }' in _w2['OfflineCache.swift'],
+             '4.45.0 round 2 WI2-1: "Quiz closed." takes VoiceOver once, and the offline notice is not said again each time its row is scrolled back into view')
+
+# WI2-2, WI2-9: a bordered button is drawn by the app, so its colours are the ones worked out.
+_w2look = swift_decl(_w2help, 'private struct BrandBorderedLook<Label: View>: View')
+static_check('@Environment(\\.colorSchemeContrast) private var contrast' in _w2look and '@Environment(\\.isEnabled) private var enabled' in _w2look
+             and 'BrandBorderedColours.colours(dark: scheme == .dark, increased: contrast == .increased)' in _w2look
+             and '.overlay { shape.strokeBorder(enabled ? (colours.border ?? .clear) : .clear, lineWidth: 1) }' in _w2look
+             and 'Button(configuration).buttonStyle(BrandBorderedStyle())' in swift_decl(_w2help, 'struct AppBorderedButtonStyle: PrimitiveButtonStyle')
+             and 'BrandBorderedLook(pressed: configuration.isPressed, label: configuration.label)' in _w2help
+             and 'BorderedColours.drawn(brand: BorderedColours.RGB(Double(r), Double(g), Double(b)), dark: dark, increased: increased)' in _w2help
+             and 'UITraitCollection(accessibilityContrast: increased ? .high : .normal)' in _w2help
+             and 'Label("Sharing", systemImage: "person.2").borderedMenuLabel()' in _w2['DocumentsAndHomework.swift']
+             and 'borderedMenuColours' not in ''.join(_w2.values()) and 'private struct BrandBordered: ViewModifier' not in _w2help,
+             '4.45.0 round 2 WI2-2, WI2-9: the iPhone\'s bordered button (and the one bordered menu) is drawn by the app from the colours worked out for the appearance and for Increase Contrast, on an opaque fill; nothing is left to the system\'s bordered style')
+
+# WI2-3: Voice Control. A control whose spoken name carries help keeps a short name to say.
+_w2helper = swift_decl(_w2help, 'private struct HelpInLabel: ViewModifier')
+_w2nolabel = [c[:60] for t in list(_w2.values()) + list(_w2mac.values()) for c in _w2calls(t, 'helpInLabel') if 'label:' not in c]
+static_check('var short: [Text] = []' in _w2helper and '.accessibilityInputLabels(short)' in _w2helper
+             and 'let short = (inputLabels ?? label.map { [$0] } ?? []).filter {' in _w2help and 'short: short.map { Text($0) }))' in _w2help
+             and 'modifier(HelpInLabel(help: help, whole: label.map { $0 + Text(", ") + help }, short: label.map { [$0] } ?? []))' in _w2help
+             and 'Text(title).accessibilityLabel(said).accessibilityInputLabels([title])' in swift_decl(_w2help, 'struct PickerTitle: View')
+             and _w2nolabel == [],
+             '4.45.0 round 2 WI2-3, WI2-10 (and the Mac\'s W7, MC10): every helpInLabel call names its control, so the help is in the name on every iOS and macOS the app runs on (no hint left), and the name to say to Voice Control is the short one (%s)' % _w2nolabel[:3])
+
+# WI2-4: help that is said is shown.
+_w2choice = swift_func(_w2admin, 'private var oneChoice: some View {')
+_w2custom = swift_decl(_w2['ClientEditSheet.swift'], 'struct CustomFieldEditor: View')
+_w2folded = swift_decl(_w2help, 'struct FoldedRows<Label: View, Content: View>: View')
+static_check('.accessibilityHidden(true)' in _w2choice and 'setsID: false' in _w2choice and '.id(FormFieldID(name: errorName.lowercased()))' in _w2choice
+             and '.accessibilityHidden(true)' in _w2custom and 'setsID: false' in _w2custom and '.id(FormFieldID(name: field.label.lowercased()))' in _w2custom
+             and 'Text(help).font(.caption).foregroundStyle(Color.secondaryText)' in _w2folded and '.helpInLabel(help)' not in _w2folded
+             and 'Cannot be changed after the record is created.").font(.caption)' in _w2['ATServicesView.swift']
+             and 'var hint: String? = nil' in swift_decl(_w2['ProcurementView.swift'], 'struct KeyboardCaptionedField: View')
+             and '"Matching templates (\\(' in _w2['TrackDetailView.swift'] and '.helpInLabel("Fills in the goal form with this template.")' not in _w2['TrackDetailView.swift'],
+             '4.45.0 round 2 WI2-4: a menu field\'s help in Administration and in a client\'s custom fields is drawn under the field as well as said with it (once), and so is the help of a folded group, a fixed field and a number box; a goal template no longer repeats its help on every row')
+
+# WI2-5: the place across the lock on Software update and the Administration list.
+_w2home = swift_decl(_w2admin, 'struct AdminHomeView: View')
+static_check('func adminPlaced(_ id: String) -> some View' in _w2admin and 'struct AdminPlacing' in _w2admin
+             and 'place.lock(order: rowOrder)' in _w2home and '.onValueChange(of: restored) { _ in putBack(proxy) }' in _w2home
+             and '.adminPlaced("section-\\(group.title)-\\(section.id)")' in _w2home
+             and 'if locked { place.lock(order: Self.rowOrder) }' in _w2update and '.onValueChange(of: model.restored) { _ in putBack(proxy) }' in _w2update
+             and 'if !kept, update != nil, error == nil { restored += 1 }' in _w2update
+             and 'func placed(_ row: AdminUpdateRows) -> some View { id(row.id).adminPlaced(row.id) }' in _w2update
+             and '.adminPlaced("\\(scope)-\\(index)")' in _w2['KnowledgeView.swift'],
+             '4.45.0 round 2 WI2-5: Software update and the Administration list note where the person was (scroll, VoiceOver, keyboard) when the app locks and put it back after the unlock, as the section screens do')
+
+# WI2-6, WI2-7, WI2-8.
+static_check('Task { await load(api, afterFilter: true) }' in _w2admin and 'switch AdminLayout.filterLanding(groups) {' in _w2admin
+             and 'A11y.announce(words, queued: true)' in _w2admin,
+             '4.45.0 round 2 WI2-6: a filter that builds the screen again tells its result once: VoiceOver goes to the heading that holds the count, or one sentence is said')
+_w2section = swift_decl(_w2quiz, 'struct PracticeQuizzesSection: View')
+static_check('@AccessibilityFocusState private var focusedSpot: QuizRules.ListLanding?' in _w2section
+             and _w2section.count('focusedSpot = QuizRules.landing(afterRemovingAt: place, remaining: quizzes.map(\\.id), canWrite: !tracks.isEmpty)') == 2
+             and '.accessibilityFocused($focusedSpot, equals: .write)' in _w2section and '.accessibilityFocused($focusedSpot, equals: .empty)' in _w2section
+             and '.accessibilityFocused($focusedSpot, equals: .quiz(quiz.id))' in _w2section,
+             '4.45.0 round 2 WI2-7: after a draft quiz is deleted (from the list or from its sheet) VoiceOver is put on the quiz that took its place, else on "Write a practice quiz" or the line that says there are none')
+static_check('private func quizNamed(_ words: String, _ title: String, language: String) -> Text {\n    Text(AttributedString(words + ": ") + quizText(title, language: language))' in _w2quiz
+             and _w2quiz.count('.accessibilityLabel(quizNamed(') == 5 and not re.search(r'\.accessibilityLabel\("[^"\n]*\\\(quiz\.title\)"\)', _w2quiz),
+             '4.45.0 round 2 WI2-8: a quiz button\'s name ends with the quiz\'s title marked with the quiz\'s language, as one name and one stop')
+
+# WM2-0: the probe and the alert program run only on GitHub's test Mac; the app's own part.
+_w2probecode = re.sub(r'(?m)^\s*//[^\n]*\n', '', _w2probe)   # the code, without its comment lines
+_w2run = _w2probecode[_w2probecode.index('@MainActor func run() -> Int32 {'):]
+static_check(_w2run.index('guard ProbeGuard.allowed(environment: ProcessInfo.processInfo.environment) else {') < _w2run.index('NSWorkspace.shared.isVoiceOverEnabled')
+             < _w2run.index('NSApplication.shared') and _w2probecode.count('NSApplication.shared') == 1 and 'PROBE_UNSERVED' in _w2run
+             and _w2run.index('print(ProbeGuard.skippedVoiceOver)\n        return 0') < _w2run.index('let app = NSApplication.shared')
+             and 'for try in' not in _w2runsh and 'running it again' not in _w2runsh
+             and _w2runsh.index('if [ "${GITHUB_ACTIONS:-}" != "true" ] || pgrep -x VoiceOver >/dev/null 2>&1; then') < _w2runsh.index('if ! swiftc') < _w2runsh.index('run_one "$@"')
+             and '${CI' not in _w2runsh and ('environ.get(' + "'CI')") not in _w2self and ('environ[' + "'CI']") not in _w2self
+             and _w2self.count("if os.environ.get('GITHUB_ACTIONS') != 'true' or _r2voiceover:\n    print('SKIPPED: ") == 1
+             and _w2self.index("if os.environ.get('GITHUB_ACTIONS') != 'true' or _r2voiceover:\n    print('SKIPPED: ") < _w2self.index("_r2ran = subprocess.run([str(Path(_r2tmp) / 't')], capture_output=True, text=True, timeout=60)"),
+             '4.45.0 round 2 WM2-0: the row-keys probe returns before it touches AppKit unless it is on GitHub\'s test Mac, and before the app object if VoiceOver runs, in both modes and with no second try; run.sh and the alert test keep the same guard and build nothing elsewhere')
+_w2hide = swift_func(_w2lock, 'private func hide(_ window: NSWindow) {')
+_w2show = swift_func(_w2lock, 'private func showHiddenWindows() -> (front: NSWindow?, focus: [SavedFocus], hadLockWindow: Bool) {')
+static_check('window.setAccessibilityElement(false)' in _w2hide and 'element: window.isAccessibilityElement()' in _w2hide
+             and 'if window.firstResponder !== window { _ = window.makeFirstResponder(nil) }' in _w2hide
+             and _w2hide.index('focus: savedFocus(of: window)') < _w2hide.index('window.contentView?.isHidden = true') < _w2hide.index('window.setAccessibilityElement(false)')
+             and 'window.setAccessibilityElement(item.element)' in _w2show and 'takeBacks = LockKeyTakeBacks()' in _w2show
+             and 'else { return }\n                    self.takeKeyBack()' in _w2lock
+             and 'if takeBacks.allow(at: ProcessInfo.processInfo.systemUptime) {\n            lockWindow.makeKey()' in swift_func(_w2lock, 'private func takeKeyBack() {')
+             and '} else if shown.hadLockWindow, let main = MacMainWindow.shared.window, main.isVisible, !main.isKeyWindow {\n                main.makeKey()' in _w2lock,
+             '4.45.0 round 2 WM2-0 (the lock with a sheet open): a hidden sheet is no accessibility element and holds no keyboard focus, the lock screen\'s window takes the keyboard back a few times at once and then only after a pause, and after the unlock a window that can be seen has the keyboard')
+static_check('if MacRowKeys.publishes(voiceOver: voiceOver) { enabled = true }' in _w2keys and '.transformEnvironment(\\.accessibilityEnabled) { enabled in' in _w2keys
+             and '.onReceive(NSWorkspace.shared.publisher(for: \\.isVoiceOverEnabled).receive(on: RunLoop.main)) { voiceOver = $0 }' in _w2keys,
+             '4.45.0 round 2 WM2-0: the app says "build the rows\' elements" only while VoiceOver is off; with VoiceOver on the value is the system\'s own, and the views are the same either way')
+
+# WM2-1 to WM2-5 and the older Mac findings.
+_w2unsaved = between(_w2['MacNavigation.swift'], '@MainActor final class MacUnsaved: ObservableObject {', '\n}\n')
+static_check('showAlert(title: "Leave without saving \\(what)?", lead: Self.keepLead, discard: "Discard changes", on: window,\n                      later: window === MacMainWindow.shared.window) { if $0 == .discard { action() } }' in _w2unsaved
+             and 'window !== MacMainWindow.shared.window {\n            // A sheet' not in _w2unsaved
+             and 'alert.informativeText = Self.detail(lead, save: saveTitle != nil)' in _w2unsaved
+             and 'nonisolated static let keysNote = "Return or Escape keeps editing. Command-D discards."' in _w2unsaved
+             and '.discardQuestion("What you typed in \\(title) is not saved yet.", asking: $askingLeave, discard: "Discard what I typed") {' in _w2admin
+             and _w2admin.count('askingLeave = true') == 3 and 'askLeave()' not in _w2admin
+             and 'Button("Discard changes", role: .destructive) { unsaved.discard() }\n                .keyboardShortcut("d", modifiers: .command)' in _w2mac['MacApp.swift']
+             and 'Return or Escape keeps editing, Command-D discards. The question says so in its own words.' in _w2guide,
+             '4.45.0 round 2 WM2-2: "Leave without saving …?" and Administration\'s own question are one alert with the same keys in the window and in a sheet (Return and Escape keep editing, Command-D discards), and the keys are in the question\'s own sentence, which adds no stop')
+_w2begin = swift_func(_w2keys, 'private static func begin(_ list: NSTableView, row newRow: Int, index newIndex: Int) {')
+static_check(_w2begin.count('list.scrollRowToVisible(newRow)') == 2 and _w2begin.rindex('list.scrollRowToVisible(newRow)') < _w2begin.rindex('show()')
+             and 'Tab scrolls the row into view first' in _w2guide
+             and 'A known limit: the ring is drawn by the app and is not the Mac\'s own keyboard focus' in _w2guide and '.post(' not in _w2keys,
+             '4.45.0 round 2 WM2-3, WM2-4: Tab brings the row into view before the ring is drawn; that Zoom\'s follow-keyboard-focus does not follow the ring is said in the guide as a known limit (no untried accessibility notification is posted)')
+static_check("It is checked by an automated test on GitHub's Mac with VoiceOver off" in _w2guide and 'It was checked' not in _w2guide
+             and '| Go | Refresh | Command-R | Signed in and unlocked |' in _w2guide
+             and '| Edit | Search | Command-F | No sheet open; staff who may open Clients.' in _w2guide
+             and 'named "Voice Assistant: " and then the button\'s name at that moment (Voice Assistant: Start listening, …)' in _w2guide
+             and 'micTitle: "Voice Assistant: \\(micLabel)"' in _w2['VoiceAssistant.swift']
+             and '.keyboardShortcut("f", modifiers: .command)\n                .disabled(!canSwitch || !api.can("clients"))' in _w2mac['MacApp.swift']
+             and re.search(r'\.keyboardShortcut\("r", modifiers: \.command\)\s*\n\s*\.disabled\(!ready\)', _w2mac['MacApp.swift']),
+             '4.45.0 round 2 WM2-1, WM2-5: the guide claims nothing that has not happened about the Tab test, and its rows for Refresh, Search and the assistant\'s microphone command are what the code does')
+static_check('let _: Section<MacSectionTitle, EmptyView, EmptyView> = section' in _w2mac['MacTextSize.swift']
+             and 'Platform.pointerWords(" To log these hours anyway' in _w2['LogHoursView.swift']
+             and 'Platform.pointerWords(" To log this expense anyway' in _w2['TrackDetailView.swift'],
+             '4.45.0 round 2 (older, MC16): a plain Section title on the Mac is a heading for VoiceOver, once, and the compiler checks that the stand-in is the one used; the two "tap" sentences left say "click" on the Mac')
+
+# The pure rules, run as written.
+_w2quizmodel = _w2quiz[_w2quiz.index('// MARK: - Models and rules (Foundation only)'):_w2quiz.index('// MARK: - Screens')]
+_w2rules = 'import Foundation\n' + '\n'.join([
+    swift_decl(_w2help, 'enum BorderedColours'), swift_decl(_w2help, 'enum BorderedMetrics'), swift_decl(_w2update, 'enum AdminUpdateRows: String, CaseIterable'),
+    swift_decl(_w2['OfflineCache.swift'], 'enum OfflineNoticeSaid'), swift_decl(_w2lock, 'struct LockKeyTakeBacks'), swift_decl(_w2probe, 'enum ProbeGuard')])
+_w2main = r'''import Foundation
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+typealias RGB = BorderedColours.RGB
+func hex(_ s: String) -> RGB {
+    let v = Int(s, radix: 16)!
+    return RGB(Double((v >> 16) & 255) / 255, Double((v >> 8) & 255) / 255, Double(v & 255) / 255)
+}
+func ratio(_ a: RGB, _ b: RGB) -> Double { BorderedColours.contrast(a, b) }
+
+// WI2-2, WI2-9: what the button is drawn with, for any brand, appearance and contrast setting.
+let brands = ["1E3A8A", "C2D0FB", "B91C1C", "FFD60A", "6B7280", "047857", "000000", "FFFFFF", "FF6A00", "7C3AED", "0EA5E9", "F9A8D4"]
+var lowest = 21.0, lowestDimmed = 21.0, lowestPressed = 21.0, pressedHolds = true, dimmedIsWeaker = true, borders = true, greys = true
+for brand in brands {
+    for dark in [false, true] {
+        for increased in [false, true] {
+            let d = BorderedColours.drawn(brand: hex(brand), dark: dark, increased: increased)
+            lowest = min(lowest, ratio(d.label, d.fill))
+            lowestPressed = min(lowestPressed, ratio(d.label, d.pressed))
+            lowestDimmed = min(lowestDimmed, ratio(d.dimmedLabel, d.dimmedFill))
+            if ratio(d.label, d.pressed) < ratio(d.label, d.fill) { pressedHolds = false }
+            if ratio(d.dimmedLabel, d.dimmedFill) >= ratio(d.label, d.fill) { dimmedIsWeaker = false }
+            if (d.border != nil) != increased || (d.border != nil && d.border != d.label) { borders = false }
+            for grey in [d.dimmedLabel, d.dimmedFill] where abs(grey.r - grey.g) > 0.0001 || abs(grey.g - grey.b) > 0.0001 { greys = false }
+        }
+    }
+}
+check(lowest >= 7 && lowestPressed >= 7,
+      "for twelve brand colours, light and dark, with and without Increase Contrast, the words are 7:1 or more on the fill the button is drawn with, pressed too (lowest \(lowest), pressed \(lowestPressed))")
+check(pressedHolds, "a pressed button's fill never has less contrast with the words than the fill at rest")
+check(lowestDimmed >= BorderedColours.dimmedAtLeast && BorderedColours.dimmedAtLeast == 4.5 && dimmedIsWeaker && greys,
+      "a button that is off is grey on grey at 4.5:1 or more, and always weaker than the same button when it is on (lowest \(lowestDimmed))")
+check(borders, "with Increase Contrast the button has an edge in the colour of its words; without, none")
+let lightDrawn = BorderedColours.drawn(brand: hex("1E3A8A"), dark: false, increased: false)
+let darkDrawn = BorderedColours.drawn(brand: hex("C2D0FB"), dark: true, increased: false)
+check(ratio(lightDrawn.label, lightDrawn.fill) > 7.5 && ratio(lightDrawn.label, lightDrawn.fill) < 7.6
+      && ratio(darkDrawn.label, darkDrawn.fill) > 7.25 && ratio(darkDrawn.label, darkDrawn.fill) < 7.35,
+      "the default brand: 7.52:1 in the light appearance and 7.29:1 in the dark one, on the worst fill, which is the one drawn")
+check(BorderedColours.backdrops(dark: true, increased: false) == BorderedColours.backdrops(dark: true)
+      && BorderedColours.backdrops(dark: false, increased: true) != BorderedColours.backdrops(dark: false),
+      "the backdrops with Increase Contrast are the system's own for that setting; without it they are the ones round 1 used")
+let sizes: [BorderedMetrics.Control] = [.mini, .small, .regular, .large, .extraLarge]
+check(sizes.allSatisfy { BorderedMetrics.of($0).minHeight >= 28 && BorderedMetrics.of($0).horizontal >= 8 }
+      && BorderedMetrics.of(.large).minHeight >= 44 && BorderedMetrics.of(.extraLarge).minHeight >= BorderedMetrics.of(.large).minHeight
+      && BorderedMetrics.of(.regular).minHeight > BorderedMetrics.of(.small).minHeight,
+      "the drawn button keeps a size for each control size, and the large target is 44 points or more high")
+
+// WI2-5: the rows of Software update.
+let order = AdminUpdateRows.order
+check(Set(order).count == order.count && order.first == "update-installed" && order.last == "update-again"
+      && order.firstIndex(of: "update-backup")! < order.firstIndex(of: "update-tick")! && order.firstIndex(of: "update-tick")! < order.firstIndex(of: "update-install")!
+      && order.firstIndex(of: "update-download")! < order.firstIndex(of: "update-offered-notes-0")!
+      && order.firstIndex(of: "update-offered-notes-399")! < order.firstIndex(of: "update-packageSummary")!
+      && order.firstIndex(of: "update-packageProblems")! < order.firstIndex(of: "update-package-notes-0")!
+      && AdminUpdateRows.allCases.allSatisfy { $0.id == "update-" + $0.rawValue },
+      "every row of Software update has its own id, in the order the screen draws them, the release notes' paragraphs in their place")
+
+// WI2-1: the offline notice.
+check(OfflineNoticeSaid.shouldSay("Showing data saved at 9:40", last: nil) && !OfflineNoticeSaid.shouldSay("Showing data saved at 9:40", last: "Showing data saved at 9:40")
+      && OfflineNoticeSaid.shouldSay("Showing data saved at 9:55", last: "Showing data saved at 9:40"),
+      "a notice drawn again does not say the sentence it said last; a new sentence is said")
+
+// WM2-0: the lock screen's window and a hidden sheet.
+var takes = LockKeyTakeBacks()
+let first = (0..<5).map { takes.allow(at: 100 + Double($0) * 0.01) }
+check(first == [true, true, true, false, false] && LockKeyTakeBacks.most == 3 && LockKeyTakeBacks.pause >= 0.5,
+      "the lock screen's window takes the keyboard back three times at once; a fourth and fifth within the two seconds wait")
+check(!takes.allow(at: 101.9) && takes.allow(at: 102.05) && takes.allow(at: 102.06) && takes.allow(at: 102.07) && !takes.allow(at: 102.08),
+      "after two seconds it may again, three times; never more than three in any two seconds")
+var backwards = LockKeyTakeBacks()
+_ = backwards.allow(at: 50); _ = backwards.allow(at: 50.1); _ = backwards.allow(at: 50.2)
+check(backwards.allow(at: 10), "a clock that went back does not hold the keyboard away from the lock screen")
+
+// WM2-0: the probe.
+check(ProbeGuard.allowed(environment: ["GITHUB_ACTIONS": "true"]) && !ProbeGuard.allowed(environment: [:]) && !ProbeGuard.allowed(environment: ["CI": "true"])
+      && !ProbeGuard.allowed(environment: ["GITHUB_ACTIONS": "1"]) && !ProbeGuard.allowed(environment: ["GITHUB_ACTIONS": "TRUE", "CI": "1", "PROBE_UNSERVED": "1"])
+      && !ProbeGuard.allowed(environment: ["GITHUB_ACTIONS": ""]),
+      "the probe may run only where GITHUB_ACTIONS is exactly \"true\": CI, PROBE_UNSERVED or any other setting does not open it")
+
+// WI2-7: where VoiceOver goes when a quiz has left the list.
+check(QuizRules.landing(afterRemovingAt: 1, remaining: [10, 30], canWrite: true) == .quiz(30)
+      && QuizRules.landing(afterRemovingAt: 2, remaining: [10, 20], canWrite: true) == .quiz(20)
+      && QuizRules.landing(afterRemovingAt: 0, remaining: [20, 30], canWrite: false) == .quiz(20)
+      && QuizRules.landing(afterRemovingAt: nil, remaining: [20, 30], canWrite: true) == .quiz(20)
+      && QuizRules.landing(afterRemovingAt: 0, remaining: [], canWrite: true) == .write
+      && QuizRules.landing(afterRemovingAt: 0, remaining: [], canWrite: false) == .empty
+      && QuizRules.landing(afterRemovingAt: 99, remaining: [7], canWrite: true) == .quiz(7),
+      "after a quiz leaves the list: the one that took its place, the one before it after the last, \"Write a practice quiz\" when none is left, else the line that says so")
+
+// WI2-6: what a filter's result is told with.
+func row(_ id: String) -> AdminLine { AdminLine(id: id, kind: .row(AdminRow(id: id, title: id, values: [], links: [], forms: []))) }
+func group(_ id: String, _ heading: String?, _ lines: [AdminLine]) -> AdminGroup { AdminGroup(id: id, heading: heading, level: 3, anchor: nil, lines: lines) }
+let filters = group("g0", "Filter", [AdminLine(id: "t", kind: .text("Choose what to show."))])
+check(AdminLayout.filterLanding([filters, group("g1", "Audit log (2)", [row("a"), row("b")])]) == .heading(group: "g1")
+      && AdminLayout.filterLanding([filters, group("g1", "Audit log (0)", [AdminLine(id: "n", kind: .empty)])]) == .heading(group: "g1")
+      && AdminLayout.filterLanding([filters, group("g1", nil, [row("a"), row("b")]), group("g2", "More (1)", [row("c")])]) == .say("3 rows are listed with this filter.")
+      && AdminLayout.filterLanding([filters, group("g1", nil, [row("a")])]) == .say("1 row is listed with this filter.")
+      && AdminLayout.filterLanding([filters, group("g1", "  ", [AdminLine(id: "n", kind: .empty)])]) == .say("Nothing is listed with this filter.")
+      && AdminLayout.filterLanding([filters]) == .say("The section was read again with the filter."),
+      "a filter's result: the heading of the first list (its words hold the count), else one sentence with the number of rows, or that nothing is listed")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-r2wcag-') as _w2tmp:
+    (Path(_w2tmp) / 'main.swift').write_text(_w2main)
+    (Path(_w2tmp) / 'Rules.swift').write_text(_w2rules)
+    (Path(_w2tmp) / 'QuizModel.swift').write_text('import Foundation\n' + _w2quizmodel)
+    (Path(_w2tmp) / 'AdminModel.swift').write_text(_w2['AdminModel.swift'])
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_w2tmp) / 'm')] + [str(Path(_w2tmp) / n) for n in ('main.swift', 'Rules.swift', 'QuizModel.swift', 'AdminModel.swift')]
+                   + ['-o', str(Path(_w2tmp) / 't')], check=True)
+    _w2ran = subprocess.run([str(Path(_w2tmp) / 't')], capture_output=True, text=True)
+    print(_w2ran.stdout, end='')
+    static_check(_w2ran.returncode == 0 and _w2ran.stdout.count('PASS: ') == 15,
+                 '4.45.0 round 2 accessibility: the bordered button\'s colours and sizes, the rows of Software update, the offline notice, the lock\'s take-back limit, the probe\'s guard, the quiz list\'s landing and a filter\'s result run as the app runs them (Foundation only; nothing is shown)')
+
+# WM2-2, the forms: every "discard what you typed?" question of the app is the one shared question
+# (discardQuestion → MacUnsaved.askOwn on the Mac), so none is left on the Mac with a Discard that
+# has no key. A line that builds a Discard button with the destructive role is allowed only in an
+# iPhone-only branch, or with Command-D on it, or as one of the two "delete a stored offline entry"
+# lines (a delete confirmation, not a form's question).
+def _w2maclines(text):
+    """(line number, line) for every line the Mac build compiles."""
+    out, stack = [], []
+    for n, line in enumerate(text.split('\n'), 1):
+        s = line.strip()
+        if s.startswith('#if'):
+            stack.append('ios' if ('os(iOS)' in s or '!os(macOS)' in s) else 'mac' if 'os(macOS)' in s else 'other')
+        elif s.startswith('#else') and stack:
+            stack[-1] = {'mac': 'ios', 'ios': 'mac'}.get(stack[-1], 'other')
+        elif s.startswith('#endif') and stack:
+            stack.pop()
+        elif 'ios' not in stack:
+            out.append((n, line))
+    return out
+
+
+_w2keyless = []
+for _w2name, _w2text in list(_w2.items()) + list(_w2mac.items()):
+    _w2lines = _w2maclines(_w2text)
+    for _w2i, (_w2n, _w2line) in enumerate(_w2lines):
+        if _w2line.strip().startswith('//'):
+            continue
+        _w2is_discard = re.search(r'Button\((?:"[^"\n]*[Dd]iscard[^"\n]*"|discard)[,)][^\n]*role: \.destructive|Button\((?:"[^"\n]*[Dd]iscard[^"\n]*"|discard), role: \.destructive', _w2line)
+        _w2is_keep = re.search(r'Button\("Keep (?:editing|rating)", role: \.cancel\)', _w2line)
+        if not (_w2is_discard or _w2is_keep):
+            continue
+        _w2near = _w2line + (_w2lines[_w2i + 1][1] if _w2i + 1 < len(_w2lines) else '')
+        if _w2is_discard and '.keyboardShortcut("d", modifiers: .command)' in _w2near:
+            continue
+        if _w2is_keep and any('.keyboardShortcut("d", modifiers: .command)' in l for _, l in _w2lines[max(0, _w2i - 3):_w2i]):
+            continue
+        if _w2name == 'DashboardView.swift' and ('{ discarding = entry }' in _w2line or '{ discard(entry) }' in _w2line):
+            continue
+        _w2keyless.append('%s:%d' % (_w2name, _w2n))
+_w2question = swift_decl(_w2['ClientEditSheet.swift'], 'private struct DiscardQuestion: ViewModifier')
+static_check(_w2keyless == []
+             and 'MacUnsaved.shared.askOwn(title, lead: message ?? "", keep: keep, save: save, discard: discard) { answer in' in _w2question
+             and _w2question.index('case .discard: onDiscard()') < _w2question.index('asking = false')
+             and 'content.confirmationDialog(title, isPresented: $asking, titleVisibility: .visible) { buttons }' in _w2question
+             and '.discardQuestion(question, asking: asking, discard: "Discard", onDiscard: discard)' in swift_func(_w2['ClientEditSheet.swift'], 'func discardChangesGuard(hasChanges: Bool, busy: Bool, question: String,')
+             and sum(t.count('.discardChangesGuard(') for t in _w2.values()) >= 40
+             and all('.discardQuestion(' in _w2[n] for n in ('AccommodationsView.swift', 'AdminViews.swift', 'CompetencyView.swift', 'FollowupsView.swift', 'IncidentsView.swift',
+                                                            'KnowledgeView.swift', 'LettersView.swift', 'ScoredAssessmentsView.swift'))
+             and _w2['IncidentsView.swift'].count('.discardQuestion(') == 2
+             and 'save?.keyEquivalent = "s"\n        save?.keyEquivalentModifierMask = [.command]' in _w2mac['MacAlertKeys.swift']
+             and 'nonisolated static let keysNoteWithSave = "Return or Escape keeps editing. Command-S saves. Command-D discards."' in _w2unsaved
+             and 'guard !asking, !alertUp else { answer(.keep); return true }' in _w2unsaved
+             and "The same holds for every form's own question when you cancel it with something typed" in _w2guide and 'Command-S saves.' in _w2guide,
+             '4.45.0 round 2 WM2-2 (the forms): every form\'s and screen\'s own "discard what you typed?" question is the one shared question; on the Mac it is the app\'s alert with Return and Escape to keep editing, Command-D to discard and Command-S where saving is offered, and no Discard button the Mac shows is left without a key (%s)' % _w2keyless[:4])

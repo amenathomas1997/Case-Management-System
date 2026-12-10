@@ -242,7 +242,8 @@ struct NotificationsView: View {
         let spoken = "\(item.unread ? "New. " : "")\(item.message). \(formatDateTime(item.createdAt))"
         #if os(macOS)
         // 4.44.0, on the Mac: the alert is its own button (Return or VO-Space opens it; no group
-        // to interact with), "opens in your browser" said in its name rather than a late hint,
+        // to interact with), where it opens said in its name rather than a late hint (4.45.0: a
+        // website page opens inside the app, in a sheet of the window, no longer in the browser),
         // and an unread alert has a visible Mark as read button beside it, so marking one read
         // is not only in VoiceOver's actions menu.
         VStack(alignment: .leading, spacing: 6) {
@@ -250,7 +251,7 @@ struct NotificationsView: View {
                 Button { open(item, target: target, webURL: webURL) } label: { content }
                     .buttonStyle(.plain)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spoken + (target == nil ? ". Opens in your browser" : ""))
+                    .accessibilityLabel(spoken + (target == nil ? ". Opens the website page in the app" : ""))
                     .accessibilityAddTraits(target == nil ? .isLink : .isButton)
             } else {
                 content
@@ -261,29 +262,46 @@ struct NotificationsView: View {
                 Button { Task { await markRead([item.id]) } } label: {
                     Label("Mark as read", systemImage: "checkmark.circle")
                 }
-                .buttonStyle(.bordered)
+                .borderedButton()
                 .disabled(busy)
             }
         }
         #else
-        Group {
+        // 4.45.0 (IP1), as on the Mac: the alert is one stop (new or read, the message and when;
+        // a double-tap opens it), and an unread alert has a visible Mark as read button after
+        // it. Marking one alert read was only on the Actions rotor, which keeps it as a shortcut.
+        VStack(alignment: .leading, spacing: 6) {
             if target != nil || webURL != nil {
+                // Plain, so only this part of the row opens it: the row has a second button.
                 Button { open(item, target: target, webURL: webURL) } label: { content }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(spoken)
+                    .helpInLabel(target != nil ? "Opens the matching screen." : "Opens the website page in the app.", label: spoken,
+                                 inputLabels: [item.message, spoken])
+                    .accessibilityActions {
+                        if item.unread && !busy { Button("Mark as read") { Task { await markRead([item.id]) } } }
+                    }
             } else {
                 // An alert that opens nothing is a plain row (4.30.0), not a disabled button:
                 // that dimmed its text below the app's contrast and VoiceOver called it "dimmed".
                 content
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spoken)
+                    .accessibilityActions {
+                        if item.unread && !busy { Button("Mark as read") { Task { await markRead([item.id]) } } }
+                    }
             }
-        }
-        // One stop: new or read, the message and when; opening and marking read are its actions.
-        .accessibilityElement(children: VoiceOverRows.children)
-        .accessibilityLabel(spoken)
-        .accessibilityHint(target != nil ? "Opens the matching screen." : (webURL != nil ? "Opens the website page in the app." : ""))
-        .accessibilityAddTraits(target != nil || webURL != nil ? .isButton : [])
-        .accessibilityActions {
-            if target != nil || webURL != nil { Button("Open") { open(item, target: target, webURL: webURL) } }
-            if item.unread { Button("Mark as read") { Task { await markRead([item.id]) } } }
+            if item.unread {
+                Button { Task { await markRead([item.id]) } } label: {
+                    Label("Mark as read", systemImage: "checkmark.circle")
+                }
+                .borderedButton()
+                .controlSize(.largeTarget)   // at least 44 points tall
+                .disabled(busy)
+                // Named with its alert: every unread row has the same button.
+                .accessibilityLabel("Mark as read: \(item.message)")
+                .accessibilityInputLabels(["Mark as read"])
+            }
         }
         #endif
     }

@@ -43,7 +43,7 @@ fun TrainingListScreen(api: Api, nav: NavHostController) {
             // 4.36.0: every module not done counts, renewals too, as the website's.
             Text(trainingCountText(list.map { it.optString("state") }))
             list.forEach { m ->
-                ListRow(listOf(m.optString("title"), if (m.optString("state") == "needed") "To take: " + m.optString("why").lowercase() else m.optString("why")),
+                ListRow(listOf(m.optString("title"), if (m.optString("state") == "needed") "To take: " + m.optString("why").replaceFirstChar { it.lowercase() } else m.optString("why")),
                     action = "open it", onClick = { nav.navigate("trainingTake/${m.optInt("id")}") })
             }
         }
@@ -59,6 +59,8 @@ fun TrainingTakeScreen(api: Api, nav: NavHostController, id: Int) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // 4.45.0 (3.3.6): once a question is answered, Back asks before the answers are discarded (the route is in FormScreen).
+    val edits = LocalFormEdits.current
     Show(state, "the training") { m ->
         val qs = m.optJSONArray("questions").objects()
         if (answers.size != qs.size) answers = List(qs.size) { -1 }
@@ -74,8 +76,8 @@ fun TrainingTakeScreen(api: Api, nav: NavHostController, id: Int) {
                 val opts = q.optJSONArray("options")
                 androidx.compose.foundation.layout.Column(Modifier.selectableGroup()) {
                     for (o in 0 until (opts?.length() ?: 0)) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = answers.getOrNull(i) == o, role = Role.RadioButton,
-                            onClick = { answers = answers.toMutableList().also { it[i] = o } }), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).focusRingRow().selectable(selected = answers.getOrNull(i) == o, role = Role.RadioButton,
+                            onClick = { edits?.dirty = true; answers = answers.toMutableList().also { it[i] = o } }), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = answers.getOrNull(i) == o, onClick = null)
                             Text(opts!!.optString(o), modifier = Modifier.padding(start = 8.dp))
                         }
@@ -97,17 +99,20 @@ fun TrainingTakeScreen(api: Api, nav: NavHostController, id: Int) {
                     try {
                         val r = api.call("submit_training", body = JSONObject().put("id", id).put("version", m.optInt("version")).put("text_hash", m.optString("text_hash"))
                             .put("answers", JSONArray(answers)))
-                        if (r.optBoolean("passed")) { Flash.pending = r.optString("message"); api.refreshMe(); nav.popBackStack() }
+                        if (r.optBoolean("passed")) { edits?.dirty = false; Flash.pending = r.optString("message"); api.refreshMe(); nav.popBackStack() }
                         else { wrong = r.optJSONArray("wrong").let { a -> List(a?.length() ?: 0) { a!!.optInt(it) } }; notice = r.optString("message") }
                     } catch (e: ApiException) {
                         error = e.message
-                        if (e.status == 409) { answers = emptyList(); wrong = emptyList(); state.reload() }
+                        if (e.status == 409) { edits?.dirty = false; answers = emptyList(); wrong = emptyList(); state.reload() }
                     } finally { busy = false }
                 }
             }
         }
     }
 }
+
+/** 4.45.0: what Back asks about on a training with answers chosen ("Discard your answers to this training?"). */
+const val TRAINING_ANSWERS_WHAT = "your answers to this training"
 
 /** My credentials (4.16.0): your certifications and checks, with expiry dates. */
 @Composable

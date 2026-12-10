@@ -31,10 +31,19 @@ class MainActivity : FragmentActivity() {
     // 4.39.0: the website's answer to Sign in with Microsoft, forwarded by MicrosoftCallbackActivity.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         receive(intent)
     }
 
     private fun receive(intent: Intent?) {
+        // 4.45.0: a launcher shortcut or a tapped reminder asks for a screen; it opens only once the app is
+        // signed in and unlocked (RootScreen). Read once: a turned phone does not go there again.
+        if (intent?.action == AppDestinations.ACTION_OPEN) {
+            AppDestinations.request(intent.getStringExtra(AppDestinations.EXTRA))
+            intent.getStringExtra(AppDestinations.EXTRA)?.let { AppDestinations.used(this, it) }
+            intent.removeExtra(AppDestinations.EXTRA)
+            return
+        }
         if (intent?.action != Intent.ACTION_VIEW) return
         intent.data?.let { MicrosoftSignIn.received(api, it.toString()) }
     }
@@ -47,6 +56,8 @@ class MainActivity : FragmentActivity() {
     // 4.34.0: the app lock counts the time away, and locks again before anything is drawn on return.
     override fun onStart() {
         super.onStart()
+        // 4.45.0: news of a session recording is said on the open screen while the app is in front, by a notification otherwise.
+        AppFront.started = true
         lock.cameBack(api.isSignedIn || api.reauthRequired)
     }
 
@@ -59,6 +70,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations) AppFront.started = false
         if (!isChangingConfigurations) lock.wentAway()
         if (!isChangingConfigurations && MicrosoftSignIn.pending != null) MicrosoftSignIn.leftApp = true
     }

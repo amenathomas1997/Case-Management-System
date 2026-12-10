@@ -43,7 +43,7 @@ function closure_followup_record(int $id, int $clientId, ?int $employed, ?int $u
     $dq = db()->prepare("SELECT due_on FROM closure_followups WHERE id = ? AND client_id = ? AND status = 'Pending'");
     $dq->execute([$id, $clientId]);
     $dueOn = $dq->fetchColumn();
-    if ($dueOn !== false && (string)$dueOn > date('Y-m-d')) return 'That follow-up is not due until ' . fmt_date((string)$dueOn) . '.';
+    if ($dueOn !== false && (string)$dueOn > date('Y-m-d')) return 'That follow-up is not due until ' . fmt_date_words((string)$dueOn) . '.';
     $u = db()->prepare("UPDATE closure_followups SET status = 'Completed', still_employed = ?, still_using_tech = ?, independent = ?, needs_service = ?, notes = ?,
         completed_at = NOW(), completed_by = ? WHERE id = ? AND client_id = ? AND status = 'Pending' AND due_on <= CURDATE()");
     $u->execute([$employed, $usingTech, $independent, $needsService, $notes !== '' ? $notes : null, $actor, $id, $clientId]);
@@ -80,7 +80,7 @@ function closure_followup_message(?int $needs): string {
 function outcome_survey_send_now(int $clientId, int $actor): array {
     $open = db()->prepare("SELECT sent_at FROM surveys WHERE client_id = ? AND completed_at IS NULL AND sent_at > DATE_SUB(NOW(), INTERVAL 30 DAY) ORDER BY id DESC LIMIT 1");
     $open->execute([$clientId]);
-    if ($was = $open->fetchColumn()) return ['status' => 'pending', 'message' => 'A survey was emailed on ' . fmt_date((string)$was) . ' and is not answered yet. Enter the answers by phone instead, or wait for the reminder.'];
+    if ($was = $open->fetchColumn()) return ['status' => 'pending', 'message' => 'A survey was emailed on ' . fmt_date_words((string)$was) . ' and is not answered yet. Enter the answers by phone instead, or wait for the reminder.'];
     $GLOBALS['mail_last_outcome'] = null;
     if (send_outcome_survey($clientId)) {
         audit($actor, 'survey.send', 'client', $clientId, 'outcome survey emailed');
@@ -108,8 +108,8 @@ function after_closure_state(int $clientId, string $status): ?array {
     $yn = fn($v) => $v === null ? null : (int)$v === 1;
     $surveys = [];
     foreach ($surveysHere as $sv) {
-        $text = $sv['completed_at'] ? 'Answered ' . fmt_date($sv['completed_at']) . (($sv['channel'] ?? 'Email') === 'Phone' ? ' by phone' : '') . ': satisfaction ' . (int)$sv['satisfaction'] . ' of 10, goals met ' . (int)$sv['goals_met'] . ' of 10' . ($sv['comments'] ? '. "' . $sv['comments'] . '"' : '')
-            : 'Emailed ' . fmt_date($sv['sent_at']) . ', not answered yet' . (!empty($sv['reminded_at']) ? ' (reminder sent ' . fmt_date($sv['reminded_at']) . ')' : '');
+        $text = $sv['completed_at'] ? 'Answered ' . fmt_date_words($sv['completed_at']) . (($sv['channel'] ?? 'Email') === 'Phone' ? ' by phone' : '') . ': satisfaction ' . (int)$sv['satisfaction'] . ' of 10, goals met ' . (int)$sv['goals_met'] . ' of 10' . ($sv['comments'] ? '. "' . $sv['comments'] . '"' : '')
+            : 'Emailed ' . fmt_date_words($sv['sent_at']) . ', not answered yet' . (!empty($sv['reminded_at']) ? ' (reminder sent ' . fmt_date_words($sv['reminded_at']) . ')' : '');
         $surveys[] = ['id' => (int)$sv['id'], 'sent_at' => $sv['sent_at'], 'completed_at' => $sv['completed_at'], 'channel' => (string)($sv['channel'] ?? 'Email'),
             'satisfaction' => $sv['satisfaction'] !== null ? (int)$sv['satisfaction'] : null, 'goals_met' => $sv['goals_met'] !== null ? (int)$sv['goals_met'] : null,
             'comments' => $sv['comments'], 'reminded_at' => $sv['reminded_at'] ?? null, 'text' => $text];
@@ -119,11 +119,11 @@ function after_closure_state(int $clientId, string $status): ?array {
     foreach ($closeFus as $fu) {
         $label = (int)$fu['interval_days'] . '-day check';
         if ($fu['status'] !== 'Pending') {
-            $text = $label . ', recorded ' . fmt_date($fu['completed_at']) . ($fu['by_name'] ? ' by ' . $fu['by_name'] : '') . ': still employed ' . $ynOut($fu['still_employed'])
+            $text = $label . ', recorded ' . fmt_date_words($fu['completed_at']) . ($fu['by_name'] ? ' by ' . $fu['by_name'] : '') . ': still employed ' . $ynOut($fu['still_employed'])
                 . '; still using the technology ' . $ynOut($fu['still_using_tech']) . '; independent ' . $ynOut($fu['independent']) . '; needs more service ' . $ynOut($fu['needs_service']) . '.'
                 . ($fu['notes'] ? ' ' . $fu['notes'] : '');
         } else {
-            $text = $label . ', due ' . fmt_date($fu['due_on']) . '.';
+            $text = $label . ', due ' . fmt_date_words($fu['due_on']) . '.';
         }
         $followups[] = ['id' => (int)$fu['id'], 'interval_days' => (int)$fu['interval_days'], 'label' => $label, 'due_on' => (string)$fu['due_on'], 'status' => (string)$fu['status'],
             'due_now' => $fu['status'] === 'Pending' && (string)$fu['due_on'] <= $today, 'completed_at' => $fu['completed_at'], 'by_name' => $fu['by_name'],

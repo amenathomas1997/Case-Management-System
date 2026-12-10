@@ -72,7 +72,7 @@ const CMS_NUMBERS = [
     'release_valid_days' => ['A signed release of information lasts this many days', 365, 30, 3650],
     // 4.6.0
     'session_reminder_days' => ['Remind clients and staff of a session this many days ahead (one reminder per session)', 1, 1, 7],
-    'at_reminder_days' => ['Remind staff of AT service deadlines this many days ahead', 7, 1, 60],
+    'at_reminder_days' => ['Remind staff of assistive technology service deadlines this many days ahead', 7, 1, 60],
     'doc_audit_note_days' => ['Documentation review: look at case notes from the last this many days', 60, 7, 365],
     'doc_audit_activity_days' => ['Documentation review: sessions and goal progress count from the last this many days', 30, 7, 365],
 ];

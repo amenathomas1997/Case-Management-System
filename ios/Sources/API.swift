@@ -1215,6 +1215,9 @@ struct MeResponse: Decodable {
     /// Session recording (4.40.0): whether staff may record, whether the spoken notice is said and
     /// how many days recordings are kept on the phone; nil from an older server.
     var recording: RecordingSettings?
+    /// Whether this person is offered practice quizzes (4.45.0 round 1); nil from a server that
+    /// does not say, where the app asks by permission and version as before.
+    var quizzesEnabled: Bool?
 }
 
 var serviceTypes: [String] { FormOptions.list("service_types", ["Assistive Technology", "Rehab Teaching", "Counseling", "Pre-ETS", "Other"]) }
@@ -1767,6 +1770,9 @@ final class API: ObservableObject {
     @Published var aiFeatures: [String] = []
     /// Whether client identifiers are stripped before AI requests (4.34.0 me); nil when not said.
     @Published var aiRedaction: Bool?
+    /// Whether the server offers this person practice quizzes ("me": quizzes_enabled); nil
+    /// until it says, and from a server that does not.
+    @Published var quizzesEnabled: Bool?
     /// The agreements and training to finish before client records open (4.16.0).
     @Published var accessHold: [String] = []
     /// The website's release (4.0.0), to say when this app is older than it.
@@ -1786,12 +1792,11 @@ final class API: ObservableObject {
               let aMajor = Int(app.split(separator: ".").first ?? ""), sMajor > aMajor else { return nil }
         return "The website is version \(server) and this app is \(app). Please update the app to use everything the website offers."
     }
+    /// 4.45.0: the voice assistant is offered on the Mac too (4.41.0 held it back there because
+    /// macOS VoiceOver does not say when an announcement has finished: SpeechController now
+    /// waits an estimated time on the Mac, as the Android app does).
     func aiHas(_ key: String) -> Bool {
-        #if os(macOS)
-        // 4.41.0: the voice assistant is iPhone only (it waits on VoiceOver's iOS announcements).
-        if key == "voice" { return false }
-        #endif
-        return aiEnabled && aiFeatures.contains(key)
+        aiEnabled && aiFeatures.contains(key)
     }
     /// The website is this release or newer (4.37.0: screens an older server has no actions for
     /// are hidden there). False while the version is not known.
@@ -1850,6 +1855,7 @@ final class API: ObservableObject {
             aiEnabled = me.aiEnabled ?? false
             aiFeatures = me.aiFeatures ?? []
             aiRedaction = me.aiRedaction
+            quizzesEnabled = me.quizzesEnabled
             accessHold = me.accessHold ?? []
             serverVersion = me.serverVersion
             org = me.org
@@ -1907,10 +1913,18 @@ final class API: ObservableObject {
     /// reply, reported as one so the assistant can offer a retry with the same key.
     private static func waitsOnAI(_ action: String, body: [String: Any]?) -> Bool {
         action.hasPrefix("ai_") || action == "at_ai_draft" || action == "workflow_briefing" || body?["ai_draft"] != nil
+            || action == "quiz_ai_draft"   // 4.45.0: a practice quiz, or one question, drafted by AI
             || (action == "voice_command" && body?["do"] == nil)
     }
     private static let aiTimeout: TimeInterval = 100
-    private static let aiTimedOut = APIError.server("The AI service took too long to answer. Try again.")
+    private static let aiTimedOutMessage = "The AI service took too long to answer. Try again."
+    private static let aiTimedOut = APIError.server(aiTimedOutMessage)
+    /// Whether `error` is the app's own time limit on an AI request (round 2, IOS2-15). The
+    /// server may still finish such a request: a caller that sends a retry key keeps it.
+    static func isAITimeout(_ error: Error) -> Bool {
+        if case APIError.server(let message) = error { return message == aiTimedOutMessage }
+        return false
+    }
 
     /// Sends one request with the current session. A 401 (the session expired or was revoked)
     /// asks for sign-in above the open screens and waits for it; once the same account is signed
@@ -2138,6 +2152,7 @@ final class API: ObservableObject {
             case "log_hours": return "Hours"
             case "save_followup": return "Device follow-up"
             case "check_in_session": return "Session check-in"
+            case "complete_session": return "Session completed with no signal"
             case "sign_in_person": return "Signed in person with no signal"
             default: return "Entry"
             }
@@ -2181,6 +2196,15 @@ final class API: ObservableObject {
                 if let v = value("satisfaction") { lines.append("Satisfaction: \(v) of 5") }
                 if let v = value("barriers") { lines.append("Barriers: \(v)") }
                 if let v = value("notes") { lines.append("Notes: \(v)") }
+            case "complete_session":
+                // 4.45.0: a session completed with no signal. The drawn signature is not text:
+                // it is only said whether one was drawn.
+                lines.append(label)
+                if let v = value("hours") { lines.append("Hours: \(v)") }
+                if let v = value("mileage"), v != "0" { lines.append("Mileage: \(v)") }
+                if let v = value("rsa_category") { lines.append("Service delivered: \(v)") }
+                if let v = value("signed_name") { lines.append("Client's typed name: \(v)") }
+                lines.append(value("signature_b64") == nil ? "No drawn signature" : "With the client's drawn signature")
             case "sign_in_person":
                 // 4.26.0: signed in person with no signal. The drawn signature is not text: it is
                 // only said whether one was drawn.
@@ -2533,6 +2557,37 @@ final class API: ObservableObject {
     }
     #endif
 
+    // MARK: Administration (4.45.0)
+
+    /// This app session's proof of identity for administration, as the server told its id once
+    /// (AdminAPI.swift sends it, with the admin_ actions only, in a header). Memory only: it is
+    /// in no store, draft, kept copy, setting, saved state or log. It is dropped when the app
+    /// locks, at sign-out, when the session ends, and when the server says nothing is proved.
+    /// Without it the server treats nothing as proved, so the proof is simply asked again.
+    private(set) var adminProofId: String?
+    /// Counts the times the proof was dropped from outside a request (a lock, a sign-out): an
+    /// answer that arrives after one of those never brings an id back.
+    private(set) var adminProofDrops = 0
+
+    /// Forgets the proof of identity (the app locked, signed out, or its session ended).
+    func dropAdminProof() {
+        adminProofId = nil
+        adminProofDrops += 1
+    }
+
+    /// Holds the id an administration answer left (nil: none), unless the proof was dropped
+    /// since that request was sent (`sentAt`: adminProofDrops then).
+    func keepAdminProof(_ id: String?, sentAt drops: Int) {
+        adminProofId = drops == adminProofDrops ? id : nil
+    }
+
+    /// Where the note of an install or restore this device started is kept (AdminUpdateStarted:
+    /// the step, the version, the time and the account's number, nothing else).
+    nonisolated static let adminUpdateKey = "adminUpdateStarted"
+    func clearAdminUpdateStarted() {
+        UserDefaults.standard.removeObject(forKey: API.adminUpdateKey)
+    }
+
     func clearIdentity() {
         // Nothing a previous session downloaded for preview may outlive it.
         PreviewStore.sweep()
@@ -2551,6 +2606,10 @@ final class API: ObservableObject {
         // Nor the previous account's session reminders (4.27.0).
         LocalNotifications.shared.clearScheduled()
         expiredNotice = nil
+        // 4.45.0: the proof of identity for administration goes with the session, and the note of
+        // an install this account started from here goes with the account.
+        dropAdminProof()
+        clearAdminUpdateStarted()
         token = ""
         userName = ""
         userId = 0
@@ -2558,7 +2617,7 @@ final class API: ObservableObject {
         permsLoaded = false
         scoped = false
         aiEnabled = false
-        aiFeatures = []; aiRedaction = nil
+        aiFeatures = []; aiRedaction = nil; quizzesEnabled = nil
         accessHold = []
         org = nil
         recording = nil
@@ -2576,6 +2635,7 @@ final class API: ObservableObject {
     /// a refused write is sent again afterwards (see send). Without one: back to Sign in, which
     /// says why. A 401 is answered before the action runs, so nothing from it was saved.
     func expireSession() {
+        dropAdminProof()    // 4.45.0: a proof of identity belongs to the session that ended
         if userId > 0, !token.isEmpty {
             if !reauthRequired { reauthRequired = true }
             return
@@ -2745,6 +2805,26 @@ extension Color {
     /// quaternary tile over #F2F2F7) and #D1D1D6 in dark (11.2:1 on #1C1C1E, 7.5:1 on #3A3A3C).
     /// Keep .secondary / .tertiary for decorative glyphs only.
     static let secondaryText = Color("CMSSecondaryText")
+}
+
+extension ShapeStyle where Self == AnyShapeStyle {
+    /// The fill of a dashboard tile, a row that opens a screen and other quiet panels.
+    /// 4.45.0 (iPhone AAA): on the iPhone the system's own quaternary fill colour, named, not
+    /// `.quaternary`: under the app's `.foregroundStyle(.primary, Color.secondaryText)` the
+    /// hierarchical `.quaternary` was drawn as Color.secondaryText itself (#45454F in light),
+    /// so a tile was dark grey with black text on it (about 2:1) and its caption, in the same
+    /// grey, could not be seen (1:1). With this fill black text is 19:1 and the caption
+    /// 8.7:1 in light; white 14:1 and the caption 9.3:1 on a dark tile. The Mac as before.
+    static var tileFill: AnyShapeStyle {
+        #if os(macOS)
+        AnyShapeStyle(.quaternary)
+        #else
+        AnyShapeStyle(Color(uiColor: .quaternarySystemFill))
+        #endif
+    }
+}
+
+extension Color {
     /// A text field's outline: 4.5:1 or more against the screen in both appearances (WCAG 1.4.11).
     static let fieldBorder = Color("CMSFieldBorder")
     /// ErrorBanner's fill (#9B1C1C): white text on it is 8.2:1 in both appearances.
@@ -2755,12 +2835,49 @@ extension Color {
     /// A fill that stays navy in both appearances, for white text drawn on it (chat bubbles,
     /// badges): 10.4:1 either way.
     static let brandFill = Color(red: 30/255, green: 58/255, blue: 138/255)
-    /// Red for small warning text that stays readable at 7:1: #9B1C1C in light mode (8.2:1 on
-    /// white, 7.3:1 on #F2F2F7, as ErrorBanner's fill) and #FF9A92 in dark mode (8.3:1 on a
-    /// #1C1C1E row). System red caption text is about 3.5:1.
-    static let alertRed = Color(UIColor { traits in
+    /// A fill that stays dark teal (#074A44) in both appearances, for white text drawn on it (a
+    /// swipe button): 10.14:1 either way. 4.45.0 (IP3): Color.brandTeal is the light #5EEAD4 in
+    /// the dark appearance, where white words on it were 1.48:1.
+    static let tealFill = Color(red: 7/255, green: 74/255, blue: 68/255)
+    #if !os(macOS)
+    /// The track of an "on" switch on the iPhone (4.45.0, IP9; BrandSwitchStyle). Light: the
+    /// brand navy #1E3A8A, as before (the white knob on it 10.36:1; the track 10.36:1 on a
+    /// white row). Dark: #5584E8 (the white knob on it 3.59:1; the track 4.74:1 on a #1C1C1E
+    /// row and 3.88:1 on a #2C2C2E sheet row); the tint's #C2D0FB left the knob at 1.53:1.
+    static let switchOn = Color(UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 255/255, green: 154/255, blue: 146/255, alpha: 1)
+            ? UIColor(red: 85/255, green: 132/255, blue: 232/255, alpha: 1)
+            : UIColor(red: 30/255, green: 58/255, blue: 138/255, alpha: 1)
+    })
+    /// The words and symbol of a destructive button on the iPhone (4.45.0, IP2 and IP8;
+    /// destructiveTint): #6B1212 in light, #FFC2BC in dark. A bordered button draws its fill
+    /// from its tint (18% of it in light, 25% in dark, measured in the simulator), and
+    /// destructiveTint gives it the dark red #9B1C1C as tint in both appearances, so the words
+    /// stay at 7:1 or more on that fill as well as on a plain row.
+    static let destructiveLabel = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 194/255, blue: 188/255, alpha: 1)
+            : UIColor(red: 107/255, green: 18/255, blue: 18/255, alpha: 1)
+    })
+    #endif
+    /// Red for small warning text that stays readable at 7:1: #9B1C1C in light mode (8.15:1 on
+    /// white, 7.30:1 on #F2F2F7, as ErrorBanner's fill) and, in dark mode, #FFB0A9 (9.75:1 on a
+    /// #1C1C1E row, 7.99:1 on a #2C2C2E row inside a sheet, 12.04:1 on black). System red
+    /// caption text is about 3.5:1.
+    /// 4.45.0 (IP8): the iPhone's dark value was #FF9A92, 8.34:1 on a #1C1C1E row but 6.83:1
+    /// on the #2C2C2E rows of a sheet.
+    /// 4.45.0 (MC12): the Mac's forms and sheets sit on the window background (about #ECECEC,
+    /// #323232 in dark mode), where those were 6.9:1 and 6.3:1: the Mac uses #8C1818 (7.9:1 on
+    /// #ECECEC, 9.3:1 on white) and #FFB0A9 (7.4:1 on #323232, 9.6:1 on #1E1E1E).
+    static let alertRed = Color(UIColor { traits in
+        #if os(macOS)
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 176/255, blue: 169/255, alpha: 1)
+            : UIColor(red: 140/255, green: 24/255, blue: 24/255, alpha: 1)
+        #else
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 176/255, blue: 169/255, alpha: 1)
             : UIColor(red: 155/255, green: 28/255, blue: 28/255, alpha: 1)
+        #endif
     })
 }

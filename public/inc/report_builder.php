@@ -279,6 +279,10 @@ function report_extra_sections(array $t, array $progressNotes, array $attendance
         foreach ($attendance as $a) if ($a['status'] !== 'Completed') $lines[] = fmt_date(substr((string)$a['start_at'], 0, 10)) . ': ' . ($a['status'] === 'No Show' ? 'missed' : 'cancelled');
         $out[] = ['attendance', 'Attendance' . ($since ? ' this period' : ''), $lines];
     }
+    // Practice quizzes the client answered in the portal (4.45.0): title, latest score and date.
+    if (function_exists('quiz_report_lines') && ($quizLines = quiz_report_lines((int)$t['id'], $since))) {
+        $out[] = ['quizzes', 'Practice quizzes' . ($since ? ' this period' : ''), $quizLines];
+    }
     if ($barriers !== '') $out[] = ['barriers', 'Barriers', preg_split('/\R+/', $barriers)];
     if ($recommend !== '') $out[] = ['recommend', 'Recommendations', preg_split('/\R+/', $recommend)];
     if ($final) {

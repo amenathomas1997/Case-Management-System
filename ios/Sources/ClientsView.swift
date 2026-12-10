@@ -125,8 +125,12 @@ struct ClientsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(client.name).font(.body.weight(.semibold))
                             Text(client.status).font(.callout).foregroundStyle(Color.secondaryText)
+                            // 4.45.0: the phone number, as the Android app's list (the server sends it).
+                            if let phone = client.phone?.trimmingCharacters(in: .whitespaces), !phone.isEmpty {
+                                Text(phone).font(.callout).foregroundStyle(Color.secondaryText)
+                            }
                         }
-                        // One item: "Ana Diaz, Active".
+                        // One item: "Ana Diaz, Active, 555 0100".
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -155,11 +159,16 @@ struct ClientsView: View {
                 Button { addClient() } label: {
                     Label("Add client", systemImage: "person.badge.plus")
                 }
+                .macHelp("Add client")
                 .disabled(offlineSince != nil)
             }
+            // The Actions menu (4.45.0, MC9): Filters by name, without the toolbar.
+            .macCommands(filters == nil ? [] : [
+                MacCommand(filtersLabel, enabled: offlineSince == nil) { showingFilters = true },
+            ])
             #if os(macOS)
-            // File › New Client (Command-N) while the list is in front.
-            .macNewCommand("New Client", enabled: offlineSince == nil) { addClient() }
+            // File › Add Client (Command-N), named as its button (W10), while the list is in front.
+            .macNewCommand("Add Client", enabled: offlineSince == nil) { addClient() }
             #endif
             .sheet(isPresented: $showingNewClient, onDismiss: announceSheetResult) {
                 ClientEditSheet(existing: nil) { _, message in
@@ -287,10 +296,9 @@ struct ClientFiltersSheet: View {
                     ForEach(choices.statuses, id: \.self) { Text($0).tag($0) }
                 }
                 if !choices.whoChoices.isEmpty {
-                    Picker("Caseload", selection: $who) {
+                    HelpedPicker("Caseload", errorName: "Caseload", selection: $who) {
                         ForEach(choices.whoChoices, id: \.value) { Text($0.label).tag($0.value) }
                     }
-                    .errorField("Caseload")
                 }
                 Picker("Client type", selection: $type) {
                     Text("All types").tag("")
@@ -352,6 +360,8 @@ struct ClientFiltersSheet: View {
 /// the Mac opens only when asked, with one navigationDestination on the record's list.
 enum ClientRoute: Hashable {
     case signatures, scored, competency, history, timeline
+    /// 4.45.0: the client's messages and the AI case briefing, opened from the record.
+    case messages, briefing
     case aiRecommend, remediate, intake, progressReview
     case track(Int)
 }
@@ -390,6 +400,8 @@ struct ClientDetailView: View {
     /// Whether the client's email is confirmed (clients.email_verified; nil from a server
     /// that does not report it), for the edit form.
     @State private var emailVerified: Bool?
+    /// 4.45.0: the record's counselor_verified, for the edit form's confirmation and the tick.
+    @State private var counselorVerified: Bool?
     /// Bumped by every reload of the record: an older-notes page fetched against the list as
     /// it was before is dropped instead of being appended at the wrong place.
     @State private var notesGeneration = 0
@@ -501,7 +513,9 @@ struct ClientDetailView: View {
         let c = detail.client
         if let v = c.vrCaseNumber, !v.isEmpty { LabeledContent("VR case number", value: v) }
         if let g = c.ipeGoal, !g.isEmpty { LabeledContent("IPE goal", value: g) }
-        if let d = c.ipeDate, !d.isEmpty { LabeledContent("IPE date", value: formatDate(d)) }
+        // 4.45.0: with the day the plan was amended, as the Android app and the website.
+        if let d = c.ipeDate, !d.isEmpty { LabeledContent("IPE date", value: ClientParity.ipeDateText(date: d, amendedOn: c.ipeAmendedOn)) }
+        if detail.extras.preferredLanguage == "es" { LabeledContent("Preferred language", value: "Spanish") }
         if let a = c.counselorAgency, !a.isEmpty { LabeledContent("Counselor agency", value: a) }
         if let gEmail = c.guardianEmail, !gEmail.isEmpty {
             if let url = mailtoURL(gEmail) {
@@ -571,11 +585,17 @@ struct ClientDetailView: View {
                     }
                     contactExtras(detail.client)
                     if let counselorEmail = detail.client.counselorEmail, !counselorEmail.isEmpty {
+                        // 4.45.0: one still waiting for staff to confirm it says so (no reports go to it).
+                        let shown = counselorEmail + (counselorVerified == false ? ", not confirmed" : "")
                         if let url = mailtoURL(counselorEmail) {
-                            Link(destination: url) { LabeledContent("Counselor email", value: counselorEmail) }
+                            Link(destination: url) { LabeledContent("Counselor email", value: shown) }
                         } else {
-                            LabeledContent("Counselor email", value: counselorEmail)
+                            LabeledContent("Counselor email", value: shown)
                         }
+                    }
+                    // 4.45.0: the client's messages from their record, as the Android app's Message button.
+                    OpenRow(value: ClientRoute.messages) {
+                        Label("Message \(detail.client.name)", systemImage: "bubble.left.and.bubble.right")
                     }
                     if let guardian = detail.client.guardianName, !guardian.isEmpty {
                         LabeledContent("Guardian", value: guardian)
@@ -624,17 +644,19 @@ struct ClientDetailView: View {
                         // 4.37.0 (S15): client.php's "Record consent withdrawn", for the signed
                         // consent the page shows (its id is sent, so a changed one is refused).
                         if c.state == "Signed", consentSignedId != nil {
-                            Button("Record consent withdrawn", role: .destructive) { confirmingConsentWithdraw = true }
+                            Button("Record consent withdrawn", role: .destructive) { confirmingConsentWithdraw = true }.destructiveTint()
                                 .disabled(recordsBusy)
+                                // Asked by the button itself (on the Section every row of
+                                // "Guardian consent" carried the dialog: round 1, IC-1).
+                                .confirmationDialog(consentWithdrawTitle(name: c.signedName ?? "the guardian", date: formatDate(c.signedAt)),
+                                                    isPresented: $confirmingConsentWithdraw, titleVisibility: .visible) {
+                                    Button("Record consent withdrawn", role: .destructive) { Task { await withdrawConsent() } }
+                                    Button("Cancel", role: .cancel) {}
+                                } message: {
+                                    Text("The consent stops counting as current, and a new one can then be requested.")
+                                }
                         }
                         actionErrorRow("consent")
-                    }
-                    .confirmationDialog(consentWithdrawTitle(name: c.signedName ?? "the guardian", date: formatDate(c.signedAt)),
-                                        isPresented: $confirmingConsentWithdraw, titleVisibility: .visible) {
-                        Button("Record consent withdrawn", role: .destructive) { Task { await withdrawConsent() } }
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text("The consent stops counting as current, and a new one can then be requested.")
                     }
                 }
 
@@ -653,7 +675,9 @@ struct ClientDetailView: View {
                         Button("Cancel", role: .cancel) {}
                     }
                     if detail.portalLink?.state == "active" {
-                        Button("Turn off portal link", role: .destructive) { confirmingPortalOff = true }
+                        // 4.45.0: only with the clients permission, as the Android app.
+                        if api.can("clients") {
+                        Button("Turn off portal link", role: .destructive) { confirmingPortalOff = true }.destructiveTint()
                             .disabled(recordsBusy)
                             .confirmationDialog("Turn off \(detail.client.name)'s portal link?", isPresented: $confirmingPortalOff, titleVisibility: .visible) {
                                 Button("Turn off portal link", role: .destructive) { Task { await revokePortalLink() } }
@@ -661,10 +685,11 @@ struct ClientDetailView: View {
                             } message: {
                                 Text("Every link already sent stops working.")
                             }
+                        }
                     }
                     actionErrorRow("portal")
                     // 4.37.0 (S14): the website's letters, filled in from the record.
-                    if detail.extras.supports425 && api.serverAtLeast(4, 37) {
+                    if detail.extras.supports425 && api.serverAtLeast(4, 37) && api.can("clients") {
                         Button { confirmation = nil; writingLetter = true } label: { Label("Write a letter", systemImage: "envelope.open") }
                     }
                 }
@@ -676,8 +701,8 @@ struct ClientDetailView: View {
                         ScopedForEach("release", detail.releases) { r in
                             Text(r.text ?? r.summary).font(.callout)
                             // 4.37.0 (S15): a visible button after the release's line.
-                            if r.canWithdraw {
-                                Button("Record withdrawn: \(r.recipientName)", role: .destructive) { withdrawingRelease = r }
+                            if r.canWithdraw && api.can("clients") {
+                                Button("Record withdrawn: \(r.recipientName)", role: .destructive) { withdrawingRelease = r }.destructiveTint()
                                     .disabled(recordsBusy)
                             }
                         }
@@ -695,13 +720,16 @@ struct ClientDetailView: View {
                 if let notice = detail.privacyNotice {
                     HeadedSection("Privacy notice") {
                         Text(notice.text)
-                        Picker("Privacy notice given", selection: $privacyHow) {
-                            Text("Choose how").tag("")
-                            ForEach(detail.privacyNoticeMethods ?? ["In person", "By email", "By mail", "In the portal", "Read aloud by phone"], id: \.self) { Text($0).tag($0) }
+                        // 4.45.0: recorded only by staff who may change client records (as the Android app).
+                        if api.can("clients") {
+                            Picker("Privacy notice given", selection: $privacyHow) {
+                                Text("Choose how").tag("")
+                                ForEach(detail.privacyNoticeMethods ?? ["In person", "By email", "By mail", "In the portal", "Read aloud by phone"], id: \.self) { Text($0).tag($0) }
+                            }
+                            actionErrorRow("privacy")
+                            Button(recordsBusy ? "Recording…" : "Record notice given") { Task { await recordPrivacyNotice() } }
+                                .disabled(recordsBusy)
                         }
-                        actionErrorRow("privacy")
-                        Button(recordsBusy ? "Recording…" : "Record notice given") { Task { await recordPrivacyNotice() } }
-                            .disabled(recordsBusy)
                     }
                 }
 
@@ -729,8 +757,12 @@ struct ClientDetailView: View {
                     }
                 }
 
-                if api.aiEnabled && (api.aiHas("recommend") || api.aiHas("intake") || api.aiHas("progress") || api.aiHas("remediate")) {
+                if api.aiEnabled && (api.aiHas("recommend") || api.aiHas("intake") || api.aiHas("progress") || api.aiHas("remediate") || ClientParity.offersBriefing(api)) {
                     HeadedSection("AI tools") {
+                        // 4.45.0: the Action center's briefing, for this client, as the Android app's button.
+                        if ClientParity.offersBriefing(api) {
+                            OpenRow(value: ClientRoute.briefing) { Label("AI case briefing", systemImage: "doc.text.magnifyingglass") }
+                        }
                         if api.aiHas("recommend") { OpenRow(value: ClientRoute.aiRecommend) { Label("Assistive technology recommendations", systemImage: "lightbulb") } }
                         // 4.37.0 (S25): remediation aimed at this client's preferred format.
                         if api.aiHas("remediate") {
@@ -749,7 +781,8 @@ struct ClientDetailView: View {
                             OpenRow(value: ClientRoute.track(track.id)) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(track.title).font(.body.weight(.semibold))
-                                    Text("Authorization \(track.authNumber) · \(track.status)")
+                                    // 4.45.0: with the day the authorization ends.
+                                    Text(ClientParity.trackRowLine(authNumber: track.authNumber, status: track.status, expiration: track.expirationDate))
                                         .font(.callout).foregroundStyle(Color.secondaryText)
                                     AuthProgressBar(hoursWorked: track.hoursWorked,
                                                     authorizedHours: track.authorizedHours,
@@ -764,7 +797,7 @@ struct ClientDetailView: View {
 
                 AssessmentsSection(clientId: clientId, reloadToken: sectionReload)
 
-                HomeworkSection(clientId: clientId, tracks: detail.tracks, reloadToken: sectionReload)
+                HomeworkSection(clientId: clientId, tracks: detail.tracks, reloadToken: sectionReload, clientName: detail.client.name)
                 DocumentsSection(clientId: clientId, reloadToken: sectionReload, sharing: detail.extras.supports425)
 
                 HeadedSection(notesHeader) {
@@ -798,18 +831,16 @@ struct ClientDetailView: View {
                                             .font(.caption).foregroundStyle(Color.secondaryText).italic()
                                     }
                                     // A preview that opens in full (VoiceOver reads the whole note either way).
-                                    Text(note.body).font(.callout).lineLimit(open ? nil : 6)
+                                    Text(note.body).font(.callout).lineLimit(open ? nil : 6).readingText()
                                 }
-                                #if os(macOS)
-                                // 4.44.0: on the Mac the note's text is the one element, read in
-                                // full, and its buttons are plain siblings after it (no group).
+                                // The note's text is the one element, read in full, and its
+                                // buttons are plain siblings after it (the Mac since 4.44.0; the
+                                // iPhone since 4.45.0, IP1: there Edit, Add addendum and Show
+                                // full note were only on the Actions rotor, which keeps them).
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(noteSummary(note))
                                 .accessibilityFocused($focusedNote, equals: note.id)
                                 .accessibilityActions { noteActions(note, open: open) }
-                                #else
-                                .accessibilityElement(children: .combine)
-                                #endif
                                 Spacer()
                                 if note.canEdit {
                                     Button {
@@ -840,14 +871,6 @@ struct ClientDetailView: View {
                             }
                         }
                         .padding(.vertical, 2)
-                        #if !os(macOS)
-                        // VoiceOver: the whole note is one stop (its full text, whatever the preview
-                        // shows); Edit and the preview's Show full note are on the Actions rotor.
-                        .accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel(noteSummary(note))
-                        .accessibilityFocused($focusedNote, equals: note.id)
-                        .accessibilityActions { noteActions(note, open: open) }
-                        #endif
                     }
                     // The record carries the newest 50 notes; older ones are fetched on request.
                     if let total = detail.notesTotal, shownNotes.count < total {
@@ -873,6 +896,7 @@ struct ClientDetailView: View {
             // The assistant opened here knows which client is on screen ("read her latest note").
             if api.aiHas("voice") && api.can("clients") {
                 Button { showingVoice = true } label: { Label("Voice assistant", systemImage: "mic.fill") }
+                    .macHelp("Voice assistant")
                     .disabled(detail == nil)
             }
             Menu {
@@ -884,8 +908,11 @@ struct ClientDetailView: View {
                 }
                 // The form needs the loaded record; before that it would open as an empty sheet.
                 .disabled(detail == nil)
-                Button { confirmation = nil; showingUpload = true } label: {
-                    Label("Upload document", systemImage: "camera.on.rectangle")
+                // 4.45.0: uploading changes the record, so it needs the clients permission.
+                if api.can("clients") {
+                    Button { confirmation = nil; showingUpload = true } label: {
+                        Label("Upload document", systemImage: "camera.on.rectangle")
+                    }
                 }
                 // Logging hours reads the tracks list, which needs the clients permission (as on
                 // Schedule). Opens with this client's only active track chosen, or offers just
@@ -915,7 +942,14 @@ struct ClientDetailView: View {
             } label: {
                 Label("Actions", systemImage: "ellipsis.circle")
             }
+            .macHelp("Actions")
         }
+        // The menu bar's Actions menu (4.45.0, MC9): the same actions as the toolbar's Actions
+        // menu, by name, the most used with a shortcut, so none needs the toolbar.
+        .macCommands(clientCommands)
+        // The sections of this record (assessments, homework, practice quizzes, after closure)
+        // open their sheets through the record's one sheet, not from their own rows (round 1, IC-1).
+        .screenSheets()
         // Each sheet hands back what to tell the person; it is shown here and said once the
         // sheet has closed (closing it moves VoiceOver focus, which cut off a message said inside).
         .sheet(isPresented: $showingAddTrack, onDismiss: announceSheetResult) {
@@ -965,7 +999,7 @@ struct ClientDetailView: View {
         }
         .sheet(isPresented: $showingEditClient, onDismiss: announceSheetResult) {
             if let client = detail?.client {
-                ClientEditSheet(existing: client, emailVerified: emailVerified, texting: detail?.texting, extras: detail?.extras) { _, message in
+                ClientEditSheet(existing: client, emailVerified: emailVerified, counselorVerified: counselorVerified, texting: detail?.texting, extras: detail?.extras) { _, message in
                     confirmation = message; sheetResult = message
                     Task { await reload() }
                 }
@@ -1121,6 +1155,28 @@ struct ClientDetailView: View {
         }
     }
 
+    /// The client record's actions for the Mac's Actions menu: the toolbar's, under the same
+    /// names and the same conditions.
+    private var clientCommands: [MacCommand] {
+        var commands = [MacCommand("Add Note", key: "n", shift: true) { confirmation = nil; showingNoteSheet = true },
+                        MacCommand("Edit Client / Status", key: "e", enabled: detail != nil) { confirmation = nil; showingEditClient = true }]
+        if api.can("clients") {
+            commands.append(MacCommand("Upload Document", key: "u") { confirmation = nil; showingUpload = true })
+            commands.append(MacCommand("Log Hours", key: "l", enabled: detail != nil) { confirmation = nil; showingLogHours = true })
+        }
+        if api.aiHas("draft") {
+            commands.append(MacCommand("AI Case Summary") { confirmation = nil; showingAISummary = true })
+        }
+        commands.append(MacCommand("Add Training Track", enabled: detail != nil) { confirmation = nil; showingAddTrack = true })
+        if consent?.consent.canRequest == true {
+            commands.append(MacCommand("Send Consent Request") { confirmation = nil; showingConsent = true })
+        }
+        if api.aiHas("voice") && api.can("clients") {
+            commands.append(MacCommand("Voice Assistant", enabled: detail != nil) { showingVoice = true })
+        }
+        return commands
+    }
+
     /// The screen a record link opens (ClientRoute), built here so it can reload the record.
     @ViewBuilder private func clientRouteScreen(_ route: ClientRoute) -> some View {
         if let detail {
@@ -1131,6 +1187,8 @@ struct ClientDetailView: View {
             case .competency: CompetencyView(clientId: clientId)
             case .history: ClientHistoryView(clientId: clientId, clientName: detail.client.name)
             case .timeline: ClientTimelineView(clientId: clientId, clientName: detail.client.name)
+            case .messages: MessageThreadView(clientId: clientId, clientName: detail.client.name)
+            case .briefing: ClientBriefingView(clientId: clientId, clientName: detail.client.name)
             case .aiRecommend: AIRecommendView(clientId: clientId, clientName: detail.client.name)
             case .remediate: RemediateView(clientId: clientId, clientFormat: detail.client.a11yFormat)
             case .intake: AIIntakeView(clientId: clientId) { Task { await load() } }
@@ -1201,6 +1259,7 @@ struct ClientDetailView: View {
             guard api.userId == owner, !api.token.isEmpty else { return }
             detail = fresh
             emailVerified = record.emailVerified
+            counselorVerified = record.counselorVerified
             // Kept on this phone, so Log hours can offer this client's tracks with no signal.
             TrackCache.saveClient(id: clientId, name: fresh.client.name, tracks: fresh.tracks, owner: owner)
             olderNotes = older
@@ -1274,14 +1333,17 @@ struct ClientDetailView: View {
 private struct ClientRecord: Decodable {
     let detail: ClientDetail
     let emailVerified: Bool?
+    /// 4.45.0: clients.counselor_verified, the same way.
+    let counselorVerified: Bool?
     private enum Keys: String, CodingKey { case client }
-    private enum ClientKeys: String, CodingKey { case emailVerified }
+    private enum ClientKeys: String, CodingKey { case emailVerified, counselorVerified }
     init(from d: Decoder) throws {
         detail = try ClientDetail(from: d)
         let client = try? d.container(keyedBy: Keys.self).nestedContainer(keyedBy: ClientKeys.self, forKey: .client)
         if let flag = try? client?.decodeIfPresent(Bool.self, forKey: .emailVerified) { emailVerified = flag }
         else if let number = try? client?.decodeIfPresent(Int.self, forKey: .emailVerified) { emailVerified = number != 0 }
         else { emailVerified = nil }
+        counselorVerified = client.flatMap { SessionNoteTarget.flag($0, .counselorVerified) }
     }
 }
 
@@ -1327,6 +1389,13 @@ struct AddNoteSheet: View {
     @State private var subject = ""
     @State private var body_ = ""
     @State private var sections = ["", "", "", ""]
+    /// 4.45.0, as the Android app: the Narrative box of a structured note being edited. It starts
+    /// empty (body_ holds the whole saved note there, and is neither shown nor sent); text typed
+    /// in it is sent as the note's narrative, and left blank the server keeps the one saved.
+    @State private var editNarrative = ""
+    /// The sections as they were before Format with AI or Generate filled them in, for
+    /// "Restore my sections"; nil when there is nothing to put back.
+    @State private var sectionsBefore: [String]?
     /// The note as last loaded (4.29.0): `existing`, or the one Reload fetched after a conflict.
     /// Its note_version is sent with update_note, so an edit never replaces a newer save.
     @State private var loadedNote: Note?
@@ -1492,6 +1561,13 @@ struct AddNoteSheet: View {
     @AccessibilityFocusState private var focusedField: Int?
     private var labels: [String] { noteFormatLabels[noteFormat] ?? [] }
     private var structured: Bool { noteFormat != "free" }
+    /// A structured note is being edited: its Narrative box is `editNarrative`.
+    private var editsStructuredNote: Bool {
+        guard let note = editNote.map({ loadedNote ?? $0 }) else { return false }
+        return (note.noteFormat ?? "free") != "free"
+    }
+    private var narrativeText: String { editsStructuredNote ? editNarrative : body_ }
+    private var narrativeBinding: Binding<String> { editsStructuredNote ? $editNarrative : $body_ }
 
     /// Anything typed, dictated or generated that closing the sheet would throw away.
     private var hasChanges: Bool {
@@ -1501,7 +1577,7 @@ struct AddNoteSheet: View {
             // Every field update_note saves, against what onAppear filled in from the note.
             return subject != existing.subject || body_ != existing.body || sections != saved
                 || noteType != existing.noteType || noteFormat != (existing.noteFormat ?? "free")
-                || attachTrackId != (existing.trackId ?? 0)
+                || attachTrackId != (existing.trackId ?? 0) || !editNarrative.isEmpty
         }
         return (!subject.isEmpty && subject != addendumSubject && subject != initialSubject) || !body_.isEmpty || sections.contains { !$0.isEmpty } || !messy.isEmpty || !homework.isEmpty
             || attached != nil || recordingHere
@@ -1547,7 +1623,8 @@ struct AddNoteSheet: View {
     /// "Format with AI" (4.37.0, S9): ai_draft type format, as client.php's button.
     private func formatWithAI() async {
         guard structured else { return }
-        if body_.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let narrative = narrativeText
+        if narrative.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("Type the session notes first, then format them.", in: &error, field: "Narrative"); return
         }
         formatBusy = true; error = nil
@@ -1555,11 +1632,17 @@ struct AddNoteSheet: View {
         defer { formatBusy = false }
         let sentSections = sections
         do {
-            let r: NoteFormatReply = try await api.call("ai_draft", body: noteFormatBody(clientId: clientId, format: noteFormat, body: body_, sections: sections))
+            // An edit of a structured note formats its own Narrative box; a new note, the note's.
+            let request = editsStructuredNote
+                ? noteFormatBody(clientId: clientId, format: noteFormat, body: editNarrative, sections: sections)
+                : noteFormatBody(clientId: clientId, format: noteFormat, body: body_, sections: sections)
+            let r: NoteFormatReply = try await api.call("ai_draft", body: request)
             guard sections == sentSections else {
                 showFormError(Platform.pointerWords("The \(noteFormat) sections changed while the draft was being made, so it was not applied. Tap Format with AI again."), in: &error)
                 return
             }
+            // What was typed in the sections can be put back (Restore my sections).
+            if sentSections.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { sectionsBefore = sentSections }
             sections = applyFormatted(sentSections, r.sections)
             announce(r.message ?? "Formatted as \(noteFormat) — review each section, then save. Text left in the narrative box is saved after the sections under \"Narrative\" — clear that box if the sections already cover it.")
         } catch {
@@ -1606,6 +1689,7 @@ struct AddNoteSheet: View {
                 return
             }
             noteFormat = r.format
+            if sentSections.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { sectionsBefore = sentSections }
             for i in 0..<4 {
                 let drafted = i < r.sections.count ? r.sections[i] : ""
                 // A section the AI left empty keeps what was typed in it, as on the website.
@@ -1681,7 +1765,7 @@ struct AddNoteSheet: View {
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
                         .disabled(reloadingNote || busy)
-                        .accessibilityHint("Replaces the form with their version. What you typed is then shown below it, to make your changes again.")
+                        .helpInLabel("Replaces the form with their version. What you typed is then shown below it, to make your changes again.", label: reloadingNote ? "Reloading…" : "Reload the note as saved now")
                     }
                 }
                 if let typedBeforeReload {
@@ -1698,7 +1782,7 @@ struct AddNoteSheet: View {
                     Text("Edits are recorded on the note and in the audit log.")
                         .font(.caption).foregroundStyle(Color.secondaryText)
                 } else if restoredDraft {
-                    Text("Your unsaved note from earlier was restored. Cancel, then Discard, removes it.")
+                    Text("Your unsaved note from earlier was restored. Cancel, then Discard, removes it. An unsaved note is kept on this device for 14 days.")
                         .font(.callout)
                 }
                 if let sessionContext, editNote == nil {
@@ -1731,21 +1815,32 @@ struct AddNoteSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(i < labels.count ? labels[i] : "Section \(i + 1)")
                                     .font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
-                                TextField(i < labels.count ? labels[i] : "", text: $sections[i], axis: .vertical)
-                                    .lineLimit(2...8)
+                                ParagraphField(i < labels.count ? labels[i] : "Section \(i + 1)", text: $sections[i], lines: 2...8, caption: false)
                                     .accessibilityFocused($focusedField, equals: 100 + i)
                             }
                         }
+                        // 4.45.0, as the Android app: what was typed in the sections before
+                        // Format with AI or Generate replaced it can be put back.
+                        if let before = sectionsBefore {
+                            Button {
+                                sections = before
+                                sectionsBefore = nil
+                                announce(ClientParity.sectionsRestored)
+                            } label: {
+                                Label("Restore my sections", systemImage: "arrow.uturn.backward")
+                            }.disabled(formatBusy || genBusy)
+                        }
                     }
-                    // A new note keeps its narrative box, as on the website: text typed in it
+                    // A note keeps its narrative box, as on the website: text typed in it
                     // (before the format changed, or before Generate) is saved after the
-                    // sections under "Narrative", never dropped. An edit keeps the note's own
-                    // narrative on the server, so it is not shown here.
-                    if structured && editNote == nil {
-                        HeadedSection("Narrative (optional)") {
-                            TextField("Narrative", text: $body_, axis: .vertical).lineLimit(3...12)
+                    // sections under "Narrative", never dropped. 4.45.0: an edit of a structured
+                    // note has the box too, empty; left blank, the server keeps the narrative
+                    // already saved.
+                    if structured {
+                        HeadedSection(editsStructuredNote ? ClientParity.narrativeEditLabel : "Narrative (optional)") {
+                            ParagraphField(editsStructuredNote ? ClientParity.narrativeEditLabel : "Narrative", text: narrativeBinding, lines: 3...12, caption: false)
                                 .errorField("Narrative")
-                            Text("Saved after the sections under “Narrative”. Clear it if the sections already cover it.")
+                            Text(editsStructuredNote ? "Text typed here replaces the narrative saved after the sections." : "Saved after the sections under “Narrative”. Clear it if the sections already cover it.")
                                 .font(.caption).foregroundStyle(Color.secondaryText)
                             // 4.37.0 (S9): client.php's "Format with AI" splits the session notes
                             // typed here into the format's sections; a section the AI leaves empty
@@ -1760,7 +1855,8 @@ struct AddNoteSheet: View {
                 }
                 if !structured {
                     HeadedSection("Note (required)") {
-                        TextField("Note", text: $body_, axis: .vertical).lineLimit(5...12)
+                        // Named with "(required)", as its heading is (round 1; the Mac's box said only "Note").
+                        ParagraphField("Note (required)", text: $body_, lines: 5...12, caption: false)
                             .errorField("Note")
                             .accessibilityFocused($focusedField, equals: 0)
                         if api.aiHas("draft") && !body_.isEmpty {
@@ -1787,17 +1883,19 @@ struct AddNoteSheet: View {
                 if recordingOffered || (Platform.isMac && recordingHere) {
                     Section {
                         recordingSection
-                    } header: { Text("Session recording").accessibilityAddTraits(.isHeader) }
+                    } header: { Text("Session recording").macSectionHeading().accessibilityAddTraits(.isHeader) }
                 }
 
                 // Generator: paste messy notes → structured draft. After the note itself, folded
                 // away until wanted, so Subject leads straight to the note's text.
                 if generatorShown {
                     Section {
-                        DisclosureGroup(isExpanded: $showingGenerator) {
+                        // A button on the Mac (FoldedRows; round 1, MR2).
+                        FoldedRows(show: "Show the box to generate the note from messy notes", hide: "Hide the box to generate the note from messy notes",
+                                   help: "Shows a box for raw notes the assistant turns into a structured note.", isExpanded: $showingGenerator) {
                             Text("Paste or dictate your raw session notes here, or leave this box empty to use what you typed in the note. The assistant drafts the \(structured ? noteFormat : "BIRP") sections above, asks about anything missing, and pulls out homework. This can take up to a minute.")
                                 .font(.caption).foregroundStyle(Color.secondaryText)
-                            TextField("Raw notes", text: $messy, axis: .vertical).lineLimit(3...10)
+                            ParagraphField("Raw notes", text: $messy, lines: 3...10)
                                 .errorField("Raw notes")
                                 .accessibilityFocused($recordingFocus, equals: .box)
                             // Never dimmed for an empty box: generate() says what it needs instead.
@@ -1812,7 +1910,6 @@ struct AddNoteSheet: View {
                         } label: {
                             Label("Generate from messy notes", systemImage: "wand.and.stars")
                         }
-                        .accessibilityHint("Shows a box for raw notes the assistant turns into a structured note.")
                     }
                 }
 
@@ -1821,7 +1918,7 @@ struct AddNoteSheet: View {
                         ForEach(questions, id: \.self) { q in
                             Label(q, systemImage: "questionmark.circle").font(.callout)
                         }
-                    } header: { Text("Before you save — double-check").accessibilityAddTraits(.isHeader) }
+                    } header: { Text("Before you save — double-check").macSectionHeading().accessibilityAddTraits(.isHeader) }
                 }
 
                 if !homework.isEmpty {
@@ -1852,7 +1949,8 @@ struct AddNoteSheet: View {
                                         Toggle("Assign", isOn: $hw.include)
                                             .fixedSize()
                                             .accessibilityLabel("Assign \(named)")
-                                            .accessibilityHint("Adds it to the note and the client portal when you save.")
+                                            .helpInLabel("Adds it to the note and the client portal when you save.", label: "Assign \(named)",
+                                                         inputLabels: ["Assign", "Assign homework \(number)"])
                                             .accessibilityInputLabels(["Assign", "Assign homework \(number)"])
                                     }
                                 }
@@ -1868,7 +1966,7 @@ struct AddNoteSheet: View {
                                 }
                             }
                         }
-                    } header: { Text("Homework → client portal").accessibilityAddTraits(.isHeader) }
+                    } header: { Text("Homework → client portal").macSectionHeading().accessibilityAddTraits(.isHeader) }
                 }
             }
             .navigationTitle(editNote != nil ? "Edit note" : (addendumParent != nil ? "Add addendum" : (sessionId != nil ? "Case note" : "Add note")))
@@ -2036,8 +2134,11 @@ struct AddNoteSheet: View {
             // A new note's narrative is saved after the sections (assemble_note), as on the
             // website. An edit leaves body out, so the server keeps the note's own narrative
             // part (body_ holds the whole assembled note there).
-            if existing == nil && !body_.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                payload["body"] = body_
+            // 4.45.0: an edit sends what was typed in its own Narrative box (body_ holds the
+            // whole assembled note there, and is never sent); blank, the server keeps the
+            // narrative it has.
+            if !narrativeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                payload["body"] = narrativeText
             }
         } else {
             payload["body"] = body_
@@ -2047,6 +2148,7 @@ struct AddNoteSheet: View {
             }
         }
         payload["track_id"] = attachTrackId
+        var updated = "Note updated."
         do {
             if let existing = editNote {
                 payload["id"] = existing.id
@@ -2055,10 +2157,13 @@ struct AddNoteSheet: View {
                 var refusedConflict = false
                 var refusedLocked = false
                 do {
-                    let _: OKResponse = try await api.call("update_note", body: payload, refusal: { reply in
+                    let r: NoteUpdateReply = try await api.call("update_note", body: payload, refusal: { reply in
                         refusedConflict = (reply["conflict"] as? Bool) == true
                         refusedLocked = (reply["locked"] as? Bool) == true
                     })
+                    // 4.45.0: the server says when the note already held exactly this.
+                    if r.unchanged { updated = ClientParity.nothingChanged }
+                    else if let said = r.message, !said.isEmpty { updated = said }
                 } catch where refusedLocked {
                     // 4.34.0: the note locked while it was open. As on the website, what was
                     // typed moves into an addendum to it instead of being lost.
@@ -2136,7 +2241,7 @@ struct AddNoteSheet: View {
                 }
             }
             clearDraft()
-            onSaved(editNote == nil ? "Note saved." : "Note updated."); dismiss()
+            onSaved(editNote == nil ? "Note saved." : updated); dismiss()
         } catch {
             showFormError(error.localizedDescription, in: &self.error)
             busy = false
@@ -2224,7 +2329,8 @@ struct AddNoteSheet: View {
                     .keyboardShortcut(.defaultAction)
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(Platform.onDevice("Only continue if everyone on this session agreed to be recorded. The recording stays on this iPhone and is deleted after \(api.recording?.keepDays ?? RecordingRules.defaultKeepDays) days."))
+                Text(Platform.onDevice("Only continue if everyone on this session agreed to be recorded. The recording stays on this iPhone and is deleted after \(api.recording?.keepDays ?? RecordingRules.defaultKeepDays) days.")
+                     + " " + RecordingRules.limitInConsent)
             }
         } else if case .needsModel(let language) = canRecord {
             Text(Platform.onDevice("Recording needs the speech model for \(language). Connect to the internet once so the iPhone can download it."))
@@ -2508,6 +2614,8 @@ struct AddNoteSheet: View {
 
     /// The edit's note locked (4.34.0): the form becomes an addendum to it, keeping the text.
     private func becomeAddendum(to note: Note) {
+        // A narrative typed for the edit goes with the addendum (its box is body_ from here on).
+        let typedNarrative = editsStructuredNote ? editNarrative : nil
         lockedParent = note
         noteConflict = false
         typedBeforeReload = nil
@@ -2516,6 +2624,7 @@ struct AddNoteSheet: View {
         // A structured edit's body holds the whole saved note (it is not shown or sent): the
         // addendum keeps the sections typed, not a copy of the note it is added to.
         if structured && body_ == note.body { body_ = "" }
+        if let typedNarrative { body_ = typedNarrative; editNarrative = "" }
         attachTrackId = note.trackId ?? attachTrackId
         saveDraft()
     }
@@ -2535,6 +2644,9 @@ struct AddNoteSheet: View {
                 ? zip(labels + Array(repeating: "", count: 4), sections).filter { !$0.1.isEmpty }.map { "\($0.0.isEmpty ? "Section" : $0.0): \($0.1)" }.joined(separator: "\n\n")
                 : body_
             typedBeforeReload = "Subject: \(subject)\n\n" + typed
+                + (editNarrative.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\nNarrative: \(editNarrative)")
+            editNarrative = ""
+            sectionsBefore = nil
             noteType = now.noteType
             noteFormat = now.noteFormat ?? "free"
             subject = now.subject
@@ -2732,7 +2844,7 @@ struct AICaseSummarySheet: View {
                         Label(Self.truncatedMessage, systemImage: "exclamationmark.triangle")
                             .font(.callout)
                     }
-                    TextField("Case summary", text: $draft, axis: .vertical).lineLimit(8...30)
+                    ParagraphField("Case summary", text: $draft, lines: 8...30)
                 }
             }
             .navigationTitle("AI case summary")
@@ -3083,8 +3195,9 @@ struct AfterClosureSection: View {
     @State private var askingSend = false
     @State private var sending = false
     @State private var sendIdem = IdemKey()
-    @State private var showingPhone = false
-    @State private var recording: ClosureFollowup?
+    /// The screen's one sheet (ScreenSheets): the two sheets of this section open through it,
+    /// never from a modifier on the Section, which every row would carry (round 1, IC-1).
+    @Environment(\.screenSheets) private var sheets
     @State private var sheetResult: String?
     @State private var error: String?
 
@@ -3096,17 +3209,25 @@ struct AfterClosureSection: View {
                 Text("No survey sent yet.").foregroundStyle(Color.secondaryText)
             }
             ScopedForEach("survey", state.surveys) { Text($0.text).font(.callout) }
-            Button { askingSend = true } label: {
-                Label(sending ? "Emailing the survey…" : (state.byPhone ? "Email the survey (client prefers phone or post)" : "Email the survey"),
-                      systemImage: "envelope")
-            }
-            .disabled(sending)
-            .confirmationDialog(Self.surveyQuestion(client: clientName, byPhone: state.byPhone), isPresented: $askingSend, titleVisibility: .visible) {
-                Button("Email the survey") { Task { await sendSurvey() } }
-                Button("Cancel", role: .cancel) {}
-            }
-            Button { showingPhone = true } label: {
-                Label("Enter survey answers taken by phone", systemImage: "phone")
+            // 4.45.0: the survey and the follow-up checks are recorded only by staff who may
+            // change client records (the Android app's canEdit); everyone reads them.
+            if api.can("clients") {
+                Button { askingSend = true } label: {
+                    Label(sending ? "Emailing the survey…" : (state.byPhone ? "Email the survey (client prefers phone or post)" : "Email the survey"),
+                          systemImage: "envelope")
+                }
+                .disabled(sending)
+                .confirmationDialog(Self.surveyQuestion(client: clientName, byPhone: state.byPhone), isPresented: $askingSend, titleVisibility: .visible) {
+                    Button("Email the survey") { Task { await sendSurvey() } }
+                    Button("Cancel", role: .cancel) {}
+                }
+                Button {
+                    sheets?.open(onDismiss: sayResult) {
+                        PhoneSurveySheet(clientId: clientId, clientName: clientName) { message in sheetResult = message }
+                    }
+                } label: {
+                    Label("Enter survey answers taken by phone", systemImage: "phone")
+                }
             }
             Text("Follow-up checks").font(.headline).accessibilityAddTraits(.isHeader)
             if state.followups.isEmpty {
@@ -3116,17 +3237,17 @@ struct AfterClosureSection: View {
             ScopedForEach("followup", state.followups) { fu in
                 Text(fu.text).font(.callout)
                 if fu.status == "Pending" && fu.dueNow {
-                    Button { recording = fu } label: {
-                        Label("Record the \(fu.label)", systemImage: "checkmark.circle")
+                    if api.can("clients") {
+                        Button {
+                            sheets?.open(onDismiss: sayResult) {
+                                FollowupCheckSheet(clientId: clientId, clientName: clientName, followup: fu) { message in sheetResult = message }
+                            }
+                        } label: {
+                            Label("Record the \(fu.label)", systemImage: "checkmark.circle")
+                        }
                     }
                 }
             }
-        }
-        .sheet(isPresented: $showingPhone, onDismiss: sayResult) {
-            PhoneSurveySheet(clientId: clientId, clientName: clientName) { message in sheetResult = message }
-        }
-        .sheet(item: $recording, onDismiss: sayResult) { fu in
-            FollowupCheckSheet(clientId: clientId, clientName: clientName, followup: fu) { message in sheetResult = message }
         }
     }
 
@@ -3179,6 +3300,11 @@ struct PhoneSurveySheet: View {
     @State private var idem = IdemKey()
     @State private var busy = false
     @State private var error: String?
+    @State private var askingDiscard = false
+
+    /// Something was typed and not saved: Cancel, a swipe down and the escape gesture ask first
+    /// (4.45.0 round 2: this form closed with what was typed and asked nothing).
+    private var hasChanges: Bool { !satisfaction.isEmpty || !goalsMet.isEmpty || !comments.isEmpty }
 
     /// A rating from 1 to 10, or nil.
     static func rating(_ raw: String) -> Int? {
@@ -3198,12 +3324,16 @@ struct PhoneSurveySheet: View {
             }
             .navigationTitle("Survey answers by phone")
             .navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(busy || !satisfaction.isEmpty || !goalsMet.isEmpty || !comments.isEmpty)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? "Saving…" : "Save survey answers") { Task { await save() } }.disabled(busy)
                 }
+            }
+            .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard these survey answers?", asking: $askingDiscard) {
+                dismiss()
             }
         }
     }

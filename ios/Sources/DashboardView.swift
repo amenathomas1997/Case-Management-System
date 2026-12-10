@@ -17,7 +17,7 @@ struct DashboardView: View {
     @State private var unreadAlerts: Int?
     @State private var webPage: WebPage?
     /// Referral deadlines over 90 days (4.25.0); nil when not allowed or not available.
-    @State private var referralDeadlines: ReferralDeadlines?
+    @State private var referralDeadlines: ReferralDeadlinePanel?
     /// Completed sessions whose case note is not written yet (notes_to_write, 4.31.0); nil from
     /// an older server or without the clients permission, which hides the section.
     @State private var notesToWrite: NotesToWriteResponse?
@@ -68,7 +68,7 @@ struct DashboardView: View {
                                     noteRequest = SessionNoteRequest(target: item, arrival: item.contextLine + ".")
                                 }
                                 .padding(12)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                                .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
                             }
                             if max(notes.total, notes.notes.count) > 10 {
                                 Text("Showing the 10 newest. The Schedule lists them all.")
@@ -102,9 +102,20 @@ struct DashboardView: View {
                             }
                         }
                         myTasksPanel(data)
-                        if api.can("referrals"), let deadlines = referralDeadlines {
-                            Text("Referrals contacted on time (90 days): \(deadlines.contactedOnTime) of \(deadlines.referrals)")
-                                .font(.callout.weight(.medium))
+                        // 4.45.0: the website's referral-deadline panel in full (it was one line):
+                        // contacted, waiting and overdue, and assessed, for the last 90 days.
+                        if api.can("referrals"), let deadlines = referralDeadlines, deadlines.worthShowing {
+                            Text("Referral deadlines, last 90 days")
+                                .font(.headline)
+                                .padding(.top, 8)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(deadlines.contactedLine).font(.callout.weight(.medium))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            SectionLink("referrals") { ReferralsView() } label: { dashboardRow(deadlines.waitingLine) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(deadlines.waitingLine + " Opens Referrals.")
+                            Text(deadlines.assessedLine).font(.callout.weight(.medium))
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
 
                         if api.can("clients") {
@@ -126,7 +137,7 @@ struct DashboardView: View {
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(12)
-                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                                    .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
                                     .accessibilityElement(children: .combine)
                                     // 4.36.0: opens the client, as the website's row links do.
                                     if let clientId = track.clientId, clientId > 0 {
@@ -157,7 +168,7 @@ struct DashboardView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                                .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
                                 .accessibilityElement(children: .combine)
                             }
                         }
@@ -172,7 +183,7 @@ struct DashboardView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                                .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
                                 // One stop, as the linked version is.
                                 .accessibilityElement(children: .combine)
                                 // Opening a client record needs the clients permission.
@@ -259,8 +270,13 @@ struct DashboardView: View {
                                     .accessibilityHidden(true)
                             }
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                            .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
                         }.buttonStyle(.plain)
+                    }
+                    // 4.45.0: everything the website's administration pages change, for an account
+                    // that `me` has said holds the Administration permission (never shown before then).
+                    if api.showsAdministration {
+                        MoreToolLink(title: "Administration", subtitle: AdminRules.entrySummary, systemImage: "gearshape.2") { AdminHomeView() }.onMac("administration")
                     }
                 }
                 .padding()
@@ -278,22 +294,28 @@ struct DashboardView: View {
             .toolbar {
                 if api.aiHas("voice") && api.can("clients") {
                     Button { showingVoice = true } label: { Label("Voice assistant", systemImage: "mic.fill") }
+                        .macHelp("Voice assistant")
                 }
                 if api.can("clients") {
                     SectionLink("search") { SearchView() } label: {
                         Label("Search", systemImage: "magnifyingglass")
                     }
+                    .macHelp("Search")
                 }
                 SectionLink("alerts") { NotificationsView { unreadAlerts = $0 } } label: {
                     Label("Alerts", systemImage: (unreadAlerts ?? 0) > 0 ? "bell.badge" : "bell")
                 }
                 .accessibilityLabel("Alerts")
                 .accessibilityValue(unreadAlerts.map { $0 == 0 ? "none new" : "\($0) new" } ?? "")
+                .macHelp("Alerts")
                 // Sign out is on the Account screen (with password, two-step sign-in and passkeys).
                 SectionLink("account") { AccountView() } label: {
                     Label("Account", systemImage: "person.crop.circle")
                 }
+                .macHelp("Account settings")
             }
+            // The Actions menu (4.45.0, MC9); Search, Alerts and Account settings are in Go.
+            .macCommands(api.aiHas("voice") && api.can("clients") ? [MacCommand("Voice Assistant") { showingVoice = true }] : [])
             .sheet(isPresented: $showingVoice) { VoiceView() }
             .sheet(isPresented: $showingLogHours) { LogHoursView() }
             .sheet(item: $noteRequest, onDismiss: {
@@ -326,7 +348,7 @@ struct DashboardView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
     }
 
@@ -345,7 +367,7 @@ struct DashboardView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -455,7 +477,7 @@ struct DashboardView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
         .accessibilityElement(children: .combine)
     }
 
@@ -485,6 +507,25 @@ struct DashboardView: View {
 /// MacSection storage key, such as "tasks"): pushed inside the Dashboard, a screen whose own
 /// rows open on the stack's path would lose its place on Back (a path push pops a screen that
 /// was pushed without one).
+/// referral_deadlines in full (4.45.0), as the website's Dashboard panel: of the referrals
+/// received in the last 90 days, how many were contacted on time or late, how many still wait
+/// (and are overdue now), and how many were assessed on time or late. Absent counts read as 0.
+struct ReferralDeadlinePanel: Decodable {
+    let referrals: Int, contactedOnTime: Int, contactedLate: Int, waiting: Int, overdueNow: Int
+    let assessedOnTime: Int, assessedLate: Int
+    private enum CodingKeys: String, CodingKey { case referrals, contactedOnTime, contactedLate, waiting, overdueNow, assessedOnTime, assessedLate }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        func n(_ k: CodingKeys) -> Int { (try? c.decode(Int.self, forKey: k)) ?? Int((try? c.decode(String.self, forKey: k)) ?? "") ?? 0 }
+        referrals = n(.referrals); contactedOnTime = n(.contactedOnTime); contactedLate = n(.contactedLate)
+        waiting = n(.waiting); overdueNow = n(.overdueNow); assessedOnTime = n(.assessedOnTime); assessedLate = n(.assessedLate)
+    }
+    var worthShowing: Bool { referrals > 0 || overdueNow > 0 }
+    var contactedLine: String { "\(referrals) referral\(referrals == 1 ? "" : "s"). Contacted on time: \(contactedOnTime), late: \(contactedLate)." }
+    var waitingLine: String { "Waiting for contact: \(waiting), overdue now: \(overdueNow)." }
+    var assessedLine: String { "Assessed on time: \(assessedOnTime), late: \(assessedLate)." }
+}
+
 struct SectionLink<Destination: View, Label: View>: View {
     private let macSection: String
     private let destination: () -> Destination
@@ -537,7 +578,7 @@ struct MoreToolLink<Destination: View>: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
     }
@@ -557,7 +598,7 @@ struct StatTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.tileFill, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 }
@@ -574,6 +615,8 @@ struct OfflineEntriesView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var status: String?
+    /// What the last copy said, shown under its button (4.45.0, IP12).
+    @State private var copied: (id: UUID, message: String)?
     @State private var discarding: API.PendingCall?
 
     var body: some View {
@@ -588,12 +631,13 @@ struct OfflineEntriesView: View {
                 // On the Mac a hint is spoken late or not at all, so what it does is in the name.
                 .accessibilityLabel(Platform.isMac ? "Retry now: upload every entry listed here again" : "Retry now")
                 .accessibilityValue(busy ? "Uploading" : "")
-                .accessibilityHint(Platform.isMac ? "" : "Tries again to upload every entry listed here.")
+                .helpInLabel(Platform.isMac ? "" : "Tries again to upload every entry listed here.", label: Platform.isMac ? "Retry now: upload every entry listed here again" : "Retry now")
                 if let status {
                     Text(status).foregroundStyle(Color.secondaryText)
                 }
             } footer: {
-                Text(Platform.onDevice("Entries stay on this phone until the server accepts them. Only your own entries are listed."))
+                // 4.45.0 (IP10): the 30-day limit is said before it runs out, not only afterwards.
+                Text(Platform.onDevice("Entries stay on this phone until the server accepts them. There is a 30-day limit: an entry that has waited that long is removed from this phone. Only your own entries are listed."))
                     .foregroundStyle(Color.secondaryText)
             }
             if entries.isEmpty && error == nil {
@@ -627,10 +671,11 @@ struct OfflineEntriesView: View {
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     .accessibilityLabel("Copy text of \(entry.label)")
+                    if copied?.id == entry.id { CopiedNotice(text: copied?.message) }
                     Button(role: .destructive) { discarding = entry } label: {
                         Label("Discard", systemImage: "trash")
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
+                    }.destructiveTint()
                     .accessibilityLabel("Discard \(entry.label)")
                 } header: {
                     Text(entry.label)
@@ -706,7 +751,9 @@ struct OfflineEntriesView: View {
     /// 10 minutes, or at sign-out: it is a client record.
     private func copy(_ entry: API.PendingCall) {
         api.copyProtected(entry.readableText)
-        announce("Copied “\(entry.label)”. The copy is cleared from the clipboard in 10 minutes.")
+        let message = "Copied “\(entry.label)”. The copy is cleared from the clipboard in 10 minutes."
+        copied = (entry.id, message)   // shown under the button (4.45.0, IP12)
+        announce(message)
     }
 
     private func discard(_ entry: API.PendingCall) {
@@ -726,16 +773,20 @@ struct OfflineEntriesView: View {
 /// screens mean.
 struct GlossaryView: View {
     private static let terms: [(term: String, meaning: String)] = [
+        ("AAC — augmentative and alternative communication", "Ways to communicate besides speech, such as a device that speaks the words a person chooses."),
+        ("AI — artificial intelligence", "Software that drafts or summarizes text. Staff review and edit every draft before it is saved or sent."),
         ("AT — assistive technology", "Tools or software that help a person perform an activity."),
         ("Authorization", "Approval for a service, often with an allowed number of hours or a spending limit."),
         ("BIRP note", "A note format in four parts: Behavior, Intervention, Response, Plan."),
         ("Caseload", "The clients assigned to a staff member."),
+        ("CCTV — closed-circuit television magnifier", "A video magnifier: a camera that shows print or objects enlarged on a screen."),
         ("Consent", "A person's agreement to the activity described in a form."),
         ("Deliverable", "A specific item or result required by a contract."),
         ("IPE — individualized plan for employment", "A plan describing an employment goal and the services intended to help reach it."),
         ("NPS — Net Promoter Score", "A survey measure based on how likely people say they are to recommend a service."),
         ("OTP — one-time password", "A temporary sign-in code. You can paste it into the code field."),
         ("PAIP note", "A note format in four parts: Purpose, Assessment, Intervention, Plan."),
+        ("PO — purchase order", "A funder's or agency's written order for a purchase; its number is recorded with an equipment request."),
         ("Passkey", "A sign-in method that uses your device to approve access instead of typing an account password."),
         ("Pre-ETS — pre-employment transition services", "Services that help students with disabilities prepare for work and further education."),
         ("ROI — release of information", "In consent records, permission to share the information described in the release."),
@@ -755,7 +806,7 @@ struct GlossaryView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.term).font(.body.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
-                        Text(item.meaning).foregroundStyle(Color.secondaryText)
+                        Text(item.meaning).foregroundStyle(Color.secondaryText).readingText()
                     }
                     .padding(.vertical, 2)
                 }
@@ -769,7 +820,8 @@ struct GlossaryView: View {
                           systemImage: "safari")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                .accessibilityHint(Platform.isMac ? "" : "Opens the website in Safari: filling in forms, reading and navigation, and keeping your work.")
+                .helpInLabel(Platform.isMac ? "" : "Opens the website in Safari: filling in forms, reading and navigation, and keeping your work.",
+                             label: "Help and glossary on the website")
             }
         }
         .navigationTitle("Help and glossary")
@@ -818,13 +870,16 @@ struct InAppWebView: UIViewControllerRepresentable {
     }
 }
 #else
-/// The Mac opens website pages in the default browser (Platform.openInBrowserOnMac), so this
-/// sheet is never asked for there; if it were, it opens the page there and closes.
+/// On the Mac (4.45.0) a record link's page is shown in a sheet of the app's own window
+/// (MacWebSheet, Mac/MacWebView.swift), as the User guide is shown in the window: under the app
+/// lock, the website's own pages only, with Back in the page, Reload, Open in your browser and
+/// Done. Until 4.45.0 these links opened the default browser.
 struct InAppWebView: View {
     let url: URL
     let onDone: @MainActor () -> Void
+    @EnvironmentObject private var api: API
     var body: some View {
-        Color.clear.frame(width: 1, height: 1).onAppear { NSWorkspace.shared.open(url); onDone() }
+        MacWebSheet(url: url, userId: api.userId, onDone: onDone)
     }
 }
 #endif
@@ -868,8 +923,8 @@ struct WorkflowActionsView: View {
             if let url = workflowURL("workflows.php") {
                 WebPageLink(url: url, page: $webPage) { Text("All workflow tools on the website") }
             }
-            Text(Platform.isMac ? "Record links open the website in your browser, where you may need to sign in."
-                                : "Record links open the website inside the app, where you may need to sign in.")
+            // 4.45.0: inside the app on the Mac too (a sheet of the window), no longer the browser.
+            Text("Record links open the website inside the app, where you may need to sign in.")
                 .font(.caption).foregroundStyle(Color.secondaryText)
             if !loaded && error == nil { ProgressView("Loading action items…") }
             if loaded && items.isEmpty { Text("No action items found.") }
@@ -917,7 +972,21 @@ struct WorkflowActionsView: View {
 }
 private struct BriefSource: Decodable { let label: String; let url: String }
 private struct BriefItem: Decodable { let text: String; let type: String; let sources: [String: BriefSource] }
-private struct BriefResponse: Decodable { let items: [BriefItem] }
+private struct BriefResponse: Decodable {
+    let items: [BriefItem]
+    /// 4.45.0: how many records were left out of the briefing to fit (0 from an older server).
+    let omitted: Int
+    private enum CodingKeys: String, CodingKey { case items, omitted }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        items = try c.decode([BriefItem].self, forKey: .items)
+        omitted = (try? c.decode(Int.self, forKey: .omitted)) ?? 0
+    }
+}
+/// "3 older or lower-priority records were left out to fit, so the evidence is incomplete."
+func briefingOmittedText(_ omitted: Int) -> String? {
+    omitted > 0 ? "\(omitted) older or lower-priority record\(omitted == 1 ? " was" : "s were") left out to fit, so the evidence is incomplete." : nil
+}
 struct WorkflowBriefingView: View {
     @EnvironmentObject var api: API
     @State private var selected: Int?
@@ -925,7 +994,11 @@ struct WorkflowBriefingView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var items: [BriefItem] = []
+    /// 4.45.0: records left out of the briefing, said with "Briefing ready" and shown above it.
+    @State private var omitted = 0
     @State private var webPage: WebPage?
+    /// What the last copy said, shown under its button (4.45.0, IP12).
+    @State private var copied: (what: String, message: String)?
     var body: some View {
         Form {
             if let error { ErrorBanner(message: error) }
@@ -938,6 +1011,9 @@ struct WorkflowBriefingView: View {
                 .disabled(selected == nil || busy)
             Text("AI output is a draft. Verify each claim using the linked records. Nothing is saved or assigned by generating a briefing.")
                 .font(.callout)
+            if !items.isEmpty, let left = briefingOmittedText(omitted) {
+                Label(left, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
+            }
             ForEach(items.enumerated().map { (id: "brief-\($0.offset)", index: $0.offset, item: $0.element) }, id: \.id) { entry in
                 let index = entry.index
                 let item = entry.item
@@ -951,6 +1027,7 @@ struct WorkflowBriefingView: View {
                         Label("Copy text", systemImage: "doc.on.doc")
                     }
                     .accessibilityLabel("Copy text of \(kind.lowercased()) \(index + 1)")
+                    if copied?.what == "\(kind.lowercased()) \(index + 1)" { CopiedNotice(text: copied?.message) }
                     ForEach(item.sources.keys.sorted().map { (id: "source-\(index)-\($0)", key: $0) }, id: \.id) { sourceKey in
                         let key = sourceKey.key
                         if let source = item.sources[key], let url = workflowURL(source.url) {
@@ -960,26 +1037,30 @@ struct WorkflowBriefingView: View {
                 }
             }
         }
+        .macScrollingForm()
         .navigationTitle("AI case briefing")
-        .onValueChange(of: selected) { _ in items = [] }
+        .onValueChange(of: selected) { _ in items = []; omitted = 0 }
         .sheet(item: $webPage) { page in
             InAppWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
         }
     }
     private func generate() async {
         guard !busy, let selected else { return }
-        busy = true; error = nil; items = []
+        busy = true; error = nil; items = []; omitted = 0
         defer { busy = false }
         do {
             let r: BriefResponse = try await api.call("workflow_briefing", body: ["client_id": selected, "adapt": adapt])
-            items = r.items; announce("Briefing ready. Verify its claims against the linked records.")
+            items = r.items; omitted = r.omitted
+            announce("Briefing ready. Verify its claims against the linked records." + (briefingOmittedText(r.omitted).map { " " + $0 } ?? ""))
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }
     /// The copy stays on this phone (not Handoff) and is cleared from the clipboard after
     /// 10 minutes, or at sign-out: it is about a client.
     private func copy(_ text: String, what: String) {
         api.copyProtected(text)
-        announce("Copied the \(what). The copy is cleared from the clipboard in 10 minutes.")
+        let message = "Copied the \(what). The copy is cleared from the clipboard in 10 minutes."
+        copied = (what, message)   // shown under the button (4.45.0, IP12)
+        announce(message)
     }
 }
 

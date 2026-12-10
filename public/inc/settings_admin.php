@@ -17,7 +17,8 @@ const CONFIG_OVERRIDES = [
     'app.support_email' => ['Help address shown on every page', 'email', 'addresses'],
     'app.backup_email' => ['Backup and alert address', 'email', 'addresses'],
     'app.session_timeout_minutes' => ['Sign out after this many idle minutes (5 to 480)', 'minutes', 'signin'],
-    'app.otp_expiry_minutes' => ['Sign-in codes last this many minutes (3 to 30)', 'otp', 'signin'],
+    // The website's code step itself ends after 15 minutes (verify.php), so a longer time here reaches the apps only: the label says so.
+    'app.otp_expiry_minutes' => ['Sign-in codes last this many minutes (3 to 30; at most 15 on the website, where the sign-in step ends after 15 minutes)', 'otp', 'signin'],
     'app.timezone' => ['Your organisation\'s main time zone: every date and time is shown in it, and the scheduled jobs and update checks follow it (times already recorded keep their clock time; future sessions keep their clock time in the new zone)', 'timezone', 'time'],
     'brand.name' => ['System name', 'text', 'brand'],
     'brand.short' => ['Short name (page header)', 'text', 'brand'],
@@ -139,17 +140,20 @@ function brand_contrast_ratio(string $hex): float {
     return 1.05 / ($lum + 0.05);
 }
 
-/** A brand colour as [r, g, b] for the PDF generators (the dark colour by default). */
+/** A brand colour as [r, g, b] for the PDF generators (the dark colour by default). It is text
+ *  on white paper there (headings of 12 points and up), so, as on the website
+ *  (accessible_brand_color), a colour under 7 to 1 on white gives way to the default navy,
+ *  10.4 to 1 (4.45.0: a colour saved at 4.5 to 6.9 to 1 printed PDF headings in it). */
 function brand_rgb(string $key = 'color_dark'): array {
     $hex = ltrim(brand($key), '#');
-    if (!preg_match('/^[0-9a-fA-F]{6}$/', $hex)) return [30, 58, 138];
+    if (!preg_match('/^[0-9a-fA-F]{6}$/', $hex) || brand_contrast_ratio($hex) < 7.0) return [30, 58, 138];
     return array_map('hexdec', str_split($hex, 2));
 }
 
 /* ---------- Safe upgrades (3.0.54) ---------- */
 
 /** The database version this code needs: the newest migration it ships. */
-const DB_SCHEMA_VERSION = '4.42.0';
+const DB_SCHEMA_VERSION = '4.45.0';
 
 /** The database version recorded by the migrations, or null for a database from before 3.0.54. */
 function db_schema_version(): ?string {

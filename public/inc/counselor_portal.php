@@ -102,6 +102,6 @@ function vrc_portal_revoke(string $email, array $user, string $auditTail = ''): 
  *  "Expired {date}; the counselor needs a new link" for one that has expired. */
 function vrc_portal_status_lines(?array $tk): array {
     if (!$tk) return [];
-    if ($tk['live']) return [$tk['expires_at'] ? 'Expires ' . fmt_date($tk['expires_at']) : 'Does not expire', $tk['last_used_at'] ? 'Last used ' . fmt_date($tk['last_used_at']) : 'Never opened'];
-    return ['Expired ' . fmt_date($tk['expires_at']) . '; the counselor needs a new link'];
+    if ($tk['live']) return [$tk['expires_at'] ? 'Expires ' . fmt_date_words($tk['expires_at']) : 'Does not expire', $tk['last_used_at'] ? 'Last used ' . fmt_date_words($tk['last_used_at']) : 'Never opened'];
+    return ['Expired ' . fmt_date_words($tk['expires_at']) . '; the counselor needs a new link'];
 }

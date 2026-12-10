@@ -321,6 +321,8 @@ fun noteRowLines(n: NoteItem): List<String> = listOfNotNull(
         (n.author?.let { ", by $it" } ?: ""),
     n.trackTitle?.let { "Track: $it" },
     n.editor?.let { e -> "Edited by $e" + (n.updatedAt?.let { " on " + whenText(it) } ?: "") },
+    // 4.45.0: the website's one line about a session recording, as the iPhone app shows it.
+    n.recordingSummary,
 )
 
 /* ---------------- Q13: client list filters ---------------- */

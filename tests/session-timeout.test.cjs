@@ -187,4 +187,17 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   f.at(11500); f.runTimer(5500);
   assert.equal(f.dialog.hidden, false); assert.equal(f.expired.hidden, false); assert.deepEqual(f.events, ['cms:session-ended']);
   console.log('PASS: Activity recorded by another tab postpones the signed-out notice until the session length has passed since then');
+
+  // 4.45.0 (2.2.6): reading is activity. Scrolling by wheel, touch or a screen reader's
+  // browse mode sends no key or pointer press; it is counted, with the same throttle.
+  for (const name of ['scroll', 'wheel', 'touchmove']) {
+    let pings = 0;
+    f = fixture(() => { pings++; return Promise.resolve({ok: true}); });
+    f.at(1500); f.fire(name); await flush();
+    assert.equal(pings, 1, name + ' keeps the session in use');
+    f.at(1600); f.fire(name); await flush();
+    assert.equal(pings, 1, name + ' is throttled like typing');
+  }
+  assert.match(code, /name === 'scroll' \|\| name === 'wheel' \|\| name === 'touchmove' \? \{ capture: true, passive: true \}/);
+  console.log('PASS: Scrolling, the wheel and touch movement count as activity, listened to passively and throttled');
 })().catch(error => { console.error(error); process.exitCode = 1; });

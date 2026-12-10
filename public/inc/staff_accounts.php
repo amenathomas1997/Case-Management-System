@@ -35,8 +35,8 @@ function staff_compliance_notes(array $u): array {
         $d = $u[$col] ?? null;
         if (!$d) { $out[] = $label . ' not recorded'; continue; }
         $due = date('Y-m-d', strtotime($d . ' +' . STAFF_RENEWAL_DAYS . ' days'));
-        if ($due < $today) $out[] = $label . ' expired ' . fmt_date($due);
-        elseif ($due <= date('Y-m-d', strtotime('+30 days'))) $out[] = $label . ' due for renewal by ' . fmt_date($due);
+        if ($due < $today) $out[] = $label . ' expired ' . fmt_date_words($due);
+        elseif ($due <= date('Y-m-d', strtotime('+30 days'))) $out[] = $label . ' due for renewal by ' . fmt_date_words($due);
     }
     if ((int)($u['is_active'] ?? 0) === 1) {
         $last = $u['last_login_at'] ?? null;

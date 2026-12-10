@@ -113,6 +113,9 @@ struct ProgramsView: View {
     @State private var sheetResult: String?
     /// 4.37.0 (S21): programs.php's "Show archived" / "Show active cohorts".
     @State private var show = "active"
+    /// 4.45.0: the record the sheet created, opened once the sheet has closed (as the Android app).
+    @State private var createdId: Int?
+    @State private var openCreatedId: Int?
     var body: some View {
         // 4.44.0: on the Mac a cohort opens on Return or VO-Space, not when arrowed onto.
         OpeningList(CohortRoute.self) {
@@ -138,6 +141,7 @@ struct ProgramsView: View {
                 }
             }
         }
+        .opensCreated($openCreatedId, route: { CohortRoute.cohort($0) }) { id in CohortDetail(id: id) }
         .routeDestination(for: CohortRoute.self) { route in
             switch route {
             case .cohort(let id): CohortDetail(id: id)
@@ -148,10 +152,21 @@ struct ProgramsView: View {
         .task { await load() }
         .onValueChange(of: show) { _ in Task { await load() } }
         .modifier(ReadablePickers(inNavigationStack: true))
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add cohort") } }
-        .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { CohortNewSheet { message in sheetResult = message; Task { await load() } } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add cohort").macHelp("Add cohort") } }
+        #if os(macOS)
+        // File › Add Cohort (Command-N) while this screen is in front (4.45.0, MC9).
+        .macNewCommand("Add Cohort") { showNew = true }
+        #endif
+        .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { CohortNewSheet(onCreated: { createdId = $0 }) { message in sheetResult = message; Task { await load() } } }
     }
     private func announceSheetResult() {
+        // 4.45.0: the new record opens once the sheet has gone, and that is said once.
+        if let id = createdId {
+            createdId = nil; sheetResult = nil
+            openCreatedId = id
+            announceAfterDismiss(createdAndOpenText("Cohort created."))
+            return
+        }
         if let message = sheetResult { announceAfterDismiss(message) }
         sheetResult = nil
     }
@@ -206,27 +221,18 @@ struct CohortDetail: View {
                         ScopedForEach("member", d.members) { m in
                             HStack {
                                 Text(m.name)
-                                    #if os(macOS)
-                                    // 4.44.0: on the Mac the name is one item and Remove the next,
-                                    // not a group to interact with.
+                                    // The name is one item and Remove the next (the Mac since
+                                    // 4.44.0; the iPhone since 4.45.0, IP1: there Remove was
+                                    // only on the Actions rotor, which keeps it).
                                     .accessibilityFocused($focusedMember, equals: m.id)
-                                    #endif
+                                    .onPhoneRow { $0.accessibilityAction(named: "Remove from cohort") { pendingRemove = m } }
                                 Spacer()
                                 // A visible single-tap way to remove, as well as the swipe action below.
                                 Button("Remove") { pendingRemove = m }
-                                    .buttonStyle(.bordered).controlSize(.large)
+                                    .borderedButton().controlSize(.largeTarget)
                                     .accessibilityLabel("Remove \(m.name) from the cohort")
                                     .accessibilityInputLabels(["Remove", "Remove \(m.name)"])
                             }
-                            #if !os(macOS)
-                            // VoiceOver: one stop per student; Remove (confirmed first, as the button
-                            // and swipe action are) is on the Actions rotor.
-                            .accessibilityElement(children: VoiceOverRows.children)
-                            .accessibilityLabel(m.name)
-                            .accessibilityAction { announceRowActions() }
-                            .accessibilityAction(named: "Remove from cohort") { pendingRemove = m }
-                            .accessibilityFocused($focusedMember, equals: m.id)
-                            #endif
                             // Confirmed first (not a destructive-role button, which would take the
                             // row off screen before the user has confirmed).
                             .swipeActions(allowsFullSwipe: false) {
@@ -248,10 +254,10 @@ struct CohortDetail: View {
                                 Label(chosen.map { "Add \($0.name) to the cohort" } ?? "Add student", systemImage: "person.badge.plus")
                             }
                             .disabled(chosen == nil || addingMember)
-                            .accessibilityHint(chosen == nil ? "Choose a student to add first." : "")
+                            .helpInLabel(chosen == nil ? "Choose a student to add first." : "", label: chosen.map { "Add \($0.name) to the cohort" } ?? "Add student")
                         }
                     } header: {
-                        Text("Students (\(d.members.count))").accessibilityAddTraits(.isHeader).accessibilityFocused($focusedMember, equals: -1)
+                        Text("Students (\(d.members.count))").macSectionHeading().accessibilityAddTraits(.isHeader).accessibilityFocused($focusedMember, equals: -1)
                     }
                     Section {
                         Button { logSession = true } label: { Label("Log a group session", systemImage: "plus.circle") }
@@ -267,7 +273,7 @@ struct CohortDetail: View {
                             .accessibilityElement(children: .combine)
                             // 4.37.0 (S21): a visible button after the session's one stop.
                             if s.canDelete {
-                                Button("Delete session: \(s.activity), \(formatDate(s.sessionDate))", role: .destructive) { deletingSession = s }
+                                Button("Delete session: \(s.activity), \(formatDate(s.sessionDate))", role: .destructive) { deletingSession = s }.destructiveTint()
                                     .disabled(changing)
                             }
                         }
@@ -400,6 +406,14 @@ struct CohortSessionSheet: View {
     @State private var typed = TypedEntries()
     /// A logged session cannot be changed or removed from the app, so it is reviewed first.
     @State private var confirming = false
+    /// 4.45.0 (IP15): what the form held when it opened, so Cancel, a swipe down and the
+    /// VoiceOver escape ask before throwing away what was entered since.
+    @State private var opened: String?
+    @State private var askingDiscard = false
+    private func snapshot(present: Set<Int>) -> String {
+        [activity, APIDate.day(date), durationText, topic, notes, present.sorted().map(String.init).joined(separator: ",")].joined(separator: "\u{1F}")
+    }
+    private var hasChanges: Bool { opened != nil && opened != snapshot(present: present) }
 
     var body: some View {
         RoutedStack {
@@ -423,15 +437,23 @@ struct CohortSessionSheet: View {
             }
             .navigationTitle("Log session").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Log") { reviewLog() }.disabled(busy) }
             }
-            .interactiveDismissDisabled(busy)
+            .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this session? What you entered will be lost.",
+                                 asking: $askingDiscard) { dismiss() }
             .confirmationDialog(summary, isPresented: $confirming, titleVisibility: .visible) {
                 Button("Log session") { Task { await submit() } }
                 Button("Go back", role: .cancel) {}
             }
-            .onAppear { present = Set(members.map { $0.id }) }
+            .onAppear {
+                guard opened == nil else { return }
+                let everyone = Set(members.map { $0.id })
+                present = everyone
+                opened = snapshot(present: everyone)
+            }
         }
     }
     /// The duration typed as whole minutes from 1 to 1440; nil when the text is not one
@@ -478,6 +500,8 @@ struct CohortNewSheet: View {
     @State private var idem = IdemKey()
     @Environment(\.dismiss) private var dismiss
     /// Given the server's sentence ("Cohort created.").
+    /// 4.45.0: handed the new cohort's id (before onDone), so the list can open it.
+    var onCreated: ((Int) -> Void)? = nil
     let onDone: (String) -> Void
     @State private var name = ""; @State private var school = ""; @State private var busy = false; @State private var error: String?
     @State private var askingDiscard = false
@@ -504,11 +528,10 @@ struct CohortNewSheet: View {
                 CaptionedField(label: "Cohort name (required)", text: $name, errorName: "Cohort name")
                 CaptionedField(label: "School / district", text: $school)
                 if let coordinators {
-                    Picker("Coordinator", selection: $coordinatorId) {
+                    HelpedPicker("Coordinator", errorName: "Coordinator", selection: $coordinatorId) {
                         Text("None").tag(0)
                         ForEach(coordinators, id: \.id) { Text($0.name).tag($0.id) }
                     }
-                    .errorField("Coordinator")
                 }
                 // One typed box each (4.43.0); empty is no date.
                 TypedDateField("Start date", day: .typedDay(on: $hasStart, $startDate), entries: typed, allowsEmpty: true)
@@ -554,7 +577,8 @@ struct CohortNewSheet: View {
         body["idem_key"] = idem.key(for: body)
         var refused: [String: String] = [:]
         do {
-            let r: MessageReply = try await api.call("add_cohort", body: body, refusal: { refused = refusalFields($0) }); idem.answered()
+            let r: CreatedRecordReply = try await api.call("add_cohort", body: body, refusal: { refused = refusalFields($0) }); idem.answered()
+            if let id = r.id { onCreated?(id) }
             onDone(r.message ?? "Cohort created."); dismiss()
         }
         catch {

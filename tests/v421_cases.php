@@ -30,7 +30,7 @@ $db->prepare("INSERT INTO equipment_loans(equipment_id,client_id,loaned_at,notes
 check(at_act_report($fy)['loans']['total']===$r['loans']['total'],'A device redeployed or lent as a repair loaner by AT services is not counted as a short-term loan');
 check($d($r,$r0,'loans','decision','')===1,'A loan to help decide with no decision yet is counted as not recorded');
 [$code,$html,$err]=$renderPage('at_act_report',['fy'=>(string)$fy]);
-check(str_contains($html,'AT Act report, federal fiscal year '.$fy) && str_contains($html,'Loans to complete (') && str_contains($html,'Synthetic amplifier'),'The report page shows the counts and the loan to complete'.($err?": $err":''));
+check(str_contains($html,'Assistive Technology Act report, federal fiscal year '.$fy) && str_contains($html,'Loans to complete (') && str_contains($html,'Synthetic amplifier'),'The report page shows the counts and the loan to complete'.($err?": $err":''));
 [$code,,$err]=$renderPage('at_act_report',['fy'=>(string)$fy],['save_loan'=>(string)$l2,'purpose_'.$l2=>'accommodation','borrower_'.$l2=>'individual']);
 check($db->query("SELECT CONCAT(purpose,'/',borrower_type) FROM equipment_loans WHERE id=$l2")->fetchColumn()==='accommodation/individual','A loan\'s missing details are filled in from the report'.($err?": $err":''));
 [$code,$csv,$err]=$renderPage('at_act_report',['fy'=>(string)$fy,'download'=>'1']);

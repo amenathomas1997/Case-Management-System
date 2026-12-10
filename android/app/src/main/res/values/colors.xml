@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#FFFFFFFF</color>
+    <!-- 4.45.0: the home-screen widget. Every text colour is at least 7:1 on the widget's background
+         (text 17.2:1, the smaller lines 9.5:1, "Checked in" 7.4:1); the dark set is in values-night. -->
+    <color name="widget_background">#FFFFFFFF</color>
+    <color name="widget_text">#FF1B1B1F</color>
+    <color name="widget_secondary">#FF45454F</color>
+    <color name="widget_checked">#FF116329</color>
 </resources>

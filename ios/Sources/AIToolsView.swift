@@ -57,6 +57,8 @@ struct AIKBResponse: Decodable { let text: String; let sources: [AIKBSource] }
 
 struct AIResultCard: View {
     let text: String
+    /// What the last copy said, shown under Copy result (4.45.0, IP12).
+    @State private var copied: String?
     /// Names what produced the result (for example "Spanish translation"), shown and spoken.
     var caption: String? = nil
     var footer: String? = nil
@@ -118,10 +120,13 @@ struct AIResultCard: View {
                 copyResult()
             } label: { Label("Copy result", systemImage: "doc.on.doc").frame(minHeight: 44).contentShape(Rectangle()) }
                 .buttonStyle(.borderless)
+            CopiedNotice(text: copied)
         }
+        // A new result has not been copied yet.
+        .onValueChange(of: text) { _ in copied = nil }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
         .task(id: reveal) {
             guard reveal else { return }
             try? await Task.sleep(nanoseconds: 900_000_000)
@@ -135,7 +140,9 @@ struct AIResultCard: View {
     /// VoiceOver can copy from wherever it is without flicking to the end of the card.
     private func copyResult() {
         api.copyProtected(text)
-        announce("Result copied. The copy is cleared from the clipboard in 10 minutes.")
+        let message = "Result copied. The copy is cleared from the clipboard in 10 minutes."
+        copied = message   // shown under the button (4.45.0, IP12)
+        announce(message)
     }
 
     private func blockView(_ block: AIResultBlock) -> some View {
@@ -257,9 +264,9 @@ private struct AILabeledField: View {
             // Primary, not secondary: grey caption text is about 3.4:1 on a white row.
             Text(label).font(.caption).accessibilityHidden(true)
             if let lines {
-                TextField(label, text: $text, axis: .vertical).lineLimit(lines)
+                ParagraphField(label, text: $text, lines: lines, caption: false)
             } else {
-                TextField(label, text: $text)
+                TextField(macCaptionedTitle(label), text: $text).macCaptioned().accessibilityLabel(label)
             }
         }
     }
@@ -369,6 +376,8 @@ struct RemediateView: View {
         .onValueChange(of: mode) { _ in if !busy { result = nil } }
         .onValueChange(of: content) { _ in if !busy { result = nil } }
         .navigationTitle("Remediation").navigationBarTitleDisplayMode(.inline)
+        // 4.45.0 (MC4): text typed or pasted here is asked about before the Mac leaves the screen.
+        .macUnsavedChanges(!content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, what: "the text you entered")
     }
     private func run() async {
         // remediate.php's two refusals, said on the field before anything is sent.
@@ -455,7 +464,7 @@ struct TranslateView: View {
             // field's hint, so it is not a stop of its own.
             HeadedSection("Content") {
                 LongTextBox("Text to translate", text: $content, minHeight: 160).accessibilityLabel("Text to translate")
-                    .accessibilityHint(Self.contentHelp).disabled(busy)
+                    .helpInLabel(Self.contentHelp, label: "Text to translate").disabled(busy)
                     .errorField("Text to translate")
             }
             Text(Self.contentHelp).font(.caption).accessibilityHidden(true)
@@ -470,6 +479,7 @@ struct TranslateView: View {
         .onValueChange(of: otherLanguage) { _ in if !busy { result = nil } }
         .onValueChange(of: content) { _ in if !busy { result = nil } }
         .navigationTitle("Translate").navigationBarTitleDisplayMode(.inline)
+        .macUnsavedChanges(!content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, what: "the text you entered")
     }
     private func run() async {
         let requested = translateTarget(choice: lang, typed: otherLanguage)
@@ -542,6 +552,7 @@ struct CurriculumGenView: View {
                              notice: notice, reveal: $reveal)
             }
         }
+        .macScrollingForm()
         .onValueChange(of: tech) { _ in if !busy { result = nil } }
         .onValueChange(of: level) { _ in if !busy { result = nil } }
         .onValueChange(of: focus) { _ in if !busy { result = nil } }
@@ -575,12 +586,14 @@ struct AskCaseloadView: View {
             if let error { ErrorBanner(message: error) }
             // Locked while asking, and a change clears the answer, so an answer is never shown
             // under a question it was not given for.
-            TextField("Your question", text: $question, axis: .vertical).lineLimit(1...3).disabled(busy)
+            // 4.45.0 (IP4): the field's name stays above it (it was only the placeholder).
+            CaptionedField(label: "Your question", text: $question, lines: 1...3).disabled(busy)
             Text("Client names are never sent to the AI: each name is replaced with a code before sending, and the names are put back in the answer. Read-only; verify before acting.").font(.caption)
             Button { Task { await run() } } label: { Label(busy ? "Thinking…" : "Ask", systemImage: "questionmark.bubble") }
                 .accessibilityValue(busy ? "In progress" : "").disabled(busy || question.isEmpty)
             if let result { AIResultCard(text: result, notice: notice, reveal: $reveal) }
         }
+        .macScrollingForm()
         .onValueChange(of: question) { _ in if !busy { result = nil } }
         .navigationTitle("Ask your caseload").navigationBarTitleDisplayMode(.inline)
     }
@@ -612,8 +625,8 @@ struct KBAskView: View {
 
     var body: some View {
         ErrorFocusForm(inNavigationStack: true, error: error) {
-            TextField("Your question", text: $question, axis: .vertical).lineLimit(1...3).disabled(busy)
-                .errorField("Your question")
+            // 4.45.0 (IP4): the field's name stays above it (it was only the placeholder).
+            CaptionedField(label: "Your question", text: $question, lines: 1...3, errorName: "Your question").disabled(busy)
             Toggle("If no article covers it, answer from general knowledge (marked as not agency procedure)", isOn: $general).disabled(busy)
             Button { Task { await run() } } label: { Label(busy ? "Searching…" : "Ask", systemImage: "book.closed") }
                 .accessibilityValue(busy ? "In progress" : "").disabled(busy)
@@ -683,6 +696,7 @@ struct RiskView: View {
                 .accessibilityValue(busy ? "In progress" : "").disabled(busy)
             if let result { AIResultCard(text: result, caption: resultCaption, footer: resultFooter, notice: riskNotice, reveal: $reveal) }
         }
+        .macScrollingForm()
         .navigationTitle("Risk flags").navigationBarTitleDisplayMode(.inline)
     }
     private func run() async {
@@ -742,6 +756,7 @@ struct AIRecommendView: View {
                 }
             }
         }
+        .macScrollingForm()
         .navigationTitle("Assistive technology recommendations").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $startingRequest, onDismiss: {
             if requestCreated { requestCreated = false; announceAfterDismiss("Request created.") }
@@ -828,6 +843,7 @@ struct AIProgressReviewView: View {
                 }
             }
         }
+        .macScrollingForm()
         .navigationTitle("Progress review").navigationBarTitleDisplayMode(.inline)
         .sheet(item: $recording, onDismiss: {
             if let recorded { announceAfterDismiss(recorded) }
@@ -936,7 +952,7 @@ struct AIIntakeView: View {
                 } header: {
                     // The heading carries the instruction, and is where VoiceOver is put when the
                     // draft replaces the questions (an announcement would be cut off by that move).
-                    Text("Draft assessment: review each field, then save")
+                    Text("Draft assessment: review each field, then save").macSectionHeading()
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($focus, equals: .draft)
                 }
@@ -1028,17 +1044,73 @@ struct LongTextBox: View {
     }
 }
 
+/// A field for more than one line of text (4.45.0, MC2). On the iPhone it is the text field
+/// that grows with its text, exactly as before. On the Mac a multi-line text field lets Return
+/// press the sheet's default button, so starting a new paragraph in a case note saved the note
+/// (or answered with an error about a field not yet filled): there it is a text box, where
+/// Return starts a new line and the box scrolls. Tab still moves to the next control, as in
+/// any field (MacKeys); Option-Tab types a tab. The Mac shows the field's name above the box,
+/// unless the screen already shows it there (`caption: false`).
+struct ParagraphField: View {
+    private let label: String
+    @Binding private var text: String
+    private let prompt: String?
+    private let lines: ClosedRange<Int>
+    private let caption: Bool
+    init(_ label: String, text: Binding<String>, prompt: String? = nil, lines: ClosedRange<Int>, caption: Bool = true) {
+        self.label = label
+        self._text = text
+        self.prompt = prompt
+        self.lines = lines
+        self.caption = caption
+    }
+
+    var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 4) {
+            if caption {
+                Text(label).font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
+                    .accessibilityHidden(true)
+            }
+            TextEditor(text: $text)
+                .font(.body)
+                .frame(height: Self.height(lines))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.fieldBorder, lineWidth: 1))
+                .accessibilityLabel(label)
+        }
+        #else
+        // 4.45.0 (IP4): with `caption`, the field's name stays above it on the iPhone too (as
+        // CaptionedField draws it, 9.5:1). The placeholder was the only visible name: grey at
+        // 1.73:1 on white, and gone once anything was typed. Hidden from VoiceOver, which has
+        // the name on the field, so it is no extra stop.
+        if caption {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).font(.caption.weight(.semibold)).foregroundStyle(Color.secondaryText)
+                    .accessibilityHidden(true)
+                TextField(label, text: $text, prompt: Text(prompt ?? label), axis: .vertical).lineLimit(lines)
+                    .accessibilityLabel(label)
+            }
+        } else {
+            TextField(label, text: $text, prompt: prompt.map { Text($0) }, axis: .vertical).lineLimit(lines)
+        }
+        #endif
+    }
+
+    /// The box's height on the Mac: a few lines more than the field's least, never more than
+    /// its most; longer text scrolls inside the box.
+    static func height(_ lines: ClosedRange<Int>) -> CGFloat {
+        CGFloat(min(max(lines.lowerBound + 3, 4), max(lines.upperBound, 2))) * 17 + 12
+    }
+}
+
 // MARK: - Rows on the Mac (4.44.0)
 
 extension View {
-    /// Hidden from VoiceOver on the Mac only, where the row's summary item already says it; on
-    /// the iPhone the row is one VoiceOver stop as before, so nothing changes there.
-    @ViewBuilder func macAccessibilityHidden() -> some View {
-        #if os(macOS)
+    /// Hidden from VoiceOver because the row's summary item already says it. Named for the Mac,
+    /// where it began (4.44.0); since 4.45.0 (IP1) the iPhone's rows are built the same way (the
+    /// words one stop, the buttons the next stops), so it hides there too.
+    func macAccessibilityHidden() -> some View {
         accessibilityHidden(true)
-        #else
-        self
-        #endif
     }
 }
 

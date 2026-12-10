@@ -133,10 +133,10 @@ struct BookingsView: View {
         .screenRefreshable { await load() }
         .task { await load() }
         .onValueChange(of: view) { _ in error = nil; notice = nil; loaded = false; Task { await load() } }
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add booking") } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add booking").macHelp("Add booking") } }
         #if os(macOS)
-        // File › New Booking (Command-N), 4.44.0.
-        .macNewCommand("New Booking") { showNew = true }
+        // File › Add Booking (Command-N), named as its button (W10), 4.44.0.
+        .macNewCommand("Add Booking") { showNew = true }
         #endif
         .sheet(isPresented: $showNew, onDismiss: announceSheetResult) { BookingEditSheet { sheetResult = $0; Task { await load() } } }
         .confirmationDialog(
@@ -482,9 +482,10 @@ struct NewRecordClientPicker: View {
         }
         .modifier(OptionalErrorField(name: errorName))
         .modifier(RowID(id: errorName.map { FormFieldID(name: $0.lowercased()) }))
-        .accessibilityHint(loaded ? "" : loadError != nil
+        // Why it is dimmed, in its name (round 2, WI2-10: no longer a hint on older systems).
+        .helpInLabel(loaded ? "" : loadError != nil
                            ? "Unavailable: the client list could not be loaded. Use Try loading clients again, below."
-                           : "Unavailable until the client list has loaded.")
+                           : "Unavailable until the client list has loaded.", label: "\(title): \(chosenName)", inputLabels: [title])
         .onAppear {
             // Once per sheet, not each time the row scrolls back into view. An unstructured
             // task, not .task: .task is cancelled when this row disappears, and a cancelled
@@ -546,8 +547,15 @@ private struct NewRecordClientList: View {
         return q.isEmpty ? clients : clients.filter { $0.name.localizedCaseInsensitiveContains(q) }
     }
 
+    /// One choice: a client's id, or nil for "no client".
+    private struct Choice: Hashable { let id: Int? }
+
     var body: some View {
-        List {
+        // 4.45.0 (MC5): on the Mac the arrow keys move through the names and Return chooses.
+        ChoosingList(Choice.self, choose: { choice in
+            selection = choice.id
+            dismiss()
+        }) {
             if query.isEmpty { choice(noneLabel, id: nil) }
             if query.isEmpty && clients.isEmpty { Text(emptyText) }
             ScopedForEach("client", shown) { c in choice(c.name, id: c.id) }
@@ -555,7 +563,13 @@ private struct NewRecordClientList: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        #if os(macOS)
+        // 4.45.0 (W3): a search field that is always shown above the names. `.searchable` puts
+        // its field in a toolbar, which a Mac sheet may not have.
+        .macChooserSearch(text: $query, prompt: "Search clients by name")
+        #else
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search clients by name")
+        #endif
         .onValueChange(of: query) { typed in
             // Said once typing pauses, not on every keystroke.
             Task {
@@ -568,16 +582,12 @@ private struct NewRecordClientList: View {
     }
 
     private func choice(_ name: String, id: Int?) -> some View {
-        Button {
-            selection = id
-            dismiss()
-        } label: {
+        ChoiceRow(value: Choice(id: id), selected: selection == id) {
             HStack {
                 Text(name).foregroundStyle(.primary)
                 Spacer()
                 if selection == id { Image(systemName: "checkmark").accessibilityHidden(true) }
             }
         }
-        .accessibilityAddTraits(selection == id ? .isSelected : [])
     }
 }

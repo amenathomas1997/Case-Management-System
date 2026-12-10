@@ -43,6 +43,7 @@ import org.casemanagement.app.scaleStrokes
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.casemanagement.app.str
 import kotlinx.coroutines.withContext
 import org.casemanagement.app.Api
@@ -195,7 +196,11 @@ suspend fun heicToJpeg(f: java.io.File) = withContext(Dispatchers.IO) {
     finally { bmp.recycle() }
 }
 
-/** Upload a document to a client's record: chosen with the phone's file picker, up to 25 MB. */
+/**
+ * Upload a document to a client's record, up to 25 MB: chosen with the phone's file picker, or
+ * (4.45.0, as the iPhone app) a photo taken now with the phone's camera app or chosen from the
+ * photo library. A photo taken here is sent and then removed: it is not kept on the phone.
+ */
 @Composable
 fun UploadDocumentDialog(api: Api, clientId: Int, onDone: (String) -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
@@ -217,12 +222,20 @@ fun UploadDocumentDialog(api: Api, clientId: Int, onDone: (String) -> Unit, onCa
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            fileUri = uri; fileName = pickedName(context, uri)
-        }
+    val view = androidx.compose.ui.platform.LocalView.current
+    // A file is attached and ready: the only change on screen is the button's words, so it is said (once the picker has closed).
+    fun attached(uri: Uri, name: String) {
+        // A photo taken earlier and now replaced does not stay on the phone. Only that one goes (4.45.0): the new
+        // photo is already in the same folder, and emptying the folder removed it too, so the upload then failed.
+        deleteTakenPhoto(api, fileUri, replacedBy = uri)
+        fileUri = uri; fileName = name; error = null
+        scope.launch { kotlinx.coroutines.delay(700); announce(view, attachedWords(name)) }
     }
-    FormDialog("Upload a document", "Upload", busy, missing = if (file == null) "Still needed: a file. Choose a file first." else null, onSave = {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) attached(uri, pickedName(context, uri))
+    }
+    val photo = rememberPhotoSource(api, onPicked = { uri, name -> attached(uri, name) }, onError = { error = it })
+    FormDialog("Upload a document", "Upload", busy, missing = if (file == null) UPLOAD_NEEDS_FILE else null, onSave = {
         val (uri, name) = file ?: return@FormDialog
         val ext = name.substringAfterLast('.', "").lowercase()
         val heic = isHeic(ext)
@@ -239,10 +252,20 @@ fun UploadDocumentDialog(api: Api, clientId: Int, onDone: (String) -> Unit, onCa
                 val print = listOf("upload_document", clientId, category, title.trim(), short, tmp.length(), uri, sharePortal, shareCounselor).joinToString("|")
                 sendOnce(idem, { idem = it }, print, "the document “$short”") { key -> api.uploadDocument(clientId, category, title.trim(), short, tmp, key, sharePortal, shareCounselor && hasCounselor) }
             } finally { tmp.delete() }
+            // Sent: a photo taken for it is removed from the phone.
+            deleteTakenPhotos(api)
             onDone("Document uploaded.")
         }
-    }, onCancel = onCancel) {
-        SecondaryButton(file?.let { "Chosen: ${it.second}. Choose another file" } ?: "Choose a file") { pick.launch(arrayOf("*/*")) }
+    }, onCancel = { deleteTakenPhotos(api); onCancel() }) {
+        // A chosen file or photo counts as work in this dialog: a tap outside or Back asks before dropping it.
+        val edits = LocalFormEdits.current
+        androidx.compose.runtime.LaunchedEffect(fileUri) { if (fileUri != null) edits?.dirty = true }
+        Heading("File")
+        if (file != null) Text("Selected file: ${file.second}")
+        // 4.45.0: the camera only on a phone that has one; it opens the phone's camera app, and only when this is chosen.
+        if (photo.hasCamera) SecondaryButton(TAKE_PHOTO_SCAN_LABEL, modifier = Modifier.fillMaxWidth()) { if (!busy) photo.take() }
+        SecondaryButton(PHOTO_LIBRARY_LABEL, modifier = Modifier.fillMaxWidth()) { if (!busy) photo.library() }
+        SecondaryButton(CHOOSE_FILE_LABEL, modifier = Modifier.fillMaxWidth()) { if (!busy) pick.launch(arrayOf("*/*")) }
         Choice("Category", category, cats.map { it to it }) { category = it }
         if (category == "Resource") Text("Resource documents are shared in the client's portal.")
         else Tick("Share it on the client's portal", sharePortal) { sharePortal = it }

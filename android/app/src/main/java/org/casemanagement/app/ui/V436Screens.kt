@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -180,7 +179,7 @@ fun PasskeysSection(api: Api, a: JSONObject, reload: () -> Unit) {
     }
     NoticeText(notice)
     ErrorText(error)
-    ListRow(listOf("Add a passkey on the website"), action = "open it in the browser", onClick = {
+    ListRow(listOf("Add a passkey on the website"), action = OPEN_SITE_ACTION, onClick = {
         error = if (openSitePage(api, context, "account.php#passkeys")) null else "No browser on this phone can open the website."
     })
     keys.firstOrNull { removing > 0 && it.optInt("id") == removing }?.let { p ->
@@ -205,7 +204,7 @@ fun ConnectionsSection(api: Api, a: JSONObject) {
     var error by remember { mutableStateOf<String?>(null) }
     Heading("Calendar and online meetings")
     rows.forEach { ListRow(listOf(it)) }
-    ListRow(listOf("Change on the website"), action = "open it in the browser", onClick = {
+    ListRow(listOf("Change on the website"), action = OPEN_SITE_ACTION, onClick = {
         error = if (openSitePage(api, context, if (calendar != null) "account.php#calendar-h" else "account.php#meetings-h")) null else "No browser on this phone can open the website."
     })
     ErrorText(error)
@@ -392,9 +391,18 @@ fun BulkCompleteScreen(api: Api, nav: NavHostController, q: String = "", due: St
 fun TaskFormDialog(api: Api, r: JSONObject, existing: TaskItem?, onDone: (String) -> Unit, onCancel: () -> Unit) {
     val canAssign = r.optBoolean("can_assign")
     val canLink = r.optBoolean("can_link_client")
-    var title by rememberSaveable { mutableStateOf(existing?.title ?: "") }
-    var due by rememberSaveable { mutableStateOf(existing?.dueDate ?: "") }
-    var details by rememberSaveable { mutableStateOf(existing?.details ?: "") }
+    // 4.45.0: what is typed is kept on this phone until it is saved or discarded (the iPhone's "task-new", "task-<id>").
+    val loaded = Triple(existing?.title ?: "", existing?.details ?: "", existing?.dueDate ?: "")
+    val draft = rememberDraft(api, taskDraftKey(existing?.id))
+    // 4.45.0: a draft of an edit is put back against the task as it is now (Drafts.kt, mergeDraft): a box the person
+    // did not change shows the task's newer saved value, and a box changed both here and elsewhere is said.
+    val merged = remember(draft) { mergeDraft(draft.initial, mapOf("title" to loaded.first, "details" to loaded.second, "due" to loaded.third)) }
+    val kept = remember(draft) { taskDraftToRestore(if (draft.initial.isEmpty()) emptyMap() else merged.fields, loaded) }
+    var title by rememberSaveable { mutableStateOf(kept?.first ?: loaded.first) }
+    var due by rememberSaveable { mutableStateOf(kept?.third ?: loaded.third) }
+    var details by rememberSaveable { mutableStateOf(kept?.second ?: loaded.second) }
+    // The task's own saved values are not a draft: keeping them could later restore stale text over a newer website edit.
+    draft.Keep(mapOf("title" to title, "details" to details, "due" to due) + (if (existing != null) merged.base else emptyMap()), changed = Triple(title, details, due) != loaded)
     var client by rememberSaveable { mutableStateOf((existing?.clientId ?: 0).toString()) }
     var assign by rememberSaveable { mutableStateOf((if (existing != null) existing.assignedTo ?: 0 else api.userId).toString()) }
     var idem by rememberSaveable { mutableStateOf("") }
@@ -408,10 +416,11 @@ fun TaskFormDialog(api: Api, r: JSONObject, existing: TaskItem?, onDone: (String
         (existing?.let { t -> t.clientId?.takeIf { id -> clients.data?.none { it.id == id } != false }?.let { listOf(it.toString() to (t.clientName ?: "This client")) } } ?: emptyList())
     val staff = listOf("0" to "Anyone") + r.optJSONArray("staff").objects().map { it.optInt("id").toString() to it.optString("name") }
     AlertDialog(
-        onDismissRequest = { if (!busy) onCancel() },
+        onDismissRequest = { if (!busy) { draft.discard(); onCancel() } }, discardWhat = "this task", busy = busy,
         title = { Text(if (existing == null) "Add a task" else "Edit task", modifier = Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (kept != null) DraftRestoredNotice(draft, TASK_RESTORED + if (merged.conflict) CHANGED_ELSEWHERE else "")
                 Field("What needs doing?", title, { title = it }, required = true, error = fieldErrors["title"])
                 DateField("Due date", due, { due = it }, extra = EMPTY_FOR_NONE, error = fieldErrors["due"])
                 if (canLink) Choice("Client (optional)", client, clientOptions, error = fieldErrors["client"]) { client = it }
@@ -432,8 +441,13 @@ fun TaskFormDialog(api: Api, r: JSONObject, existing: TaskItem?, onDone: (String
                 errorSummary(listOf(dates.summary()) + fieldErrors.values)?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {
                     val body = taskBody(existing?.id ?: 0, title, due, details, client.toIntOrNull() ?: 0, assign.toIntOrNull() ?: 0, canAssign, canLink)
+                    // 4.45.0: the draft goes with the save itself, in the scope that outlives this screen (Saving.kt, finishTogether);
+                    // a new task's retry key is kept with its draft, so the same task saved again later is added once.
                     val res = try {
-                        if (existing != null) api.call("save_task", body = body) else api.callOnce("save_task", body, idem, { idem = it }, "the task")
+                        api.writeAndSettle("Task: " + title.trim().take(40), said = { it.optString("message").ifEmpty { if (existing == null) "Task added." else "Task saved." } }, settled = { draft.clear() }) {
+                            if (existing != null) api.call("save_task", body = body)
+                            else api.callOnce("save_task", body, idem.ifEmpty { draft.retryKey }, { idem = it; draft.keepRetryKey(it) }, "the task")
+                        }
                     } catch (e: ApiException) {
                         taskFieldFor(e.message)?.let { f -> fieldErrors = mapOf(f to (e.message ?: "")) }
                         throw e
@@ -442,6 +456,6 @@ fun TaskFormDialog(api: Api, r: JSONObject, existing: TaskItem?, onDone: (String
                 }
             }) { Text(if (busy) "Saving…" else if (existing == null) "Add task" else "Save task") }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onCancel) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { draft.discard(); onCancel() }) { Text("Cancel") } },
     )
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 4.45.0: the home-screen widget, as the launcher's widget list names and describes it. The app's
+         own name (app_name) comes from the build (gradle.properties, cms.displayName). -->
+    <string name="widget_today_name">Today\'s sessions</string>
+    <string name="widget_today_description">How many sessions are scheduled today, when the next one starts, and whether it is checked in. Never shows a client\'s name.</string>
+    <string name="widget_heading">Today</string>
+    <!-- What the widget shows until the app has drawn it (never made-up sessions). -->
+    <string name="widget_not_loaded">Open the app to see today\'s sessions</string>
+    <string name="widget_checked">Checked in</string>
+    <string name="widget_not_checked">Not checked in</string>
+</resources>

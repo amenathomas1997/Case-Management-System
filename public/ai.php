@@ -161,7 +161,7 @@ page_header('AI assistant', $user, 'admin', [['admin.php', 'Administration']]);
     </div>
     <div class="field">
       <label for="ai_api_key">API key <span class="hint"><?= $hasKey ? 'A key is saved — leave blank to keep it' : 'From your provider\'s console' ?>. Stored in the private settings table and never shown again or exported by the app. Nightly database backups leave it out, so after restoring a backup enter it again here.</span></label>
-      <input type="password" id="ai_api_key" name="ai_api_key" autocomplete="off" <?= field_aria('ai_api_key') ?> <?= $hasKey ? '' : 'placeholder="paste your API key"' ?>>
+      <input type="password" id="ai_api_key" name="ai_api_key" autocomplete="off" <?= field_aria('ai_api_key') ?> <?= $hasKey ? '' : 'placeholder="paste your API key"' ?><?= headless_attr('stored', $hasKey ? '1' : '0') ?>>
       <?= field_error('ai_api_key') ?>
     </div>
     <?php if ($hasKey): ?>
@@ -194,7 +194,7 @@ page_header('AI assistant', $user, 'admin', [['admin.php', 'Administration']]);
     <fieldset>
       <legend>Session recording in the apps</legend>
       <div class="field">
-        <label><input type="checkbox" name="recording_enabled" value="1" <?= $recOn ? 'checked' : '' ?>> Let staff record sessions in the iPhone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member's microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)</label>
+        <label><input type="checkbox" name="recording_enabled" value="1" <?= $recOn ? 'checked' : '' ?>> Let staff record sessions in the phone and Mac apps (in the room, or on a Mac a call in Zoom, FaceTime, Teams, Remote Incident Manager or another app together with the staff member's microphone; speech is turned into text on the phone or Mac, and the audio never leaves it)</label>
       </div>
       <div class="field">
         <label><input type="checkbox" name="recording_spoken_notice" value="1" <?= $noticeOn ? 'checked' : '' ?>> Say 'This session is being recorded for case notes.' when a recording starts</label>
@@ -230,7 +230,7 @@ $total = array_sum(array_map(fn($r) => (int)$r['n'], $usage));
       <tr><td><?= h($labels[$u['feature']] ?? $u['feature']) ?></td>
         <td class="num"><?= (int)$u['n'] ?></td>
         <td class="num"><?= (int)$u['redacted_n'] ?>/<?= (int)$u['n'] ?><?= $u['feature'] === 'voice' && (int)$u['redacted_n'] > 0 ? ' (partial)' : '' ?></td>
-        <td><?= fmt_datetime($u['last_used']) ?></td></tr>
+        <td><?= fmt_datetime_words($u['last_used']) ?></td></tr>
     <?php endforeach; ?>
     </tbody>
   </table>

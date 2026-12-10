@@ -124,6 +124,8 @@ struct TrackDetailView: View {
     @State private var trackNotes: [Note] = []
     /// All of the track's notes, from a server that reports it (nil otherwise).
     @State private var trackNotesTotal: Int?
+    /// 4.45.0: when the hours or the funds run out at the recent pace (the amendment figures).
+    @State private var runOut: TrackRunOut?
     /// Set once each list has loaded, so "No goals yet." / "No notes" is never said before
     /// the answer arrives (or after it failed).
     @State private var goalsLoaded = false
@@ -165,6 +167,11 @@ struct TrackDetailView: View {
     /// place of the values this screen was opened with.
     @State private var showingEditTrack = false
     @State private var savedTrack: TrackFormValues?
+    /// 4.45.0: File › Write a Practice Quiz on the Mac (the sheet is this screen's, since the
+    /// quizzes' own row may not be built while it is below the window), and the count that
+    /// makes the Practice quizzes section load again once that sheet has closed.
+    @State private var showingNewQuiz = false
+    @State private var quizReload = 0
     /// The hours logged on the track as last loaded (4.29.0), so the bar follows Log hours,
     /// corrections and deletions made here instead of the figure the screen opened with.
     @State private var liveHoursWorked: Double?
@@ -204,8 +211,13 @@ struct TrackDetailView: View {
                     if let expiration = savedTrack.map({ $0.expirationDate }) ?? track.expirationDate {
                         LabeledContent("Expires", value: formatDate(expiration))
                     }
+                    // 4.45.0: when the hours (or the funds) run out at the recent pace, as the
+                    // Android app's track screen and the burn-down say it.
+                    if let line = ClientParity.runOutLine(date: runOut?.runOut, basis: runOut?.runOutBasis) {
+                        Text(line).font(.callout)
+                    }
                     Button { showingEditTrack = true } label: { Label("Edit track", systemImage: "pencil") }
-                        .accessibilityHint("Title, status, program, authorization, rates and dates.")
+                        .helpInLabel("Title, status, program, authorization, rates and dates.", label: "Edit track")
                     // After Edit track, the bar follows the saved authorization, not the one loaded.
                     // 4.29.0: and the hours logged as last loaded.
                     let authorized = savedTrack?.authorizedHours ?? track.authorizedHours
@@ -238,16 +250,35 @@ struct TrackDetailView: View {
                                         }
                                         Text(formatDateTime(note.createdAt)).font(.caption).foregroundStyle(Color.secondaryText)
                                     }
+                                    // 4.45.0: who wrote it, as the client record's notes say.
+                                    if let author = note.author, !author.isEmpty {
+                                        Text("By \(author)").font(.caption).foregroundStyle(Color.secondaryText)
+                                    }
                                     // 4.40.0: the website's one line about a session recording.
                                     if let recorded = note.recordingSummary {
                                         Text(recorded).font(.caption).foregroundStyle(Color.secondaryText)
                                     }
                                     // A preview that opens in full (VoiceOver reads the whole note either way).
-                                    Text(note.body).font(.callout).lineLimit(open ? nil : 6)
+                                    Text(note.body).font(.callout).lineLimit(open ? nil : 6).readingText()
                                 }
-                                .accessibilityElement(children: .combine)
-                                // On the Mac (4.44.0) this is the note's one item, read in full.
-                                .macRowSummary(noteSummary(note))
+                                // The note's one item, read in full, with its buttons the
+                                // items after it (the Mac since 4.44.0, the iPhone since 4.45.0,
+                                // IP1); the rotor keeps them as a shortcut.
+                                .rowSummary(noteSummary(note))
+                                .onPhoneRow {
+                                    $0.accessibilityActions {
+                                        if note.canEdit {
+                                            Button("Edit note") { editingTrackNote = note }
+                                        } else if note.locked {
+                                            Button("Add addendum") { addendumTrackNote = note }
+                                        }
+                                        if mayTruncate(note.body, lines: 6, accessibilitySize: typeSize.isAccessibilitySize) {
+                                            Button(open ? "Show less" : "Show full note") {
+                                                if open { expandedNotes.remove(note.id) } else { expandedNotes.insert(note.id) }
+                                            }
+                                        }
+                                    }
+                                }
                                 Spacer()
                                 if note.canEdit {
                                     Button { editingTrackNote = note } label: {
@@ -274,25 +305,6 @@ struct TrackDetailView: View {
                             }
                         }
                         .padding(.vertical, 2)
-                        // VoiceOver: the whole note is one stop (its full text, whatever the preview
-                        // shows); Edit and the preview's Show full note are on the Actions rotor.
-                        // On the Mac (4.44.0) the note is one item and its buttons items beside it.
-                        .onPhoneRow {
-                            $0.accessibilityElement(children: VoiceOverRows.children)
-                                .accessibilityLabel(noteSummary(note))
-                                .accessibilityActions {
-                                    if note.canEdit {
-                                        Button("Edit note") { editingTrackNote = note }
-                                    } else if note.locked {
-                                        Button("Add addendum") { addendumTrackNote = note }
-                                    }
-                                    if mayTruncate(note.body, lines: 6, accessibilitySize: typeSize.isAccessibilitySize) {
-                                        Button(open ? "Show less" : "Show full note") {
-                                            if open { expandedNotes.remove(note.id) } else { expandedNotes.insert(note.id) }
-                                        }
-                                    }
-                                }
-                        }
                     }
                     // The server sends the newest 50 notes on the track: say so rather than imply that
                     // is all of them.
@@ -306,6 +318,11 @@ struct TrackDetailView: View {
                     }
                 }
                 hoursSection
+                // 4.45.0: the track's practice quizzes (ClientQuizzes.swift); nothing without
+                // client access or on a server older than 4.45.0.
+                PracticeQuizzesSection(trackId: track.id,
+                                       tracks: [QuizTrackChoice(id: track.id, title: savedTrack?.title ?? track.title)],
+                                       clientName: clientName, reloadToken: quizReload)
                 expensesSection
                 HeadedSection("Actions") {
                     // Opens with this track chosen (its unsaved entry, if any, comes back with it).
@@ -353,12 +370,34 @@ struct TrackDetailView: View {
             if api.aiHas("voice") && api.can("clients") {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showingVoice = true } label: { Label("Voice assistant", systemImage: "mic.fill") }
+                        .macHelp("Voice assistant")
                         .disabled(trackClientId == nil)
                 }
             }
             ToolbarItem(placement: .secondaryAction) {
                 Button { showingEditTrack = true } label: { Label("Edit track", systemImage: "pencil") }
+                    .macHelp("Edit track")
             }
+        }
+        // The Actions menu (4.45.0, MC9).
+        .macCommands([MacCommand("Edit Track", key: "e") { showingEditTrack = true }]
+                     + (api.aiHas("voice") && api.can("clients")
+                        ? [MacCommand("Voice Assistant", enabled: trackClientId != nil) { showingVoice = true }] : []))
+        #if os(macOS)
+        // File › Write a Practice Quiz (Command-N) while a track is in front (4.45.0): the
+        // command carries its button's own words ("Write a practice quiz"; round 1, W10).
+        .macNewCommand("Write a Practice Quiz", enabled: api.quizzesOffered) { showingNewQuiz = true }
+        #endif
+        // The practice quizzes section opens its sheet through the screen's one sheet, not from
+        // its own rows (round 1, IC-1).
+        .screenSheets()
+        .sheet(isPresented: $showingNewQuiz, onDismiss: {
+            announceSheetResult()
+            quizReload += 1
+        }) {
+            QuizSheet(start: .write, trackId: track.id,
+                      tracks: [QuizTrackChoice(id: track.id, title: savedTrack?.title ?? track.title)],
+                      clientName: clientName, draftScope: "track-\(track.id)") { message in sheetDone(message) }
         }
         .sheet(isPresented: $showingVoice) {
             VoiceView(context: trackClientId.map {
@@ -489,7 +528,7 @@ struct TrackDetailView: View {
     private func noteSummary(_ note: Note) -> String {
         var parts = [note.subject, note.noteType]
         if let fmt = note.noteFormat, fmt != "free" { parts.append("Format: \(noteFormatDescription(fmt))") }
-        parts.append(formatDateTime(note.createdAt))
+        parts.append(formatDateTime(note.createdAt) + ((note.author ?? "").isEmpty ? "" : ", by \(note.author!)"))
         if let recorded = note.recordingSummary { parts.append(recorded) }
         parts.append(note.body)
         return parts.joined(separator: ". ")
@@ -566,6 +605,9 @@ struct TrackDetailView: View {
         }
         await loadExpenses()
         await loadWorkLogs()
+        // 4.45.0: the projected run-out, from the burn-down's own figures. Left out when it
+        // cannot be read (no connection, a track with no authorization): never an error here.
+        if let reply: TrackRunOut = try? await api.call("amendment", query: ["track": String(track.id)]) { runOut = reply }
     }
 
     /// Hours logged on this track, each correctable or deletable while unbilled (3.0.46). Its
@@ -587,8 +629,22 @@ struct TrackDetailView: View {
                             Text("Target: \(formatDate(target))").font(.caption).foregroundStyle(Color.secondaryText)
                         }
                     }
-                    // On the Mac (4.44.0) the goal is one item; its controls are items after it.
-                    .macRowSummary(goalSummary(goal))
+                    // The goal is one item, read in full; its controls are items after it (the
+                    // Mac since 4.44.0, the iPhone since 4.45.0, IP1: there every control was
+                    // only on the Actions rotor). The rotor keeps them as a shortcut (a status
+                    // change still asks first, as the status control does).
+                    .rowSummary(goalSummary(goal))
+                    .onPhoneRow {
+                        $0.accessibilityActions {
+                            Button("Record progress") { recordingStatus = nil; recordingGoal = goal }
+                            if !savingGoals.contains(goal.id) {
+                                ForEach(goalStatuses.filter { $0 != goal.status }, id: \.self) { status in
+                                    Button("Mark \(status)") { statusBinding(for: goal).wrappedValue = status }
+                                }
+                            }
+                            Button("History") { if let router { router.open(TrackRoute.goalHistory(goal.id, goal.specificGoal)) } else { historyGoal = goal } }
+                        }
+                    }
                     let pct = goal.progressPct ?? 0
                     ProgressView(value: Double(pct), total: 100) {
                         Text("\(pct)% · \(goal.status)").font(.caption).foregroundStyle(Color.secondaryText)
@@ -597,13 +653,19 @@ struct TrackDetailView: View {
                     // above, and the Buttons rotor and Voice Control still tell goals apart.
                     .accessibilityLabel("Progress, \(short)")
                     .accessibilityValue("\(pct) percent, \(goal.status)")
-                    Picker("Status", selection: statusBinding(for: goal)) {
+                    // The goal's stop just above already ends with the percent and status: on
+                    // the iPhone the bar is not one more stop per goal (4.45.0, IP1).
+                    .onPhoneRow { $0.accessibilityHidden(true) }
+                    // The name and the help are the picker's own title (PickerTitle): said once
+                    // with the choice when it is a menu (the largest text sizes), and the name
+                    // of the group of segments otherwise (round 1, WI1).
+                    Picker(selection: statusBinding(for: goal)) {
                         ForEach(goalStatuses, id: \.self) { Text($0) }
+                    } label: {
+                        PickerTitle("Status, \(short)", help: "Asks before saving: a new status changes the recorded progress.")
                     }
-                    .modifier(SegmentedUnlessLargeText())
+                    .modifier(SegmentedUnlessLargeText(spokenName: "Status, \(short), Asks before saving: a new status changes the recorded progress."))
                     .disabled(savingGoals.contains(goal.id))
-                    .accessibilityLabel("Status, \(short)")
-                    .accessibilityHint("Asks before saving: a new status changes the recorded progress.")
                     // Body-size text and 44-point targets (caption-size controls were about 16 points tall).
                     HStack {
                         Button { recordingStatus = nil; recordingGoal = goal } label: {
@@ -622,23 +684,6 @@ struct TrackDetailView: View {
                     }
                 }
                 .padding(.vertical, 3)
-                // VoiceOver: the goal is one stop, read in full; Record progress is the
-                // double-tap, and every control is on the Actions rotor (a status change
-                // still asks first, as the status control does).
-                .onPhoneRow {
-                    $0.accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel(goalSummary(goal))
-                        .accessibilityAction { recordingStatus = nil; recordingGoal = goal }
-                        .accessibilityActions {
-                            Button("Record progress") { recordingStatus = nil; recordingGoal = goal }
-                            if !savingGoals.contains(goal.id) {
-                                ForEach(goalStatuses.filter { $0 != goal.status }, id: \.self) { status in
-                                    Button("Mark \(status)") { statusBinding(for: goal).wrappedValue = status }
-                                }
-                            }
-                            Button("History") { if let router { router.open(TrackRoute.goalHistory(goal.id, goal.specificGoal)) } else { historyGoal = goal } }
-                        }
-                }
             }
             Button { showingAddGoal = true } label: { Label("Add goal", systemImage: "plus") }
         }
@@ -661,8 +706,15 @@ struct TrackDetailView: View {
                         Text("\(formatDate(expense.expenseDate)) · \(expense.isBilled ? "On an invoice" : "Not yet billed")")
                             .font(.caption).foregroundStyle(Color.secondaryText)
                     }
-                    .macRowSummary(expenseSpoken(expense))
-                    .onMac { $0.accessibilityFocused($focusedExpense, equals: expense.id) }
+                    .rowSummary(expenseSpoken(expense))
+                    .accessibilityFocused($focusedExpense, equals: expense.id)
+                    .onPhoneRow {
+                        $0.accessibilityActions {
+                            if !expense.isBilled && !deletingExpenseBusy {
+                                Button("Delete expense", role: .destructive) { deletingExpense = expense }
+                            }
+                        }
+                    }
                     Spacer()
                     // An expense already on an invoice stays (the invoice totals would no longer match).
                     if !expense.isBilled {
@@ -678,18 +730,8 @@ struct TrackDetailView: View {
                     }
                 }
                 .padding(.vertical, 2)
-                // VoiceOver: one stop per expense; Delete (which asks first) is on the
-                // Actions rotor. On the Mac (4.44.0) the expense is one item, Delete beside it.
-                .onPhoneRow {
-                    $0.accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel(expenseSpoken(expense))
-                        .accessibilityFocused($focusedExpense, equals: expense.id)
-                        .accessibilityActions {
-                            if !expense.isBilled && !deletingExpenseBusy {
-                                Button("Delete expense", role: .destructive) { deletingExpense = expense }
-                            }
-                        }
-                }
+                // VoiceOver: the expense is one stop and Delete (which asks first) the button
+                // after it, on the iPhone as on the Mac (4.45.0, IP1); also on the Actions rotor.
             }
         }
     }
@@ -723,7 +765,15 @@ struct TrackDetailView: View {
                     }
                     // On the Mac (4.44.0) the entry is one item (its whole description), its
                     // buttons items beside it.
-                    .macRowSummary(log.summary + ". " + log.description)
+                    .rowSummary(log.summary + ". " + log.description)
+                    .onPhoneRow {
+                        $0.accessibilityActions {
+                            if !log.isBilled {
+                                Button("Correct hours or miles") { correctingLog = log }
+                                Button("Delete entry", role: .destructive) { deletingLog = log }
+                            }
+                        }
+                    }
                     .onMac { $0.contextMenu {
                         if !log.isBilled {
                             Button("Correct hours or miles") { correctingLog = log }
@@ -755,30 +805,23 @@ struct TrackDetailView: View {
                             .accessibilityInputLabels(["Correct", "Correct hours"])
                             Button(role: .destructive) { deletingLog = log } label: {
                                 Label("Delete", systemImage: "trash")
-                            }
+                            }.destructiveTint()
                             .tint(Color.alertRed)
                             .accessibilityLabel("Delete entry: \(log.summary)")
                             .accessibilityInputLabels(["Delete", "Delete entry"])
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .borderedButton()   // the destructive one keeps destructiveTint (the style leaves that role alone)
+                        .controlSize(.largeTarget)
                         .padding(.top, 4)
                     }
                 }
                 .padding(.vertical, 2)
-                // One stop per entry while VoiceOver runs (its whole description); Correct and
-                // Delete (each asking first) are then on the Actions rotor. Otherwise the row
-                // holds its buttons, for Voice Control, Switch Control and Full Keyboard Access.
+                // The entry's words are one stop (its whole description) and Correct and Delete
+                // (each asking first) the buttons after it, on the iPhone as on the Mac (4.45.0,
+                // IP1: with VoiceOver they were only on the Actions rotor). The rotor and the
+                // long-press menu keep them too.
                 .onPhoneRow {
-                    $0.accessibilityElement(children: VoiceOverRows.children)
-                        .accessibilityLabel(log.summary + ". " + log.description)
-                        .accessibilityActions {
-                            if !log.isBilled {
-                                Button("Correct hours or miles") { correctingLog = log }
-                                Button("Delete entry", role: .destructive) { deletingLog = log }
-                            }
-                        }
-                        .contextMenu {
+                    $0.contextMenu {
                             if !log.isBilled {
                                 Button("Correct hours or miles") { correctingLog = log }
                                 Button("Delete entry", role: .destructive) { deletingLog = log }
@@ -946,7 +989,7 @@ struct AmendmentView: View {
                 }
                 HeadedSection("Amendment request letter") {
                     if !d.aiNote.isEmpty { Text(d.aiNote).font(.caption).foregroundStyle(Color.secondaryText) }
-                    TextField("Letter", text: $letter, axis: .vertical).lineLimit(8...30)
+                    ParagraphField("Letter", text: $letter, lines: 8...30, caption: false)
                         .errorField("Letter")
                     if api.aiHas("draft") {
                         // A 4.37.0 server keeps an edited letter and sends its draft separately;
@@ -1002,6 +1045,8 @@ struct AmendmentView: View {
             } else if error == nil { ProgressView() }
         }
         .navigationTitle("Burn-down")
+        // 4.45.0 (MC4): an edited letter is asked about before the Mac leaves this screen.
+        .macUnsavedChanges(data != nil && letter != serverLetter, what: "your changes to the amendment request letter")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Replace the letter with a new AI draft? Your edits to it will be lost.",
                             isPresented: $confirmingRedraft, titleVisibility: .visible) {
@@ -1049,11 +1094,10 @@ struct AmendmentView: View {
             ScopedForEach("amendment", rows) { row in
                 Text(row.text)
                 if row.awaiting == true {
-                    Picker("Reply (required)", selection: Binding(get: { replyStatus[row.id] ?? "" }, set: { replyStatus[row.id] = $0 })) {
+                    HelpedPicker("Reply (required)", errorName: "Reply \(row.id)", selection: Binding(get: { replyStatus[row.id] ?? "" }, set: { replyStatus[row.id] = $0 })) {
                         Text("Choose the reply").tag("")
                         ForEach(d.replyStatuses ?? ["Approved", "Partly approved", "Denied", "Withdrawn"], id: \.self) { Text($0).tag($0) }
                     }
-                    .errorField("Reply \(row.id)")
                     TypedDateField("Date of the reply", date: Binding(get: { replyDate[row.id] ?? Date() }, set: { replyDate[row.id] = $0 }),
                                    entries: replyDates, latest: Date(), id: "reply-\(row.id)", errorName: "Date of the reply \(row.id)")
                     CaptionedField(label: "Note", text: Binding(get: { replyNote[row.id] ?? "" }, set: { replyNote[row.id] = $0 }))
@@ -1360,6 +1404,8 @@ struct GoalHistoryView: View {
     let goalId: Int
     let goalText: String
     @State private var history: [GoalProgressEntry] = []
+    /// 4.45.0: every entry on the goal (the server lists the latest 100); nil from an older server.
+    @State private var total: Int?
     @State private var loaded = false
     @State private var error: String?
 
@@ -1370,6 +1416,9 @@ struct GoalHistoryView: View {
                 .accessibilityLabel("Goal: \(goalText)")
                 .accessibilityAddTraits(.isHeader)
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
+            if loaded, let cut = ClientParity.historyCutLine(shown: history.count, total: total) {
+                Text(cut).font(.callout)
+            }
             if !loaded && error == nil {
                 ProgressView("Loading history…")
             } else if loaded && history.isEmpty {
@@ -1386,7 +1435,13 @@ struct GoalHistoryView: View {
         .navigationTitle("Progress history")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            do { error = nil; let r: GoalProgressResponse = try await api.call("goal_progress", query: ["goal": String(goalId)]); history = r.history; loaded = true }
+            do {
+                error = nil
+                let r: GoalHistoryReply = try await api.call("goal_progress", query: ["goal": String(goalId)])
+                history = r.history; total = r.total; loaded = true
+                // Said once: how many are listed, and of how many when the list is cut.
+                if !r.history.isEmpty { announceAfterDismiss(ClientParity.historyAnnouncement(shown: r.history.count, total: r.total)) }
+            }
             catch { showFormError(error.localizedDescription, in: &self.error) }
         }
     }
@@ -1418,18 +1473,19 @@ struct AddGoalSheet: View {
             ErrorFocusForm(inNavigationStack: true, error: error, title: "Add goal") {
                 // Thousands of templates: searched by area and keyword, 50 at a time, each shown
                 // in full — never one long menu.
-                NavigationLink {
-                    GoalTemplatePicker { template in
-                        specific = template.specificGoal
-                        metric = template.measurableMetric
-                        focus = template.focusArea ?? ""
-                        // Said once the picker has closed: the pop moves VoiceOver focus, which
-                        // cut off an announcement made as it closed.
-                        announceAfterDismiss("Template filled in. Review the goal before adding it.")
-                    }
-                } label: {
+                #if os(macOS)
+                // 4.45.0 (MC6, MC8): a route on the Mac. A plain link pushed the templates inside
+                // this sheet where nothing led back: a sheet has no Back button, Go › Back was
+                // off (the push was not on the stack's path) and the screen had no Cancel, so
+                // the only way out was to pick a template. The picker now also has its own Back.
+                OpenButton(value: GoalFormRoute.templates) {
                     Label("Start from a template…", systemImage: "text.badge.plus")
                 }
+                #else
+                NavigationLink { templatePicker } label: {
+                    Label("Start from a template…", systemImage: "text.badge.plus")
+                }
+                #endif
                 // Each name stays visible once a template fills the fields in.
                 CaptionedField(label: "Specific objective (required)", text: $specific, prompt: "Specific objective", lines: 2...5, errorName: "Specific objective")
                 CaptionedField(label: "Measurable criteria (required)", text: $metric, prompt: "Measurable criteria", lines: 2...5, errorName: "Measurable criteria")
@@ -1447,11 +1503,24 @@ struct AddGoalSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     // Not dimmed for a missing field: save() says which one is needed.
                     Button("Add") { Task { await save() } }
+                        .accessibilityLabel("Add goal").accessibilityInputLabels(["Add", "Add goal"])   // named for the Buttons rotor and Voice Control (4.45.0, IP22)
                         .disabled(busy)
                 }
             }
             .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this goal?",
                                  asking: $askingDiscard) { dismiss() }
+            .macRouteDestination(for: GoalFormRoute.self) { _ in templatePicker }
+        }
+    }
+
+    private var templatePicker: some View {
+        GoalTemplatePicker { template in
+            specific = template.specificGoal
+            metric = template.measurableMetric
+            focus = template.focusArea ?? ""
+            // Said once the picker has closed: the pop moves VoiceOver focus, which
+            // cut off an announcement made as it closed.
+            announceAfterDismiss("Template filled in. Review the goal before adding it.")
         }
     }
 
@@ -1490,6 +1559,9 @@ struct AddGoalSheet: View {
     }
 }
 
+/// The Add goal sheet's one pushed screen on the Mac (4.45.0).
+enum GoalFormRoute: Hashable { case templates }
+
 /// Goal templates searched the way the website's picker works (track.php): an area plus words
 /// that must each match, at most 50 at a time, each template shown in full.
 struct GoalTemplatePicker: View {
@@ -1510,14 +1582,27 @@ struct GoalTemplatePicker: View {
     @State private var debounce: Task<Void, Never>?
 
     var body: some View {
-        List {
+        // 4.45.0 (MC5): on the Mac the arrow keys move through the templates and Return picks one.
+        ChoosingList(Int.self, choose: { id in
+            guard let template = results.first(where: { $0.id == id }) else { return }
+            onPick(template)
+            dismiss()
+        }) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
             if !categories.isEmpty {
                 Picker("Area", selection: $category) {
                     Text("All areas").tag("")
                     ForEach(categories, id: \.self) { Text($0).tag($0) }
                 }
+                // 4.45.0 (W3): on the Mac the row's own pop-up menu, named "Area" (no style is
+                // set: an explicit menu style drops the name). As a link it pushed a list of
+                // areas that had no Cancel, and the keyboard could not reach it; a row's controls
+                // are now reached with Tab from the list (MacRowKeys) and Escape closes the menu.
+                #if os(macOS)
+                .accessibilityLabel("Area")
+                #else
                 .pickerStyle(.navigationLink)
+                #endif
             }
             Section {
                 if !loaded && error == nil {
@@ -1526,31 +1611,46 @@ struct GoalTemplatePicker: View {
                     Text("No templates match. Try other words or another area.").foregroundStyle(Color.secondaryText)
                 }
                 ScopedForEach("template", results) { template in
-                    Button {
-                        onPick(template)
-                        dismiss()
-                    } label: {
+                    ChoiceRow(value: template.id) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(template.specificGoal).foregroundStyle(.primary)
                             Text(template.measurableMetric).font(.callout).foregroundStyle(Color.secondaryText)
                             Text(template.category).font(.caption).foregroundStyle(Color.secondaryText)
                         }
                     }
-                    .accessibilityHint("Fills in the goal form with this template.")
                 }
             } header: {
-                Text(loaded ? "Matching templates (\(results.count)\(more ? "+" : ""))" : "Matching templates")
+                // What choosing one does is said and shown once, in the heading (round 2,
+                // WI2-10): it was a hint on each of up to 50 rows before iOS 18 and macOS 15,
+                // and said after every row on newer systems.
+                Text(loaded ? "Matching templates (\(results.count)\(more ? "+" : "")): choosing one fills in the goal form"
+                            : "Matching templates").macSectionHeading()
+                    .accessibilityAddTraits(.isHeader)      // a heading on the Mac too (4.45.0, MC11)
             } footer: {
-                if more { Text("Showing the first 50 matches. Add words or choose an area to narrow them.") }
+                if more { Text("Showing the first 50 matches. Add words or choose an area to narrow them.").foregroundStyle(Color.secondaryText) }
             }
         }
         .navigationTitle("Goal templates")
         .navigationBarTitleDisplayMode(.inline)
+        #if os(macOS)
+        // Always a way back to the goal without picking a template (4.45.0, MC6).
+        .toolbar {
+            // Escape presses it (W3).
+            ToolbarItem(placement: .cancellationAction) { Button("Back to the goal") { dismiss() }.keyboardShortcut(.cancelAction) }
+        }
+        // 4.45.0 (W3): a search field that is always shown above the templates. `.searchable`
+        // puts its field in a toolbar, which a Mac sheet may not have. Return searches.
+        .macChooserSearch(text: $query, prompt: "Tool, task or keyword") {
+            debounce?.cancel()
+            Task { await load(announceResult: true) }
+        }
+        #else
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tool, task or keyword")
         .onSubmit(of: .search) {
             debounce?.cancel()
             Task { await load(announceResult: true) }
         }
+        #endif
         .onValueChange(of: query) { typed in
             // Searches once typing pauses, not on every keystroke. The list updates without a
             // word: a count spoken after each pause cut off VoiceOver's echo of the letter just
@@ -1735,7 +1835,7 @@ struct ExpenseSheet: View {
             let problem = message.dropLast(Self.authorizationConfirmSuffix.count).trimmingCharacters(in: .whitespaces)
             authorizationIssue = problem
             authorizationAck = false
-            showFormError(problem + " To log this expense anyway (the authorization is being renewed or amended), turn on “Log it anyway” just below this message, then tap Log again.", in: &self.error)
+            showFormError(problem + Platform.pointerWords(" To log this expense anyway (the authorization is being renewed or amended), turn on “Log it anyway” just below this message, then tap Log again."), in: &self.error)
             busy = false
         } catch {
             showFormError(error.localizedDescription, in: &self.error)
@@ -1831,6 +1931,7 @@ struct SendReportSheet: View {
                     // Not dimmed while the signature is empty (4.30.0): Send then says what is
                     // missing, on the field.
                     Button("Send") { Task { await send() } }
+                        .accessibilityLabel("Send report by email").accessibilityInputLabels(["Send", "Send report by email"])   // named for the Buttons rotor and Voice Control (4.45.0, IP22)
                         .disabled(busy || !formLoaded || formLoadFailed)
                 }
             }
@@ -1845,7 +1946,10 @@ struct SendReportSheet: View {
     /// recommendations with AI drafts, copies, and a preview.
     @ViewBuilder private func newFormBody(_ form: ReportFormResponse) -> some View {
         HeadedSection("Report for \(clientName)") {
-            CaptionedField(label: "Send to (required)", text: $recipient, keyboard: .emailAddress, errorName: "Send to")
+            // 4.45.0: an address not confirmed yet is said in the field's own help (no stop of
+            // its own), in the Android app's and the website's words.
+            CaptionedField(label: "Send to (required)", text: $recipient, keyboard: .emailAddress,
+                           hint: form.counselorVerified == false ? ClientParity.counselorUnconfirmed : nil, errorName: "Send to")
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             // Quiet: two plain choices.
@@ -1972,11 +2076,10 @@ struct SendReportSheet: View {
             let result: ReportSendResult = try await api.call("send_report", body: body)
             idem.answered()
             // Said by the track screen once this sheet has closed: heard there, it is not sent twice.
-            var message = result.sentTo.isEmpty ? "Report signed and emailed." : "Report signed and emailed to \(result.sentTo)."
-            if result.copied == true { message += " A copy was emailed to you." }
-            if result.portalShared == true { message += " A copy is in the client's portal." }
-            else if result.portalShared == false && sharePortal { message += " The copy could not be put in the client's portal." }
-            if let warning = result.releaseWarning, !warning.isEmpty { message += " " + warning }
+            // 4.45.0: the report is named by its subject, as the Android app's confirmation.
+            let message = ClientParity.reportSentMessage(subject: result.reportSubject, sentTo: result.sentTo, copied: result.copied,
+                                                         portalShared: result.portalShared, askedPortal: sharePortal,
+                                                         releaseWarning: result.releaseWarning)
             onDone(message)
             dismiss()
         } catch APIError.network {
@@ -1988,7 +2091,9 @@ struct SendReportSheet: View {
             busy = false
         } catch {
             idem.failed(error)
-            showFormError(error.localizedDescription, in: &self.error)
+            // 4.45.0: tied to the field the refusal is about (the signature, the recipient).
+            let refusal = error.localizedDescription
+            showFormError(refusal, in: &self.error, field: ClientParity.reportField(refusal))
             busy = false
         }
     }
@@ -2059,6 +2164,7 @@ struct ReportPreviewSheet: View {
                 Text(text)
                     .font(.callout)
                     .textSelection(.enabled)
+                    .readingText()   // 4.45.0 (IP16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
@@ -2332,7 +2438,7 @@ struct TrackEditSheet: View {
         }
         HeadedSection("Track") {
             CaptionedField(label: "Track title (required)", text: $title, prompt: "For example, Screen Reader Training — JAWS", errorName: "Track title")
-            Picker("Service type", selection: $serviceType) { ForEach(form.serviceTypes, id: \.self) { Text($0).tag($0) } }
+            HelpedPicker("Service type", errorName: "Service type", selection: $serviceType) { ForEach(form.serviceTypes, id: \.self) { Text($0).tag($0) } }
                 .onValueChange(of: serviceType) { now in
                     // As the website's form: the RSA category follows the service type unless it was changed.
                     if bundleId == 0, rsaCategory.isEmpty || rsaCategory == form.rsaDefault(for: defaultedFor) {
@@ -2340,7 +2446,7 @@ struct TrackEditSheet: View {
                     }
                     defaultedFor = now
                 }
-            Picker("Service bundle", selection: $bundleId) {
+            HelpedPicker("Service bundle", errorName: "Service bundle", selection: $bundleId) {
                 Text("No bundle: single RSA category").tag(0)
                 ForEach(form.bundles) { b in Text(b.name).tag(b.id) }
             }
@@ -2350,22 +2456,21 @@ struct TrackEditSheet: View {
                     Text("This bundle is no longer offered; it stays on this track until you choose another.").font(.callout)
                 }
             } else {
-                Picker("Single RSA service category", selection: $rsaCategory) {
+                HelpedPicker("Single RSA service category", errorName: "Single RSA service category", selection: $rsaCategory) {
                     ForEach(form.rsaCategories, id: \.self) { Text($0).tag($0) }
                 }
             }
-            Picker("Status", selection: $status) { ForEach(form.statuses, id: \.self) { Text($0).tag($0) } }
-            Picker("Automatic progress reports", selection: $cadence) {
+            HelpedPicker("Status", errorName: "Status", selection: $status) { ForEach(form.statuses, id: \.self) { Text($0).tag($0) } }
+            HelpedPicker("Automatic progress reports", errorName: "Automatic progress reports", selection: $cadence) {
                 ForEach(form.cadences, id: \.value) { Text($0.label).tag($0.value) }
             }
         }
         HeadedSection("Service authorization") {
             if let modes = form.billingModes, !modes.isEmpty {
                 // Quiet: plain labels, as the website's Who pays.
-                Picker("Who pays", selection: $billingMode) {
+                HelpedPicker("Who pays", errorName: "Who pays", selection: $billingMode) {
                     ForEach(modes, id: \.value) { Text($0.label).tag($0.value) }
                 }
-                .errorField("Who pays")
                 .onValueChange(of: billingMode) { now in
                     if now == "private", rate.trimmingCharacters(in: .whitespaces).isEmpty || rate == "0",
                        let personal = form.privateRate, (Double(personal) ?? 0) > 0 {
@@ -2396,7 +2501,7 @@ struct TrackEditSheet: View {
                            spokenHint: trackId == nil ? nil : Self.newRateHelp, errorName: "Mileage rate")
             if trackId != nil {
                 CaptionedField(label: "Amendment reason", text: $reason, prompt: "Why the authorization changed", lines: 1...3,
-                               hint: Self.newRateHelp)
+                               hint: Self.newRateHelp, errorName: "Amendment reason")
             }
             // Typed (4.43.0), MM/DD/YYYY; empty is no date.
             TypedDateField("Start date", day: $startDate, entries: typed, allowsEmpty: true)
@@ -2405,8 +2510,10 @@ struct TrackEditSheet: View {
     }
 
     /// save_track's `errors` keys in the order their fields are on the form.
-    private static let errorOrder = ["title", "billing_mode", "auth_number", "funding_agency", "authorized_hours",
-                                     "authorized_amount", "hourly_rate", "mileage_rate", "start_date", "expiration_date"]
+    /// 4.45.0: every field of the form, the pickers too, as the Android app ties them.
+    private static let errorOrder = ["title", "service_type", "bundle_id", "rsa_category", "status", "report_cadence",
+                                     "billing_mode", "auth_number", "funding_agency", "authorized_hours",
+                                     "authorized_amount", "hourly_rate", "mileage_rate", "amendment_reason", "start_date", "expiration_date"]
 
     /// The form's field each of save_track's `errors` keys is about.
     private static let errorFields: [String: String] = [
@@ -2414,6 +2521,8 @@ struct TrackEditSheet: View {
         "authorized_hours": "Authorized hours", "hourly_rate": "Hourly billing rate", "mileage_rate": "Mileage rate",
         "authorized_amount": "Authorized dollar amount", "billing_mode": "Who pays",
         "start_date": "Start date", "expiration_date": "Expiration date",
+        "service_type": "Service type", "bundle_id": "Service bundle", "rsa_category": "Single RSA service category",
+        "status": "Status", "report_cadence": "Automatic progress reports", "amendment_reason": "Amendment reason",
     ]
 
     /// The form's fields as the server has them for `t` (blank where the form would offer a default).
@@ -2672,6 +2781,14 @@ struct CorrectLogSheet: View {
         _miles = State(initialValue: String(format: "%g", entry.mileage))
     }
 
+    /// 4.45.0 (IP15): Cancel, a swipe down and the VoiceOver escape ask before throwing away a
+    /// correction that has been typed.
+    @State private var askingDiscard = false
+    private var hasChanges: Bool {
+        hours != String(format: "%g", entry.hours) || miles != String(format: "%g", entry.mileage)
+            || !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         RoutedStack {
             ErrorFocusForm(inNavigationStack: true, error: error, title: "Correct entry") {
@@ -2683,9 +2800,13 @@ struct CorrectLogSheet: View {
             }
             .navigationTitle("Correct entry")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if hasChanges { askingDiscard = true } else { dismiss() } }.disabled(busy)
+                }
                 ToolbarItem(placement: .confirmationAction) { Button(busy ? "Saving…" : "Save") { Task { await save() } }.disabled(busy) }
             }
+            .discardChangesGuard(hasChanges: hasChanges, busy: busy, question: "Discard this correction?",
+                                 asking: $askingDiscard) { dismiss() }
         }
     }
 

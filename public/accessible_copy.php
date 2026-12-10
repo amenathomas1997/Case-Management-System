@@ -30,7 +30,7 @@ $org = (string)brand('org');
 ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= h($title) ?></title>
-<style>body{font:1rem/1.6 system-ui,sans-serif;color:#1a1a2e;background:#fff;max-width:44rem;margin:auto;padding:1rem}p{max-width:75ch}</style>
+<style>body{font:1rem/1.6 system-ui,sans-serif;color:#1a1a2e;background:#fff;max-width:44rem;margin:auto;padding:1rem}p{max-width:70ch;margin:0 0 2.4em}</style>
 </head><body><main aria-label="Main content">
 <h1><?= h($title) ?></h1>
 <p><?= $expired

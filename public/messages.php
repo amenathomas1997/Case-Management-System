@@ -206,9 +206,9 @@ $pick->execute($scopeArgs);
 $pickClients = $pick->fetchAll();
 $totalUnread = $conversations['unread'];
 
-page_header('Messages', $user, 'messages');
+page_header('Client & counselor messages', $user, 'messages');
 ?>
-<h1>Messages</h1>
+<h1>Client &amp; counselor messages</h1>
 <p class="muted">Secure two-way conversations with clients and counselors<?= $scoped ? ' on your caseload' : '' ?>. <?= $totalUnread ?> unread.</p>
 
 <?php if ($pickClients): ?>

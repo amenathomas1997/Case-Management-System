@@ -230,10 +230,10 @@ if (isset($_GET['client'])) {
         $skills = $sk->fetchAll();
     }
     $mastered = count(array_filter($skills, fn($s) => (int)$s['lvl'] === 4));
-    page_header('Competency: ' . $client['name'], $user, 'clients');
+    page_header('Curriculum & competency: ' . $client['name'], $user, 'clients', [['client.php?id=' . $cid, (string)$client['name']], ['client.php?id=' . $cid . '&tab=assessments', 'Assessments']]);
     ?>
     <p><a href="client.php?id=<?= $cid ?>&tab=assessments"><span aria-hidden="true">&larr; </span><?= h($client['name']) ?></a></p>
-    <h1>Curriculum &amp; competency — <?= h($client['name']) ?></h1>
+    <h1>Curriculum &amp; competency: <?= h($client['name']) ?></h1>
     <form method="get" action="curriculum.php" class="page-actions">
       <input type="hidden" name="client" value="<?= $cid ?>">
       <label for="curriculum">Curriculum</label>
@@ -298,7 +298,7 @@ if (isset($_GET['manage']) && can('templates')) {
         <li><?= h($s['skill']) ?>
           <form method="post" action="curriculum.php" class="inline-form"><?= csrf_field() ?>
             <input type="hidden" name="curriculum_id" value="<?= $curId ?>"><input type="hidden" name="skill_id" value="<?= (int)$s['id'] ?>">
-            <button type="submit" name="del_skill" value="1" class="btn-link" onclick="return confirm('Remove this skill?');">remove<span class="visually-hidden"> — <?= h($s['skill']) ?></span></button>
+            <button type="submit" name="del_skill" value="1" class="btn-link" onclick="<?= js_confirm('Remove the skill ' . $s['skill'] . '?') ?>">remove<span class="visually-hidden"> — <?= h($s['skill']) ?></span></button>
           </form></li>
       <?php endforeach; ?>
       </ol>
@@ -317,7 +317,7 @@ if (isset($_GET['manage']) && can('templates')) {
 
 /* ================= Curricula list ================= */
 $curricula = db()->query('SELECT c.*, (SELECT COUNT(*) FROM curriculum_skills s WHERE s.curriculum_id = c.id) AS n FROM curricula c ORDER BY c.active DESC, c.name')->fetchAll();
-page_header('Curricula', $user, 'templates');
+page_header('Training curricula', $user, 'templates');
 ?>
 <h1>Training curricula</h1>
 <p class="muted">Ordered skill sets for an assistive technology. Staff track each client's mastery of these skills over time from the client's Assessments tab.</p>

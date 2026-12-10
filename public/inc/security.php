@@ -65,6 +65,11 @@ function claim_login_otp(int $id, bool $tryTaken = false): bool {
  * minutes the password is no longer tested at all, so a hijacked session cannot
  * keep guessing. Returns 'ok', 'wrong', 'lockout' (this failure reached the
  * limit: the caller ends the session) or 'locked' (refused, not tested).
+ * 4.45.0: the try is written down before the password is tested, and counted
+ * again with itself in, so wrong passwords sent at the same moment cannot each
+ * see room under the limit (they used to be counted, tested, then recorded, and
+ * a burst could test more than five). A right password takes its own row away
+ * again, as does a try that found the limit already reached.
  */
 function reauth_password(int $userId, string $password): string {
     $s = db()->prepare('SELECT email, password_hash FROM users WHERE id = ?');
@@ -74,13 +79,17 @@ function reauth_password(int $userId, string $password): string {
     $key = mb_substr('reauth:' . strtolower((string)$row['email']), 0, 190);
     $rl = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE email = ? AND success = 0 AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)');
     $rl->execute([$key]);
-    $failures = (int)$rl->fetchColumn();
-    if ($failures >= 5) return 'locked';
+    if ((int)$rl->fetchColumn() >= 5) return 'locked';
     if ($password === '') return 'wrong';   // nothing typed is not a guess, so it is not counted
-    if (password_verify($password, (string)$row['password_hash'])) return 'ok';
     db()->prepare('INSERT INTO login_attempts (ip, email, success) VALUES (?,?,0)')
         ->execute([client_ip(), $key]);
-    return $failures + 1 >= 5 ? 'lockout' : 'wrong';
+    $try = (int)db()->lastInsertId();
+    $forget = fn() => db()->prepare('DELETE FROM login_attempts WHERE id = ?')->execute([$try]);
+    $rl->execute([$key]);
+    $failures = (int)$rl->fetchColumn();   // this try included
+    if ($failures > 5) { $forget(); return 'locked'; }
+    if (password_verify($password, (string)$row['password_hash'])) { $forget(); return 'ok'; }
+    return $failures >= 5 ? 'lockout' : 'wrong';
 }
 
 /** Account linking needs the same authenticated local identity that initiated it. */
@@ -200,6 +209,10 @@ function csp_policy(string $formAction = ''): string {
 const SSO_APP_MAX_AGE = 900;          // from the app's start to Microsoft's reply
 const SSO_APP_CONFIRM_MAX_AGE = 300;  // from Microsoft's reply to Continue on the confirmation page
 const SSO_APP_CODE_MINUTES = 2;
+/** On an app sign-in code whose Microsoft sign-in carried a recent auth_time (4.45.0): only such a
+ *  code confirms identity for administration in the apps (api.php admin_proof). Kept in the
+ *  code's message column, which a code for a person does not otherwise use. */
+const SSO_APP_FRESH_MARK = 'auth_time_ok';
 const SSO_APP_ISSUE_LIMIT = 30;       // codes made per address in 15 minutes
 const SSO_APP_LINK_BAD_MSG = 'This sign-in link from the app is not valid. Close this page and try again from the app.';
 const SSO_APP_TOO_LONG_MSG = 'That sign-in took too long. Close this page and try again from the app.';
@@ -285,14 +298,14 @@ function sso_finish_app(array $app, ?array $user, ?string $message, ?string $oid
     }
     $code = bin2hex(random_bytes(32));
     db()->prepare('INSERT INTO api_sso_codes (code_hash, challenge, user_id, entra_oid, message, expires_at) VALUES (?,?,?,?,?, DATE_ADD(NOW(), INTERVAL ' . SSO_APP_CODE_MINUTES . ' MINUTE))')
-        ->execute([hash('sha256', $code), $app['challenge'], $user ? (int)$user['id'] : null, $user ? $oid : null, $user ? null : mb_substr((string)$message, 0, 500)]);
+        ->execute([hash('sha256', $code), $app['challenge'], $user ? (int)$user['id'] : null, $user ? $oid : null, $user ? (!empty($app['fresh']) ? SSO_APP_FRESH_MARK : null) : mb_substr((string)$message, 0, 500)]);
     if ($user) audit((int)$user['id'], 'login.sso_app_code', 'user', (int)$user['id'], sso_app_label($app) . ' sign-in with Microsoft confirmed; code issued');
     $to = $app['scheme'] . '://sso?' . http_build_query(['code' => $code, 'state' => $app['state']]);
     header('Location: ' . $to, true, $status);
     header('Content-Type: text/html; charset=utf-8');
     // For a browser that does not follow a redirect to an app.
     $href = htmlspecialchars($to, ENT_QUOTES, 'UTF-8');
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Return to the app</title></head>'
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Return to the app</title><style>body{font:1rem/1.6 system-ui,sans-serif;color:#1a1a2e;background:#fff;padding:1rem}a{display:inline-block;min-height:44px;line-height:44px}</style></head>'
         . '<body><main><p><a href="' . $href . '">Return to the app</a></p></main></body></html>';
     exit;
 }

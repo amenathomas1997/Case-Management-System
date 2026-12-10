@@ -151,14 +151,14 @@ struct LoginView: View {
                             .font(.callout.weight(.medium))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                            .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
                     }
                     if reauth && !awaitingCode {
                         Label(reauthExplanation, systemImage: "exclamationmark.circle")
                             .font(.callout.weight(.medium))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                            .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
                     }
 
                     if !awaitingCode {
@@ -198,7 +198,7 @@ struct LoginView: View {
                             BusyLabel(title: "Continue", busy: busy)
                         }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
+                        .controlSize(.largeTarget)
                         .onBrandLabel()
                         .disabled(busy || microsoftBusy || email.isEmpty || password.isEmpty)
                         // 4.44.0: the Mac's default button (Return), which Tab alone never reaches.
@@ -210,8 +210,8 @@ struct LoginView: View {
                             Button(action: { Task { await signInWithMicrosoft() } }) {
                                 BusyLabel(title: "Sign in with Microsoft", busy: microsoftBusy)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
+                            .borderedButton()
+                            .controlSize(.largeTarget)
                             .disabled(busy || microsoftBusy)
                             .accessibilityLabel("Sign in with Microsoft")
                             .accessibilityValue(microsoftBusy ? "Signing in" : "")
@@ -222,7 +222,8 @@ struct LoginView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .accessibilityHint(Platform.isMac ? "Opens the website in your browser." : "Opens the website in Safari.")
+                        .helpInLabel(Platform.isMac ? "Opens the website in your browser." : "Opens the website in Safari.",
+                                     label: "Forgot your password? Reset it on the website")
                         if microsoftOnWebsite && optionsCurrent && !showsMicrosoftButton {
                             Text("Signed in with Microsoft on the website? Set a password with Forgot your password first.")
                                 .font(.callout)
@@ -236,7 +237,7 @@ struct LoginView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .accessibilityHint(Platform.isMac ? "Opens the website in your browser." : "Opens the website in Safari.")
+                        .helpInLabel(Platform.isMac ? "Opens the website in your browser." : "Opens the website in Safari.", label: "Privacy policy")
                     } else {
                         Text(codeInstruction)
                             .foregroundStyle(Color.secondaryText)
@@ -261,7 +262,7 @@ struct LoginView: View {
                             BusyLabel(title: "Verify and sign in", busy: busy)
                         }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
+                        .controlSize(.largeTarget)
                         .onBrandLabel()
                         .disabled(busy || codeDigits.count != 6)
                         .onMac { $0.keyboardShortcut(.defaultAction) }
@@ -273,10 +274,10 @@ struct LoginView: View {
                             Button { Task { await resend() } } label: {
                                 Text("Send a new code").frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
+                            .borderedButton()
+                            .controlSize(.largeTarget)
                             .disabled(busy)
-                            .accessibilityHint("Sends a new code to your email. The earlier code stops working.")
+                            .helpInLabel("Sends a new code to your email. The earlier code stops working.", label: "Send a new code")
                         }
                         Button {
                             awaitingCode = false
@@ -302,17 +303,17 @@ struct LoginView: View {
                         } label: {
                             Text("Start over").frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .borderedButton()
+                        .controlSize(.largeTarget)
                         .disabled(busy)
-                        .accessibilityHint("Goes back to the email address and password.")
+                        .helpInLabel("Goes back to the email address and password.", label: "Start over")
                     }
                     if reauth {
                         Button(role: .destructive) { confirmingSignOut = true } label: {
                             Text("Sign out instead").frame(maxWidth: .infinity)
-                        }
+                        }.destructiveTint()
                         .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .controlSize(.largeTarget)
                         .disabled(busy)
                     }
                 }

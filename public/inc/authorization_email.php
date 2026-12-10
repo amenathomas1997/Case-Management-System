@@ -238,7 +238,7 @@ function incoming_authorizations_waiting(array $user): array {
 /** A waiting row after its number: "{name or 'no client name'}[ (not matched to a client yet)][, $amount], received {date}". */
 function incoming_authorization_row_rest(array $w): string {
     return (string)($w['matched_name'] ?? $w['client_name'] ?? 'no client name') . ($w['matched_name'] ? '' : ' (not matched to a client yet)')
-        . ($w['amount'] !== null ? ', ' . fmt_money((float)$w['amount']) : '') . ', received ' . fmt_date($w['created_at']);
+        . ($w['amount'] !== null ? ', ' . fmt_money((float)$w['amount']) : '') . ', received ' . fmt_date_words($w['created_at']);
 }
 
 /** A waiting row as the page lists it: "{auth_number}: …". */
@@ -268,13 +268,13 @@ function incoming_authorization_review(array $a, array $user): array {
         ['Service category', $yn($a['service_category'])],
         ['Amount', $a['amount'] !== null ? fmt_money((float)$a['amount']) : 'not given'],
         ['Hours', $a['hours'] !== null ? fmt_hours((float)$a['hours']) : 'not given (worked out from the amount at the client\'s last hourly rate, if there is one)'],
-        ['Approved', $a['approved_on'] ? fmt_date($a['approved_on']) : 'not given'],
-        ['Dates', $a['start_date'] || $a['end_date'] ? ($a['start_date'] ? fmt_date($a['start_date']) : 'no start') . ' to ' . ($a['end_date'] ? fmt_date($a['end_date']) : 'no end date') : 'not given (the approval date is used as the start)'],
+        ['Approved', $a['approved_on'] ? fmt_date_words($a['approved_on']) : 'not given'],
+        ['Dates', $a['start_date'] || $a['end_date'] ? ($a['start_date'] ? fmt_date_words($a['start_date']) : 'no start') . ' to ' . ($a['end_date'] ? fmt_date_words($a['end_date']) : 'no end date') : 'not given (the approval date is used as the start)'],
         ['Counselor', trim(($a['counselor_name'] ?? '') . ($a['counselor_email'] ? ', ' . $a['counselor_email'] : '')) ?: 'not given'],
         ['Funding agency', $yn($a['agency'])],
-        ['Received', fmt_date($a['created_at']) . ', ' . ($a['source'] === 'Mailbox' ? 'forwarded to the CMS mailbox' : 'pasted')],
+        ['Received', fmt_date_words($a['created_at']) . ', ' . ($a['source'] === 'Mailbox' ? 'forwarded to the CMS mailbox' : 'pasted')],
     ];
-    $matchText = fn(array $m): string => $m['name'] . ' (' . $m['status'] . ($m['dob'] ? ', born ' . fmt_date($m['dob']) : '') . ($m['instructor'] ? ', ' . $m['instructor'] . '\'s caseload' : '')
+    $matchText = fn(array $m): string => $m['name'] . ' (' . $m['status'] . ($m['dob'] ? ', born ' . fmt_date_words($m['dob']) : '') . ($m['instructor'] ? ', ' . $m['instructor'] . '\'s caseload' : '')
         . ($m['same_counselor'] ? ', same counselor' : '') . ')';
     $oq = db()->prepare('SELECT id, name FROM clients WHERE archived_at IS NULL' . ($scoped ? ' AND assigned_to = ?' : '') . ' ORDER BY name LIMIT 2000');
     $oq->execute($scoped ? [$uid] : []);

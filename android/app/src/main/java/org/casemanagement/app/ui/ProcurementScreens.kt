@@ -1,7 +1,6 @@
 package org.casemanagement.app.ui
 
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -87,7 +86,7 @@ internal fun AddDeviceRequestDialog(api: Api, onDone: (Int) -> Unit, onCancel: (
         Choice("Client", client, listOf("" to "Choose a client") + (clients.data ?: emptyList()).map { it.optInt("id").toString() to it.optString("name") }, required = true, error = errors["client_id"]) { client = it }
         Field("Device", device, { device = it }, required = true, error = errors["device_name"])
         Choice("Category", cat, cats.map { it to it }, error = errors["category"]) { cat = it }
-        Field(JUSTIFICATION_LABEL, why, { why = it; errors = errors - "justification" }, hint = "optional; up to 4,000 characters", singleLine = false, minLines = 4, error = errors["justification"], enabled = !drafting)
+        Field(JUSTIFICATION_LABEL, why, { why = it; errors = errors - "justification" }, hint = "optional; up to 4,000 characters", singleLine = false, minLines = 4, error = errors["justification"], readOnly = drafting)
         if (api.aiHas("draft") && client.isNotEmpty() && device.isNotBlank()) {
             SecondaryButton(if (drafting) "Drafting…" else "Draft justification with AI") {
                 if (drafting) return@SecondaryButton
@@ -146,6 +145,7 @@ fun DeviceRequestScreen(api: Api, id: Int, nav: NavHostController? = null) {
         val closed = status in CLOSED_REQUEST
         Page {
             Heading(q.optString("device_name") + " for " + q.optString("client_name"), large = true)
+            ScreenTitle("Device request: " + q.optString("device_name") + " for " + q.optString("client_name"))
             NoticeText(said ?: notice?.let { "$it Status: $status." })
             ErrorText(error)
             ListRow(listOf("Status: $status"))
@@ -154,6 +154,8 @@ fun DeviceRequestScreen(api: Api, id: Int, nav: NavHostController? = null) {
                 if (q.isNull("authorized_amount")) null else "Authorized " + money(q.optDouble("authorized_amount", 0.0)) + (q.str("authorized_at")?.let { " on " + dayText(it) } ?: ""),
                 q.str("po_number")?.let { "Order number $it" + (q.str("ordered_at")?.let { d -> ", ordered " + dayText(d) } ?: "") },
                 q.str("delivered_at")?.let { "Delivered " + dayText(it) + (q.str("serial")?.let { s -> ", serial $s" } ?: "") },
+                // 4.45.0: the warranty's end, as on the iPhone (it was typed on the delivery but never shown).
+                q.str("warranty_until")?.let { "Warranty until " + dayText(it.take(10)) },
                 q.str("trained_at")?.let { "Training completed " + dayText(it) }, q.str("notes")?.let { "Note: $it" }).forEach { ListRow(listOf(it)) }
             // 4.37.0 (S4): the letter built from the request, as the website downloads it.
             if (nav != null) SecondaryButton("Justification letter") { nav.navigate("deviceLetter/$id?editable=" + (if (closed) "0" else "1")) }
@@ -161,7 +163,8 @@ fun DeviceRequestScreen(api: Api, id: Int, nav: NavHostController? = null) {
             Heading("Quotes (${quotes.size})")
             quotes.forEach { qq ->
                 val picked = !q.isNull("selected_quote_id") && q.optInt("selected_quote_id") == qq.optInt("id")
-                ListRow(listOf(qq.optString("vendor") + ", " + money(qq.optDouble("amount", 0.0)) + if (picked) ", chosen" else "", qq.str("quote_ref") ?: ""),
+                // 4.45.0: the quote's notes are read with it, as on the iPhone.
+                ListRow(quoteLines(qq.optString("vendor"), qq.str("notes"), money(qq.optDouble("amount", 0.0)), picked, qq.str("quote_ref")),
                     action = "choose this quote", onClick = if (closed || picked) null else ({ update(JSONObject().put("op", "select_quote").put("quote_id", qq.optInt("id")), "Quote chosen.") }))
             }
             if (!closed) {
@@ -361,8 +364,35 @@ fun WorksiteScreen(api: Api, nav: NavHostController, id: Int) {
         var error by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
         var aiBusy by remember { mutableStateOf(false) }
+        // 4.45.0: Back with unsaved changes asks what to do with them (Save, then go back / Discard / Keep editing), as on the iPhone.
+        var askLeave by rememberSaveable { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val map = values.value.toMap()
+        val unsaved = status != (base.str("status") ?: "") || keys.any { (k, _) -> (map[k] ?: "") != (base.str(k) ?: "") }
+        /** Saves; true once it is stored. It stays on the screen (4.45.0), and what was sent becomes what Back compares with. */
+        suspend fun save(): Boolean {
+            val b = JSONObject().put("id", id).put("status", status)
+            map.forEach { (k, v) -> b.put(k, v.trim()) }
+            val orig = openedValues(b, base)
+            base.str("updated_at")?.let { b.put("loaded_at", it) }
+            b.put("orig", orig)
+            val reply = try { api.call("save_worksite", body = b) } catch (e: ApiException) {
+                // Someone else saved it since it was opened: the message names what; Reload is offered.
+                if (e.status == 409 && e.reply?.optBoolean("conflict") == true) conflict = true
+                throw e
+            }
+            // The next save is checked against this one: the reply's updated_at, else read again.
+            val at = reply.str("updated_at") ?: try { api.call("worksite_assessment", mapOf("id" to id.toString())).optJSONObject("assessment")?.str("updated_at") } catch (e: ApiException) { null }
+            val now = JSONObject().put("status", status)
+            keys.forEach { (k, _) -> now.put(k, (map[k] ?: "").trim()) }
+            at?.let { now.put("updated_at", it) }
+            values.value = keys.map { (k, _) -> k to (map[k] ?: "").trim() }
+            baseJson = now.toString()
+            conflict = false
+            return true
+        }
+        androidx.activity.compose.BackHandler(enabled = unsaved && !busy) { askLeave = true }
+        HoldBackWhileSaving(busy)
         // Read again after a conflict: what was changed here stays; everything else takes the saved values.
         LaunchedEffect(a) {
             if (!reloading) return@LaunchedEffect
@@ -383,7 +413,7 @@ fun WorksiteScreen(api: Api, nav: NavHostController, id: Int) {
             Choice("Status", status, WORKSITE_STATUSES.map { it to it }) { status = it }
             keys.forEach { (k, label) ->
                 if (k == "assessment_date" || k == "follow_up_date") DateField(label, map[k] ?: "", { v -> values.value = (values.value.toMap() + (k to v)).toList() }, extra = EMPTY_FOR_NONE)
-                else Field(label, map[k] ?: "", { v -> values.value = (map + (k to v)).toList() }, singleLine = k !in setOf("job_tasks", "barriers", "recommendations", "outcome"), enabled = !(aiBusy && k == "recommendations"))
+                else Field(label, map[k] ?: "", { v -> values.value = (map + (k to v)).toList() }, singleLine = k !in setOf("job_tasks", "barriers", "recommendations", "outcome"), readOnly = aiBusy && k == "recommendations")
                 // 4.37.0 (S8): the website's AI draft, below what was typed; nothing is saved until Save.
                 if (k == "recommendations" && api.aiHas("draft")) {
                     SecondaryButton(if (aiBusy) "Drafting…" else "Draft recommendations with AI") {
@@ -404,7 +434,6 @@ fun WorksiteScreen(api: Api, nav: NavHostController, id: Int) {
                 }
             }
             ErrorText(error)
-            val unsaved = status != (base.str("status") ?: "") || keys.any { (k, _) -> (map[k] ?: "") != (base.str(k) ?: "") }
             SecondaryButton("Recommendation report") { nav.navigate("worksiteReport/$id") }
             if (unsaved) Text(WORKSITE_SAVE_FIRST)
             if (conflict) SecondaryButton("Reload, keeping my changes") { if (!reloading) { reloading = true; notice = null; state.reload() } }
@@ -412,20 +441,21 @@ fun WorksiteScreen(api: Api, nav: NavHostController, id: Int) {
                 if (busy) return@PrimaryButton
                 notice = null
                 scope.launchSave({ busy = it }, { error = it }) {
-                    val b = JSONObject().put("id", id).put("status", status)
-                    map.forEach { (k, v) -> b.put(k, v.trim()) }
-                    val orig = openedValues(b, base)
-                    base.str("updated_at")?.let { b.put("loaded_at", it) }
-                    b.put("orig", orig)
-                    try { api.call("save_worksite", body = b) } catch (e: ApiException) {
-                        // Someone else saved it since it was opened: the message names what; Reload is offered.
-                        if (e.status == 409 && e.reply?.optBoolean("conflict") == true) conflict = true
-                        throw e
-                    }
-                    Flash.pending = "Assessment saved."
-                    nav.popBackStack()
+                    if (save()) notice = WORKSITE_SAVED
                 }
             }
         }
+        if (askLeave) AlertDialog(
+            onDismissRequest = { askLeave = false },
+            title = { Text(WORKSITE_UNSAVED_TITLE, modifier = androidx.compose.ui.Modifier.semantics { heading() }) },
+            text = { TextButton(onClick = { askLeave = false; values.value = keys.map { (k, _) -> k to (base.str(k) ?: "") }; status = base.str("status") ?: ""; nav.popBackStack() }) { Text(WORKSITE_DISCARD) } },
+            confirmButton = { TextButton(onClick = {
+                askLeave = false
+                if (!busy) scope.launchSave({ busy = it }, { error = it }) {
+                    if (save()) { Flash.pending = WORKSITE_SAVED; nav.popBackStack() }
+                }
+            }) { Text(WORKSITE_SAVE_AND_BACK) } },
+            dismissButton = { TextButton(onClick = { askLeave = false }) { Text(WORKSITE_KEEP_EDITING) } },
+        )
     }
 }

@@ -24,13 +24,56 @@ data class Me(
     val aiRedaction: Boolean? = null,
     /** 4.38.0 (T16): the organisation's name (brand('org')); null from an older server. */
     val org: String? = null,
+    /** 4.45.0: session recording's settings (me.recording, server 4.40.0); null from an older server. */
+    val recording: RecordingSettings? = null,
+    /** 4.45.0: how long a sign-in lasts (me.session_limits); null from an older server. */
+    val sessionLimits: SessionLimits? = null,
+    /** 4.45.0: whether practice quizzes are there for this account (me.quizzes_enabled); null when the server does not say (one before 4.45.0). */
+    val quizzesEnabled: Boolean? = null,
 )
+
+/** me.session_limits, in minutes; 0 for one the server did not send. */
+data class SessionLimits(val appIdle: Int, val appMax: Int, val websiteIdle: Int, val signInCode: Int, val adminProof: Int) {
+    fun toJson(): JSONObject = JSONObject().put("app_idle_minutes", appIdle).put("app_max_minutes", appMax).put("website_idle_minutes", websiteIdle)
+        .put("sign_in_code_minutes", signInCode).put("admin_proof_minutes", adminProof)
+}
+
+fun parseSessionLimits(o: JSONObject?): SessionLimits? = o?.let {
+    SessionLimits(it.optInt("app_idle_minutes"), it.optInt("app_max_minutes"), it.optInt("website_idle_minutes"), it.optInt("sign_in_code_minutes"), it.optInt("admin_proof_minutes"))
+}?.takeIf { it.appIdle > 0 || it.appMax > 0 }
+
+/** "30 days", "12 hours", "45 minutes", "1 day": a number of minutes as people say it. */
+fun minutesWords(minutes: Int): String = when {
+    minutes >= 1440 && minutes % 1440 == 0 -> (minutes / 1440).let { if (it == 1) "1 day" else "$it days" }
+    minutes >= 60 && minutes % 60 == 0 -> (minutes / 60).let { if (it == 1) "1 hour" else "$it hours" }
+    else -> if (minutes == 1) "1 minute" else "$minutes minutes"
+}
+
+/**
+ * 4.45.0 (WCAG 2.2.6): how long a sign-in lasts, in sentences, for Sign in and My account. [admin]
+ * adds how long a confirmation of identity for administration lasts.
+ */
+fun sessionLimitsWords(l: SessionLimits, admin: Boolean): String = listOfNotNull(
+    when {
+        l.appIdle > 0 && l.appMax > 0 -> "This app stays signed in until it has not been used for ${minutesWords(l.appIdle)}, and for ${minutesWords(l.appMax)} at most."
+        l.appIdle > 0 -> "This app stays signed in until it has not been used for ${minutesWords(l.appIdle)}."
+        l.appMax > 0 -> "This app stays signed in for ${minutesWords(l.appMax)} at most."
+        else -> null
+    },
+    "After that you sign in again; your open screens, what you typed and anything waiting to send are kept.",
+    if (l.websiteIdle > 0) "The website signs you out after ${minutesWords(l.websiteIdle)} without use." else null,
+    if (l.signInCode > 0) "A sign-in code works for ${minutesWords(l.signInCode)}." else null,
+    if (admin && l.adminProof > 0) "Confirming it is you for an administration change lasts ${minutesWords(l.adminProof)}." else null,
+).joinToString(" ")
 
 fun parseMe(r: JSONObject) = Me(
     r.optInt("id"), r.text("name"), r.optJSONArray("perms").strings(), r.optBoolean("scoped"), r.optBoolean("ai_enabled"),
     r.optJSONArray("ai_features").strings(), r.optJSONArray("access_hold").strings(), r.str("server_version"), r.str("timezone"),
     if (r.has("ai_redaction") && !r.isNull("ai_redaction")) r.optBoolean("ai_redaction") else null,
     r.str("org"),
+    parseRecordingSettings(r.optJSONObject("recording")),
+    parseSessionLimits(r.optJSONObject("session_limits")),
+    if (r.has("quizzes_enabled") && !r.isNull("quizzes_enabled")) r.optBoolean("quizzes_enabled") else null,
 )
 
 /* ---------- form_options ---------- */
@@ -74,6 +117,8 @@ data class NoteItem(
     val editor: String? = null, val trackTitle: String? = null,
     /** 4.35.0: when it was last edited (shown with the editor's name). */
     val updatedAt: String? = null,
+    /** 4.45.0: the website's one line about the session recording the note was drafted from (recording.summary). */
+    val recordingSummary: String? = null,
 )
 
 data class ReleaseItem(val id: Int, val recipientName: String, val recipientType: String?, val status: String, val expiresOn: String?, val infoScope: String?)
@@ -105,6 +150,7 @@ fun parseNote(n: JSONObject) = NoteItem(
     n.intOrNull("track_id")?.takeIf { it > 0 }, n.str("note_format") ?: "free",
     n.optJSONArray("sections").let { a -> if (a == null) emptyList() else List(a.length()) { a.optString(it) } },
     n.str("editor"), n.str("track_title"), n.str("updated_at"),
+    n.optJSONObject("recording")?.str("summary"),
 )
 
 /** 4.34.0: an addendum's subject, "Addendum: Phone call", never "Addendum: Addendum: Phone call". */

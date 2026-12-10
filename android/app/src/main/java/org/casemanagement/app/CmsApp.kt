@@ -19,6 +19,13 @@ class CmsApp : Application() {
         // A session kept on the phone starts locked, as on the iPhone.
         lock = AppLock(api.store, startSignedIn = api.isSignedIn)
         api.onSignedIn = { lock.signedIn() }
+        // 4.45.0: and when the account leaves this phone (a wipe while the lock was up), nothing is left to lock.
+        api.onSignedOut = { lock.signedOut() }
+        // 4.45.0: the launcher's shortcuts, and reminders set again (the app was updated or stopped).
+        AppDestinations.publishShortcuts(this)
+        Reminders.arm(this)
+        // 4.45.0: the home-screen widget shows the day as last loaded (or that nothing is loaded yet).
+        try { TodayWidget.refresh(this) } catch (e: Exception) { }
         // The connection coming back sends what was kept without a signal: offline entries and
         // signatures taken in a client's home (4.26.0).
         try {

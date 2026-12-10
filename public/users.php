@@ -41,7 +41,7 @@ function user_history(int $uid): array {
         'cohorts coordinated' => "SELECT COUNT(*) FROM cohorts WHERE coordinator_id = ?",
         'accommodation bookings' => "SELECT COUNT(*) FROM access_bookings WHERE created_by = ?",
         'knowledge-base articles' => "SELECT COUNT(*) FROM kb_articles WHERE created_by = ?",
-        'AT service records' => "SELECT COUNT(*) FROM at_records WHERE created_by = ? OR staff_id = ?",
+        'Assistive technology service records' => "SELECT COUNT(*) FROM at_records WHERE created_by = ? OR staff_id = ?",
         // audit_log has no foreign key and audit.php names the person from the
         // users row: deleting the account would relabel their sign-ins and
         // record views as "System" and drop them from the filter.
@@ -486,7 +486,7 @@ if ($edit) {
     if (($counts['reauth:' . $le] ?? 0) >= 5) $lockedOut[] = 'password re-check locked';
 }
 
-page_header('Users', $user, 'admin', [['admin.php', 'Administration']]);
+page_header('User management', $user, 'admin', [['admin.php', 'Administration']]);
 ?>
 <h1>User management</h1>
 <p class="muted">Edit accounts, recover locked-out users, hand a caseload to someone else, and deactivate or delete accounts.
@@ -496,7 +496,7 @@ page_header('Users', $user, 'admin', [['admin.php', 'Administration']]);
 <section class="card" aria-label="Edit user <?= h($edit['name']) ?>">
   <h2>Edit: <?= h($edit['name']) ?><?= (int)$edit['is_active'] === 0 ? ' <span class="badge badge-hold">Deactivated</span>' : '' ?></h2>
   <p class="muted">
-    Last sign-in: <?= $edit['last_login'] ? fmt_datetime($edit['last_login']) : 'never' ?> ·
+    Last sign-in: <?= $edit['last_login'] ? fmt_datetime_words($edit['last_login']) : 'never' ?> ·
     Caseload: <?= (int)$edit['caseload'] ?> client(s) ·
     App sessions: <?= (int)$edit['app_sessions'] ?> ·
     Passkeys: <?= (int)$edit['passkey_count'] ?> ·
@@ -537,7 +537,7 @@ page_header('Users', $user, 'admin', [['admin.php', 'Administration']]);
         <select id="u_office" name="office_id"><?= office_options(array_key_exists('office_id', $GLOBALS['OLD_INPUT'] ?? []) ? ((int)old_in('office_id') ?: null) : ((int)($edit['office_id'] ?? 0) ?: null)) ?></select></div>
       <?php endif; ?>
       <?php if (staff_agreements_has_confidentiality()): // 4.15.0: staff sign it themselves; the date comes from their signature ?>
-      <p>Confidentiality agreement: <?= !empty($edit['confidentiality_signed_on']) ? 'signed ' . fmt_date((string)$edit['confidentiality_signed_on']) : 'not signed' ?>. Staff sign it themselves (Staff agreements), so the date is not typed here.</p>
+      <p>Confidentiality agreement: <?= !empty($edit['confidentiality_signed_on']) ? 'signed ' . fmt_date_words((string)$edit['confidentiality_signed_on']) : 'not signed' ?>. Staff sign it themselves (Staff agreements), so the date is not typed here.</p>
       <input type="hidden" name="confidentiality_signed_on" value="<?= h((string)($edit['confidentiality_signed_on'] ?? '')) ?>">
       <?php else: ?>
       <div class="field"><label for="u_conf">Confidentiality agreement signed on (renewed yearly)</label>
@@ -557,16 +557,16 @@ page_header('Users', $user, 'admin', [['admin.php', 'Administration']]);
   <h3>Account recovery</h3>
   <form method="post" action="users.php" class="inline-form"><?= csrf_field() ?>
     <input type="hidden" name="uid" value="<?= (int)$edit['id'] ?>">
-    <?php if (!$edit['last_login']): ?><button type="submit" name="send_invite" value="1" class="btn btn-secondary">Send invitation again</button><?php endif; ?>
+    <?php if (!$edit['last_login']): ?><button type="submit" name="send_invite" value="1" class="btn btn-secondary" onclick="<?= js_confirm('Email ' . $edit['email'] . ' a new invitation? The link in the earlier invitation stops working.') ?>">Send invitation again</button><?php endif; ?>
     <button type="submit" name="send_reset" value="1" class="btn btn-secondary"
       onclick="return confirm(<?= h(json_encode('Email ' . $edit['email'] . ' a password reset link?', JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP)) ?>);">Email password reset link</button>
     <button type="submit" name="reset_2fa" value="1" class="btn btn-secondary"
-      onclick="return confirm('Reset their authenticator app, remove all passkeys and sign them out of the phone and Mac apps? They are signed out of every web browser too, and emailed; they can sign in again with their password and an emailed code.');">Reset authenticator &amp; passkeys</button>
+      onclick="<?= js_confirm('Reset the authenticator app of ' . $edit['name'] . ', remove all their passkeys and sign them out of the phone and Mac apps? They are signed out of every web browser too, and emailed; they can sign in again with their password and an emailed code.') ?>">Reset authenticator &amp; passkeys</button>
     <button type="submit" name="revoke_app" value="1" class="btn btn-secondary"
-      onclick="return confirm('Sign this user out of the app on every phone and Mac?');">Sign out of the phone and Mac apps</button>
+      onclick="<?= js_confirm('Sign ' . $edit['name'] . ' out of the app on every phone and Mac?') ?>">Sign out of the phone and Mac apps</button>
     <?php if ((string)$edit['cal_token'] !== ''): ?>
     <button type="submit" name="clear_calfeed" value="1" class="btn btn-secondary"
-      onclick="return confirm('Turn off their calendar subscription address? Calendars subscribed to it stop receiving sessions; they can create a new one under My Account.');">Turn off calendar address</button>
+      onclick="<?= js_confirm('Turn off the calendar subscription address of ' . $edit['name'] . '? Calendars subscribed to it stop receiving sessions; they can create a new one under My Account.') ?>">Turn off calendar address</button>
     <?php endif; ?>
     <?php if ($lockout > 0): ?>
     <button type="submit" name="clear_lockout" value="1" class="btn btn-secondary">Clear sign-in lockout</button>
@@ -592,9 +592,9 @@ page_header('Users', $user, 'admin', [['admin.php', 'Administration']]);
   } catch (PDOException $e) {} ?>
   <h3>Exit acknowledgement</h3>
   <?php if ($exitSig): ?>
-  <p>Signed <?= fmt_datetime($exitSig['signed_at']) ?>. <a href="staff_agreements.php?signature=<?= (int)$exitSig['id'] ?>">Read the signed exit acknowledgement</a></p>
+  <p>Signed <?= fmt_datetime_words($exitSig['signed_at']) ?>. <a href="staff_agreements.php?signature=<?= (int)$exitSig['id'] ?>">Read the signed exit acknowledgement</a></p>
   <?php elseif (!empty($edit['exit_requested_at'])): ?>
-  <p>Asked of <?= h($edit['name']) ?> on <?= fmt_date((string)$edit['exit_requested_at']) ?>; not signed yet.</p>
+  <p>Asked of <?= h($edit['name']) ?> on <?= fmt_date_words((string)$edit['exit_requested_at']) ?>; not signed yet.</p>
   <form method="post" action="users.php" class="inline-form"><?= csrf_field() ?><input type="hidden" name="uid" value="<?= (int)$edit['id'] ?>">
     <button type="submit" name="cancel_exit" value="1" class="btn btn-secondary">Stop asking for it</button></form>
   <?php else: ?>
@@ -653,7 +653,7 @@ page_header('Users', $user, 'admin', [['admin.php', 'Administration']]);
       <td><?= h($r['group_name'] ?? 'Legacy: ' . $r['role']) ?><br>
           <span class="muted"><?= $r['totp_enabled'] ? 'authenticator' : '' ?><?= $r['passkey_count'] ? ($r['totp_enabled'] ? ' · ' : '') . (int)$r['passkey_count'] . ' passkey(s)' : '' ?></span></td>
       <td class="num"><?= (int)$r['caseload'] ?></td>
-      <td class="muted"><?= $r['last_login'] ? fmt_datetime($r['last_login']) : 'never' ?><?php $sn = staff_compliance_notes($r + ['last_login_at' => $r['last_login']]); if ($sn): ?><br><?= h(implode('; ', $sn)) ?><?php endif; ?></td>
+      <td class="muted"><?= $r['last_login'] ? fmt_datetime_words($r['last_login']) : 'never' ?><?php $sn = staff_compliance_notes($r + ['last_login_at' => $r['last_login']]); if ($sn): ?><br><?= h(implode('; ', $sn)) ?><?php endif; ?></td>
       <td><?= $r['is_active'] ? status_badge('Active') : '<span class="badge badge-hold">Deactivated</span>' ?></td>
       <td><a class="btn btn-secondary btn-sm" href="users.php?id=<?= (int)$r['id'] ?>">Manage<span class="visually-hidden"> user <?= h($r['name']) ?></span></a></td>
     </tr>

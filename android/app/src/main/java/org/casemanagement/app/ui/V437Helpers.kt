@@ -391,8 +391,12 @@ val LETTERS_BUILT_IN = listOf(
 const val LETTER_FILLED_IN = "Filled in from the record. Check it and change anything before saving; \"[not on file]\" marks details the record does not have."
 const val LETTER_SPANISH_HINT = "this client prefers Spanish; the wording below is in English, so choose Spanish if you write it in Spanish"
 
-fun letterBody(clientId: Int, how: String, title: String, body: String, lang: String, toPortal: Boolean): JSONObject =
-    JSONObject().put("client_id", clientId).put("how", how).put("title", title.trim()).put("body", body).put("lang", lang).put("to_portal", toPortal)
+/** 4.45.0: with the letter's key (which letter it is), and to_portal only for a saved document, as the iPhone app sends it. */
+fun letterBody(clientId: Int, how: String, title: String, body: String, lang: String, toPortal: Boolean, key: String = ""): JSONObject =
+    JSONObject().put("client_id", clientId).put("how", how).put("key", key).put("title", title.trim()).put("body", body).put("lang", lang).put("to_portal", how == "doc" && toPortal)
+
+const val COPY_LETTER_LABEL = "Copy letter"
+const val LETTER_COPIED = "Letter copied."
 
 fun letterFieldFor(key: String): String = if (key in setOf("body", "title", "how", "lang")) key else ""
 

@@ -97,9 +97,9 @@ function recording_summary(array $r): string {
     $recTs = strtotime((string)$r['recorded_at']);
     $conTs = strtotime((string)$r['consent_confirmed_at']);
     // The time alone when the agreement was confirmed on the day of the recording, else the date too.
-    $when = $conTs !== false && $recTs !== false && date('Y-m-d', $conTs) === date('Y-m-d', $recTs) ? date('g:i A', $conTs) : fmt_datetime((string)$r['consent_confirmed_at']);
+    $when = $conTs !== false && $recTs !== false && date('Y-m-d', $conTs) === date('Y-m-d', $recTs) ? date('g:i A', $conTs) : fmt_datetime_words((string)$r['consent_confirmed_at']);
     $name = trim((string)($r['recorded_by_name'] ?? ''));
-    return 'Drafted from a session recording made in the ' . (string)$r['app'] . ' on ' . fmt_date((string)$r['recorded_at'])
+    return 'Drafted from a session recording made in the ' . (string)$r['app'] . ' on ' . fmt_date_words((string)$r['recorded_at'])
         . ' (' . recording_duration_words((int)$r['duration_seconds']) . '). Everyone on the session agreed to be recorded (confirmed by '
         . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . '). The recording stayed on that ' . ((string)$r['app'] === 'Mac app' ? 'Mac' : 'phone') . '.';
 }
@@ -117,10 +117,10 @@ function recording_row_mode(array $r): string {
 function recording_call_summary(array $r): string {
     $recTs = strtotime((string)$r['recorded_at']);
     $conTs = strtotime((string)$r['consent_confirmed_at']);
-    $when = $conTs !== false && $recTs !== false && date('Y-m-d', $conTs) === date('Y-m-d', $recTs) ? date('g:i A', $conTs) : fmt_datetime((string)$r['consent_confirmed_at']);
+    $when = $conTs !== false && $recTs !== false && date('Y-m-d', $conTs) === date('Y-m-d', $recTs) ? date('g:i A', $conTs) : fmt_datetime_words((string)$r['consent_confirmed_at']);
     $name = trim((string)($r['recorded_by_name'] ?? ''));
     $source = trim((string)($r['call_source'] ?? ''));
-    return 'Drafted from a recording of a call made in the ' . (string)$r['app'] . ' on ' . fmt_date((string)$r['recorded_at'])
+    return 'Drafted from a recording of a call made in the ' . (string)$r['app'] . ' on ' . fmt_date_words((string)$r['recorded_at'])
         . ' (' . recording_duration_words((int)$r['duration_seconds']) . '), with the sound from ' . ($source !== '' ? $source : 'the call') . ' and the staff member\'s microphone.'
         . ' Everyone on the call agreed to be recorded (confirmed by ' . ($name !== '' ? $name : 'a staff member who has since left') . ' at ' . $when . ').'
         . ' The recording stayed on that ' . ((string)$r['app'] === 'Mac app' ? 'Mac' : 'phone') . '.';

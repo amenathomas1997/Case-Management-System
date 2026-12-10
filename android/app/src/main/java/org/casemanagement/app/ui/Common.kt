@@ -1,6 +1,11 @@
 package org.casemanagement.app.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,7 +36,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,25 +90,41 @@ fun inLanguage(text: String, lang: String?): AnnotatedString =
     else AnnotatedString(text, listOf(AnnotatedString.Range(SpanStyle(localeList = LocaleList(lang)), 0, text.length)))
 
 /**
- * An error. 4.30.0: it takes focus when it appears (owner rule 3), so TalkBack lands on it and it
- * scrolls into view, read once from there (no live region as well, which would read it twice).
+ * 4.45.0 (3.1.2): the text typed in a field, marked as written in [lang]: what is typed is not
+ * changed, only described, so the field's text reaches a screen reader with its language.
+ */
+data class InLanguage(val lang: String) : androidx.compose.ui.text.input.VisualTransformation {
+    override fun filter(text: AnnotatedString): androidx.compose.ui.text.input.TransformedText =
+        androidx.compose.ui.text.input.TransformedText(inLanguage(text.text, lang), androidx.compose.ui.text.input.OffsetMapping.Identity)
+}
+
+/**
+ * An error. 4.30.0: it takes focus when it appears (owner rule 3), for everyone (TalkBack, a keyboard,
+ * Switch Access), and it scrolls into view, read once from there (no live region as well, which would read it twice).
  * [focusKey] changes when the same message should take focus again (Save pressed a second time).
  * [takeFocus] = false for a status line that must not move the person (a sync notice): read once
  * as a polite live region instead. [lang]: see [inLanguage].
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ErrorText(message: String?, lang: String? = null, takeFocus: Boolean = true, focusKey: Any? = null) {
     if (message.isNullOrBlank()) return
     val focus = remember { FocusRequester() }
     val pressKey = focusKey ?: LocalSavePresses.current
+    // 4.45.0 (owner rule 3): the summary takes focus for everyone, a keyboard or Switch Access user
+    // included (focus lands on it, with the focus ring), and it is scrolled into view.
+    val bring = remember { BringIntoViewRequester() }
     if (takeFocus) LaunchedEffect(message, pressKey) {
         // A moment for the pressed button's own feedback, then the summary.
         delay(150)
-        try { focus.requestFocus(); ScreenFocus.claim() } catch (e: IllegalStateException) { /* not placed yet */ }
+        try {
+            bring.bringIntoView()
+            focus.requestFocus(); ScreenFocus.claim()
+        } catch (e: IllegalStateException) { /* not placed yet */ }
     }
     val spoken = Modifier.padding(12.dp)
-        .let { if (takeFocus) it.focusRequester(focus).focusable() else it }
-    Surface(color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        .let { if (takeFocus) it.focusRequester(focus).focusRing().focusable() else it }
+    Surface(color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).bringIntoViewRequester(bring)) {
         if (lang.isNullOrBlank()) Text(
             message,
             color = MaterialTheme.colorScheme.error,
@@ -118,20 +138,44 @@ fun ErrorText(message: String?, lang: String? = null, takeFocus: Boolean = true,
     }
 }
 
-/** A confirmation, read out once when it appears. [lang]: see [inLanguage]. */
+/**
+ * A confirmation, read out once when it appears. [lang]: see [inLanguage].
+ * 4.45.0: a confirmation that appears or changes after the screen opened (something was just
+ * pressed, often far below it) is scrolled into view, so it is seen as well as heard. Focus does
+ * not move, so TalkBack still reads it once. One already there when the screen opened stays put.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NoticeText(message: String?, lang: String? = null) {
+    val bring = remember { BringIntoViewRequester() }
+    val atOpen = remember { message }
+    val changed = remember { booleanArrayOf(false) }
+    LaunchedEffect(message) {
+        if (message != atOpen) changed[0] = true
+        if (changed[0] && !message.isNullOrBlank()) {
+            delay(100)
+            try { bring.bringIntoView() } catch (e: IllegalStateException) { /* not placed yet */ }
+        }
+    }
     if (message.isNullOrBlank()) return
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).bringIntoViewRequester(bring)) {
         Text(inLanguage(message, lang), color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
-/** Says something to TalkBack without showing it (a screen that moved on, a list that loaded). */
+/**
+ * Says something through the window's status line, without moving the person (a screen that moved on, a list that loaded).
+ * 4.45.0 (W2-4): a message stays on the line until the next one or until the person moves on. [wait]: a wait
+ * ("Drafting…"): it gives way to the next message at once. [whileTrue]: the words are true only while this
+ * says them (a wait; the count of a search): they leave the line when it stops saying them or its screen goes.
+ */
 @Composable
-fun Announce(message: String?, key: Any? = message) {
+fun Announce(message: String?, key: Any? = message, wait: Boolean = SpokenRules.isWait(message), whileTrue: Boolean = wait) {
     val view = LocalView.current
-    LaunchedEffect(key) { if (!message.isNullOrBlank()) @Suppress("DEPRECATION") view.announceForAccessibility(message) }
+    androidx.compose.runtime.DisposableEffect(key) {
+        announce(view, message, wait)
+        onDispose { if (whileTrue) Spoken.over(message) }
+    }
 }
 
 @Composable
@@ -142,10 +186,14 @@ fun Loading(what: String) {
     }
 }
 
+const val PAGE_MAX_WIDTH_DP = 640
+
 /** A scrolling page with the usual margins. */
 @Composable
 fun Page(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), content = content)
+    // 4.45.0 (1.4.8): on a tablet or an unfolded phone the page is kept to a readable width, in the middle.
+    Column(Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = PAGE_MAX_WIDTH_DP.dp).fillMaxWidth()
+        .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), content = content)
 }
 
 /**
@@ -159,6 +207,8 @@ fun ListRow(lines: List<String>, spoken: String? = null, action: String? = null,
     val text = spoken ?: shown.mapIndexed { i, l -> if (i < shown.size - 1 && l.trimEnd().lastOrNull() !in listOf('.', '!', '?', ':')) "$l." else l }.joinToString(" ")
     Column(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            // 4.45.0: the ring's sides are in the page's margin, not on the first letters (Aaa.kt, focusRingRow).
+            .let { if (onClick != null) it.focusRingRow() else it }
             // TalkBack says "double tap to <action>" itself; the label never repeats it.
             .let { if (onClick != null) it.clickable(role = Role.Button, onClickLabel = action, onClick = onClick) else it }
             .semantics(mergeDescendants = true) { contentDescription = text; if (state != null) stateDescription = state }
@@ -185,10 +235,20 @@ fun ListRow(lines: List<String>, spoken: String? = null, action: String? = null,
 fun Field(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
     hint: String? = null, error: String? = null, singleLine: Boolean = true, minLines: Int = 1,
-    keyboard: KeyboardType = KeyboardType.Text, password: Boolean = false, lang: String? = null,
+    keyboard: KeyboardType = KeyboardType.Text, password: Boolean = false,
+    /** The language the label and the hint are written in, when it is not the app's (the signing screen's Spanish wording). */
+    lang: String? = null,
     required: Boolean = false, autofill: Fill? = null, enabled: Boolean = true,
+    /**
+     * 4.45.0 (3.1.2): the language of the text typed in the field, when it is not the app's (Spanish wording in
+     * Administration, a Spanish quiz or letter): the text is marked with it, so a screen reader reads it with that
+     * language's voice. The label and the hint stay in the app's language. As the website's lang on the input.
+     */
+    valueLang: String? = null,
     /** 4.43.0: the whole spoken label when it is not "label (required; hint)" (the typed date and time boxes). */
     spoken: String? = null, autoCorrect: Boolean = true,
+    /** 4.45.0: the text cannot be changed for now (the AI is drafting) but keeps its full contrast and its focus, unlike [enabled] = false. */
+    readOnly: Boolean = false,
     /** 4.43.0: Done on the keyboard for the date and time boxes, so their keyboardActions.onDone runs. */
     imeAction: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Default,
     keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
@@ -199,14 +259,20 @@ fun Field(
     // At a large font size a long label is shown in full above the field, wrapping as it needs
     // (seen only: the field's own label says it), as the floated label is kept to one line.
     val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
-    if (largeFont && shownLabel.length > 20) Text(
+    // 4.45.0: and at any size, a label the field has no room for (measured, not guessed) is shown in
+    // full above it, so "(required)" is never cut off with "…". Once shown it stays, so nothing jumps.
+    var cut by remember(shownLabel) { mutableStateOf(false) }
+    // 4.45.0: typing here marks the form as changed, so Back or a stray tap asks before discarding it.
+    val edits = LocalFormEdits.current
+    if (cut || (largeFont && shownLabel.length > 20)) Text(
         inLanguage(shownLabel, lang), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clearAndSetSemantics { },
     )
     OutlinedTextField(
-        value = value, onValueChange = onChange, enabled = enabled,
+        value = value, onValueChange = { edits?.dirty = true; onChange(it) }, enabled = enabled, readOnly = readOnly,
         label = {
             Text(inLanguage(shownLabel, lang), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (it.hasVisualOverflow) cut = true },
                 modifier = Modifier.clearAndSetSemantics { text = inLanguage(spokenLabel, lang) })
         },
         singleLine = singleLine, minLines = minLines,
@@ -222,7 +288,9 @@ fun Field(
         },
         keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard, autoCorrectEnabled = if (autoCorrect) null else false, imeAction = imeAction),
         keyboardActions = keyboardActions,
-        visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation()
+            else if (!valueLang.isNullOrBlank()) InLanguage(valueLang)
+            else androidx.compose.ui.text.input.VisualTransformation.None,
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)
             .let { m -> if (autofill != null) m.autofillAs(autofill, onChange) else m }
             .let { m -> if (error != null) m.semantics { error(error) } else m },
@@ -237,15 +305,22 @@ fun Field(
  * [required] says "(required)" with the label.
  */
 @Composable
-fun Choice(label: String, value: String, options: List<Pair<String, String>>, error: String? = null, required: Boolean = false, onChange: (String) -> Unit) {
+fun Choice(label: String, value: String, options: List<Pair<String, String>>, error: String? = null, required: Boolean = false,
+           /** 4.45.0: a hint, read with the choice (after what is chosen: no stop of its own) and shown under it. */
+           hint: String? = null, onChange: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val edits = LocalFormEdits.current
     val shownLabel = if (required) "$label (required)" else label
     val shown = options.firstOrNull { it.first == value }?.second ?: value.ifEmpty { "None" }
-    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+    val shownHint = hint?.takeIf { it.isNotBlank() }
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).focusRing(round = true)
         // 4.28.0: an error belongs to the choice itself (read with it), not to a line of its own.
-        .semantics { contentDescription = "$shownLabel: $shown"; if (error != null) error(error) }) {
+        .semantics { contentDescription = choiceSpoken(shownLabel, shown, shownHint); if (error != null) error(error) }) {
         Text("$shownLabel: $shown", modifier = Modifier.fillMaxWidth())
     }
+    // Seen only: the hint is said with the choice above.
+    if (shownHint != null) Text(shownHint, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(start = 16.dp, bottom = 4.dp).clearAndSetSemantics { })
     if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(start = 16.dp, bottom = 4.dp).clearAndSetSemantics { })
     if (open) {
@@ -271,7 +346,8 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, er
                         items(list) { (v, l) ->
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 .let { if (v == value) it.focusRequester(current) else it }
-                                .selectable(selected = v == value, role = Role.RadioButton, onClick = { onChange(v); open = false }),
+                                .focusRingRow()
+                                .selectable(selected = v == value, role = Role.RadioButton, onClick = { if (v != value) edits?.dirty = true; onChange(v); open = false }),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = v == value, onClick = null)
                                 Text(l, modifier = Modifier.padding(start = 8.dp))
@@ -285,6 +361,10 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, er
     }
 }
 
+/** What a [Choice] says: its label and what is chosen, then its hint ("Language of the quiz (required): English. The language the questions are written in."). */
+fun choiceSpoken(shownLabel: String, shown: String, hint: String?): String =
+    "$shownLabel: $shown" + if (hint.isNullOrBlank()) "" else (if (shown.trimEnd().lastOrNull() in listOf('.', '!', '?')) " " else ". ") + hint
+
 /**
  * The main button of a form. 4.30.0: a form that is not complete keeps its button enabled (a
  * disabled button says nothing about why, and Switch Access and Voice Access cannot reach it):
@@ -292,24 +372,36 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, er
  * [enabled] = false is kept for a button that truly cannot act. While [busy], [busyText] shows and
  * is said once.
  */
+const val BUSY_ANNOUNCE_AFTER_MS = 1500L
+
 @Composable
 fun PrimaryButton(text: String, busy: Boolean = false, enabled: Boolean = true, lang: String? = null, busyText: String = "Please wait…",
                   missing: String? = null, announceBusy: Boolean = false, onClick: () -> Unit) {
+    val view = LocalView.current
     // 4.43.0: a date or time box on the form holding text it could not read stops the press too
     // (named first, then what is still needed), so nothing is saved with the box's old value.
     val entries = LocalTypedEntries.current
     val blocked = entries.blocking(missing)
     val gate = rememberGate(blocked)
-    Button(onClick = { if (gate.check(blocked)) onClick() else entries.showAll() }, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp)) {
+    Button(onClick = { if (gate.check(blocked)) onClick() else entries.showAll() }, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp).focusRing(round = true)) {
         Text(inLanguage(if (busy) busyText else text, lang))
     }
     if (announceBusy) Announce(if (busy) busyText else null, key = busy)
+    // 4.45.0 (4.1.3): every other form says its wait too, but only when the wait is a long one, so a
+    // save that answers at once stays quiet and its result is the one thing heard.
+    else LaunchedEffect(busy) {
+        if (!busy) return@LaunchedEffect
+        delay(BUSY_ANNOUNCE_AFTER_MS)
+        announce(view, busyText, wait = true)
+        // 4.45.0 (W2-4): the wait is on the status line for as long as the wait lasts, and leaves it when the wait is over.
+        try { kotlinx.coroutines.awaitCancellation() } finally { Spoken.over(busyText) }
+    }
     if (missing != null || gate.shown != null) ErrorText(gate.shown, lang = lang, focusKey = gate.presses)
 }
 
 @Composable
 fun SecondaryButton(text: String, modifier: Modifier = Modifier, lang: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.padding(vertical = 4.dp).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 16.dp)) { Text(inLanguage(text, lang)) }
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.padding(vertical = 4.dp).heightIn(min = 48.dp).focusRing(round = true), contentPadding = PaddingValues(horizontal = 16.dp)) { Text(inLanguage(text, lang)) }
 }
 
 /** Asks before something that cannot be undone. [no] names the button that keeps things as they are. */
@@ -317,7 +409,7 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, lang: String? =
 fun Confirm(title: String, text: String, yes: String, onYes: () -> Unit, onDismiss: () -> Unit, no: String = "Cancel") {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) }, text = if (text.isEmpty()) null else { { Text(text) } },
+        title = { Text(title, modifier = Modifier.semantics { heading() }) }, text = if (text.isEmpty()) null else { { Text(text) } },
         confirmButton = { TextButton(onClick = { onDismiss(); onYes() }) { Text(yes) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(no) } },
     )
@@ -330,7 +422,10 @@ private val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
 fun parseServer(s: String?): Date? = s?.let { try { serverFormat.parse(it) } catch (e: Exception) { try { dayFormat.parse(it) } catch (e: Exception) { null } } }
 
-fun whenText(s: String?): String = parseServer(s)?.let { SimpleDateFormat("EEE, MMM d, h:mm a", Locale.US).format(it) } ?: (s ?: "")
+/** 4.45.0 (3.1.4): the day and month in full ("Monday, October 20, 2:30 PM"), never "Mon, Oct 20", seen and heard. */
+const val WHEN_FORMAT = "EEEE, MMMM d, h:mm a"
+
+fun whenText(s: String?): String = parseServer(s)?.let { SimpleDateFormat(WHEN_FORMAT, Locale.US).format(it) } ?: (s ?: "")
 fun timeText(s: String?): String = parseServer(s)?.let { SimpleDateFormat("h:mm a", Locale.US).format(it) } ?: ""
 fun dayText(s: String?): String = parseServer(s)?.let { SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US).format(it) } ?: (s ?: "")
 /** The server's time zone (Api.refreshMe sets it from me.timezone), so "today" is the server's today. */
@@ -353,6 +448,6 @@ fun hoursText(h: Double): String = if (h == Math.floor(h)) h.toLong().toString()
 @Composable
 fun OfflineCopyNotice(savedAt: Long?) {
     if (savedAt == null) return
-    val at = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(Date(savedAt))
+    val at = momentWords(savedAt)
     NoticeText("No connection. This is the copy saved on this phone at $at, so it may be out of date.")
 }

@@ -41,7 +41,7 @@
     speaking = false;
   }
   var PROVIDER_TTS = !!window.__voiceSpeak;
-  var CONVO_KEY = 'cms_convo', HIST_KEY = 'cms_convo_hist', VOICE_KEY = 'cms_voice_replies';
+  var CONVO_KEY = 'cms_convo', HIST_KEY = 'cms_convo_hist', VOICE_KEY = 'cms_voice_replies', LEFT_KEY = 'cms_voice_left';
   var LISTENING = 'Listening… say what you need.';
   // A reload would lose what is typed in the page's own forms, so (as elsewhere in
   // the app) the page stays open and the sign-in is done in a new tab.
@@ -96,7 +96,7 @@
     try { var h = history(); h.push({ role: role, text: text }); sessionStorage.setItem(HIST_KEY, JSON.stringify({ o: owner(), h: h.slice(-8) })); } catch (e) {}
   }
   function forgetConversation() {
-    try { sessionStorage.removeItem(HIST_KEY); sessionStorage.removeItem(CONVO_KEY); } catch (e) {}
+    try { sessionStorage.removeItem(HIST_KEY); sessionStorage.removeItem(CONVO_KEY); sessionStorage.removeItem(LEFT_KEY); } catch (e) {}
   }
   // A 401, a redirect to the sign-in page, or a plain-text 403 (the refusal of a
   // stale token) means the session changed — not that the network failed, and
@@ -280,6 +280,9 @@
       activeAudio = null;
       var shown = !!asText || !spoken;
       if (shown && leaving) {
+        // The reply was text and the page is about to change (4.45.0): the next page shows it
+        // again in the assistant, so a braille or slow reader has not lost it to the timer.
+        try { sessionStorage.setItem(LEFT_KEY, owner()); } catch (e) {}
         setTimeout(function () { if (generation === speechGeneration) { speaking = false; if (cb) cb(true); } }, readTime(text));
         return;
       }
@@ -662,10 +665,20 @@
   // this user's, from this session; anything else left in the tab is discarded.
   try {
     var prior = history();
+    // Set when a reply shown as text was followed by this page opening (see speak).
+    var leftWithText = sessionStorage.getItem(LEFT_KEY) === owner();
+    sessionStorage.removeItem(LEFT_KEY);
     if (!prior.length) forgetConversation();
     else if (sessionStorage.getItem(CONVO_KEY) === '1') {
       prior.forEach(function (h) { logMsg(h.role === 'user' ? 'u' : 'a', String(h.text || '')); });
       setStatus('Your previous conversation is available. Choose Start conversation to resume.');
+    } else if (leftWithText) {
+      // Outside a conversation: the reply that came just before this page is kept in the
+      // assistant (its history and status line), to read with no time limit. The panel
+      // stays closed, so nothing is announced or focused by itself.
+      var lastReply = '';
+      for (var pi = prior.length - 1; pi >= 0 && !lastReply; pi--) if (prior[pi].role !== 'user') lastReply = String(prior[pi].text || '');
+      if (lastReply) { logMsg('a', lastReply); setStatus('Before this page opened, the assistant said: ' + lastReply); }
     }
   } catch (e) {}
   // Signing out, or the session ending (session-timeout.js), forgets the conversation in this tab.
