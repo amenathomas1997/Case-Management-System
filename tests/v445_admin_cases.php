@@ -998,12 +998,18 @@ check($werr445 === '' && str_contains($wsess445, 'An update is being installed r
 $restored445 = json_decode((string)$set445a('app_update_job'), true);
 [$st2, $d2] = $req445a('POST', 'admin_update', ['step' => 'restore', 'confirm' => true]);
 [$st3, $d3] = $req445a('GET', 'admin_update_status');
+// What each part was, shown only when the check below fails (it first ran on Linux on GitHub).
+$restoreParts445 = ['status' => $st, 'ok' => $d['ok'] ?? null, 'message' => substr((string)($d['message'] ?? ($d['error'] ?? '')), 0, 300),
+    'index' => substr((string)file_get_contents($site445 . '/docroot/index.php'), 0, 60), 'marker_left' => is_file($tmp . '/updates/in-progress.json'),
+    'job' => $restored445, 'answer_job_state' => $d['update']['job']['state'] ?? null, 'restore_audits_mobile' => $audits445a('update.restore', '%(mobile)') - $restoreAudits445,
+    'restore_audits_all' => $audits445a('update.restore') - $restoreAudits445, 'proved_after' => $d3['proof']['proved'] ?? null, 'interrupted_after' => $d3['update']['interrupted'] ?? null,
+    'second_status' => $st2, 'second_error' => substr((string)($d2['error'] ?? ''), 0, 200), 'backup_is_file' => is_file($bk445), 'backup_dir' => dirname($bk445), 'updater_dir' => $tmp . '/updates'];
 check($st === 200 && $d['ok'] === true && str_contains($d['message'], 'The previous files were put back.') && file_get_contents($site445 . '/docroot/index.php') === 'index before the 99.0.1 install'
     && !is_file($tmp . '/updates/in-progress.json') && ($restored445['state'] ?? '') === 'restored' && ($restored445['step'] ?? '') === 'restore' && $d['update']['job']['state'] === 'restored'
     && $audits445a('update.restore', '%(mobile)') - $restoreAudits445 === 1 && $d3['proof']['proved'] === false && $d3['update']['interrupted'] === null && $st2 === 403
     && flock(fopen($tmp . '/updates/lock', 'c'), LOCK_EX | LOCK_NB)
     && str_contains($apiSrc445a, 'api_admin_update_job_swap($restoreJobBefore, ') && substr_count($apiSrc445a, "set_setting('app_update_job'") === 2,
-    'Software update: once the install is no longer running, the previous files are put back, logged with the app mark, the proof is used up, the lock is free again, and the result replaces only the record the request read');
+    'Software update: once the install is no longer running, the previous files are put back, logged with the app mark, the proof is used up, the lock is free again, and the result replaces only the record the request read: ' . json_encode($restoreParts445));
 file_put_contents($site445 . '/docroot/index.php', $indexNow445);
 $db->exec("DELETE FROM settings WHERE name = 'app_update_job'");
 
