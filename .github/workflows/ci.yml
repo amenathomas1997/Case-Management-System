@@ -107,6 +107,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           php tests/recorder_browser/fetch.php "$RUNNER_TEMP/cms-speech"
+          sudo apt-get update -qq > /dev/null
           sudo apt-get install -y --no-install-recommends espeak-ng > /dev/null
           espeak-ng -v en-us -s 135 -w "$RUNNER_TEMP/spoken.wav" "The client opened the mail program and sent a message to her counselor."
           test -d "$RUNNER_TEMP/pw/node_modules/playwright" || (mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund playwright@1.48.2)
