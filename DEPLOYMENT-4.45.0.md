@@ -118,18 +118,20 @@ Round 2 (seven reviews, 64 findings). The website and Android accessibility repo
 **Tests**
 - **Website:** lint, the grouped suites, the main database suite (4,231 PASS), security, audit regression and staging scrub all passed locally on PHP 8.5. PHP 8.1 is checked by CI.
 - **Android:** assembleDebug, 482 unit tests with 0 failures, lint with 0 errors, and bundleRelease built.
-- **iPhone and Mac:** both targets compile with 0 warnings. `tests/ios_api_regression.py`: 1,061 PASS, with one check skipped locally (it runs only on GitHub's Mac).
+- **iPhone and Mac:** both targets compile with 0 warnings. `tests/ios_api_regression.py`: 1,061 PASS, with one check skipped locally (it runs only on GitHub's Mac, where it passed).
 
 **Not checked**
 - **Nothing was heard with real VoiceOver, TalkBack or JAWS.** Every accessibility result above comes from reading code, rendered HTML, a browser pane (website only, before 16:13), a test copy of the Mac app read through its accessibility tree (round 1 only) or unit tests.
 - **No app was run on a device.** No iPhone, no Android phone or emulator. Nobody used the real Mac app by hand or pressed a key in it.
-- **The Mac's Tab-into-row keys with VoiceOver off.** The only check is the automated test `tests/mac_rowkeys_probe` on GitHub's Mac. It has never run there, its local runs were all with VoiceOver on, and its last change has not been compiled anywhere yet.
-  - TODO(coordinator): CI probe result
+- **The Mac's Tab-into-row keys with VoiceOver off, by a person.** The automated test `tests/mac_rowkeys_probe` passed on GitHub's Mac (macOS 26, Xcode 26.6, VoiceOver off): 36 checks with the app launched and 36 with it not launched, in each of four runs on 2026-12-09. Nobody has pressed the keys in the real app.
 - **Notarization** of the Mac app with the widget inside it.
 - **A real software-update install or restore through the admin API**, with a signed package.
 - **Session storage on the real server**: the new folder, the carry-over, a host that is not file-based.
 - **The Microsoft proof path** (it needs a real tenant).
-- **PHP 8.1.** Only CI covers it; every local run was on PHP 8.5.
+- **PHP 8.1 on this Mac.** Every local run was on PHP 8.5. PHP 8.1 is covered by CI (GitHub's Linux, PHP 8.1.34), which passed on the release commit. Getting there found three things:
+  - Two faults in the tests themselves (a kept file-status answer that was stale on Linux; a local name Xcode 26 refuses). Both fixed.
+  - One real difference. When a page runs out of memory, PHP 8.1 on Linux ends the whole process and runs nothing after it. The live server's PHP 8.1.35 does the same (asked on its command line; the web server's PHP was not asked). So in that one case the site cannot send its own "stopped part way, it may be half done" answer to an app, and the web server's error page goes out instead. A page stopped by the time limit or by any other fatal error is still answered properly on PHP 8.1 (tested).
+  - The apps' answer to that: the iPhone and Mac apps already said the result is not known and did not send again. The Android app said "Nothing was saved", which could be untrue; it now says the same as the others (`AdminRules.outcome`, with a unit test).
 - **Android:** whether the on-device recogniser accepts audio from a file, the spoken notice on Android 11 and later, and the short-service start on Android 14 and later.
 - **The Mac lock with a sheet open, with VoiceOver.** It is the one place the app keeps an unseen window while VoiceOver runs. The owner should try it first: type in a note's sheet, let the app lock, unlock.
 - **The new Mac alert for unsaved changes** was compiled, not tried in the running app.
