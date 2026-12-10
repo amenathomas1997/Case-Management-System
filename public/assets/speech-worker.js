@@ -14,7 +14,12 @@ async function load(cfg) {
     // Only this website's own copies: never the public model host or a CDN.
     env.allowRemoteModels = false;
     env.allowLocalModels = true;
-    env.localModelPath = cfg.models;
+    // Given as a path on this site, not a full address: the software asks whether a model file is
+    // there (the sound processor's settings among them) only when this does not start with http,
+    // and without that answer it loads no sound processor and cannot hear anything.
+    const models = new URL(cfg.models, self.location.href);
+    if (models.origin !== self.location.origin) throw new Error('The speech files must come from this website.');
+    env.localModelPath = models.pathname + models.search;
     // The runtime's loader is imported from its own address, not from a blob: address
     // (which this page's content policy does not allow).
     env.useWasmCache = false;

@@ -111,8 +111,11 @@ pass('The recorder sends the website only: that everyone agreed, text to condens
 // The speech worker loads the model from this website only.
 assert.match(worker, /env\.allowRemoteModels = false;/);
 assert.match(worker, /env\.allowLocalModels = true;/);
-assert.match(worker, /env\.localModelPath = cfg\.models;/);
 assert.match(worker, /env\.useWasmCache = false;/);
+// The model folder is a path on this site (a full address makes the software skip its "is the file there" check, and it then loads no sound processor).
+assert.match(worker, /env\.localModelPath = models\.pathname \+ models\.search;/);
+assert.match(worker, /if \(models\.origin !== self\.location\.origin\) throw/);
+assert.ok(!/env\.localModelPath = cfg\.models/.test(worker));
 assert.match(worker, /wasmPaths = \{ mjs: cfg\.mjs, wasm: cfg\.wasm \}/);
 assert.ok(!/fetch\(|importScripts/.test(worker));
 assert.match(speechJs, /new Worker\(\(root\.__recSpeech \|\| \{\}\)\.worker, \{ type: 'module' \}\)/);
