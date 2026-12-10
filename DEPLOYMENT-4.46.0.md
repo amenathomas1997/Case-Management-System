@@ -1,8 +1,8 @@
-# Release 4.46.0 — December 10, 2026 (prepared, not published)
+# Release 4.46.0 — December 10, 2026
 
 Web 4.46.0, iPhone app 4.46.0 (build 78), Mac app 4.46.0 (build 78), Android app 4.46.0 (version code 31). No database change: the database stays at 4.45.0.
 
-**Not deployed with deploy.sh.** When it is published it is the GitHub release v4.46.0, and an administrator installs it with Administration, Software update. The phone apps and the Mac app are built from that tag. As of this note nothing has been committed, published or installed.
+**Not deployed with deploy.sh.** It is the GitHub release v4.46.0, and an administrator installs it with Administration, Software update. The phone apps and the Mac app are built from that tag. See "Published" at the end for what has and has not been done.
 
 **Why.** On 2026-12-10 the owner turned session recording on for the live site, recorded a real session and saved its case note ("it worked fantasticly"). Asked what to build next, they chose "Recording updates all": the same transcript should draft the rest of the after-session work, for one review before saving.
 
@@ -50,12 +50,18 @@ Known and left: two website saves for one client that each touch two tracks in o
 - Server and website: `tests/v446_cases.php` (new) inside `tests/full_schema.php`; the fixture in `tests/workflow_cases.php` is decoded by the app's own models (`tests/ios_models.py`).
 - iPhone and Mac: both schemes compile; `tests/ios_api_regression.py` runs the drafts' rules and checks the form's wiring.
 - Android: unit tests (`V446Test`) and lint.
-- Counts are in the release's commit message.
+- Counts are in the release's commit message and under "Published" below.
 
 **Not checked**
 - Nothing was tried with VoiceOver, JAWS or TalkBack, and no app was run: on the owner's Mac no simulator, emulator or app test runs while VoiceOver is on. The form rows follow the patterns the homework rows already use, which were checked in 4.45.0.
 - No real AI provider was called: the tests answer with made-up replies. How well a real model matches notes to goals is not measured; that is why every draft is reviewed before it is saved.
 - Two sends of one note arriving at the same moment were not raced for real: the test checks the order of the steps in the code (the track is held, then the note's own hours are looked for, then the day), not two live requests.
-- The live site and the published apps are still 4.45.0.
+- The live site and the published apps are still 4.45.0 (see "Published").
 
 **Files.** New: `public/inc/session_updates.php`, `ios/Sources/SessionUpdates.swift`, `android/app/src/main/java/org/casemanagement/app/SessionUpdates.kt`, `android/app/src/main/java/org/casemanagement/app/ui/SessionUpdatesUi.kt`, `tests/v446_cases.php`, `android/app/src/test/java/org/casemanagement/app/V446Test.kt`. Changed: `public/api.php`, `public/client.php`, `public/track.php`, `public/help.php`, `public/inc/ai.php`, `public/inc/core.php`, `public/inc/release_notes.php`, `ios/Sources/API.swift`, `ios/Sources/ClientsView.swift`, `ios/project.yml`, the Xcode project, `android/…/ClientsScreen.kt`, `Parsing.kt`, `OfflineEntries.kt`, `android/gradle.properties`, `MAC-APP.md`, the app kit, and the tests named above.
+
+**Published (2026-12-10).** The owner asked for the release to be published. Tag `v4.46.0` is commit `becccb9`.
+- Local checks on that commit: `tests/full_schema.php` 4,282 checks, `run_all`, `audit_regression`, `security` and `staging_scrub` all pass; Android 489 unit tests, lint 0 errors; `tests/ios_api_regression.py` 1,073 checks; the iPhone and Mac schemes compile with no warnings.
+- CI passed on that commit in all three jobs (PHP 8.1 with MariaDB; the iPhone and Mac builds with the Mac row-keys test; Android build, unit tests and lint). The Android job's first attempt stopped before it reached the code: GitHub's machine was refused the Java download ("API rate limit exceeded" for the runner's address), which also cancelled the iPhone and Mac job. Both were run again and passed.
+- GitHub release v4.46.0 is published as the latest, with `cms-update-4.46.0.zip` (379 files, SHA-256 `81008e3e…c3b706`), its signature (verified with the built-in public key) and `cms_dist-4.46.0.tar.gz`. The files on GitHub equal the files built, by SHA-256. The file lists of both packages were checked for private files: none.
+- **Not done:** the live site has not been updated (it is 4.45.0 until an administrator uses Software update), no rehearsal install of this package was run, and the iPhone, Mac and Android apps have not been built or given out from this tag.
