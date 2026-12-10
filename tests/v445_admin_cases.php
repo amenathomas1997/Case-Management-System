@@ -998,7 +998,11 @@ check($werr445 === '' && str_contains($wsess445, 'An update is being installed r
 $restored445 = json_decode((string)$set445a('app_update_job'), true);
 [$st2, $d2] = $req445a('POST', 'admin_update', ['step' => 'restore', 'confirm' => true]);
 [$st3, $d3] = $req445a('GET', 'admin_update_status');
-// What each part was, shown only when the check below fails (it first ran on Linux on GitHub).
+// This process asked is_file() about the marker above, and PHP keeps the last answer: the server
+// process has deleted the file since, so the answer is asked again (on GitHub's Linux the kept
+// "yes" failed this check; on macOS another file had been asked about in between).
+clearstatcache();
+// What each part was, in the label, so a failure says which part.
 $restoreParts445 = ['status' => $st, 'ok' => $d['ok'] ?? null, 'message' => substr((string)($d['message'] ?? ($d['error'] ?? '')), 0, 300),
     'index' => substr((string)file_get_contents($site445 . '/docroot/index.php'), 0, 60), 'marker_left' => is_file($tmp . '/updates/in-progress.json'),
     'job' => $restored445, 'answer_job_state' => $d['update']['job']['state'] ?? null, 'restore_audits_mobile' => $audits445a('update.restore', '%(mobile)') - $restoreAudits445,
@@ -1089,6 +1093,11 @@ foreach (['fatal' => '<?php echo "partial page"; $v445a = str_repeat("x", 512 * 
     file_put_contents($tmp . '/v445a_page_' . $k445 . '.php', $page445);
     [$c445, $o445, $e445] = $child445a(['-d', 'memory_limit=64M', '-d', 'display_errors=0', '-d', 'log_errors=0'], $tmp . '/v445a_headless.php', [$tmp . '/v445a_page_' . $k445 . '.php']);
     $ends445[$k445] = $o445;
+    // A child that printed nothing: what it exited with and what PHP said, asked again with errors shown.
+    if ($o445 === '') {
+        [$c445b, $o445b, $e445b] = $child445a(['-d', 'memory_limit=64M', '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-d', 'error_reporting=-1'], $tmp . '/v445a_headless.php', [$tmp . '/v445a_page_' . $k445 . '.php']);
+        $ends445[$k445 . '_why'] = ['exit' => $c445, 'stderr' => substr($e445, 0, 300), 'again_exit' => $c445b, 'again_out' => substr($o445b, 0, 200), 'again_stderr' => substr($e445b, 0, 600), 'php' => PHP_VERSION, 'os' => PHP_OS_FAMILY];
+    }
 }
 check($ends445 === ['fatal' => '{"ended":"stopped by PHP"}', 'download' => '{"ended":"ended itself"}', 'warned' => '{"ended":"ended itself"}', 'redirect' => '{"ended":"returned","redirect":"v445a.php","html":""}', 'drawn' => '{"ended":"returned","redirect":null,"html":"<p>drawn<\/p>"}']
     && str_contains($apiSrc445a, 'api_admin_page_ended($section, $saving, $fatal);') && str_contains($apiSrc445a, "echo json_encode(['ok' => false, 'error' => \$saving ? API_ADMIN_HALF_DONE_MSG : API_ADMIN_READ_FAILED_MSG]);")
