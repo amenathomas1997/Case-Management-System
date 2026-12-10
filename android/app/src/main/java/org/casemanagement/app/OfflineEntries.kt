@@ -103,6 +103,9 @@ object QueueRules {
                 used.add("body"); value(b, "body")?.let { lines.add(it) }
                 used.add("homework")
                 (b.optJSONArray("homework") ?: JSONArray()).objects().forEach { h -> h.optString("title").trim().takeIf { it.isNotEmpty() }?.let { lines.add("Homework: $it") } }
+                // 4.46.0: the goal progress, tasks and hours that go with the note.
+                used.addAll(listOf("goal_updates", "tasks", "session_hours"))
+                lines.addAll(SessionUpdateRules.readableLines(b))
             }
             "log_hours" -> {
                 line("date", "Date"); line("hours", "Hours"); line("service_type", "Service"); line("rsa_category", "RSA category")

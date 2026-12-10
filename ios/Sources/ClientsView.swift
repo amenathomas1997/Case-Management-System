@@ -1424,6 +1424,13 @@ struct AddNoteSheet: View {
     @State private var questions: [String] = []
     @State private var homework: [GenHomework] = []
     @State private var hwTrackId = 0              // track homework attaches to
+    /// 4.46.0 (SessionUpdates.swift): what the session also changes, drafted with the note and
+    /// reviewed here: progress on the client's goals, follow-up tasks, and a recording's hours.
+    @State private var goalUpdates: [GenGoalUpdate] = []
+    @State private var genTasks: [GenTask] = []
+    @State private var hoursDraft: SessionHoursDraft?
+    /// Why no hours are suggested (already logged for that day), as the server says it.
+    @State private var hoursNote: String?
     /// The person's own note text from before the AI clean-up, so it can be put back.
     @State private var beforeCleanup: String?
     @State private var askingDiscard = false
@@ -1493,6 +1500,9 @@ struct AddNoteSheet: View {
     }
     /// The session notes box and Generate structured note are on this form (also for a
     /// recording's transcript, which is never put in the note itself).
+    /// 4.46.0: goal progress, follow-up tasks and hours are drafted with a new note only (not an
+    /// edit, not an addendum), as on Android.
+    private var updatesOffered: Bool { editNote == nil && addendumParent == nil }
     private var generatorShown: Bool { editNote == nil && (api.aiHas("draft") || transcriptInBox || attached != nil) }
 
     /// A new note's unsaved text is kept on this phone as it is typed (DraftStore), so a forced
@@ -1663,12 +1673,25 @@ struct AddNoteSheet: View {
         do {
             let fmt = structured ? noteFormat : "BIRP"
             var genBody: [String: Any] = ["client_id": clientId, "note_format": fmt, "text": source]
+            // 4.46.0: a new note also asks for the drafts of what the session changes (goal
+            // progress and follow-up tasks; hours too for a recording, below). An older server
+            // ignores this and sends none.
+            if updatesOffered {
+                genBody["updates"] = true
+                if attachTrackId > 0 { genBody["track_id"] = attachTrackId }
+                if let sessionId { genBody["session_id"] = sessionId }
+            }
             // 4.40.0: a recording's transcript in the box: a long one is condensed part by part first (C1).
             var condensedNow = false
             if transcriptInBox && !messy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 genBody["source"] = "recording"
                 // 4.42.0: a call recorded on the Mac is labelled by speaker (the iPhone sends no mode).
                 if let mode = attached?.mode { genBody["mode"] = mode }
+                // 4.46.0: the recording's length and day, for the hours the server suggests.
+                if updatesOffered, let attached {
+                    genBody["duration_seconds"] = attached.durationSeconds
+                    genBody["recorded_at"] = attached.recordedAt
+                }
                 guard let condensed = try await condensedTranscript(source) else { genBusy = false; return }
                 genBody["text"] = condensed
                 condensedNow = RecordingRules.needsCondensing(source)
@@ -1698,6 +1721,11 @@ struct AddNoteSheet: View {
             questions = r.questions
             homework = r.homework
             if hwTrackId == 0 { hwTrackId = activeTracks.first?.id ?? 0 }
+            // 4.46.0: the drafts of what the session also changes, each for review further down.
+            goalUpdates = (r.goalUpdates ?? []).map { var g = $0; g.pctText = String(g.progressPct); return g }
+            genTasks = r.tasks ?? []
+            hoursDraft = r.hours.map { SessionHoursDraft(hoursText: SessionUpdateRules.hoursText($0.hours), description: $0.description, date: $0.date) }
+            hoursNote = r.hoursNote
             // The draft fills in higher up the form with nothing moving: say what arrived.
             var summary = "\(r.format) sections drafted."
             if wasFree && structured && !body_.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1705,6 +1733,7 @@ struct AddNoteSheet: View {
             }
             if !r.questions.isEmpty { summary += " \(r.questions.count) thing\(r.questions.count == 1 ? "" : "s") to double-check." }
             if !r.homework.isEmpty { summary += " \(r.homework.count) homework item\(r.homework.count == 1 ? "" : "s") found." }
+            summary += SessionUpdateRules.drafted(goals: goalUpdates.count, tasks: genTasks.count, hours: r.hours?.hours, hoursNote: r.hoursNote, updatesNote: r.updatesNote)
             announce(summary + " Review before saving.")
         } catch {
             condensingStatus = nil
@@ -1968,6 +1997,11 @@ struct AddNoteSheet: View {
                         }
                     } header: { Text("Homework → client portal").macSectionHeading().accessibilityAddTraits(.isHeader) }
                 }
+                // 4.46.0: goal progress, follow-up tasks and the session's hours, drafted with the note.
+                if updatesOffered {
+                    SessionUpdateSections(goals: $goalUpdates, tasks: $genTasks, hours: $hoursDraft, hoursNote: hoursNote,
+                                          hoursTrack: tracks.first { $0.id == attachTrackId }?.title, entries: typed)
+                }
             }
             .navigationTitle(editNote != nil ? "Edit note" : (addendumParent != nil ? "Add addendum" : (sessionId != nil ? "Case note" : "Add note")))
             .navigationBarTitleDisplayMode(.inline)
@@ -2105,6 +2139,17 @@ struct AddNoteSheet: View {
             return
         }
         if typed.refuses(&error) { return }
+        // 4.46.0: a switched-on goal's percent, and the hours, must read before anything is sent.
+        if updatesOffered {
+            if let problem = SessionUpdateRules.problem(goals: goalUpdates, hours: hoursDraft) {
+                showFormError(problem.message, in: &error, field: problem.field)
+                return
+            }
+            if hoursDraft?.include == true, attachTrackId == 0 {
+                showFormError("Session hours: the hours are logged on the note's training track. Choose the track under Attach to track, or switch the hours off.", in: &error)
+                return
+            }
+        }
         if transcribing {
             showFormError("Recording: wait until the recording is text, or choose Stop turning into text, then save the note.", in: &error)
             return
@@ -2197,7 +2242,19 @@ struct AddNoteSheet: View {
                     payload["homework_track_id"] = hwTrackId
                     payload["homework"] = kept.map { ["title": $0.title, "instructions": $0.instructions, "due": $0.due] }
                 }
+                // 4.46.0: the reviewed goal progress and tasks go with the note (kept with an offline
+                // save too), and a recording's hours are logged by the server right after it.
+                let goalRows = updatesOffered ? SessionUpdateRules.sentGoalRows(goalUpdates) : []
+                let taskRows = updatesOffered ? SessionUpdateRules.sentTaskRows(genTasks) : []
+                if !goalRows.isEmpty { payload["goal_updates"] = SessionUpdateRules.goalPayload(goalUpdates) }
+                if !taskRows.isEmpty { payload["tasks"] = SessionUpdateRules.taskPayload(genTasks) }
+                if updatesOffered, payload["recording"] != nil, sessionId == nil, attachTrackId > 0, let hours = SessionUpdateRules.hoursPayload(hoursDraft) {
+                    payload["session_hours"] = hours
+                }
+                // 4.46.0: with what is sent for the goals, tasks and hours, so a retry that changed
+                // only those is told they are not in the note saved by the earlier try.
                 let content = [noteType, noteFormat, subject, body_] + sections
+                    + [updatesOffered ? SessionUpdateRules.signature(goals: goalUpdates, tasks: genTasks, hours: payload["session_hours"] != nil ? hoursDraft : nil) : ""]
                 if firstTryContent == nil { firstTryContent = content }
                 var refusedFields: [String: String] = [:]
                 do {
@@ -2212,6 +2269,9 @@ struct AddNoteSheet: View {
                             let text = refusedFields[key] ?? message
                             let detail = text.range(of: ": ").map { String(text[$0.upperBound...]) } ?? text
                             showFormError("Homework \(row) due date: " + detail, in: &self.error, field: "Homework \(row) due date")
+                        } else if let tied = SessionUpdateRules.refusal(refusedFields, goalRows: goalRows, taskRows: taskRows) {
+                            // 4.46.0: a goal, task or hours refusal, on its own row's field.
+                            showFormError(tied.message, in: &self.error, field: tied.field)
                         } else if let text = refusedFields["note_content"] {
                             showFormError(text, in: &self.error, field: "Note")
                         } else {
@@ -2226,7 +2286,9 @@ struct AddNoteSheet: View {
                             ? "This note was already saved, so it was not added twice."
                             : "This note was already saved from an earlier try, so it was not added twice. Changes made after that try are not in it; edit the saved note to add them."
                         markRecordingSaved(id: result.id)
-                        clearDraft(); onSaved(message); dismiss(); return
+                        // 4.46.0: why its hours were not logged, when the server says so.
+                        let hoursWarning = (result.warning ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        clearDraft(); onSaved(hoursWarning.isEmpty ? message : message + " " + hoursWarning); dismiss(); return
                     }
                     // 4.34.0: the homework added and the session warning, as the website says them.
                     markRecordingSaved(id: result.id)
@@ -2774,6 +2836,9 @@ struct SaveAck: Decodable {
     /// add_note (4.34.0 apps read them): the session's warning, and homework items added.
     var warning: String?
     var homeworkCreated: Int?
+    /// 4.46.0: what was saved with the note ("Progress recorded on 2 goals. 1 task added to your
+    /// tasks. 1.25 hours logged."), in the server's words; nil from an older server.
+    var updatesSummary: String?
     /// The new note's id (4.40.0 C4; the same id on a retry); nil from an older server.
     var id: Int?
 }
@@ -2783,6 +2848,9 @@ func noteSavedMessage(_ result: SaveAck) -> String {
     var message = "Note saved."
     if let n = result.homeworkCreated, n > 0 {
         message += " \(n) homework item\(n == 1 ? "" : "s") added to the client portal."
+    }
+    if let more = result.updatesSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !more.isEmpty {
+        message += " " + more
     }
     if let warning = result.warning?.trimmingCharacters(in: .whitespacesAndNewlines), !warning.isEmpty {
         message += " " + warning

@@ -573,6 +573,16 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     var hwTrack by rememberSaveable { mutableStateOf("") }
     // 4.34.0: a refused homework due date, on the homework row it belongs to.
     var homeworkErrors by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    // 4.46.0 (SessionUpdates.kt): what the session also changes, drafted with the note and reviewed here: progress on
+    // the client's goals, follow-up tasks, and a recording's hours. Kept across rotation and process death, as the homework.
+    val rowsSaver = androidx.compose.runtime.saveable.Saver<List<org.json.JSONObject>, String>(
+        save = { org.casemanagement.app.SessionUpdateRules.toText(it) }, restore = { org.casemanagement.app.SessionUpdateRules.fromText(it) })
+    var goalUpdates by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(emptyList()) }
+    var noteTasks by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(emptyList()) }
+    // The hours as a list of none or one, so the same saver keeps them.
+    var hoursRows by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(emptyList()) }
+    var hoursNote by rememberSaveable { mutableStateOf<String?>(null) }
+    var updateErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     // 4.34.0: "new", "edit" or "addendum"; the note edited or added to, and the track it is filed on.
     var mode by rememberSaveable { mutableStateOf(when { editNoteId > 0 -> "edit"; addendumTo > 0 -> "addendum"; else -> "new" }) }
     var parentId by rememberSaveable { mutableStateOf(if (addendumTo > 0) addendumTo else editNoteId) }
@@ -723,11 +733,19 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
             Field(if (mode == "edit") "Narrative (optional; left blank keeps the narrative already saved)" else "Narrative", body, { body = it },
                 hint = if (mode == "edit") null else "optional", singleLine = false, minLines = 3)
         }
+        // 4.46.0: goal progress, follow-up tasks and the session's hours, drafted with the note (a new note only).
+        if (mode == "new") {
+            val hoursTrack = (tracks.data ?: emptyList()).firstOrNull { it.optInt("id") == noteTrack }?.optString("title")
+            SessionUpdateRows(goalUpdates, { goalUpdates = it }, noteTasks, { noteTasks = it }, hoursRows.firstOrNull(), { hoursRows = listOfNotNull(it) },
+                hoursNote, hoursTrack, updateErrors, { updateErrors = it })
+        }
         // 4.35.0: Generate structured note, in every format, from the rough box or else from what was typed
         // (a free-text note becomes BIRP, its text kept as the narrative), as the website and the iPhone app.
         // 4.45.0: record the session and have this phone turn it into text for the rough notes box (a new note only).
         if (mode == "new" && (api.recordingAllowed || recordingId != null)) {
-            RecordingSection(api, clientId, noteTrack, sessionId, recordingId, { recordingId = it }, { rough }, { rough = it; roughError = null }, { error = it; if (it != null) presses++ }, { notice = it })
+            // 4.46.0: the suggested hours belong to the recording they were worked out from: when it is deleted or
+            // another takes its place they go too, and Generate suggests them again for the new one.
+            RecordingSection(api, clientId, noteTrack, sessionId, recordingId, { if (it != recordingId) { hoursRows = emptyList(); hoursNote = null; updateErrors = updateErrors - setOf("hours", "hours_description") }; recordingId = it }, { rough }, { rough = it; roughError = null }, { error = it; if (it != null) presses++ }, { notice = it })
         }
         if (api.aiHas("draft") && mode != "edit") {
             Field("Rough notes", rough, { rough = it; roughError = null }, hint = "optional; leave empty to use what you typed in the note", singleLine = false, minLines = 3, error = roughError)
@@ -750,6 +768,15 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         val sent = if (fromRecording != null) condensedForNote(api, clientId, fromRecording, source) { notice = it } else source
                         val request = org.json.JSONObject().put("client_id", clientId).put("note_format", fmt).put("text", sent)
                         if (fromRecording != null) request.put("source", "recording")
+                        // 4.46.0: a new note also asks for the drafts of what the session changes (goal progress and
+                        // follow-up tasks; hours too for a recording, from its length and day). An older server sends none.
+                        if (mode == "new") {
+                            request.put("updates", true)
+                            if (noteTrack > 0) request.put("track_id", noteTrack)
+                            if (forSession) request.put("session_id", sessionId)
+                            val recorded = fromRecording?.let { id -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { api.recordings.load(id) } }?.takeIf { it.finished }
+                            if (recorded != null) request.put("duration_seconds", recorded.durationSeconds).put("recorded_at", recorded.recordedAt)
+                        }
                         val r = api.call("ai_generate_note", body = request)
                         if (sections != before) { error = "The $fmt sections changed while the draft was being generated, so it was not applied. Choose Generate structured note again to replace them."; return@launch }
                         val a = r.optJSONArray("sections")
@@ -762,10 +789,17 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         homework = r.optJSONArray("homework").objects()
                         include = homework.indices.toSet()
                         homeworkErrors = emptyMap()
+                        // 4.46.0: the drafts of what the session also changes, each for review below the note.
+                        goalUpdates = org.casemanagement.app.SessionUpdateRules.goalRows(r)
+                        noteTasks = org.casemanagement.app.SessionUpdateRules.taskRows(r)
+                        hoursRows = listOfNotNull(org.casemanagement.app.SessionUpdateRules.hoursRow(r))
+                        hoursNote = r.str("hours_note")
+                        updateErrors = emptyMap()
                         var summary = "$got sections drafted."
                         if (wasFree && body.isNotBlank()) summary += " The text you typed in Note is kept as the narrative, saved after the sections."
                         if (questions.isNotEmpty()) summary += " ${questions.size} ${if (questions.size == 1) "thing" else "things"} to double-check."
                         if (homework.isNotEmpty()) summary += " ${homework.size} homework ${if (homework.size == 1) "item" else "items"} found."
+                        summary += org.casemanagement.app.SessionUpdateRules.drafted(goalUpdates.size, noteTasks.size, hoursRows.firstOrNull(), hoursNote, r.str("updates_note"))
                         notice = "$summary Review before saving."
                     } catch (e: ApiException) { error = e.message } finally { aiBusy = false }
                 }
@@ -818,6 +852,12 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                 val bad = rows.mapIndexedNotNull { k, i -> homeworkDueRule(k + 1, homework[i].optString("due"))?.let { i to it } }.toMap()
                 if (bad.isNotEmpty()) { homeworkErrors = bad; error = errorSummary(bad.values); return@PrimaryButton }
             }
+            // 4.46.0: a ticked goal's percent, and ticked hours, must read before anything is sent; each error is on its own row.
+            if (mode == "new") {
+                val bad = org.casemanagement.app.SessionUpdateRules.problems(goalUpdates, hoursRows.firstOrNull(), noteTrack > 0)
+                if (bad.isNotEmpty()) { updateErrors = bad; error = errorSummary(bad.values); return@PrimaryButton }
+            }
+            updateErrors = emptyMap()
             bodyError = null
             scope.launchSave({ busy = it }, { error = it }) {
                 val payload = org.json.JSONObject().put("note_type", type).put("note_format", format).put("subject", subject.trim())
@@ -873,13 +913,21 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         payload.put("homework_track_id", hwTrack.toInt()).put("homework", org.json.JSONArray(chosen.map { org.json.JSONObject().put("title", it.optString("title")).put("instructions", it.optString("instructions")).put("due", it.optString("due")) }))
                     }
                 }
+                // 4.46.0: the reviewed goal progress and tasks go with the note (kept with an offline save too), and a
+                // recording's hours are logged by the server right after it (never for a scheduled session's note).
+                val goalRows = if (mode == "new") org.casemanagement.app.SessionUpdateRules.sentGoalRows(goalUpdates) else emptyList()
+                val taskRows = if (mode == "new") org.casemanagement.app.SessionUpdateRules.sentTaskRows(noteTasks) else emptyList()
+                if (goalRows.isNotEmpty()) payload.put("goal_updates", org.casemanagement.app.SessionUpdateRules.goalPayload(goalUpdates))
+                if (taskRows.isNotEmpty()) payload.put("tasks", org.casemanagement.app.SessionUpdateRules.taskPayload(noteTasks))
+                if (recorded != null && !forSession && noteTrack > 0) org.casemanagement.app.SessionUpdateRules.hoursPayload(hoursRows.firstOrNull())?.let { payload.put("session_hours", it) }
                 val savedWords = if (mode == "addendum") "Addendum saved." else "Case note saved."
                 // 4.45.0: the retry key is this form's own for the first try. This very note sent again (the same text: pressed
                 // again, or restored from the draft kept on this phone after the form was left or the app closed mid-save) goes
                 // with the key it went with, so the server saves it once. A note changed since an earlier try gets a new key
                 // (never the form's own again: the server would answer "already saved" and drop the change). The key is kept
                 // with the draft before the request goes.
-                payload.put("idem_key", draft.idemFor("add_note" + payload.toString(), idem, lastTry) { lastTry = it })
+                // 4.46.0: the key is tied to the note itself, not to the goal, task and hours rows that go with it (retryContent).
+                payload.put("idem_key", draft.idemFor("add_note" + org.casemanagement.app.SessionUpdateRules.retryContent(payload), idem, lastTry) { lastTry = it })
                 val saved = try {
                     saveOrQueue(api, "add_note", payload, (if (mode == "addendum") "Addendum: " else "Case note: ") + subject.trim().take(40), savedWords, settled = { s ->
                         // Saved, or kept to send later: the draft is no longer needed. Done with the save itself, in the scope
@@ -889,7 +937,12 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                             api.recordings.update(recorded.id) { it.copy(noteSaved = true, noteId = s.reply?.optInt("id")?.takeIf { n -> n > 0 }, boxText = null) }
                         }
                     })
-                } catch (e: ApiException) { homeworkErrors = org.casemanagement.app.homeworkRowErrors(e.reply, sentRows); throw e }
+                } catch (e: ApiException) {
+                    homeworkErrors = org.casemanagement.app.homeworkRowErrors(e.reply, sentRows)
+                    // 4.46.0: a goal, task or hours refusal, on its own row.
+                    updateErrors = org.casemanagement.app.SessionUpdateRules.rowErrors(e.reply, goalRows, taskRows)
+                    throw e
+                }
                 // 4.34.0: the homework added and the session warning, as the website says them.
                 val said = org.casemanagement.app.noteSavedMessage(saved.reply, savedWords) ?: saved.message
                 // 4.35.0: a group's notes are written in turn: saving one opens the next (as the website).

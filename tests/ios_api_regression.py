@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.45.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "77"') == 3,
-             'the app, widget and Mac app are version 4.45.0 (77)')
+static_check(project_yml.count('MARKETING_VERSION: "4.46.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "78"') == 3,
+             'the app, widget and Mac app are version 4.46.0 (78)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -2241,6 +2241,10 @@ source = source.replace('FileManager.default.urls(for: .documentDirectory, in: .
 # Nor any real Application Support folder (the lost-phone wipe removes Drafts and OfflineCache there).
 source = source.replace('FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]', 'testQueueURL.deletingLastPathComponent().appendingPathComponent("support")')
 source = source.replace('UserDefaults.standard', 'testDefaults')
+# 4.46.0: API.swift's note models and offline entry text use the session drafts' models and rules
+# (the Foundation-only part of SessionUpdates.swift).
+_su_all = (root / 'ios/Sources/SessionUpdates.swift').read_text()
+source += '\n' + _su_all[_su_all.index('// MARK: - Models and rules (Foundation only)'):_su_all.index('// MARK: - Note form rows')]
 prefix = r'''
 import Foundation
 import CryptoKit
@@ -6662,19 +6666,19 @@ def _r2target(name):
 _r2macapp, _r2macwidget = _r2target('CaseManagementMac'), _r2target('CaseManagementMacWidget')
 _r2pbx = (root / 'ios/CaseManagement.xcodeproj/project.pbxproj').read_text()
 _r2widgetplist = plistlib.loads((root / 'ios/MacWidget/Info.plist').read_bytes())
-static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.45\.0"\n    CURRENT_PROJECT_VERSION: "77"\n', _r2yml)
+static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.46\.0"\n    CURRENT_PROJECT_VERSION: "78"\n', _r2yml)
              and 'groups: [macVersion]' in _r2macapp and 'groups: [macVersion]' in _r2macwidget
              and 'MARKETING_VERSION:' not in _r2macapp and 'MARKETING_VERSION:' not in _r2macwidget
              and 'CFBundleShortVersionString: $(MARKETING_VERSION)' in _r2macwidget and 'CFBundleVersion: $(CURRENT_PROJECT_VERSION)' in _r2macwidget
              and 'postBuildScripts' not in _r2macwidget and 'PlistBuddy' not in _r2yml
-             and _r2yml.count('MARKETING_VERSION: "4.45.0"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "77"') == 3,
+             and _r2yml.count('MARKETING_VERSION: "4.46.0"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "78"') == 3,
              '4.45.0 round 2 IOS2-2: the Mac app and its widget take one version setting group, the widget\'s Info.plist is filled from build settings (no script writes into the built widget), and the version is still written in three places')
-static_check(_r2pbx.count('MARKETING_VERSION = 4.45.0;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 77;') == 8
-             and not re.search(r'MARKETING_VERSION = (?!4\.45\.0;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!77;)', _r2pbx)
+static_check(_r2pbx.count('MARKETING_VERSION = 4.46.0;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 78;') == 8
+             and not re.search(r'MARKETING_VERSION = (?!4\.46\.0;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!78;)', _r2pbx)
              and _r2widgetplist.get('CFBundleShortVersionString') == '$(MARKETING_VERSION)' and _r2widgetplist.get('CFBundleVersion') == '$(CURRENT_PROJECT_VERSION)'
              and 'Version as the Mac app' not in _r2pbx
              and all(name in _r2pbx for name in list(_r2) + list(_r2mac)),
-             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.45.0 (77) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
+             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.46.0 (78) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
 _r2check = _r2rel[_r2rel.index('plist_value() {'):_r2rel.index('# Asks a yes/no question')]
 with tempfile.TemporaryDirectory(prefix='cms-r2widget-') as _r2tmp:
     def _r2bundle(name, app, widget):
@@ -7176,3 +7180,117 @@ static_check(_w2keyless == []
              and 'guard !asking, !alertUp else { answer(.keep); return true }' in _w2unsaved
              and "The same holds for every form's own question when you cancel it with something typed" in _w2guide and 'Command-S saves.' in _w2guide,
              '4.45.0 round 2 WM2-2 (the forms): every form\'s and screen\'s own "discard what you typed?" question is the one shared question; on the Mac it is the app\'s alert with Return and Escape to keep editing, Command-D to discard and Command-S where saving is offered, and no Discard button the Mac shows is left without a key (%s)' % _w2keyless[:4])
+
+
+# ---- 4.46.0: one recording updates everything (ios/Sources/SessionUpdates.swift) ----
+_su = (root / 'ios/Sources/SessionUpdates.swift').read_text()
+_su_view = (root / 'ios/Sources/ClientsView.swift').read_text()
+_su_api = (root / 'ios/Sources/API.swift').read_text()
+_su_rules = _su[_su.index('// MARK: - Models and rules (Foundation only)'):_su.index('// MARK: - Note form rows')]
+_su_run = 'import Foundation\n' + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+struct Reply: Decodable { let goalUpdates: [GenGoalUpdate]?; let tasks: [GenTask]?; let hours: GenHours?; let hoursNote: String? }
+let json = """
+{"goal_updates":[{"goal_id":7,"goal":"Read a web page by headings","track_id":3,"track":"Screen reader training","current_status":"In Progress","current_pct":40,"status":"In Progress","progress_pct":60,"note":"Found every heading."},
+                 {"goal_id":9,"goal":"Send an email","track_id":3,"track":"Screen reader training","current_status":"Not Started","current_pct":0,"status":"In Progress","progress_pct":10,"note":""}],
+ "tasks":[{"title":"Send the keystroke sheet","due":"2026-12-18"},{"title":"Call the counselor","due":""}],
+ "hours":{"hours":1.25,"date":"2026-12-10","description":"Practised headings."},"hours_note":null}
+"""
+let reply = try! decoder.decode(Reply.self, from: Data(json.utf8))
+let older = try! decoder.decode(Reply.self, from: Data("{}".utf8))
+var goals = reply.goalUpdates!.map { g -> GenGoalUpdate in var g = g; g.pctText = String(g.progressPct); return g }
+var tasks = reply.tasks!
+check(goals.count == 2 && goals[0].goalId == 7 && goals[0].include && goals[0].currentPct == 40 && goals[0].pctText == "60" && tasks.count == 2 && tasks[0].include
+      && reply.hours?.hours == 1.25 && reply.hours?.date == "2026-12-10" && older.goalUpdates == nil && older.tasks == nil && older.hours == nil,
+      "the drafts decode from the server's reply, each switched on; an older server's reply without them still decodes")
+check(SessionUpdateRules.percent(" 60 ") == 60 && SessionUpdateRules.percent("0") == 0 && SessionUpdateRules.percent("100") == 100
+      && ["", "101", "-1", "5.5", "50%", "1000", "ten"].allSatisfy { SessionUpdateRules.percent($0) == nil }
+      && SessionUpdateRules.hours("1,5") == 1.5 && SessionUpdateRules.hours(".25") == 0.25 && SessionUpdateRules.hours("24") == 24
+      && ["", "0", "24.01", "-1", "1h", "1.2.3", "."].allSatisfy { SessionUpdateRules.hours($0) == nil }
+      && SessionUpdateRules.hoursText(1.25) == "1.25" && SessionUpdateRules.hoursText(1) == "1" && SessionUpdateRules.hoursText(0.5) == "0.5" && SessionUpdateRules.hoursText(10) == "10",
+      "a typed percent is a whole number from 0 to 100, typed hours are more than 0 and at most 24, and hours are shown without trailing zeros")
+goals[0].include = false
+goals[1].pctText = "150"
+tasks[0].include = false
+var hours = SessionHoursDraft(hoursText: "lots", description: " ", date: "2026-12-10")
+let first = SessionUpdateRules.problem(goals: goals, hours: hours)
+hours.hoursText = "1.25"
+let second = SessionUpdateRules.problem(goals: [], hours: hours)
+hours.description = "Practised headings."
+var off = hours; off.include = false; off.hoursText = ""
+check(first?.field == "Goal 2 percent complete" && first?.message.hasPrefix("Goal 2 percent complete: ") == true
+      && SessionUpdateRules.problem(goals: [], hours: SessionHoursDraft(hoursText: "lots", description: "x", date: ""))?.field == "Hours worked"
+      && second?.field == "Hours description" && SessionUpdateRules.problem(goals: [], hours: hours) == nil
+      && SessionUpdateRules.problem(goals: [goals[0]], hours: off) == nil && SessionUpdateRules.problem(goals: [], hours: nil) == nil,
+      "Save is stopped by a switched-on goal's unreadable percent and by switched-on hours without a number or a description, each named by its own field; switched-off rows are not checked")
+goals[1].pctText = "15"; goals[1].note = "  Wrote the address.  "
+let sentGoals = SessionUpdateRules.goalPayload(goals), sentTasks = SessionUpdateRules.taskPayload(tasks), sentHours = SessionUpdateRules.hoursPayload(hours)
+check(SessionUpdateRules.sentGoalRows(goals) == [2] && SessionUpdateRules.sentTaskRows(tasks) == [2] && sentGoals.count == 1
+      && sentGoals[0]["goal_id"] as? Int == 9 && sentGoals[0]["status"] as? String == "In Progress" && sentGoals[0]["progress_pct"] as? Int == 15 && sentGoals[0]["note"] as? String == "Wrote the address."
+      && sentGoals[0].count == 6 && sentGoals[0]["expected_status"] as? String == "Not Started" && sentGoals[0]["expected_pct"] as? Int == 0 && sentTasks.count == 1 && sentTasks[0]["title"] as? String == "Call the counselor" && sentTasks[0]["due"] as? String == ""
+      && sentHours?["hours"] as? Double == 1.25 && sentHours?["description"] as? String == "Practised headings." && sentHours?.count == 2
+      && SessionUpdateRules.hoursPayload(off) == nil && SessionUpdateRules.hoursPayload(nil) == nil,
+      "only switched-on rows are sent: a goal with its id, status, percent and note and where it stood when drafted (so newer progress is kept), a task with its title and due date, the hours with their description")
+var changed = goals; changed[1].note = "Another note."
+check(SessionUpdateRules.signature(goals: goals, tasks: tasks, hours: hours) == SessionUpdateRules.signature(goals: goals, tasks: tasks, hours: hours)
+      && SessionUpdateRules.signature(goals: goals, tasks: tasks, hours: hours) != SessionUpdateRules.signature(goals: changed, tasks: tasks, hours: hours)
+      && SessionUpdateRules.signature(goals: goals, tasks: tasks, hours: hours) != SessionUpdateRules.signature(goals: goals, tasks: tasks, hours: nil)
+      && SessionUpdateRules.drafted(goals: 0, tasks: 0, hours: nil, hoursNote: nil, updatesNote: "These notes are long.") == " These notes are long.",
+      "a retry of a saved note can tell that its goal, task or hours rows changed; Generate says when long notes got no drafts")
+let refused = ["goal_pct_2": "Goal 2 percent complete: enter a whole number from 0 to 100.", "subject": "Subject: required"]
+let tied = SessionUpdateRules.refusal(refused, goalRows: [1, 3], taskRows: [])
+let dueTied = SessionUpdateRules.refusal(["task_due_1": "Task 1 due date: enter a valid date."], goalRows: [], taskRows: [2])
+let hoursTied = SessionUpdateRules.refusal(["hours": "Hours: no more than 24."], goalRows: [], taskRows: [])
+check(tied?.field == "Goal 3 percent complete" && tied?.message == "Goal 3 percent complete: enter a whole number from 0 to 100."
+      && dueTied?.field == "Task 2 due date" && dueTied?.message == "Task 2 due date: enter a valid date."
+      && hoursTied?.field == "Hours worked" && hoursTied?.message == "Hours worked: no more than 24."
+      && SessionUpdateRules.refusal(["subject": "Subject: required"], goalRows: [1], taskRows: [1]) == nil
+      && SessionUpdateRules.refusal(["goal_pct_9": "x"], goalRows: [1], taskRows: []) == nil,
+      "the server numbers the rows it was sent; its refusal is put on that row's own field on the form, and any other refusal is left to the form")
+check(SessionUpdateRules.drafted(goals: 2, tasks: 2, hours: 1.25, hoursNote: nil) == " Progress drafted for 2 goals. 2 follow-up tasks drafted. 1.25 hours suggested."
+      && SessionUpdateRules.drafted(goals: 1, tasks: 1, hours: nil, hoursNote: "Hours are already logged.") == " Progress drafted for 1 goal. 1 follow-up task drafted. Hours are already logged."
+      && SessionUpdateRules.drafted(goals: 0, tasks: 0, hours: 1, hoursNote: nil) == " 1 hour suggested." && SessionUpdateRules.drafted(goals: 0, tasks: 0, hours: nil, hoursNote: nil) == "",
+      "Generate says once what else was drafted: the goals, the tasks, and the hours or why there are none")
+let lines = SessionUpdateRules.readableLines(["goal_updates": sentGoals, "tasks": sentTasks, "session_hours": sentHours!, "subject": "x"])
+check(lines == ["Goal progress: In Progress, 15%", "Task: Call the counselor", "Hours: 1.25"] && SessionUpdateRules.readableLines(["subject": "x"]).isEmpty,
+      "an offline entry lists the goal progress, tasks and hours that go with its note")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-su446-') as _su_tmp:
+    (Path(_su_tmp) / 'main.swift').write_text(_su_run)
+    (Path(_su_tmp) / 'Rules.swift').write_text('import Foundation\n' + _su_rules)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_su_tmp) / 'm'), str(Path(_su_tmp) / 'main.swift'), str(Path(_su_tmp) / 'Rules.swift'),
+                    '-o', str(Path(_su_tmp) / 't')], check=True)
+    _su_ran = subprocess.run([str(Path(_su_tmp) / 't')], capture_output=True, text=True)
+    print(_su_ran.stdout, end='')
+    static_check(_su_ran.returncode == 0 and _su_ran.stdout.count('PASS: ') == 8,
+                 '4.46.0: the rules of the drafts a note carries (goal progress, follow-up tasks, hours), run')
+
+_su_form = _su[_su.index('// MARK: - Note form rows'):]
+_su_gen = swift_func(_su_view, 'private func generate() async')
+_su_save = swift_func(_su_view, 'private func save() async')
+static_check('if updatesOffered {\n                genBody["updates"] = true' in _su_gen
+             and 'if attachTrackId > 0 { genBody["track_id"] = attachTrackId }' in _su_gen
+             and 'genBody["duration_seconds"] = attached.durationSeconds' in _su_gen and 'genBody["recorded_at"] = attached.recordedAt' in _su_gen
+             and 'private var updatesOffered: Bool { editNote == nil && addendumParent == nil }' in _su_view
+             and 'let goalUpdates: [GenGoalUpdate]?' in _su_api and 'let tasks: [GenTask]?' in _su_api and 'let hours: GenHours?' in _su_api and 'let hoursNote: String?' in _su_api,
+             '4.46.0: Generate structured note asks for the drafts on a new note only, with the note\'s track and the recording\'s length and day; every new reply key is optional, so an older server still decodes')
+static_check('if !goalRows.isEmpty { payload["goal_updates"] = SessionUpdateRules.goalPayload(goalUpdates) }' in _su_save
+             and 'if !taskRows.isEmpty { payload["tasks"] = SessionUpdateRules.taskPayload(genTasks) }' in _su_save
+             and 'if updatesOffered, payload["recording"] != nil, sessionId == nil, attachTrackId > 0, let hours = SessionUpdateRules.hoursPayload(hoursDraft) {\n                    payload["session_hours"] = hours' in _su_save
+             and _su_save.index('payload["goal_updates"]') < _su_save.index('api.call("add_note"') < _su_save.index('api.enqueue("add_note", body: payload')
+             and _su_save.index('SessionUpdateRules.problem(goals: goalUpdates, hours: hoursDraft)') < _su_save.index('var payload')
+             and 'SessionUpdateRules.refusal(refusedFields, goalRows: goalRows, taskRows: taskRows)' in _su_save
+             and 'if let more = result.updatesSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !more.isEmpty {' in swift_func(_su_view, 'func noteSavedMessage(_ result: SaveAck) -> String')
+             and 'lines.append(contentsOf: SessionUpdateRules.readableLines(obj))' in _su_api
+             and '+ [updatesOffered ? SessionUpdateRules.signature(goals: goalUpdates, tasks: genTasks, hours: payload["session_hours"] != nil ? hoursDraft : nil) : ""]' in _su_save
+             and 'let updatesNote: String?' in _su_api and 'updatesNote: r.updatesNote)' in _su_gen,
+             '4.46.0: the reviewed goal progress and tasks are sent with the note (and kept with an offline save); hours go only with a recording, a track and no scheduled session; a refusal lands on its row; the saved message and the offline entry say what went with the note')
+static_check(_su_form.count('.helpInLabel(') == 3 and _su_form.count('.accessibilityInputLabels(') == 3
+             and 'Text(goal.goal).accessibilityHidden(true)' in _su_form
+             and 'ForEach(goalStatuses, id: \\.self) { Text($0).tag($0) }' in _su_form
+             and 'errorName: "Goal \\(number) percent complete"' in _su_form and 'errorName: "Hours worked"' in _su_form
+             and 'TypedDateField("Task \\(number) due date", day: t.due, entries: entries, allowsEmpty: true)' in _su_form
+             and '.accessibilityHint(' not in _su_form
+             and _su_form.count('.accessibilityAddTraits(.isHeader)') == 3,
+             '4.46.0: each draft row is one switch that says what it does in its own name (no hint, no extra stop), with plain status choices, errors tied to its fields and a typed due date; each group has a heading')

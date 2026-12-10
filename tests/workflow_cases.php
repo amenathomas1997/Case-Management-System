@@ -197,6 +197,18 @@ try{
         &&$gen['questions']===['Which document?']&&($gen['homework'][0]['due']??'')===$genDue&&!str_contains($sent,'Workflow own client')&&str_contains($sent,'found 2 of 3'),
         'The app\'s case-note generator answers the four sections, labels, questions and homework for a free-format note as BIRP, without the client\'s name reaching the provider');
     $fixtures['ai_generate_note']=$gen;
+    // 4.46.0: asked for "updates", the same reply also drafts progress on the client's open goals and
+    // follow-up tasks; the apps decode them (tests/ios_models.py). The goal is removed again.
+    $genTrack=(int)$db->query("SELECT id FROM training_tracks WHERE client_id=$own AND title='Workflow track'")->fetchColumn();
+    $db->prepare("INSERT INTO smart_goals (track_id, specific_goal, measurable_metric, status, progress_pct, target_date) VALUES (?,'Read a page by headings','Synthetic measure','In Progress',40,?)")->execute([$genTrack,$genDue]);
+    $genGoal=(int)$db->lastInsertId();
+    $aiReply(json_encode(['sections'=>['B','I','R','P'],'questions'=>[],'homework'=>[],'goals'=>[['goal'=>1,'status'=>'In Progress','progress_pct'=>60,'note'=>'Found two of three headings.']],'tasks'=>[['title'=>'Send the practice document','due'=>$genDue]]]));
+    $genUp=$call('ai_generate_note',['client_id'=>$own,'note_format'=>'BIRP','text'=>'Headings practice. I will send the practice document.','updates'=>true,'track_id'=>$genTrack]);
+    check(($genUp['goal_updates'][0]['goal_id']??0)===$genGoal&&($genUp['goal_updates'][0]['progress_pct']??0)===60&&($genUp['goal_updates'][0]['current_pct']??0)===40
+        &&($genUp['tasks'][0]??null)===['title'=>'Send the practice document','due'=>$genDue]&&array_key_exists('hours',$genUp)&&$genUp['hours']===null&&$genUp['hours_note']===null,
+        'Asked for updates, the app\'s case-note generator also answers the drafted goal progress and follow-up tasks (no hours for typed notes)');
+    $fixtures['ai_generate_note_updates']=$genUp;
+    $db->exec("DELETE FROM smart_goals WHERE id=$genGoal");
     $aiReply('Behavior: the client practised headings. Intervention: modelled the H key.');
     $call('ai_generate_note',['client_id'=>$own,'note_format'=>'SOAP','text'=>'rough notes'],[],false,'could not be read');
     $aiReply(json_encode(['note'=>'The client practised headings.']));

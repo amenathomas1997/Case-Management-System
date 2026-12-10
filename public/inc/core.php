@@ -27,7 +27,7 @@ foreach ($configPaths as $p) {
 }
 if (!$CONFIG) { http_response_code(500); exit('Configuration missing.'); }
 
-const APP_VERSION = '4.45.0';
+const APP_VERSION = '4.46.0';
 
 date_default_timezone_set(($CONFIG['app']['timezone'] ?? null) ?: 'America/Chicago'); // db() sets each SQL session to this offset
 
@@ -2054,6 +2054,8 @@ require_once __DIR__ . '/client_quizzes.php';
 require_once __DIR__ . '/api_445.php';
 // Session recordings made in the iPhone app and turned into case notes (4.40.0).
 require_once __DIR__ . '/recordings.php';
+// What a session also changes, drafted with its note: goal progress, follow-up tasks, hours (4.46.0).
+require_once __DIR__ . '/session_updates.php';
 // Funding agencies in other states, client time zones (4.1.0).
 require_once __DIR__ . '/agencies.php';
 // Pricing rules set on screen (4.2.0).

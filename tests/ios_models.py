@@ -126,6 +126,14 @@ models.append(r'''
                 $0.format == "BIRP" && $0.labels.count == 4 && $0.sections.count == 4 && $0.questions.count == 1 && $0.homework.count == 1 && !$0.homework[0].due.isEmpty
             }
         }
+        // 4.46.0: the same reply with the drafts of what the session also changes.
+        if fixtures["ai_generate_note_updates"] != nil {
+            try values(GenerateNoteResponse.self, "ai_generate_note_updates", "a generated case note with drafted goal progress and follow-up tasks, and no hours") {
+                $0.goalUpdates?.count == 1 && $0.goalUpdates?[0].goalId ?? 0 > 0 && $0.goalUpdates?[0].progressPct == 60 && $0.goalUpdates?[0].currentPct == 40
+                    && $0.goalUpdates?[0].include == true && !($0.goalUpdates?[0].track.isEmpty ?? true)
+                    && $0.tasks?.count == 1 && $0.tasks?[0].title == "Send the practice document" && $0.hours == nil && $0.hoursNote == nil
+            }
+        }
         if fixtures["workflow_briefing"] != nil {
             try values(BriefResponse.self, "workflow_briefing", "an AI case briefing whose every item cites a linked source") {
                 !$0.items.isEmpty && $0.items.allSatisfy { !$0.sources.isEmpty && $0.sources.values.allSatisfy { !$0.url.isEmpty } }

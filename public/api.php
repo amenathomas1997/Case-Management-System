@@ -386,6 +386,10 @@ const API_ARRAY_INPUT_KEYS = ['scores', 'levels', 'present', 'homework', 'values
     'client_ids', 'tracks', 'listed', 'attended', 'times', 'task_ids',
     'attachment',   // 4.37.0: a tech assessment's report attachment ({name, data})
     'recording',   // 4.40.0: add_note's session recording ({recorded_at, duration_seconds, consent_confirmed_at, spoken_notice}; 4.42.0 mode, call_source)
+    // 4.46.0: add_note's reviewed drafts (inc/session_updates.php): goal progress and follow-up tasks (lists) and the
+    // session's hours ({hours, description}). The hours object has a name of its own, session_hours, so "hours" stays
+    // a number wherever it is read (log_hours, complete_session, the work log correction).
+    'goal_updates', 'tasks', 'session_hours',
     'invoice_ids', 'plan_days',
     // 4.45.0: administration in the apps (inc/api_admin.php): a page's query, its posted form and an
     // uploaded picture; and the record the voice assistant was opened from (voice_command only).
@@ -1384,12 +1388,38 @@ switch ($action) {
         $idem = preg_match('/^[0-9a-fA-F-]{36}$/', (string)($input['idem_key'] ?? '')) ? strtoupper($input['idem_key']) : null;
         // session_id (4.31.0): the completed session this note was written for.
         $noteSid = (int)($input['session_id'] ?? 0) ?: null;
+        // session_hours (4.46.0, inc/session_updates.php): the session's hours, reviewed in the note form of
+        // a note drafted from a recording. They are logged after the note is saved and never stop
+        // it: the reply's hours_logged says how many, or hours_error says why not (also added to
+        // warning, with a task for the staff member). For a note sent again the hours are looked for
+        // by the note's key and logged now if its first send stopped before them.
+        $hoursAfter = function (?int $noteId) use ($input, $userId, $idem): array {
+            if ($noteId === null || !array_key_exists('session_hours', $input) || $input['session_hours'] === null) return ['hours_logged' => null, 'hours_error' => null];
+            [$h, , $hErr] = session_update_hours_input($input['session_hours']);
+            if ($hErr !== null) return ['hours_logged' => null, 'hours_error' => 'The hours were not logged. ' . $hErr];
+            if ((int)($input['session_id'] ?? 0) > 0) return ['hours_logged' => null, 'hours_error' => 'The hours were not logged with the note: this note is for a session on the schedule, and its hours are logged when the session is completed.'];
+            $nc = db()->prepare('SELECT client_id FROM client_notes WHERE id = ? AND author_id = ?'); $nc->execute([$noteId, $userId]);
+            $noteClient = $nc->fetchColumn();
+            if ($noteClient === false || !api_client_scope_ok((int)$noteClient, $userId)) return ['hours_logged' => null, 'hours_error' => 'The hours were not logged, because that client is no longer on your caseload.'];
+            // The note is saved by now: whatever goes wrong here must still answer that it is, so
+            // the app does not say "nothing was saved" and the note is not written a second time.
+            try {
+                [$logged, $why] = session_update_note_hours($noteId, $h, $userId, $idem, api_via_word());
+            } catch (Throwable $e) {
+                if (db()->inTransaction()) db()->rollBack();
+                error_log('add_note hours failed: ' . get_class($e) . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
+                return ['hours_logged' => null, 'hours_error' => 'The note is saved, but its hours could not be logged because of a server error. Log them on the track.'];
+            }
+            return ['hours_logged' => $logged, 'hours_error' => $why];
+        };
         if ($idem !== null && api_idem_saved('client_notes', $idem, $userId)) {
             // The session the saved note is linked to (null when it was saved unlinked).
             $savedSid = null;
             if (sessnote_ready()) { $ss = db()->prepare('SELECT session_id FROM client_notes WHERE idem_key = ?'); $ss->execute([$idem]); $savedSid = ($v = $ss->fetchColumn()) ? (int)$v : null; }
             // id (4.40.0): the note saved by the first send.
-            out(['ok' => true, 'deduplicated' => true, 'session_id' => $savedSid, 'id' => api_idem_note_id($idem)]);
+            $savedNoteId = api_idem_note_id($idem);
+            $savedHours = $hoursAfter($savedNoteId);
+            out(['ok' => true, 'deduplicated' => true, 'session_id' => $savedSid, 'id' => $savedNoteId] + $savedHours + ($savedHours['hours_error'] !== null ? ['warning' => $savedHours['hours_error']] : []));
         }
         api_require_client($cid, $userId);
         // One of this client's completed sessions: the note is linked to it, the session no
@@ -1451,6 +1481,17 @@ switch ($action) {
                 }
             }
         }
+        // goal_updates and tasks (4.46.0, inc/session_updates.php): progress on the client's goals
+        // and follow-up tasks for the staff member, drafted by the note generator (asked with
+        // "updates") and reviewed in the note form. Checked here, with the field named, and saved
+        // in the note's transaction below. session_hours: checked here too; logged after the note ($hoursAfter).
+        [$noteUpdates, $upField, $upErr] = session_update_input($input, $cid);
+        if ($upErr !== null) fail_field($upField, $upErr);
+        if (array_key_exists('session_hours', $input) && $input['session_hours'] !== null) {
+            if ($noteRecording === null) fail_field('hours', 'Hours: hours are logged with a note only when it was drafted from a session recording. Turn the hours off, or log them on the track.');
+            [, $hoursField, $hoursErr] = session_update_hours_input($input['session_hours']);
+            if ($hoursErr !== null) fail_field($hoursField, $hoursErr);
+        }
         // A note written on the phone with no signal (4.29.0) carries recorded_at, when it was
         // written. Within the last 7 days and not in the future (5 minutes of clock slack), it
         // is dated then, so it sorts, locks and counts from when it was written. When it
@@ -1503,6 +1544,8 @@ switch ($action) {
                 }
             }
         }
+        // 4.46.0: the reviewed goal progress and follow-up tasks, with the note or not at all.
+        $upDone = session_update_save($cid, $noteUpdates, $userId, api_via_suffix());
         db()->commit();
         } catch (Throwable $e) {
             if (db()->inTransaction()) db()->rollBack();
@@ -1510,14 +1553,22 @@ switch ($action) {
             // then met the saved note: it is the same note, acknowledged as one.
             if ($idem !== null && $e instanceof PDOException && (string)($e->errorInfo[0] ?? '') === '23000'
                 && api_idem_saved('client_notes', $idem, $userId)) {
-                out(['ok' => true, 'deduplicated' => true, 'id' => api_idem_note_id($idem)]);
+                $savedNoteId = api_idem_note_id($idem);
+                $savedHours = $hoursAfter($savedNoteId);
+                out(['ok' => true, 'deduplicated' => true, 'id' => $savedNoteId] + $savedHours + ($savedHours['hours_error'] !== null ? ['warning' => $savedHours['hours_error']] : []));
             }
             // Logged (without the message text) and classified by the global handler:
             // data the database refuses answers 4xx, only a real fault answers 500.
             api_exception_out($e, 'Could not save the note and homework. Please try again.');
         }
+        // 4.46.0: the hours, now that the note is saved. updates_summary is what the apps add to
+        // "Note saved." (one wording for all of them); a reason the hours were not logged joins warning.
+        $noteHours = $hoursAfter($newNoteId);
+        if ($noteHours['hours_error'] !== null) $noteWarning = trim((string)$noteWarning . ' ' . $noteHours['hours_error']);
         // id (4.40.0): the new note, so the app can tie a session recording to the note made from it.
-        out(['ok' => true, 'id' => $newNoteId, 'homework_created' => $hwCreated, 'session_id' => $noteSid, 'warning' => $noteWarning]);
+        out(['ok' => true, 'id' => $newNoteId, 'homework_created' => $hwCreated, 'session_id' => $noteSid, 'warning' => $noteWarning,
+            'goals_recorded' => $upDone['goals'], 'goals_kept' => $upDone['kept'], 'goals_newer' => $upDone['newer'], 'goals_gone' => $upDone['gone'], 'tasks_added' => $upDone['tasks'],
+            'updates_summary' => trim(session_update_words($upDone, $noteHours['hours_logged']))] + $noteHours);
     }
 
     case 'update_note': {
@@ -4953,13 +5004,45 @@ switch ($action) {
         $c = db()->prepare('SELECT * FROM clients WHERE id = ?'); $c->execute([$cid]);
         $client = $c->fetch() ?: null;
         if ($client === null) fail('Client not found.', 404);
-        $res = ai_generate_case_note($messy, $fmt, $client, $userId, $recMode === 'call' ? recording_call_prompt_rule() : '');
+        // updates (4.46.0, inc/session_updates.php): true asks for drafts of what the session also
+        // changes, for staff to review in the note form and save with the note (add_note's
+        // goal_updates, tasks and session_hours): progress on the client's open goals (track_id, the note's
+        // track, puts that track's goals first), follow-up tasks for the staff member, and, for a
+        // recording with a track that is not a scheduled session's note (session_id), its hours
+        // (duration_seconds, to the quarter hour, on the day of recorded_at). Nothing is saved here.
+        $withUpdates = in_array($input['updates'] ?? null, [true, 1, '1'], true);
+        $upTrack = 0; $upGoals = []; $upHours = false; $upSeconds = 0; $upDate = null;
+        if ($withUpdates) {
+            $upTrack = (int)($input['track_id'] ?? 0);
+            if ($upTrack > 0) {
+                $t = db()->prepare('SELECT client_id FROM training_tracks WHERE id = ?'); $t->execute([$upTrack]);
+                $tOwner = $t->fetchColumn();
+                if ($tOwner === false) fail('That training track was not found.', 422);
+                if ((int)$tOwner !== $cid) fail('That training track belongs to a different client.', 422);
+            }
+            $upGoals = session_update_goals($cid, $upTrack ?: null);
+            $upSeconds = is_int($input['duration_seconds'] ?? null) ? $input['duration_seconds'] : 0;
+            $upTime = recording_time($input['recorded_at'] ?? null);
+            $upDate = $upTime !== null && $upTime <= time() + 300 ? date('Y-m-d', min($upTime, time())) : null;
+            $upHours = $fromRecording && $upTrack > 0 && (int)($input['session_id'] ?? 0) <= 0 && $upSeconds >= 1 && $upDate !== null;
+        }
+        $res = ai_generate_case_note($messy, $fmt, $client, $userId, $recMode === 'call' ? recording_call_prompt_rule() : '',
+            $withUpdates ? ['goals' => $upGoals, 'hours' => $upHours] : null);
         audit($userId, 'ai.draft', 'client', $cid, $fromRecording
             ? 'case note generator from a ' . ($recMode === 'call' ? 'recording of a call' : 'session recording') . api_via_suffix() . ', ' . number_format(mb_strlen($messy)) . ' characters'
             : 'case note generator' . api_via_suffix());
         if (!$res['ok']) fail($res['error'] !== '' ? api_ai_error($res['error']) : 'The note could not be generated.');
-        out(['ok' => true, 'format' => $fmt, 'labels' => NOTE_FORMATS[$fmt],
-             'sections' => $res['sections'], 'questions' => $res['questions'], 'homework' => $res['homework']]);
+        $genReply = ['ok' => true, 'format' => $fmt, 'labels' => NOTE_FORMATS[$fmt],
+             'sections' => $res['sections'], 'questions' => $res['questions'], 'homework' => $res['homework']];
+        if ($withUpdates) {
+            // hours: {hours, date, description} or null; hours_note: why none are suggested (hours already logged that day), or null.
+            $upSuggest = $upHours ? session_update_hours_suggest($cid, $upTrack, false, $upSeconds, (string)$upDate,
+                ($res['hours_description'] ?? '') !== '' ? $res['hours_description'] : 'Training session') : ['hours' => null, 'note' => null];
+            // updates_note: why no goal progress or tasks were drafted (the notes filled the reply's room), or null.
+            $genReply += ['goal_updates' => $res['goal_updates'], 'tasks' => $res['tasks'], 'hours' => $upSuggest['hours'], 'hours_note' => $upSuggest['note'],
+                'updates_note' => $res['updates_note'] ?? null];
+        }
+        out($genReply);
     }
 
     /* ---------- Session recording in the app (4.40.0, inc/recordings.php) ---------- */

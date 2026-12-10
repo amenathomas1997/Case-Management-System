@@ -261,12 +261,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_log'])) {
                 $lErrs['tn_hw_due_' . $k] = 'Homework item ' . ($k + 1) . ': enter a valid due date with a four-digit year from 2000 to ' . $hwMaxYear . ', or clear it.';
             }
         }
+        // 4.46.0 (inc/session_updates.php): the goal progress and follow-up tasks drafted with the
+        // note: ticked rows are checked here and saved with the note below.
+        [$upValues, $upErrs] = session_update_checked(session_update_posted($_POST, (int)$track['client_id']), 'tn_');
+        $lErrs += $upErrs;
+    } else {
+        // Hours with no note: ticked goal progress and tasks have no note to be saved with, and
+        // must not be dropped without a word.
+        [$loneValues] = session_update_checked(session_update_posted($_POST, (int)$track['client_id']), 'tn_');
+        if ($loneValues['goals'] || $loneValues['tasks']) $lErrs['note_content'] = 'The ticked goal progress and follow-up tasks are saved with a session note. Write the note, or untick them.';
     }
     if ($lErrs) {
         keep_input();
         // Generated homework rows are arrays, which keep_input() leaves out: hold
         // them for the next page so they stay in the form until the session is saved.
-        if ($hwRows = posted_note_homework($_POST)) $_SESSION['tn_homework'] = ['track' => $id, 'rows' => $hwRows];
+        if ($hwRows = posted_note_homework($_POST)) $_SESSION['tn_homework'] = ['track' => $id, 'rows' => $hwRows]; session_update_hold('tn_updates', $id, $_POST, (int)$track['client_id']);
         keep_field_errors($lErrs);
     } else {
         // The rate snapshot is read under the track's row lock, in one transaction
@@ -292,7 +301,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_log'])) {
                 if ($block !== null) {
                     db()->rollBack();
                     keep_input();
-                    if ($hwRows = posted_note_homework($_POST)) $_SESSION['tn_homework'] = ['track' => $id, 'rows' => $hwRows];
+                    if ($hwRows = posted_note_homework($_POST)) $_SESSION['tn_homework'] = ['track' => $id, 'rows' => $hwRows]; session_update_hold('tn_updates', $id, $_POST, (int)$track['client_id']);
                     keep_field_errors(['hours' => $block]);
                     redirect("track.php?id=$id#log-session-h");
                 }
@@ -305,6 +314,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_log'])) {
                 $noteId = track_note_create((int)$track['client_id'], $id, $sSubject, $na, (int)$user['id'], $logKey);
                 // Homework captured by the generator attaches to THIS track (shows in the portal).
                 $added = save_note_homework((int)$track['client_id'], $id, $_POST, (int)$user['id']);
+                $upDone = session_update_save((int)$track['client_id'], $upValues ?? [], (int)$user['id']);
             }
             db()->commit();
         } catch (Throwable $e) {
@@ -315,7 +325,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_log'])) {
         }
         if ($hasHours) audit($user['id'], 'hours.log', 'track', $id, $hours . ' hrs on ' . $date . ' (' . $visitRsa . ')');
         flash(($hasHours && $hasNote ? fmt_hours($hours) . ' logged and the session note saved.' : ($hasHours ? 'Hours logged.' : 'Session note saved.'))
-            . ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : ''));
+            . ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : '') . session_update_words($upDone ?? []));
         // Documentation reminder: active-training sessions should have homework.
         $hwq = db()->prepare('SELECT COUNT(*) FROM homework WHERE track_id = ?');
         $hwq->execute([$id]);
@@ -556,11 +566,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_track_note'])) {
             $tnErrs['tn_hw_due_' . $k] = 'Homework item ' . ($k + 1) . ': enter a valid due date with a four-digit year from 2000 to ' . $hwMaxYear . ', or clear it.';
         }
     }
+    // 4.46.0: the goal progress and follow-up tasks drafted with the note (as Record a session).
+    [$upValues, $upErrs] = session_update_checked(session_update_posted($_POST, (int)$track['client_id']), 'tn_');
+    $tnErrs += $upErrs;
     if ($tnErrs) {
         keep_input();
         // Generated homework rows are arrays, which keep_input() leaves out: hold
         // them for the next page so they stay in the form until the note is saved.
-        if ($hwRows = posted_note_homework($_POST)) $_SESSION['tn_homework'] = ['track' => $id, 'rows' => $hwRows];
+        if ($hwRows = posted_note_homework($_POST)) $_SESSION['tn_homework'] = ['track' => $id, 'rows' => $hwRows]; session_update_hold('tn_updates', $id, $_POST, (int)$track['client_id']);
         keep_field_errors($tnErrs);
     } else {
         // The note and its homework are saved together or not at all.
@@ -569,6 +582,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_track_note'])) {
             track_note_create((int)$track['client_id'], $id, $subject, $a, (int)$user['id'], $noteKey);
             // Homework captured by the generator attaches to THIS track (shows in the portal).
             $added = save_note_homework((int)$track['client_id'], $id, $_POST, (int)$user['id']);
+            $upDone = session_update_save((int)$track['client_id'], $upValues, (int)$user['id']);
             db()->commit();
         } catch (Throwable $e) {
             if (db()->inTransaction()) db()->rollBack();
@@ -576,7 +590,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_track_note'])) {
             if ($e instanceof PDOException && (string)$e->getCode() === '23000') $noteAlready();
             throw $e;
         }
-        flash('Note added to this track.' . ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : ''));
+        flash('Note added to this track.' . ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : '') . session_update_words($upDone));
     }
     // Errors are shown on Record a session, which holds the note fields since 3.0.31.
     redirect("track.php?id=$id" . ($tnErrs ? "#log-session-h" : "#notes"));
@@ -587,12 +601,15 @@ $tnSections = null; $tnQuestions = null; $tnHomework = null; $tnFormat = 'BIRP';
 // Homework rows held over from a note save that failed validation (see add_track_note).
 if (($_SESSION['tn_homework']['track'] ?? null) === $id) $tnHomework = $_SESSION['tn_homework']['rows'];
 unset($_SESSION['tn_homework']);
+// 4.46.0: the goal progress and follow-up task rows, kept the same way (inc/session_updates.php).
+$tnUpdates = session_update_held('tn_updates', $id);
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['gen_track_note'])) {
     // This re-renders in the same request, so refill the form from what was just
     // posted (subject, type, format, sections, notes) whether or not it works,
     // and keep any homework rows already in the form until the note is saved.
     $GLOBALS['OLD_INPUT'] = safe_form_draft($_POST);
     $tnHomework = posted_note_homework($_POST) ?: null;
+    $tnUpdates = session_update_reposted($_POST, (int)$track['client_id']);
     $postedFormat = is_string($_POST['note_format'] ?? null) ? $_POST['note_format'] : '';
     $tnFormat = (isset(NOTE_FORMATS[$postedFormat]) && $postedFormat !== 'free') ? $postedFormat : 'BIRP';
     $raw = is_string($_POST['body'] ?? null) ? trim($_POST['body']) : '';
@@ -601,7 +618,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['gen_track_note'])) {
     elseif ($raw === '') { flash('Paste your messy session notes in the box first, then Generate.', 'error'); }
     else {
         $cRow = db()->prepare('SELECT * FROM clients WHERE id = ?'); $cRow->execute([(int)$track['client_id']]); $cRow = $cRow->fetch() ?: null;
-        $g = ai_generate_case_note($raw, $tnFormat, $cRow, (int)$user['id']);
+        // 4.46.0: the same reply drafts progress on the client's open goals (this track's first) and follow-up tasks.
+        $g = ai_generate_case_note($raw, $tnFormat, $cRow, (int)$user['id'], '', ['goals' => session_update_goals((int)$track['client_id'], $id), 'hours' => false]);
         if ($g['ok'] && implode('', $g['sections']) === '') {
             // A reply without note sections must not blank what was typed.
             flash('The AI reply could not be split into ' . $tnFormat . ' sections, so nothing was changed. Try Generate again.', 'error');
@@ -610,7 +628,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['gen_track_note'])) {
             // A section the AI left empty keeps whatever was typed in it.
             for ($i = 0; $i < 4; $i++) if (($tnSections[$i] ?? '') === '') $tnSections[$i] = trim(old_in('sec' . ($i + 1)));
             $tnHomework = array_map(fn($hw) => $hw + ['include' => true], $g['homework']) ?: null;
-            flash('Generated a ' . $tnFormat . ' note — review the sections, then Save session. Text left in the narrative box is saved after the sections under "Narrative" — clear that box if the sections already cover it.');
+            $tnUpdates = session_update_rows($g);
+            flash('Generated a ' . $tnFormat . ' note — review the sections' . session_update_review_words($tnUpdates) . ', then Save session. Text left in the narrative box is saved after the sections under "Narrative" — clear that box if the sections already cover it.'
+                . (!empty($g['updates_note']) ? ' ' . $g['updates_note'] : ''));
         }
         else flash($g['error'], 'error');
         audit($user['id'], 'ai.draft', 'client', (int)$track['client_id'], 'track note generate (' . $tnFormat . ')');
@@ -832,6 +852,9 @@ page_header((form_errors() ? 'Error — ' : '') . $track['title'] . ' — ' . $t
         'subject' => 'Note subject', 'note_content' => 'Note'];
     $logSumAnchors = ['goal_id' => 'log_goal', 'subject' => 'tn_subject', 'note_content' => 'tn_body'];
     foreach (array_keys($tnHomework ?? []) as $k) { $logSumLabels['tn_hw_due_' . $k] = 'Homework due date'; $logSumAnchors['tn_hw_due_' . $k] = 'thwd' . (int)$k; }
+    // 4.46.0: and a refused goal or task row to its own field.
+    [$upSumLabels, $upSumAnchors] = session_update_summary_keys($tnUpdates ?? [], 'tn_', 't');
+    $logSumLabels += $upSumLabels; $logSumAnchors += $upSumAnchors;
     echo form_error_summary($logSumLabels, $logSumAnchors); ?>
     <div class="field"><label for="work_date">Date <span aria-hidden="true">*</span><span class="visually-hidden"> (required)</span></label>
       <input type="date" id="work_date" name="work_date" accesskey="t" required min="2000-01-01" max="<?= date('Y-m-d') ?>" value="<?= h(old_in('work_date', date('Y-m-d'))) ?>" <?= field_aria('work_date') ?>><?= field_error('work_date') ?></div>
@@ -907,6 +930,8 @@ page_header((form_errors() ? 'Error — ' : '') . $track['title'] . ' — ' . $t
       <?php endforeach; ?>
     </fieldset>
     <?php endif; ?>
+    <?php // 4.46.0: goal progress and follow-up tasks drafted with the note, reviewed here and saved with it.
+    if ($tnUpdates !== null) echo session_update_fields_html($tnUpdates, 't', 'tn_'); ?>
     <button type="submit" name="add_log" value="1" class="btn btn-primary">Save session</button>
     <?php if (function_exists('ai_feature_enabled') && ai_feature_enabled('draft')): ?>
     <button type="submit" name="gen_track_note" value="1" class="btn btn-secondary" formnovalidate>Generate structured note</button>

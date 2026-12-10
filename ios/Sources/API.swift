@@ -1243,6 +1243,15 @@ struct GenerateNoteResponse: Decodable {
     let sections: [String]
     let questions: [String]
     let homework: [GenHomework]
+    /// 4.46.0 (SessionUpdates.swift): the drafts of what the session also changes, when the app
+    /// asked for "updates"; nil from an older server, which sends none of them.
+    let goalUpdates: [GenGoalUpdate]?
+    let tasks: [GenTask]?
+    let hours: GenHours?
+    /// Why no hours are suggested (already logged for that day), when the server says so.
+    let hoursNote: String?
+    /// Why no goal progress or tasks were drafted (the notes were long), when the server says so.
+    let updatesNote: String?
 }
 
 // MARK: - Device follow-ups (v2.45 parity)
@@ -2184,6 +2193,8 @@ final class API: ObservableObject {
                 for item in (obj["homework"] as? [[String: Any]]) ?? [] {
                     if let title = item["title"] as? String, !title.isEmpty { lines.append("Homework: \(title)") }
                 }
+                // 4.46.0: the goal progress, tasks and hours that go with the note.
+                lines.append(contentsOf: SessionUpdateRules.readableLines(obj))
             case "log_hours":
                 if let v = value("date") { lines.append("Date: \(v)") }
                 if let v = value("hours") { lines.append("Hours: \(v)") }

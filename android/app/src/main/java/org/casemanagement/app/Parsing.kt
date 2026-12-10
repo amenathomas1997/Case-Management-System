@@ -204,11 +204,15 @@ fun sectionsLost(format: String, sections: List<String>): Boolean = format == "f
  */
 fun noteSavedMessage(reply: JSONObject?, saved: String = "Case note saved."): String? {
     if (reply == null) return null
-    if (reply.optBoolean("deduplicated")) return "This was already saved from an earlier try, so it was not added twice."
+    // 4.46.0: with why its hours were not logged, when the server says so again.
+    if (reply.optBoolean("deduplicated")) return "This was already saved from an earlier try, so it was not added twice." + (reply.str("hours_error")?.let { " $it" } ?: "")
     val n = reply.optInt("homework_created")
     val hw = if (n > 0) " $n homework ${if (n == 1) "item" else "items"} added to the client portal." else ""
+    // 4.46.0: what was saved with the note ("Progress recorded on 2 goals. 1 task added to your tasks. 1.25 hours logged."),
+    // in the server's words; the warning says why any hours were not logged.
+    val more = reply.str("updates_summary")?.let { " $it" } ?: ""
     val warn = reply.str("warning")?.let { " $it" } ?: ""
-    return saved + hw + warn
+    return saved + hw + more + warn
 }
 
 data class StatusChange(val id: Int, val newStatus: String, val oldStatus: String?, val changedAt: String?, val changedBy: String, val note: String?)

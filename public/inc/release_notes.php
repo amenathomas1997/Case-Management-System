@@ -6,6 +6,11 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.46.0' => [
+        'One note now updates the rest of the session\'s paperwork. When you choose Generate structured note, from a recording or from your own rough notes, the AI also drafts progress on the client\'s open goals (status, percent and a short progress note) and follow-up tasks for you. Each draft is listed under the note with a tick box or switch: change it, or turn it off, before you save. Nothing is recorded until you save the note, and what you left on is saved with it.',
+        'In the iPhone, Mac and Android apps, a note drafted from a recording also suggests the session\'s hours: the recording\'s length to the nearest quarter hour, on the day it was recorded, logged on the note\'s training track when you save. Hours are not suggested for a scheduled session\'s note (completing the session logs those), or when the track already has hours for that day; the form says why. If the hours cannot be logged, the note is still saved, you are told why, and a task is added to your tasks so they are not forgotten.',
+        'As before, only the text of your notes or the transcript goes to the AI, never the audio, and every draft is yours to check.',
+    ],
     '4.45.0' => [
         'Practice quizzes: write a short quiz for a client, or have the AI draft one from a skill, a lesson or your session notes. You read and tick every question before the quiz can be assigned. The client takes it in the client portal, as many times as they like until you close it, and sees the score and the right answers. You read every attempt on the client\'s record; a score never sets a competency level by itself. Quizzes are on the website and in the iPhone, Mac and Android apps.',
         'Administration in the apps: administrators can change every setting and run Software update from the iPhone, Mac and Android apps. Before a change the app asks for your password and a code, or a fresh Microsoft sign-in. Stored keys and passwords are never shown or sent to the app.',

@@ -78,8 +78,8 @@ schemes:
 # The version is still written in three places: the iPhone app, its widget, and here.
 settingGroups:
   macVersion:
-    MARKETING_VERSION: "4.45.0"
-    CURRENT_PROJECT_VERSION: "77"
+    MARKETING_VERSION: "4.46.0"
+    CURRENT_PROJECT_VERSION: "78"
 targets:
   CaseManagement:
     type: application
@@ -99,8 +99,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID)
-        MARKETING_VERSION: "4.45.0"
-        CURRENT_PROJECT_VERSION: "77"
+        MARKETING_VERSION: "4.46.0"
+        CURRENT_PROJECT_VERSION: "78"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
@@ -226,8 +226,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID).widget
-        MARKETING_VERSION: "4.45.0"
-        CURRENT_PROJECT_VERSION: "77"
+        MARKETING_VERSION: "4.46.0"
+        CURRENT_PROJECT_VERSION: "78"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)

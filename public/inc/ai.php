@@ -589,28 +589,47 @@ function ai_run(string $feature, string $system, string $prompt, int $maxTokens 
  * questions and any homework the notes imply. Returns
  * ['ok', 'sections'=>[4 strings], 'questions'=>[strings], 'homework'=>[['title','instructions','due']], 'error'].
  * $extraRule (4.42.0): one more instruction, for a call recording's labelled transcript.
+ * $updates (4.46.0, inc/session_updates.php): ['goals' => session_update_goals(), 'hours' => bool];
+ * the result then also has 'goal_updates', 'tasks' and 'hours_description'.
  */
-function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $actorId, string $extraRule = ''): array {
+function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $actorId, string $extraRule = '', ?array $updates = null): array {
     $blank = ['ok' => false, 'error' => '', 'sections' => ['', '', '', ''], 'questions' => [], 'homework' => []];
+    // 4.46.0: asked for updates, the same reply also drafts goal progress, follow-up tasks and (for a
+    // recording) the hours' description. Without them the instructions are exactly as before.
+    [$upShape, $upRules, $upGoals] = $updates !== null ? session_update_prompt($updates['goals'] ?? [], !empty($updates['hours'])) : ['', '', ''];
     if (!isset(NOTE_FORMATS[$fmt]) || $fmt === 'free') $fmt = 'BIRP';
     $labels = NOTE_FORMATS[$fmt];
     $sys = ai_system_base()
         . ' Convert the clinician\'s messy, raw assistive-technology session notes directly into a clean, professional ' . $fmt
         . ' case note. Reply with ONE JSON object and nothing else, shaped exactly: '
         . '{"sections":["<' . $labels[0] . '>","<' . $labels[1] . '>","<' . $labels[2] . '>","<' . $labels[3] . '>"],'
-        . '"questions":["..."],"homework":[{"title":"...","instructions":"...","due":"YYYY-MM-DD"}]}. '
+        . '"questions":["..."],"homework":[{"title":"...","instructions":"...","due":"YYYY-MM-DD"}]' . $upShape . '}. '
         . '"sections" is exactly four strings, one each for ' . implode(', ', $labels) . ', in full prose drawn only from the notes. '
         . 'Keep every fact; never invent names, dates, hours, or outcomes — where a detail is missing, leave a [bracketed] placeholder. '
         . '"questions" lists short, specific things the clinician likely left out or that are ambiguous and are needed for a complete note (empty array if the note is already complete). '
         . '"homework" lists any practice, assignment, or task the client is to do before the next session, taken only from the notes (empty array if none); '
         . '"due" is a date written YYYY-MM-DD (today is ' . date('Y-m-d') . ') only when the notes give one, otherwise "".'
+        . $upRules
         // 4.42.0: what a call recording's transcript is (recording_call_prompt_rule); nothing is added otherwise.
         . ($extraRule !== '' ? ' ' . $extraRule : '');
-    // Room for four full sections, which run about as long as the notes themselves.
-    $res = ai_run('draft', $sys, "Messy session notes:\n\n" . $messy, max(1600, ai_output_tokens($messy, 1.6)), $client, $actorId);
+    // Room for four full sections, which run about as long as the notes themselves (and, with
+    // updates, for a few lines for each goal and task).
+    $room = max(1600, ai_output_tokens($messy, 1.6)) + ($updates !== null ? 500 + 120 * count($updates['goals'] ?? []) : 0);
+    $res = ai_run('draft', $sys, "Messy session notes:\n\n" . $messy . $upGoals, $room, $client, $actorId);
     if (!$res['ok']) { $blank['error'] = $res['error']; return $blank; }
     // Cut off at the token limit: the JSON is incomplete, and retrying fails the same way.
-    if (!empty($res['truncated'])) { $blank['error'] = 'These notes are too long to convert in one go. Shorten them or split the session into parts, or use "Format with AI".'; return $blank; }
+    if (!empty($res['truncated'])) {
+        // 4.46.0: the goals and tasks share the reply's room with the note. When the reply was cut
+        // off with them asked for, the note is drafted again on its own, exactly as before 4.46.0,
+        // so asking for updates never loses a note that used to fit; the result says why it has none.
+        if ($updates !== null) {
+            $plain = ai_generate_case_note($messy, $fmt, $client, $actorId, $extraRule, null);
+            if (!empty($plain['ok'])) $plain += ['goal_updates' => [], 'tasks' => [], 'hours_description' => '',
+                'updates_note' => 'These notes are long, so only the note was drafted: record goal progress and add follow-up tasks yourself.'];
+            return $plain;
+        }
+        $blank['error'] = 'These notes are too long to convert in one go. Shorten them or split the session into parts, or use "Format with AI".'; return $blank;
+    }
     $txt = $res['text'];
     if (preg_match('/\{.*\}/s', $txt, $m)) $txt = $m[0];
     $j = json_decode($txt, true);
@@ -645,7 +664,10 @@ function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $
             $homework[] = ['title' => mb_substr($title, 0, 190), 'instructions' => mb_substr($str($hw['instructions'] ?? ''), 0, 1000), 'due' => $due];
         }
     }
-    return ['ok' => true, 'error' => '', 'sections' => $sections, 'questions' => array_slice($questions, 0, 8), 'homework' => array_slice($homework, 0, 10)];
+    $out = ['ok' => true, 'error' => '', 'sections' => $sections, 'questions' => array_slice($questions, 0, 8), 'homework' => array_slice($homework, 0, 10)];
+    // 4.46.0: the drafts for the goals, tasks and hours, read leniently: a reply without them still gives the note.
+    if ($updates !== null) $out += session_update_parse($j, $updates['goals'] ?? [], !empty($updates['hours']));
+    return $out;
 }
 
 /**

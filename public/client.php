@@ -435,7 +435,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
     $noteSaveFailed = function (Throwable $e, int $editId) use ($id): never {
         error_log('Client note save failed: ' . get_class($e) . ' (code ' . $e->getCode() . ')');
         keep_input();
-        if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows];
+        if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows]; session_update_hold('client_note_updates', $id, $_POST, $id);
         flash('The note could not be saved, and nothing was stored. What you typed is still in the form; please try again.', 'error');
         redirect("client.php?id=$id&tab=notes" . ($editId > 0 ? '&edit_note=' . $editId : '') . '#addnote-h');
     };
@@ -480,6 +480,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
             $noteErrs['hw_due_' . $k] = 'Homework item ' . ($k + 1) . ': enter a valid due date with a four-digit year from 2000 to ' . $hwMaxYear . ', or clear it.';
         }
     }
+    // 4.46.0 (inc/session_updates.php): the goal progress and follow-up tasks the generator
+    // drafted with the note. Ticked rows are checked here, reported on their own fields, and
+    // saved with the note below.
+    [$upValues, $upErrs] = session_update_checked(session_update_posted($_POST, $id));
+    $noteErrs += $upErrs;
     // The training track the note is about (4.31.0: the editor has a track picker, preselected
     // to the session's track in session mode). Only this client's own tracks; none is a
     // general note. An edit that sends no track keeps the one it has.
@@ -497,7 +502,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
         keep_input();
         // Generated homework rows are arrays, which keep_input() leaves out: hold
         // them for the next page so they stay in the form until the note is saved.
-        if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows];
+        if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows]; session_update_hold('client_note_updates', $id, $_POST, $id);
         keep_field_errors($noteErrs);
         redirect("client.php?id=$id&tab=notes" . ($noteId > 0 ? '&edit_note=' . $noteId : '') . '#addnote-h');
     } elseif ($noteId > 0) {
@@ -514,14 +519,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
             // What was typed comes back in the addendum form, never thrown away (4.28.0).
             keep_input();
             unset($_SESSION['old_input']['note_id']);
-            if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows];
+            if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows]; session_update_hold('client_note_updates', $id, $_POST, $id);
             flash(note_locked_message() . ' Your changes are in the addendum form below.', 'error');
             redirect("client.php?id=$id&tab=notes&addendum_to=$noteId#addnote-h");
         } elseif (!$note) {
             // Moved to the trash while it was being edited (4.28.0): the text is kept as a new note.
             keep_input();
             unset($_SESSION['old_input']['note_id'], $_SESSION['old_input']['idem_key']);
-            if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows];
+            if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows]; session_update_hold('client_note_updates', $id, $_POST, $id);
             flash('That note was deleted while you were editing it, so your changes were not saved. Your text is in the new-note form below; save it as a new note if it is still needed.', 'error');
             redirect("client.php?id=$id&tab=notes#addnote-h");
         } elseif (!can_edit_note($note, $user)) {
@@ -537,7 +542,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
                     $pdo->rollBack();
                     keep_input();
                     unset($_SESSION['old_input']['note_id']);
-                    if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows];
+                    if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows]; session_update_hold('client_note_updates', $id, $_POST, $id);
                     flash($kept, 'error');
                     redirect("client.php?id=$id&tab=notes&addendum_to=$noteId#addnote-h");
                 }
@@ -552,7 +557,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
                     $byName = (string)($by->fetchColumn() ?: 'Someone else');
                     keep_input();
                     unset($_SESSION['old_input']['note_version']);
-                    if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows];
+                    if ($hwRows = posted_note_homework($_POST)) $_SESSION['client_note_homework'] = ['client' => $id, 'rows' => $hwRows]; session_update_hold('client_note_updates', $id, $_POST, $id);
                     flash($byName . ' changed this note' . (!empty($kept['updated_at']) ? ' at ' . date('g:i A', strtotime((string)$kept['updated_at'])) : '')
                         . ' after you opened it, so your changes were not saved. Your text is in the form below; the note as it is now is in the list of notes. Save again to replace their version with yours.', 'error');
                     redirect("client.php?id=$id&tab=notes&edit_note=$noteId#addnote-h");
@@ -564,6 +569,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
                 // The generator can run on a note being edited too: its checked
                 // homework is created the same way as for a new note.
                 $added = save_note_homework($id, (int)($_POST['hw_track'] ?? 0), $_POST, (int)$user['id']);
+                $upDone = session_update_save($id, $upValues, (int)$user['id']);
                 $pdo->commit();
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) $pdo->rollBack();
@@ -571,7 +577,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
             }
             web_once_set($editKey, $noteId);
             audit($user['id'], 'note.edit', 'client', $id, $subject);
-            flash('Note updated.' . ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : ''));
+            flash('Note updated.' . ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : '') . session_update_words($upDone));
         }
     } else {
         // One form, one note: the form carries a key (client_notes.idem_key), so a
@@ -607,6 +613,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
             $pdo->prepare('INSERT INTO client_notes (client_id, track_id, note_type, note_format, subject, body, birp_behavior, birp_intervention, birp_response, birp_plan, author_id, idem_key, addendum_to' . ($linkSess ? ', session_id' : '') . ') VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?' . ($linkSess ? ',?' : '') . ')')
                 ->execute(array_merge([$id, $noteTrack, $type, $noteFormat, $subject, $body, $birpCols[0], $birpCols[1], $birpCols[2], $birpCols[3], $user['id'], $idem, $addendumTo], $linkSess ? [(int)$noteSess['id']] : []));
             $added = save_note_homework($id, (int)($_POST['hw_track'] ?? 0), $_POST, (int)$user['id']);
+            $upDone = session_update_save($id, $upValues, (int)$user['id']);
             if ($linkSess) sessnote_written((int)$noteSess['id'], (int)$user['id']);
             $pdo->commit();
         } catch (Throwable $e) {
@@ -620,7 +627,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
         }
         audit($user['id'], $addendumTo !== null ? 'note.addendum' : 'note.add', 'client', $id, $subject . ($addendumTo !== null ? ' (addendum to note #' . $addendumTo . ')' : '')
             . ($noteSess !== null ? ' (session #' . (int)$noteSess['id'] . ')' : ''));
-        $hwMsg = $added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : '';
+        $hwMsg = ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : '') . session_update_words($upDone);
         if ($noteSess !== null) {
             // Session mode: a group goes on to the next client who attended still without a
             // note; otherwise back to where the note was opened from (the Schedule or the dashboard).
@@ -1163,6 +1170,9 @@ $aiQuestions = null; $aiHomework = null; // generator: clarifying questions + ex
 if (($_SESSION['client_note_homework']['client'] ?? null) === $id) $aiHomework = $_SESSION['client_note_homework']['rows'];
 unset($_SESSION['client_note_homework']);
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ai_do'])) $aiHomework = posted_note_homework($_POST) ?: $aiHomework;
+// 4.46.0: the goal progress and follow-up task rows, kept the same way (inc/session_updates.php).
+$aiUpdates = session_update_held('client_note_updates', $id);
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ai_do'])) $aiUpdates = session_update_reposted($_POST, $id) ?? $aiUpdates;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ai_do']) && !ai_enabled()) {
     flash('The AI assistant is turned off, so nothing was drafted.' . ($noteSrc !== null ? ' What you typed is still in the form.' : ''), 'error');
 }
@@ -1175,16 +1185,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
         foreach (['sec1', 'sec2', 'sec3', 'sec4'] as $sf) { $v = trim((string)($_POST[$sf] ?? '')); if ($v !== '') $raw .= "\n" . $v; }
         if ($raw === '') { flash('Paste your messy session notes in the box first, then Generate.', 'error'); }
         else {
-            $g = ai_generate_case_note($raw, $fmt, $client, (int)$user['id']);
+            // 4.46.0: the same reply drafts progress on the client's open goals (the note's track first) and follow-up tasks.
+            $genTrack = is_string($_POST['track_id'] ?? null) && ctype_digit($_POST['track_id']) ? (int)$_POST['track_id'] : 0;
+            $g = ai_generate_case_note($raw, $fmt, $client, (int)$user['id'], '', ['goals' => session_update_goals($id, $genTrack ?: null), 'hours' => false]);
             if ($g['ok']) {
                 $aiSectionFormat = $fmt; $aiSections = $g['sections']; $aiQuestions = $g['questions'];
                 $aiHomework = array_map(fn($hw) => $hw + ['include' => true], $g['homework']);
+                $aiUpdates = session_update_rows($g);
                 // A section the AI left empty keeps whatever was typed in it.
                 for ($i = 0; $i < 4; $i++) if (($aiSections[$i] ?? '') === '') $aiSections[$i] = trim($noteIn('sec' . ($i + 1)));
                 flash('Generated a ' . $fmt . ' note from your notes — review the sections'
                     . ($aiQuestions ? ', answer the check questions' : '')
-                    . ($aiHomework ? ', confirm the homework' : '') . ', then Save note.'
-                    . ' Your pasted notes are still in the narrative box and are saved after the sections under "Narrative" — clear that box if the sections already cover them.');
+                    . ($aiHomework ? ', confirm the homework' : '') . session_update_review_words($aiUpdates) . ', then Save note.'
+                    . ' Your pasted notes are still in the narrative box and are saved after the sections under "Narrative" — clear that box if the sections already cover them.'
+                    . (!empty($g['updates_note']) ? ' ' . $g['updates_note'] : ''));
             } else flash($g['error'], 'error');
             audit($user['id'], 'ai.draft', 'client', $id, 'case-note generate (' . $fmt . ')');
         }
@@ -1649,9 +1663,9 @@ if ($afterClosure !== null):
 <?php elseif ($tab === 'notes'):
 // The notes are what people read first; the note form stays collapsed unless a
 // note is being edited, was refused or restored, or an AI button just filled it.
-$noteFormOpen = $editNote || $addendumParent || $noteSrc !== null || $aiSections !== null || $aiNoteDraft !== null || $aiHomework !== null
+$noteFormOpen = $editNote || $addendumParent || $noteSrc !== null || $aiSections !== null || $aiNoteDraft !== null || $aiHomework !== null || $aiUpdates !== null
     || isset($_GET['new_note']) || $sessNote !== null
-    || array_filter(array_keys(form_errors()), fn($k) => in_array($k, ['subject', 'note_content'], true) || str_starts_with((string)$k, 'hw_due_'));
+    || array_filter(array_keys(form_errors()), fn($k) => in_array($k, ['subject', 'note_content'], true) || str_starts_with((string)$k, 'hw_due_') || str_starts_with((string)$k, 'gu_') || str_starts_with((string)$k, 'tk_'));
 // The newest 20 notes, unless all were asked for or one is being edited.
 $notesTotal = count($notes);
 $showAllNotes = isset($_GET['all_notes']) || $editNote !== null || $notesTotal <= 20;
@@ -1682,6 +1696,9 @@ $notesShown = $showAllNotes ? $notes : array_slice($notes, 0, 20);
     $noteSumLabels = ['subject' => 'Subject', 'track_id' => 'Training track', 'note_content' => 'Note'];
     $noteSumAnchors = ['note_content' => 'body'];
     foreach (array_keys($aiHomework ?? []) as $k) { $noteSumLabels['hw_due_' . $k] = 'Homework due date'; $noteSumAnchors['hw_due_' . $k] = 'hwd' . (int)$k; }
+    // 4.46.0: and a refused goal or task row to its own field.
+    [$upSumLabels, $upSumAnchors] = session_update_summary_keys($aiUpdates ?? [], '', '');
+    $noteSumLabels += $upSumLabels; $noteSumAnchors += $upSumAnchors;
     echo form_error_summary($noteSumLabels, $noteSumAnchors); ?>
     <p class="hint">Fields marked * are required.</p>
     <?php if ($editNote): ?><input type="hidden" name="note_id" value="<?= (int)$editNote['id'] ?>">
@@ -1816,12 +1833,14 @@ $notesShown = $showAllNotes ? $notes : array_slice($notes, 0, 20);
       <?php endif; ?>
     </fieldset>
     <?php endif; ?>
+    <?php // 4.46.0: goal progress and follow-up tasks drafted with the note, reviewed here and saved with it.
+    if ($aiUpdates !== null) echo session_update_fields_html($aiUpdates); ?>
     <button type="submit" name="add_note" value="1" class="btn btn-primary"><?= $editNote ? 'Save changes' : ($addendumParent ? 'Save addendum' : 'Save note') ?></button>
     <?php if ($sessNote !== null && $sessPos !== null): // A group: move on without writing this one (it stays on Notes to write). ?>
     <a class="btn btn-secondary" href="<?= h($sessNext ? sessnote_editor_url((int)$sessNext[0]['client_id'], (int)$sessNext[0]['id'], $sessBack) : ($sessBack === 'dashboard' ? 'index.php#notes-to-write-h' : 'schedule.php#s-' . (int)$sessNote['id'])) ?>">Skip for now<span class="visually-hidden">: <?= h($sessNext ? 'go to ' . $sessNext[0]['client_name'] . ', ' . $sessNext[1] . ' of ' . $sessNext[2] : 'back to the ' . ($sessBack === 'dashboard' ? 'dashboard' : 'Schedule')) ?>; this note stays on Notes to write</span></a>
     <?php endif; ?>
     <?php if (ai_feature_enabled('draft')): ?>
-    <button type="submit" name="ai_do" value="generate" class="btn btn-secondary" formnovalidate>Generate structured note<span class="visually-hidden">: from the session notes pasted in the box, in the chosen format. It drafts the sections, flags anything missing, and pulls out homework for you to review before saving</span></button>
+    <button type="submit" name="ai_do" value="generate" class="btn btn-secondary" formnovalidate>Generate structured note<span class="visually-hidden">: from the session notes pasted in the box, in the chosen format. It drafts the sections, flags anything missing, and pulls out homework, progress on the client's goals and your follow-up tasks for you to review before saving</span></button>
     <button type="submit" name="ai_do" value="format" class="btn btn-secondary" formnovalidate>Format with AI</button>
     <button type="submit" name="ai_do" value="note" class="btn btn-secondary" formnovalidate>Clean up with AI</button>
     <?php endif; ?>
