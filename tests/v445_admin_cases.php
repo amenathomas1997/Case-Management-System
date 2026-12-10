@@ -1087,22 +1087,26 @@ if ($halfDone445 === '' || $readFailed445 === '') throw new RuntimeException('Te
 file_put_contents($tmp . '/v445a_headless.php', '<?php function db() {} require ' . var_export($root . '/public/inc/headless.php', true) . ';'
     . ' $r = headless_run($argv[1], "v445a", [], ["go" => "1"], [], ["id" => 1], function (bool $fatal = false): never { echo json_encode(["ended" => $fatal ? "stopped by PHP" : "ended itself"]); exit; });'
     . ' echo json_encode(["ended" => "returned", "redirect" => $r["redirect"], "html" => $r["html"]]);');
-$ends445 = [];
-foreach (['fatal' => '<?php echo "partial page"; $v445a = str_repeat("x", 512 * 1024 * 1024);', 'download' => '<?php header("Content-Type: text/csv"); echo "a,b\n"; exit;',
+// Three ways PHP stops a page. 'fatal': an error PHP cannot go on after (a file that declares a
+// function twice). 'timed': the time limit. 'memory': the memory limit, where PHP builds differ:
+// PHP 8.5 on macOS stops the page like the other two, and PHP 8.1 on Linux (GitHub's and the
+// live server's) ends the whole process at once and runs nothing after it, so nothing is printed
+// and it is the web server that answers (the apps then say the result is not known).
+file_put_contents($tmp . '/v445a_twice.php', '<?php function v445a_twice() {} function v445a_twice() {}');
+$ends445 = []; $exits445 = [];
+foreach (['fatal' => '<?php echo "partial page"; require __DIR__ . "/v445a_twice.php";', 'timed' => '<?php echo "partial page"; set_time_limit(1); while (true) { $v445a = sqrt(2); }',
+    'memory' => '<?php echo "partial page"; $v445a = str_repeat("x", 512 * 1024 * 1024);', 'download' => '<?php header("Content-Type: text/csv"); echo "a,b\n"; exit;',
     'warned' => '<?php @file_get_contents("/no/such/v445a/file"); echo "a,b\n"; exit;', 'redirect' => '<?php try { throw new HeadlessRedirect("v445a.php"); } catch (Exception $e) { echo "caught"; }', 'drawn' => '<?php echo "<p>drawn</p>";'] as $k445 => $page445) {
     file_put_contents($tmp . '/v445a_page_' . $k445 . '.php', $page445);
     [$c445, $o445, $e445] = $child445a(['-d', 'memory_limit=64M', '-d', 'display_errors=0', '-d', 'log_errors=0'], $tmp . '/v445a_headless.php', [$tmp . '/v445a_page_' . $k445 . '.php']);
-    $ends445[$k445] = $o445;
-    // A child that printed nothing: what it exited with and what PHP said, asked again with errors shown.
-    if ($o445 === '') {
-        [$c445b, $o445b, $e445b] = $child445a(['-d', 'memory_limit=64M', '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-d', 'error_reporting=-1'], $tmp . '/v445a_headless.php', [$tmp . '/v445a_page_' . $k445 . '.php']);
-        $ends445[$k445 . '_why'] = ['exit' => $c445, 'stderr' => substr($e445, 0, 300), 'again_exit' => $c445b, 'again_out' => substr($o445b, 0, 200), 'again_stderr' => substr($e445b, 0, 600), 'php' => PHP_VERSION, 'os' => PHP_OS_FAMILY];
-    }
+    $ends445[$k445] = $o445; $exits445[$k445] = $c445;
 }
-check($ends445 === ['fatal' => '{"ended":"stopped by PHP"}', 'download' => '{"ended":"ended itself"}', 'warned' => '{"ended":"ended itself"}', 'redirect' => '{"ended":"returned","redirect":"v445a.php","html":""}', 'drawn' => '{"ended":"returned","redirect":null,"html":"<p>drawn<\/p>"}']
+$memoryEnd445 = [$ends445['memory'], $exits445['memory']]; unset($ends445['memory']);
+check($ends445 === ['fatal' => '{"ended":"stopped by PHP"}', 'timed' => '{"ended":"stopped by PHP"}', 'download' => '{"ended":"ended itself"}', 'warned' => '{"ended":"ended itself"}', 'redirect' => '{"ended":"returned","redirect":"v445a.php","html":""}', 'drawn' => '{"ended":"returned","redirect":null,"html":"<p>drawn<\/p>"}']
+    && ($memoryEnd445[0] === '{"ended":"stopped by PHP"}' || ($memoryEnd445[0] === '' && $memoryEnd445[1] !== 0))
     && str_contains($apiSrc445a, 'api_admin_page_ended($section, $saving, $fatal);') && str_contains($apiSrc445a, "echo json_encode(['ok' => false, 'error' => \$saving ? API_ADMIN_HALF_DONE_MSG : API_ADMIN_READ_FAILED_MSG]);")
     && str_starts_with($halfDone445, 'That step stopped part way with a server error, so it may be half done.'),
-    'Pages run for the apps: one that PHP stops part way is answered as a server error that may have left the step half done (500), never as "makes a file to download"; one that ends itself is the download; a warning along the way changes neither: ' . json_encode($ends445));
+    'Pages run for the apps: one that PHP stops part way (an error it cannot go on after, its time limit) is answered as a server error that may have left the step half done (500), never as "makes a file to download"; one that ends itself is the download; a warning along the way changes neither; out of memory is the same answer or, where PHP ends the whole process, no answer at all: ' . json_encode([$ends445, 'memory' => $memoryEnd445, 'php' => PHP_VERSION . ' ' . PHP_OS_FAMILY]));
 /* ---- (round 2, S2-5) A page that throws, or that PHP stops, is answered as "stopped part way", and logged with its page and step ---- */
 // A step whose page throws part way: here the database refuses the new office with the kind of
 // error (23000) that was answered "That record changed or no longer exists" (409).

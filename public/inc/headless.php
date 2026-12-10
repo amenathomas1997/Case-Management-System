@@ -46,6 +46,8 @@ function headless_user(): array {
  * itself is answered by $onExit(bool $fatal), which must not return: $fatal false when the page
  * ended on purpose (a download), true when PHP stopped it (its time or memory limit, a fatal
  * error), which is a step that failed part way and is never to be reported as a download.
+ * (Out of memory, PHP 8.1 on Linux ends the whole process and runs nothing after it: then the
+ * web server answers, not $onExit, and the apps say the result is not known.)
  */
 function headless_run(string $file, string $pageName, array $get, ?array $post, array $files, array $user, callable $onExit): array {
     if (!defined('CMS_HEADLESS')) define('CMS_HEADLESS', true);

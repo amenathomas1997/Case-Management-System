@@ -349,6 +349,12 @@ class V445AdminTest {
         // No answer: the result is not known, and nothing is sent again.
         val unknown = AdminRules.outcome(null, 0, true, "No connection.", "settings", emptyMap()) as SaveOutcome.Unknown
         assertTrue(unknown.message.contains("It was not sent again"))
+        // A server error that is not the server's own answer (PHP ended without answering, a gateway
+        // gave up waiting) is not known either: never "Nothing was saved". The server's own 500 keeps its sentence.
+        val foreign = AdminRules.outcome(org.json.JSONObject(), 502, false, "Something went wrong on the server. Nothing was saved.", "settings", emptyMap()) as SaveOutcome.Unknown
+        assertTrue(foreign.message.contains("not known whether this was saved"))
+        val own = out("""{"ok":false,"error":"That step stopped part way with a server error, so it may be half done."}""", 500) as SaveOutcome.Refused
+        assertTrue(own.summary.contains("half done"))
         val screen = source("ui/AdminScreens.kt")
         assertEquals(1, Regex("api\\.admin\\(\"admin_save\"").findAll(screen).count())
     }

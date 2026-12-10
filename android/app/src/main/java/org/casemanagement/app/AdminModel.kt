@@ -409,6 +409,9 @@ object AdminRules {
         if (status == 403 && r.optBoolean("proof_required")) return SaveOutcome.NeedsProof(message, proof)
         if (r.optBoolean("website_only")) return SaveOutcome.Website(message, r.str("url"))
         if (status == 403) return SaveOutcome.Leave(message)
+        // A server error that is not the server's own answer (the web server's page when PHP ended
+        // without answering, a gateway that gave up waiting): it may have been saved. Never "Nothing was saved".
+        if (status >= 500 && !r.has("ok")) return SaveOutcome.Unknown(UNKNOWN_RESULT)
         val errors = stringMap(r.optJSONObject("errors"))
         return SaveOutcome.Refused(message, errors, proof)
     }
