@@ -1021,6 +1021,11 @@ page_header((form_errors() ? 'Error — ' : '') . $track['title'] . ' — ' . $t
 <section id="notes" class="card" aria-labelledby="tnotes-h">
   <h2 id="tnotes-h">Case notes for this track (<?= count($notes) ?>)</h2>
   <p class="muted">Write a note for this track under <a href="#log-session-h">Record a session</a>, with or without hours. General notes that aren't about a specific track belong on the client's <a href="client.php?id=<?= (int)$track['client_id'] ?>&amp;tab=notes">Client Notes</a> tab.</p>
+  <?php // The recorder can be opened from the track as well as from the client's note form: the recording and
+  // the note drafted from it are tied to this track, and the drafted note opens on the client's note form.
+  if (recording_web_offered()): ?>
+  <p><a class="btn btn-secondary" href="<?= h(recording_web_url((int)$track['client_id'], $id)) ?>">Record this session<span class="visually-hidden">: opens the recorder for this track, in Chrome or Edge. Speech is turned into text on this computer and comes back as a drafted note for this track.</span></a></p>
+  <?php endif; ?>
   <?php if (!$notes): ?><p class="muted">No notes recorded for this track yet.</p><?php endif; ?>
   <?php $hwDraftOn = function_exists('ai_feature_enabled') && ai_feature_enabled('homework_draft');
   foreach ($notes as $tn):

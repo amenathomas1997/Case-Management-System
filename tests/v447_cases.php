@@ -224,6 +224,16 @@ check($code === 0 && $code2 === 0 && str_contains($html, '<p class="alert alert-
 check($code === 0 && str_contains($html, '<a class="btn btn-secondary" href="record.php?client=' . $c447 . '">Record this session<span class="visually-hidden">: opens the recorder, in Chrome or Edge. Speech is turned into text on this computer and comes back here as a drafted note.</span></a>')
     && preg_match('~<script src="assets/recording-purge\.js\?v=[^"]+" defer data-days="30"></script>~', $html) === 1,
     'W4: the note form offers Record this session (its explanation inside the link), and staff pages load the script that deletes recordings after 30 days');
+// The track page offers it too, in Case notes for this track, with the track carried to the recorder; and not while the recorder is off.
+[$code, $html] = $page447('track', ['id' => (string)$t447]);
+$setting447('ai_enabled', '0');
+[$code2, $html2] = $page447('track', ['id' => (string)$t447]);
+$setting447('ai_enabled', '1');
+$notesAt447 = strpos($html, '<h2 id="tnotes-h">'); $goalsAt447 = strpos($html, '<section id="goals"');
+$linkAt447 = strpos($html, '<a class="btn btn-secondary" href="record.php?client=' . $c447 . '&amp;track=' . $t447 . '">Record this session<span class="visually-hidden">: opens the recorder for this track, in Chrome or Edge. Speech is turned into text on this computer and comes back as a drafted note for this track.</span></a>');
+check($code === 0 && $code2 === 0 && $notesAt447 !== false && $goalsAt447 !== false && $linkAt447 !== false && $linkAt447 > $notesAt447 && $linkAt447 < $goalsAt447
+    && substr_count($html, 'record.php') === 1 && !str_contains($html2, 'record.php') && str_contains($html2, '<h2 id="tnotes-h">'),
+    'W4: the track page offers Record this session under Case notes for this track, for this client and track, and not while the recorder is off');
 
 /* ---- W5: real web requests (PHP's own web server on 127.0.0.1): headers, the worker, the JSON endpoint ---- */
 // Under a web server the site keeps its sessions in its own folder beside the private one; here the

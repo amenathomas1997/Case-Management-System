@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.47.1' => [
+        'Start a session recording from the training track. On a track, under Case notes for this track, choose Record this session: the recording and the note drafted from it belong to that track, and the note form opens with the track already chosen. The button on a client\'s Add a note form is still there, for general notes.',
+        'The recording does not log hours. Log them on the track under Record a session, as before. Website only: there is no database change, and the iPhone, Mac and Android apps are unchanged apart from their version number.',
+    ],
     '4.47.0' => [
         'Record a session on the website. On a Windows computer or a Mac, in Google Chrome or Microsoft Edge, open a client\'s Add a note form and choose Record this session. Record the room with the computer\'s microphone, or a call on that computer (Zoom, Teams, FaceTime, Remote Incident Manager or another program) together with your microphone. You confirm each time that everyone agreed. When you stop, the computer turns the speech into text, and Write the note opens the note form with a drafted note for you to read, fix and save.',
         'The audio never leaves your computer. It is kept in that browser, encrypted, for 30 days and then deleted; the website gets only the text, when the note is drafted. Recordings in this browser lists what is kept, to play, write up or delete. Wear headphones on a call and whenever a screen reader is on.',
