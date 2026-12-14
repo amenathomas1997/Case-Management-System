@@ -31,3 +31,16 @@ Web 4.47.1. iPhone app 4.47.1 (build 80), Mac app 4.47.1 (build 80), Android app
 ## State
 
 Committed and pushed. Not yet published or installed when this file was first written; what follows is added as each step is done.
+
+**CI (2026-12-13).** Run 49207977229 on commit 55cda1a: the PHP 8.1 + MariaDB suites and the iOS and Mac builds passed first time. The Android job failed once at "set up Java" with GitHub's "API rate limit exceeded" (the same thing as on 4.47.0, not our code); re-run, it passed.
+
+**Published (2026-12-13).** Tag `v4.47.1` on commit 55cda1a. GitHub release "4.47.1: start a session recording from the training track", marked latest, with `cms-update-4.47.1.zip` (391 files, SHA-256 starting 5528d8b1512210d9), its signature (checked with the built-in public key: valid), and `cms_dist-4.47.1.tar.gz` built from a clean checkout of the tag (480 entries, no config, key or .env file in it).
+
+**Deployed to the live site (2026-12-13, 22:16 Central).** The owner asked: "publish release 4.47.1 and install it on the live site".
+- **Before:** the live site's website files were compared with tag v4.47.0 by SHA-256. All equal, except the files a site owns and an update keeps (`.htaccess`, three icons, `updates.json`). Database schema 4.45.0. 284 GB free on the disk. No unfinished update.
+- **Backup first, verified:** a fresh database dump (108 tables, ended "Dump completed", gzip test passed, nothing on the error stream) and archives of the website and scheduled-job folders, in `deploy-4.47.1-20261213-221517` in the private folder.
+- **Installed with the site's own updater**, from the server's command line (`cli_update.php`, the same code Administration, Software update runs): download from GitHub (signature valid, same SHA-256 as the published package), plan (5 website files, no scheduled job, nothing removed, `.htaccess` kept), install. The audit log has `update.download`, `update.apply` and `update.cli`.
+- **The updater's report:** the 4.47.0 files were copied to `backup-4.47.0-to-4.47.1-20261213-221603.zip` in the private `updates` folder; 5 files replaced; the site's own `.htaccess` kept.
+- **After:** the live files equal tag v4.47.1 by SHA-256, with the same five site-owned exceptions. `php -l` clean on the four PHP files replaced. `health.php` reports 4.47.1 and ok. `login.php`, `community_referral.php`, `privacy.php`, `portal.php` and `updates.json` answer 200. No error log changed in the 15 minutes around the install. The helper script and the two checksum lists were removed from the server.
+- **Not checked:** nobody has opened a track page on the live site signed in, so the new button has not been seen there by a person or pressed.
+- **To go back:** unpack that backup zip over the website folder. The database did not change.
