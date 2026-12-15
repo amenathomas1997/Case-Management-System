@@ -3348,8 +3348,12 @@ static_check('NSMicrophoneUsageDescription: The microphone is used to record ses
              and 'NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this Mac; recordings never leave it. Spoken commands for the voice assistant are recognized on this Mac when it supports that; otherwise they are sent to Apple to be recognized.' in proj441
              and 'this iPhone' not in between(proj441, 'path: Mac/Info.plist', 'ITSAppUsesNonExemptEncryption'),
              'low: the Mac usage texts (4.45.0: with the voice assistant)')
-static_check('PRODUCT_NAME: CaseManagementMac' in mac_target or 'PRODUCT_NAME: CaseManagementMac' in proj441.split('  CaseManagementMac:', 1)[1],
-             'low: the scheme names the product it builds (CaseManagementMac.app)')
+# The Mac app's file carries the display name (an app TestFlight installs keeps its built name:
+# as CaseManagementMac.app it was not found in the Applications folder); the module keeps its name.
+static_check('PRODUCT_NAME: $(CMS_MAC_PRODUCT_NAME)' in mac_target and 'PRODUCT_MODULE_NAME: CaseManagementMac\n' in mac_target
+             and 'PRODUCT_NAME: CaseManagementMac\n' not in mac_target
+             and '\n    CMS_MAC_PRODUCT_NAME: $(CMS_DISPLAY_NAME)\n' in proj441.split('\ntargets:', 1)[0],
+             'low: the Mac app is built under its display name (CMS_MAC_PRODUCT_NAME), not as CaseManagementMac.app')
 static_check('org.nspasteboard.ConcealedType' in (ios441 / 'Sources' / 'PlatformCompat.swift').read_text()
              and 'org.nspasteboard.TransientType' in (ios441 / 'Sources' / 'PlatformCompat.swift').read_text(),
              'low: copied client text is marked concealed and transient on the Mac')

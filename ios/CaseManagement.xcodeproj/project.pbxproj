@@ -986,7 +986,7 @@
 				MARKETING_VERSION = 4.47.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CMS_MAC_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = CaseManagementMac;
-				PRODUCT_NAME = CaseManagementMac;
+				PRODUCT_NAME = "$(CMS_MAC_PRODUCT_NAME)";
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = Mac/MacAudioAtomics.h;
 			};
@@ -1031,6 +1031,7 @@
 				CMS_DISPLAY_NAME = CMS;
 				CMS_MAC_BUNDLE_ID = org.example.cms.mac;
 				CMS_MAC_DOWNLOAD_URL = "https://github.com/amenathomas1997/Case-Management-System/releases/latest";
+				CMS_MAC_PRODUCT_NAME = "$(CMS_DISPLAY_NAME)";
 				CMS_SIGNIN_TITLE = "Case Management";
 				CMS_SPOKEN_NAME = "Case Management";
 				CMS_TEAM = "";
@@ -1117,6 +1118,7 @@
 				CMS_DISPLAY_NAME = CMS;
 				CMS_MAC_BUNDLE_ID = org.example.cms.mac;
 				CMS_MAC_DOWNLOAD_URL = "https://github.com/amenathomas1997/Case-Management-System/releases/latest";
+				CMS_MAC_PRODUCT_NAME = "$(CMS_DISPLAY_NAME)";
 				CMS_SIGNIN_TITLE = "Case Management";
 				CMS_SPOKEN_NAME = "Case Management";
 				CMS_TEAM = "";
@@ -1199,7 +1201,7 @@
 				MARKETING_VERSION = 4.47.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CMS_MAC_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = CaseManagementMac;
-				PRODUCT_NAME = CaseManagementMac;
+				PRODUCT_NAME = "$(CMS_MAC_PRODUCT_NAME)";
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = Mac/MacAudioAtomics.h;
 			};

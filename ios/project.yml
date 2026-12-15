@@ -21,6 +21,10 @@ options:
 #                       is named after your team by the signing itself (nothing to set)
 #   CMS_MAC_DOWNLOAD_URL where staff download a newer Mac app (the Download button in the Mac
 #                       app's sidebar); leave it empty to hide that button
+#   CMS_MAC_PRODUCT_NAME the Mac app's file name without ".app", as the Applications folder and
+#                       Finder show it: CMS_DISPLAY_NAME unless you set another. An app installed
+#                       by TestFlight or the Mac App Store keeps the name it was built with, so
+#                       it has to be right in the build itself.
 # A build of your own can instead keep these in ios/Private.xcconfig (git-ignored; read through
 # Overrides.xcconfig, so its values win over the ones below): see "Building your own apps" in README.md.
 settings:
@@ -34,6 +38,7 @@ settings:
     CMS_APP_ICON: AppIcon
     CMS_MAC_BUNDLE_ID: org.example.cms.mac
     CMS_MAC_DOWNLOAD_URL: https://github.com/amenathomas1997/Case-Management-System/releases/latest
+    CMS_MAC_PRODUCT_NAME: $(CMS_DISPLAY_NAME)
 # Shared schemes: CaseManagement builds the app (and its widget) only, as CI and testflight.sh use it;
 # CaseManagementUITests runs the accessibility audits (UITests/), for local runs against a local test
 # server only (how to run them: the notes at the top of UITests/AccessibilityAuditTests.swift).
@@ -176,9 +181,10 @@ targets:
       groups: [macVersion]
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_MAC_BUNDLE_ID)
-        # The scheme names the product CaseManagementMac.app; mac-release.sh gives the app its
-        # display name before zipping, and the menu bar and Dock use CFBundleName below.
-        PRODUCT_NAME: CaseManagementMac
+        # The app's file is named as people know it (CMS_MAC_PRODUCT_NAME: the display name),
+        # so a copy that TestFlight installs is not filed under "CaseManagementMac" in the
+        # Applications folder. The scheme and the code's module keep the name CaseManagementMac.
+        PRODUCT_NAME: $(CMS_MAC_PRODUCT_NAME)
         PRODUCT_MODULE_NAME: CaseManagementMac
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)

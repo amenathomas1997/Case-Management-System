@@ -114,8 +114,9 @@ xcodebuild -exportArchive -archivePath "$WORK/$SCHEME.xcarchive" -exportOptionsP
 
 APP="$(find "$WORK/export" -maxdepth 1 -name '*.app' -print -quit)"
 [ -n "$APP" ] || stop "The export made no app. Read the messages above for why."
-# The app is built as CaseManagementMac.app; people see it by its display name. A slash cannot
-# be in a file name, so it becomes a dash. (Renaming does not touch the signature.)
+# The app is built under its display name (CMS_MAC_PRODUCT_NAME in ios/project.yml). A build that
+# sets another product name is still given out under its display name here. A slash cannot be
+# in a file name, so it becomes a dash. (Renaming does not touch the signature.)
 NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")"
 SAFE_NAME="${NAME//\//-}"
 if [ "$(basename "$APP")" != "$SAFE_NAME.app" ]; then
