@@ -82,7 +82,7 @@ struct MacRecordChoiceView: View {
 }
 
 /// While a call is recorded: "I said the notice" (with the words to say in its label: one stop),
-/// echo cancellation being off, and why the call's sound is not recorded, when it is not (with
+/// the call playing from the speakers, and why the call's sound is not recorded, when it is not (with
 /// Try again, Open System Settings and, when offered, the microphone only). VoiceOver goes to the
 /// problem each time it changes (ML2).
 struct MacCallRecordingExtras: View {
@@ -92,8 +92,8 @@ struct MacCallRecordingExtras: View {
     var body: some View {
         if recorder.showsCallExtras {
             Toggle(RecordingRules.noticeToggleLabel, isOn: $recorder.noticeSaid)
-            if recorder.voiceProcessingOff {
-                Text(RecordingRules.echoWarning)
+            if recorder.callOnSpeakers {
+                Text(RecordingRules.speakersWarning)
             }
             if let issue = recorder.callIssue {
                 // The one problem here: VoiceOver is put on it when it appears or changes.

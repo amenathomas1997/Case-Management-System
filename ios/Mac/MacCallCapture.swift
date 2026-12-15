@@ -5,8 +5,8 @@ import AppKit
 
 // 4.42.0: the Mac records a call: the sound of the call app (Zoom, FaceTime, Microsoft Teams,
 // Remote Incident Manager, a browser…) through a Core Audio process tap (macOS 14.2), and the
-// staff member's microphone through AVAudioEngine with voice processing (echo cancellation). Each
-// is written as 16 kHz mono 16-bit linear PCM in its own CAF file (readable if the app is closed
+// staff member's microphone through AVAudioEngine, as it is: never with voice processing (see
+// makeEngine). Each is written as 16 kHz mono 16-bit linear PCM in its own CAF file (readable if the app is closed
 // mid-recording, as on the iPhone), and the two become one AAC file of two channels when the
 // recording stops (RecordingStore.convertCallToAAC). Nothing here sends audio anywhere.
 //
@@ -818,15 +818,15 @@ final class MacCallRecorder: SessionAudioSource {
     var onFailure: (() -> Void)?
     /// Why the call's sound is not recorded, or nil when it is.
     var onCallIssue: ((MacCallIssue?) -> Void)?
-    /// Echo cancellation could not be turned on.
-    var onVoiceProcessingOff: (() -> Void)?
+    /// Whether the call plays from speakers, so the microphone also picks it up (said when the
+    /// recording starts and when the sound output changes).
+    var onSpeakers: ((Bool) -> Void)?
 
     private enum State { case ready, recording, paused, stopped }
     private var state = State.ready
     private let writer = MacCallWriter()
     private var capture: MacTapCapture?
     private var engine: AVAudioEngine?
-    private var voiceProcessing = true
     private var engineObserver: NSObjectProtocol?
     private var silenceTimer: Timer?
     /// The silence watch's own clock (6): seconds recorded by the clock (not the microphone),
@@ -859,13 +859,8 @@ final class MacCallRecorder: SessionAudioSource {
         writer.onMicSeconds = { [weak self] seconds in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.currentTime = seconds } }
         }
-        do {
-            engine = try makeEngine(voiceProcessing: true)
-        } catch {
-            voiceProcessingFailed()
-            guard let plain = try? makeEngine(voiceProcessing: false) else { writer.finish(); return false }
-            engine = plain
-        }
+        guard let made = makeEngine() else { writer.finish(); return false }
+        engine = made
         return true
     }
 
@@ -887,6 +882,7 @@ final class MacCallRecorder: SessionAudioSource {
             writer.start()
             state = .recording
             startCapture()
+            onSpeakers?(MacSoundOutput.playsFromSpeakers)
             return true
         case .recording:
             return true
@@ -952,22 +948,27 @@ final class MacCallRecorder: SessionAudioSource {
 
     // MARK: The microphone
 
-    /// AVAudioEngine's input with voice processing (echo cancellation, so the call's sound from the
-    /// speakers is not also recorded as the staff member) and other audio ducked as little as it
-    /// can be. Its first channel goes to the writer queue.
-    private func makeEngine(voiceProcessing: Bool) throws -> AVAudioEngine {
+    /// AVAudioEngine's input only, as macOS gives it; nil with no microphone. Its first channel
+    /// goes to the writer queue.
+    ///
+    /// Never voice processing (echo cancellation) here. It takes over the sound device that the
+    /// call and VoiceOver are playing on: on a real call it turned every other app's sound down (to 18% as
+    /// it started, 63% at best after that, with ducking at its least), stopped the call app's and VoiceOver's
+    /// sound while it started, and put a Bluetooth headset into its hands-free profile. A call must
+    /// sound the same recorded or not; the cost is that a call played from speakers is also picked
+    /// up by the microphone (headphones are advised then). The output is not used either.
+    private func makeEngine() -> AVAudioEngine? {
         let engine = AVAudioEngine()
-        let input = engine.inputNode
-        if voiceProcessing {
-            try input.setVoiceProcessingEnabled(true)
-            input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-                enableAdvancedDucking: false, duckingLevel: .min)
-        }
-        self.voiceProcessing = voiceProcessing
-        _ = engine.mainMixerNode
-        installMicTap(input)
+        guard Self.hasMicrophone(engine.inputNode) else { return nil }
+        installMicTap(engine.inputNode)
         engine.prepare()
         return engine
+    }
+
+    /// No input device gives a format of no channels, and a tap on that stops the app.
+    private static func hasMicrophone(_ input: AVAudioInputNode) -> Bool {
+        let format = input.outputFormat(forBus: 0)
+        return format.channelCount > 0 && format.sampleRate > 0
     }
 
     private func installMicTap(_ input: AVAudioInputNode) {
@@ -982,23 +983,9 @@ final class MacCallRecorder: SessionAudioSource {
     }
 
     private func startMicrophone() -> Bool {
-        if (try? engine?.start()) != nil {
-            watchEngine()
-            return true
-        }
-        guard voiceProcessing else { return false }
-        // Voice processing would not start: the microphone without it (headphones suggested).
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        guard let plain = try? makeEngine(voiceProcessing: false), (try? plain.start()) != nil else { return false }
-        engine = plain
-        voiceProcessingFailed()
+        guard let engine, (try? engine.start()) != nil else { return false }
         watchEngine()
         return true
-    }
-
-    private func voiceProcessingFailed() {
-        onVoiceProcessingOff?()
     }
 
     /// The input device changed (a headset plugged in): the microphone is started again; the
@@ -1013,6 +1000,7 @@ final class MacCallRecorder: SessionAudioSource {
     private func restartMicrophone() {
         guard state == .recording || state == .paused, let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
+        guard Self.hasMicrophone(engine.inputNode) else { failed(); return }
         installMicTap(engine.inputNode)
         guard state == .recording else { return }
         if (try? engine.start()) == nil { failed() }
@@ -1068,6 +1056,7 @@ final class MacCallRecorder: SessionAudioSource {
         silenceIssue = nil
         show()
         startSilenceCheck()
+        onSpeakers?(MacSoundOutput.playsFromSpeakers)
     }
 
     /// The silence watch, every 2 seconds and for the whole recording (6): no call sound for 20
@@ -1119,6 +1108,28 @@ final class MacCallRecorder: SessionAudioSource {
         guard issue != shown else { return }
         shown = issue
         onCallIssue?(issue)
+    }
+}
+
+/// Where the Mac plays its sound. Only asks Core Audio; changes nothing.
+enum MacSoundOutput {
+    /// The default output is a loudspeaker (RecordingRules.playsFromSpeakers).
+    static var playsFromSpeakers: Bool {
+        guard let transport = value(defaultOutput, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal) else { return false }
+        return RecordingRules.playsFromSpeakers(transport: transport,
+                                                dataSource: value(defaultOutput, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput))
+    }
+
+    private static var defaultOutput: AudioObjectID {
+        value(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal)
+            ?? AudioObjectID(kAudioObjectUnknown)
+    }
+
+    private static func value(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> UInt32? {
+        var where_ = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var found: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(object, &where_, 0, nil, &size, &found) == noErr ? found : nil
     }
 }
 

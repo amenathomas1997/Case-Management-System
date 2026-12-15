@@ -444,8 +444,16 @@ enum RecordingRules {
 
     /// "I said the notice": the words to say are in its label, so it is one stop.
     static let noticeToggleLabel = sayNotice + " I said it"
-    /// Said once when echo cancellation could not be turned on.
-    static let echoWarning = "Echo cancellation is not available on this Mac, so the call's sound from the speakers may be recorded with your voice. Wear headphones."
+    /// Said once when a call being recorded plays from the speakers.
+    static let speakersWarning = "The call is playing from the speakers, so your microphone may record it as your words too. Wear headphones."
+    /// Whether an output is a loudspeaker, from Core Audio's transport type and data source codes:
+    /// the Mac's own or wired speakers, a display or AirPlay. A USB or Bluetooth device cannot be
+    /// told from a headset, so nothing is said for it.
+    static func playsFromSpeakers(transport: UInt32, dataSource: UInt32?) -> Bool {
+        func code(_ text: String) -> UInt32 { text.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
+        if transport == code("bltn") { return dataSource == code("ispk") || dataSource == code("espk") }
+        return [code("hdmi"), code("dprt"), code("airp")].contains(transport)
+    }
     /// Shown in the menu bar's menu and on the lock screen (no client data) while the call's sound
     /// is not being recorded.
     static let callStatusLine = "Call sound isn't being recorded"
@@ -1073,8 +1081,9 @@ extension AVAudioRecorder: SessionAudioSource {}
     @Published private(set) var callIssue: MacCallIssue?
     /// "Carry on with the microphone only" was chosen: the call's sound is no longer recorded.
     @Published private(set) var callSoundDropped = false
-    /// Echo cancellation could not be turned on for the microphone (headphones are suggested).
-    @Published private(set) var voiceProcessingOff = false
+    /// The call plays from the speakers (headphones are suggested; said once a recording).
+    @Published private(set) var callOnSpeakers = false
+    private var saidSpeakers = false
     /// Keeps the Mac from idle sleep while recording.
     private var activity: NSObjectProtocol?
     /// The Mac went to sleep while recording: that time is not counted (ML6).
@@ -1198,10 +1207,12 @@ extension AVAudioRecorder: SessionAudioSource {}
                 self?.recorderFailed(ObjectIdentifier(call))
             }
             call.onCallIssue = { [weak self] issue in self?.callIssueChanged(issue) }
-            call.onVoiceProcessingOff = { [weak self] in
-                guard let self, !self.voiceProcessingOff else { return }
-                self.voiceProcessingOff = true
-                announceQueued(RecordingRules.echoWarning)
+            call.onSpeakers = { [weak self] onSpeakers in
+                guard let self, self.callOnSpeakers != onSpeakers else { return }
+                self.callOnSpeakers = onSpeakers
+                guard onSpeakers, !self.saidSpeakers else { return }
+                self.saidSpeakers = true
+                announceQueued(RecordingRules.speakersWarning)
             }
             return call.prepare() ? call : nil
         }
@@ -1489,7 +1500,8 @@ extension AVAudioRecorder: SessionAudioSource {}
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         callIssue = nil
-        voiceProcessingOff = false
+        callOnSpeakers = false
+        saidSpeakers = false
         callChoice = nil
         startedAsCall = false
         callSoundDropped = false

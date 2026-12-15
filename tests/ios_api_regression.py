@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.47.1"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "80"') == 3,
-             'the app, widget and Mac app are version 4.47.1 (80)')
+static_check(project_yml.count('MARKETING_VERSION: "4.47.1"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "81"') == 3,
+             'the app, widget and Mac app are version 4.47.1 (81)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -3511,11 +3511,15 @@ static_check('Button("Open System Settings") { MacPrivacySettings.openSystemAudi
              '4.42.0 R3: a call sound that cannot be recorded (or is silent) says so once, with Open System Settings; never silently')
 
 # R4: the microphone in call mode.
-static_check('try input.setVoiceProcessingEnabled(true)' in cap442
-             and 'AVAudioVoiceProcessingOtherAudioDuckingConfiguration(\n                enableAdvancedDucking: false, duckingLevel: .min)' in cap442
-             and 'makeEngine(voiceProcessing: false)' in cap442 and 'Wear headphones.' in rec442 and 'Text(RecordingRules.echoWarning)' in ui442
+# After 4.47.1: voice processing on a real call turned VoiceOver and the call down and cut both off as it started.
+_mac_swift = [p for p in sorted((root / 'ios' / 'Mac').glob('*.swift'))]
+static_check(len(_mac_swift) > 5 and not any('setVoiceProcessingEnabled' in p.read_text() or 'OtherAudioDucking' in p.read_text() for p in _mac_swift + [root / 'ios' / 'Sources' / 'SessionRecording.swift'])
+             and 'mainMixerNode' not in cap442 and 'outputNode' not in cap442
+             and 'guard Self.hasMicrophone(engine.inputNode) else { return nil }' in cap442
+             and 'guard Self.hasMicrophone(engine.inputNode) else { failed(); return }' in cap442
+             and 'Wear headphones.' in rec442 and 'Text(RecordingRules.speakersWarning)' in ui442
              and 'AVAudioRecorder(url: url, settings: RecordingStore.recordSettings)' in rec442,
-             '4.42.0 R4: call mode records the microphone with echo cancellation (ducking at its least), without it if it fails (headphones suggested); the room as before')
+             'Call recording never turns on echo cancellation (it turns down and interrupts VoiceOver and the call) and does not use the sound output; the room as before')
 
 # R5: the notice.
 static_check('Toggle(RecordingRules.noticeToggleLabel, isOn: $recorder.noticeSaid)' in ui442
@@ -3606,11 +3610,11 @@ static_check('&& editNote == nil && addendumParent == nil))' in notes442 and 'if
 static_check('Button("Try again") { recorder.retryCallSound() }' in ui442 and 'func retryNow() {' in cap442
              and 'Privacy_AudioCapture' in cap442 and 'Privacy_ScreenCapture' not in cap442.split('enum MacPrivacySettings', 1)[1].split('\n', 3)[3],
              '4.42.0 MM4: Try again makes a new tap; System Settings opens at System Audio Recording')
-static_check('guard let self, !self.voiceProcessingOff else { return }' in rec442 and 'announceQueued(RecordingRules.echoWarning)' in rec442
+static_check('guard onSpeakers, !self.saidSpeakers else { return }' in rec442 and 'announceQueued(RecordingRules.speakersWarning)' in rec442
              and '.onValueChange(of: issue.message) { _ in focusProblem() }' in ui442
              and 'NotificationCenter.default.post(name: .macRecordingStoppedOnLock, object: nil)' in ui442
              and '.onReceive(NotificationCenter.default.publisher(for: .macRecordingStoppedOnLock))' in lock442,
-             '4.42.0 ML1/ML2: the echo warning is said once; VoiceOver moves when the problem changes and after the lock screen\'s Stop')
+             '4.42.0 ML1/ML2: the speakers warning is said once; VoiceOver moves when the problem changes and after the lock screen\'s Stop')
 static_check('button.setAccessibilityLabel(label)' in ui442 and 'NSStatusBar.system.removeStatusItem(item)' in ui442
              and 'if !locked && (recorder.phase == .recording || recorder.phase == .paused) {' in ui442 and '$0.locked || $0.handedOver' in ui442,
              '4.42.0 ML3/ML4: the menu bar item reads its time with VoiceOver, is there exactly while recording, and offers only Stop while locked')
@@ -3745,6 +3749,16 @@ check(RecordingRules.playsSoundFor("org.mozilla.plugincontainer", app: "org.mozi
       && !RecordingRules.playsSoundFor("com.google.Chrome.helper", app: "com.microsoft.edgemac.app.xyz"),
       "CM2: Firefox takes in its plugin-container; a Chromium web app its browser's helpers")
 let procs: [(pid: Int32, bundleID: String)] = [(10, "com.apple.WebKit.GPU"), (11, "us.zoom.xos"), (12, "com.apple.Safari")]
+func fourCC(_ text: String) -> UInt32 { text.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
+check(RecordingRules.playsFromSpeakers(transport: 0x626C_746E, dataSource: 0x6973_706B)
+      && RecordingRules.playsFromSpeakers(transport: fourCC("bltn"), dataSource: fourCC("espk"))
+      && RecordingRules.playsFromSpeakers(transport: fourCC("hdmi"), dataSource: nil)
+      && RecordingRules.playsFromSpeakers(transport: fourCC("airp"), dataSource: nil)
+      && !RecordingRules.playsFromSpeakers(transport: fourCC("bltn"), dataSource: fourCC("hdpn"))
+      && !RecordingRules.playsFromSpeakers(transport: fourCC("bltn"), dataSource: nil)
+      && !RecordingRules.playsFromSpeakers(transport: fourCC("usb "), dataSource: nil)
+      && !RecordingRules.playsFromSpeakers(transport: fourCC("blue"), dataSource: fourCC("ispk")),
+      "headphones are advised for speakers, a display or AirPlay; nothing is said for headphones, USB or Bluetooth")
 check(RecordingRules.soundProcesses(app: "us.zoom.xos", pid: 11, in: procs) == [1]
       && RecordingRules.soundProcesses(app: "org.example.webviewapp", pid: 99, in: procs) == [0]
       && RecordingRules.soundProcesses(app: "us.zoom.xos", pid: 11, in: [(pid: Int32(12), bundleID: "com.apple.Safari")]).isEmpty,
@@ -6670,19 +6684,19 @@ def _r2target(name):
 _r2macapp, _r2macwidget = _r2target('CaseManagementMac'), _r2target('CaseManagementMacWidget')
 _r2pbx = (root / 'ios/CaseManagement.xcodeproj/project.pbxproj').read_text()
 _r2widgetplist = plistlib.loads((root / 'ios/MacWidget/Info.plist').read_bytes())
-static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.47\.1"\n    CURRENT_PROJECT_VERSION: "80"\n', _r2yml)
+static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.47\.1"\n    CURRENT_PROJECT_VERSION: "81"\n', _r2yml)
              and 'groups: [macVersion]' in _r2macapp and 'groups: [macVersion]' in _r2macwidget
              and 'MARKETING_VERSION:' not in _r2macapp and 'MARKETING_VERSION:' not in _r2macwidget
              and 'CFBundleShortVersionString: $(MARKETING_VERSION)' in _r2macwidget and 'CFBundleVersion: $(CURRENT_PROJECT_VERSION)' in _r2macwidget
              and 'postBuildScripts' not in _r2macwidget and 'PlistBuddy' not in _r2yml
-             and _r2yml.count('MARKETING_VERSION: "4.47.1"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "80"') == 3,
+             and _r2yml.count('MARKETING_VERSION: "4.47.1"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "81"') == 3,
              '4.45.0 round 2 IOS2-2: the Mac app and its widget take one version setting group, the widget\'s Info.plist is filled from build settings (no script writes into the built widget), and the version is still written in three places')
-static_check(_r2pbx.count('MARKETING_VERSION = 4.47.1;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 80;') == 8
-             and not re.search(r'MARKETING_VERSION = (?!4\.47\.1;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!80;)', _r2pbx)
+static_check(_r2pbx.count('MARKETING_VERSION = 4.47.1;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 81;') == 8
+             and not re.search(r'MARKETING_VERSION = (?!4\.47\.1;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!81;)', _r2pbx)
              and _r2widgetplist.get('CFBundleShortVersionString') == '$(MARKETING_VERSION)' and _r2widgetplist.get('CFBundleVersion') == '$(CURRENT_PROJECT_VERSION)'
              and 'Version as the Mac app' not in _r2pbx
              and all(name in _r2pbx for name in list(_r2) + list(_r2mac)),
-             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.47.1 (80) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
+             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.47.1 (81) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
 _r2check = _r2rel[_r2rel.index('plist_value() {'):_r2rel.index('# Asks a yes/no question')]
 with tempfile.TemporaryDirectory(prefix='cms-r2widget-') as _r2tmp:
     def _r2bundle(name, app, widget):

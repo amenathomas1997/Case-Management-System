@@ -84,7 +84,7 @@ schemes:
 settingGroups:
   macVersion:
     MARKETING_VERSION: "4.47.1"
-    CURRENT_PROJECT_VERSION: "80"
+    CURRENT_PROJECT_VERSION: "81"
 targets:
   CaseManagement:
     type: application
@@ -105,7 +105,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID)
         MARKETING_VERSION: "4.47.1"
-        CURRENT_PROJECT_VERSION: "80"
+        CURRENT_PROJECT_VERSION: "81"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
@@ -233,7 +233,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID).widget
         MARKETING_VERSION: "4.47.1"
-        CURRENT_PROJECT_VERSION: "80"
+        CURRENT_PROJECT_VERSION: "81"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
