@@ -280,7 +280,11 @@ function recording_save(int $noteId, int $clientId, array $v, int $userId, strin
  * One part of a long transcript condensed (ai_condense_transcript; the app cuts the transcript and
  * sends the parts one after another): one AI call through ai_run, so the client's identifiers are
  * redacted as the note generator redacts them, asked to stay within its share of the 18,000
- * characters the joined parts may take. Returns ['ok', 'text', 'error'].
+ * characters the joined parts may take. A reply over its share is sent back once to be made
+ * shorter; if it is still too long it is cut (recording_fit_budget) and 'shortened' is true, so the
+ * person is told. The second call is left out, and the part cut, when it could cost the rest of the
+ * recording: too few AI calls left for the parts still to come and the note, or a first call so slow
+ * that the app would stop waiting. Returns ['ok', 'text', 'error', 'shortened'].
  */
 function recording_condense_part(string $part, int $n, int $of, ?array $client, int $userId, string $mode = 'room'): array {
     $budget = intdiv(RECORDING_PART_CHARS, max(1, $of));
@@ -289,15 +293,29 @@ function recording_condense_part(string $part, int $n, int $of, ?array $client, 
         . 'Write down every fact, skill practised, problem, decision, plan and follow-up in plain sentences. Leave out small talk. Do not add anything that was not said. '
         . 'Use at most ' . $budget . ' characters.' . ai_plain_text_rule();
     // About 4 characters a token, with room to finish the last sentence.
-    $res = ai_run('draft', $sys, $part, (int)max(400, min(4096, ceil($budget / 4 * 1.25) + 200)), $client, $userId);
-    if (!$res['ok']) return ['ok' => false, 'text' => '', 'error' => (string)$res['error']];
-    if (!empty($res['truncated'])) return ['ok' => false, 'text' => '', 'error' => 'Part ' . $n . ' of the recording could not be condensed in full. Try again.'];
-    return ['ok' => true, 'text' => recording_fit_budget(trim((string)$res['text']), $budget), 'error' => ''];
+    $tokens = (int)max(400, min(4096, ceil($budget / 4 * 1.25) + 200));
+    $started = microtime(true);
+    $res = ai_run('draft', $sys, $part, $tokens, $client, $userId);
+    if (!$res['ok']) return ['ok' => false, 'text' => '', 'error' => (string)$res['error'], 'shortened' => false];
+    if (!empty($res['truncated'])) return ['ok' => false, 'text' => '', 'error' => 'Part ' . $n . ' of the recording could not be condensed in full. Try again.', 'shortened' => false];
+    $text = trim((string)$res['text']);
+    // Still to come: this second call, the other parts, and the note (which may take two).
+    if (mb_strlen($text) > $budget && microtime(true) - $started < RECORDING_SHORTEN_WITHIN && ai_calls_left($userId) >= 1 + ($of - $n) + 2) {
+        $again = ai_run('draft', 'The text is part ' . $n . ' of ' . $of . ' of the notes of a session between a staff member and a client. It has ' . mb_strlen($text) . ' characters and is too long. '
+            . 'Write it again in at most ' . $budget . ' characters. Keep every fact, problem, decision, plan and follow-up: use shorter sentences, and leave out repetition and wording. Do not add anything.' . ai_plain_text_rule(),
+            $text, $tokens, $client, $userId);
+        $shorter = trim((string)($again['text'] ?? ''));
+        // A failed or cut-off second reply is not used: the first one is whole.
+        if (!empty($again['ok']) && empty($again['truncated']) && $shorter !== '' && mb_strlen($shorter) < mb_strlen($text)) $text = $shorter;
+    }
+    return ['ok' => true, 'text' => recording_fit_budget($text, $budget), 'error' => '', 'shortened' => mb_strlen($text) > $budget];
 }
+/** A first reply slower than this, in seconds, is not sent back to be shortened: the apps wait 100 seconds for both, and the second has less to read. */
+const RECORDING_SHORTEN_WITHIN = 25;
 
 /**
- * The AI does not always keep to the length it is asked for, so a condensed part is cut to its
- * budget: at the last sentence end inside the budget, else at the last space, else at the budget
+ * The AI does not always keep to the length it is asked for, also when asked again, so a condensed
+ * part is then cut to its budget: at the last sentence end inside the budget, else at the last space, else at the budget
  * itself. So the joined parts never pass 18,000 characters (plus the app's separators).
  */
 function recording_fit_budget(string $text, int $budget): string {

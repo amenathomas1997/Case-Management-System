@@ -351,7 +351,7 @@ $queue447(['Condensed synthetic part.']);
 $ad447 = $audits447('ai.draft');
 [$st, , $body] = $json447(['action' => 'condense', 'client_id' => $c447, 'part' => 2, 'parts' => 3, 'text' => 'Persephone Larkwhistle practised reading a web page by headings.', 'mode' => 'call']);
 $d447 = json_decode($body, true); $s447 = $sent447();
-check($st === 200 && $d447 === ['ok' => true, 'text' => 'Condensed synthetic part.'] && count($s447) === 1 && str_contains($s447[0][1], 'practised reading a web page by headings.') && !str_contains($s447[0][0] . $s447[0][1], 'Larkwhistle')
+check($st === 200 && $d447 === ['ok' => true, 'text' => 'Condensed synthetic part.', 'shortened' => false] && count($s447) === 1 && str_contains($s447[0][1], 'practised reading a web page by headings.') && !str_contains($s447[0][0] . $s447[0][1], 'Larkwhistle')
     && $audits447('ai.draft') >= $ad447 + 1 && $lastAudit447('ai.draft') === 'recording of a call condensed, part 2 of 3 (website)',
     'W5: one part of a long recording\'s text is condensed by the AI with the client\'s name redacted, and audited as part 2 of 3 from the website');
 [$st, , $body] = $json447(['action' => 'alive']);

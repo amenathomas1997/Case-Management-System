@@ -194,7 +194,7 @@ $part440 = mb_substr(str_repeat($sentence440, 200), 0, 18000);
 $queue440(['Condensed part 20 of the session.']);
 [$st, $d] = $condense440($part440, 20, 20);
 $s = $sent440();
-check($st === 200 && $d === ['ok' => true, 'text' => 'Condensed part 20 of the session.'] && count($s) === 1
+check($st === 200 && $d === ['ok' => true, 'text' => 'Condensed part 20 of the session.', 'shortened' => false] && count($s) === 1
     && str_starts_with($s[0][0], 'This is part 20 of 20 of a transcript of a session between a staff member and a client of an assistive technology and vocational rehabilitation service. Write down every fact, skill practised, problem, decision, plan and follow-up in plain sentences. Leave out small talk. Do not add anything that was not said. Use at most 900 characters.')
     && str_contains($s[0][1], '[CLIENT]') && !str_contains($s[0][1], 'Quillfeather') && !str_contains($s[0][1], 'Vanessa')
     && $lastAudit440('ai.draft') === 'session recording condensed, part 20 of 20 (mobile)',
@@ -215,18 +215,18 @@ $bad = [
 $failed = [];
 foreach ($bad as [[$t, $pn, $pp], $msg]) { [$st, $d] = $condense440($t, $pn, $pp); if ($st !== 422 || ($d['error'] ?? '') !== $msg) $failed[] = "$pn/$pp: $st " . ($d['error'] ?? ''); }
 check($failed === [] && $sent440() === [], 'C1/F1: 21 parts, a part over 18,000 characters, an empty part and a wrong part number are refused (422) with nothing sent' . ($failed ? ': ' . implode('; ', $failed) : ''));
-// F2: a reply longer than its share is cut to it at the last sentence end (else the last space),
-// so 20 joined parts never pass 18,000 characters.
+// F2: a reply longer than its share is sent back once to be shortened (4.48.0) and, if it is still too
+// long, cut at the last sentence end (else the last space), so 20 joined parts never pass 18,000 characters.
 $long440 = str_repeat('Synthetic fact about the heading keys was noted. ', 40);
 $noStop440 = str_repeat('synthetic words without any stop ', 60);
-$queue440([$long440, $noStop440]);
+$queue440([$long440, $long440, $noStop440, $noStop440]);
 [$st, $d] = $condense440('A part.', 1, 20);
 [$st2, $d2] = $condense440('A part.', 2, 20);
 $t1 = $d['text'] ?? ''; $t2 = $d2['text'] ?? '';
-check($st === 200 && $st2 === 200 && mb_strlen($long440) > 900 && mb_strlen($t1) <= 900 && mb_strlen($t1) > 850 && str_ends_with($t1, 'noted.') && str_starts_with(trim($long440), $t1)
+check($st === 200 && $st2 === 200 && $d['shortened'] === true && $d2['shortened'] === true && count($sent440()) === 4 && mb_strlen($long440) > 900 && mb_strlen($t1) <= 900 && mb_strlen($t1) > 850 && str_ends_with($t1, 'noted.') && str_starts_with(trim($long440), $t1)
     && mb_strlen($t2) <= 900 && mb_strlen($t2) > 850 && str_ends_with($t2, 'stop') && str_starts_with($noStop440, $t2)
     && mb_strlen(str_repeat($t1 . "\n\n", 20)) <= 18000 + 40,
-    'F2: an over-long condensed part is cut to its 900-character share at the last sentence end, or the last space when there is none');
+    'F2: a condensed part still over-long when asked again is cut to its 900-character share at the last sentence end, or the last space when there is none, and the reply says it was shortened');
 $queue440([['content' => 'Cut off', 'finish' => 'length']]);
 [$st, $d] = $condense440('A part.', 2, 3);
 check($st >= 400 && $d['error'] === 'Part 2 of the recording could not be condensed in full. Try again.', 'C1: a part cut off at the token limit is refused, so the app tries it again');

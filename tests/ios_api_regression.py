@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.47.2"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "82"') == 3,
-             'the app, widget and Mac app are version 4.47.2 (82)')
+static_check(project_yml.count('MARKETING_VERSION: "4.48.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "83"') == 3,
+             'the app, widget and Mac app are version 4.48.0 (83)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -561,7 +561,7 @@ static_check('static func notesWithMembers(_ notes: [SessionNoteTarget], group: 
              and 'cancelLabel: "Skip for now")' in schedule_swift
              and 'if groupNoteIndex + 1 < groupNotes.count {' in schedule_swift
              # 4.40.0: a recording in progress is asked about first (Stop recording?); 4.42.0 this note's.
-             and re.search(r'Button\(cancelLabel\) \{\s*if recordingHere \{ askingStopToLeave = true \}\s*else if hasChanges \{ askingDiscard = true \} else \{ dismiss\(\) \}', clients_swift)
+             and re.search(r'Button\(cancelLabel\) \{\s*startGate\.close\(\)\s*if recordingHere \{ askingStopToLeave = true \}\s*else if hasChanges \{ askingDiscard = true \} else \{ dismiss\(\) \}', clients_swift)
              and 'cancelLabel: request.cancelLabel, onSaved: onSaved)' in swift_sources['SessionNotes.swift'],
              'Review 2: each note after a group is linked to the member\'s track and session, and every note is walked through ("Next: …, N of M", Skip for now)')
 # Review item 3: Reload refreshes the 4.35.0 fields and orig carries them.
@@ -3053,6 +3053,8 @@ check(try! d.decode(Me.self, from: Data(#"{"ok":true}"#.utf8)).recording == nil,
 check(try! d.decode(RecordingConsentReply.self, from: Data(#"{"ok":true,"confirmed_at":"2026-12-08 14:05:09"}"#.utf8)).confirmedAt == "2026-12-08 14:05:09",
       "recording_consent's confirmed_at is read")
 check(try! d.decode(CondensedPartReply.self, from: Data(#"{"ok":true,"text":"Condensed."}"#.utf8)).text == "Condensed.", "ai_condense_transcript's text is read")
+check(try! d.decode(CondensedPartReply.self, from: Data(#"{"ok":true,"text":"Condensed.","shortened":true}"#.utf8)).shortened == true
+      && (try! d.decode(CondensedPartReply.self, from: Data(#"{"ok":true,"text":"Condensed."}"#.utf8))).shortened == nil, "Audit 11: shortened is read, and may be missing")
 let nr = try! d.decode(NoteRecording.self, from: Data(#"{"recorded_at":"2026-12-08 14:05:00","duration_seconds":3900,"consent_confirmed_at":"2026-12-08 14:04:30","spoken_notice":true,"app":"iPhone app","recorded_by_name":"Synthetic Staff","summary":"Drafted from a session recording made in the iPhone app on December 8, 2026 (1 hour 5 minutes)."}"#.utf8))
 check(nr.summary?.hasPrefix("Drafted from a session recording") == true && nr.durationSeconds == 3900, "a note's recording and its summary are read")
 let chicago = TimeZone(identifier: "America/Chicago")!
@@ -3516,7 +3518,7 @@ _mac_swift = [p for p in sorted((root / 'ios' / 'Mac').glob('*.swift'))]
 static_check(len(_mac_swift) > 5 and not any('setVoiceProcessingEnabled' in p.read_text() or 'OtherAudioDucking' in p.read_text() for p in _mac_swift + [root / 'ios' / 'Sources' / 'SessionRecording.swift'])
              and 'mainMixerNode' not in cap442 and 'outputNode' not in cap442
              and 'guard Self.hasMicrophone(engine.inputNode) else { return nil }' in cap442
-             and 'guard Self.hasMicrophone(engine.inputNode) else { failed(); return }' in cap442
+             and 'guard Self.hasMicrophone(engine.inputNode) else { return false }' in cap442
              and 'Wear headphones.' in rec442 and 'Text(RecordingRules.speakersWarning)' in ui442
              and 'AVAudioRecorder(url: url, settings: RecordingStore.recordSettings)' in rec442,
              'Call recording never turns on echo cancellation (it turns down and interrupts VoiceOver and the call) and does not use the sound output; the room as before')
@@ -3572,11 +3574,53 @@ static_check('static func consentButton(call: Bool) -> String { call ? "Everyone
              '4.42.0 R10: the Mac\'s consent button and wording')
 
 # 4.42.0 review fixes (fixes-4420.md, MAC).
-resume442 = between(cap442, 'case .paused:\n            guard let engine else { return false }', 'case .ready:')
+resume442 = between(cap442, 'case .paused:\n            // The microphone went while paused', 'case .ready:')
 static_check(resume442.index('engine.start()') < resume442.index('writer.ring.setPaused(false)')
              and 'guard (try? engine.start()) != nil else { return false }' in resume442
-             and 'announce("The recording could not go on. It is still paused.' in rec442,
+             and 'static let couldNotResume = "The recording could not go on. It is still paused.' in rec442
+             and 'announce(RecordingRules.couldNotResume)' in swift_func(rec442, 'func resume() {'),
              '4.42.0 CH3: on resume the microphone starts first; the call is taken again only after, and a failed start stays paused and says so')
+
+# After 4.47.1: the recording audit (2026-12-15).
+gate_fn = consent442
+static_check(gate_fn.index('startGate.open()') < gate_fn.index('confirmRecordingConsent(') < gate_fn.index('guard startGate.isOpen else {') < gate_fn.index('recorder.begin(')
+             and 'startGate.close()' in between(notes442, 'Button(cancelLabel) {', '.disabled(busy)')
+             and 'startGate.close()' in between(notes442, '.onDisappear {\n            startGate', 'recorder.onStop = nil')
+             and '@MainActor final class RecordingStartGate {' in rec442,
+             'Audit 1: Cancel, or the form closing, while a recording is being started means it does not start')
+resume_fn = swift_func(rec442, 'func resume() {')
+static_check('ready = (try? AVAudioSession.sharedInstance().setActive(true)) != nil' in resume_fn and 'if ready && recorder.record() {' in resume_fn
+             and '#if os(macOS)' not in resume_fn and resume_fn.index('recorder.record()') < resume_fn.index('pausedByInterruption = false'),
+             'Audit 7: a Resume that fails is said on the iPhone too, and the reminder after a call is kept')
+wake_fn = swift_func(rec442, 'private func wokeUp() {')
+static_check('pause()' in swift_func(rec442, 'private func wentToSleep() {') and 'segmentStart = Date()' not in wake_fn
+             and 'announceQueued(RecordingRules.pausedBySleep)' in wake_fn and 'if phase == .notice { finish(.staff); return }' in wake_fn,
+             'Audit 6: after sleep the recording stays paused until Resume is chosen, and says so')
+static_check('self?.currentTime = seconds' not in cap442 and 'max($0, abs($1))' in cap442 and 'r.isMeteringEnabled = true' in rec442
+             and 'watchMicrophone(now)' in tick_fn and 'if recorder.microphoneSilent { Text(RecordingRules.noMicrophoneSound) }' in rec442,
+             'Audit 5: the microphone is listened for while recording (the room and a call), said once and shown')
+restart_fn = swift_func(cap442, 'private func tryMicrophone(round: Int, attempt: Int) {')
+static_check('RecordingRules.microphoneRetryDelays' in restart_fn and 'if state == .recording { failed() }' in restart_fn
+             and 'guard round == restartRound' in restart_fn and 'state = .stopped\n        restartRound += 1' in cap442,
+             'Audit 10a: after a sound device change the microphone is tried for 10 seconds before the recording stops')
+static_check('kAudioHardwarePropertyDefaultInputDevice' in cap442 and 'if microphone.bluetooth, let name = microphone.name {' in ui442
+             and notes442.count('MacMicrophoneNotice()') == 2 and 'RecordingRules.limitInConsent + microphoneInConsent' in notes442
+             and 'AudioObjectSetPropertyData' not in between(cap442, '@MainActor final class MacMicrophone: ObservableObject {', '\n}\n') and cap442.count('AudioObjectSetPropertyData') == 2,
+             'Audit 10b: the consent question names the Mac\'s microphone; a Bluetooth one is warned of; the Mac\'s sound settings are never changed')
+static_check('didFinish utterance: AVSpeechUtterance) {\n        Task { @MainActor in self.noticeFinished(spoken: true) }' in rec442
+             and rec442.count('noticeFinished(spoken: false)') == 2
+             and begin_fn.index('meta?.spokenNotice = false') < begin_fn.index('synth.speak(u)'),
+             'Audit 13: the notice counts as spoken only once it was said to the end')
+static_check('meta.closedEarlySaid = false' in recover and 'RecordingStore.takeCutShort(owner: api.userId)' in app442
+             and '.alert("A recording ended early"' in app442 and '!lock.locked, !lock.handedOver' in swift_func(app442, 'private func tellCutShort() {'),
+             'Audit 14: a recording the app closed during is told once when the app opens, never over the lock')
+static_check('if r.shortened == true { shortened = true }' in condense_fn and 'kept.condensedShortened = shortened' in condense_fn
+             and 'summary += " " + RecordingRules.shortenedNotice' in generate,
+             'Audit 11: a long recording\'s part that was cut to fit is said once with the draft and shown')
+voice_rec = (root / 'ios/Sources/VoiceAssistant.swift').read_text()
+static_check(voice_rec.count('SessionRecorder.current == nil') == 3
+             and 'guard SessionRecorder.current == nil else {' in swift_func(voice_rec, 'func startListening() {'),
+             'The voice assistant does not take the microphone or the sound session while a session is recorded')
 noticefn442 = swift_func(rec442, 'private func noticeChanged() {')
 static_check('@Published var noticeSaid = false { didSet { noticeChanged() } }' in rec442
              and 'current.spokenNotice = noticeSaid' in noticefn442 and 'RecordingStore.save(current)' in noticefn442
@@ -3772,6 +3816,18 @@ check(RecordingRules.quitQuestion(seconds: 2520, starting: false).title == "Stop
       && RecordingRules.quitQuestion(seconds: 30, starting: false).title == "Stop the recording and quit?"
       && RecordingRules.quitQuestion(seconds: 0, starting: true).detail == "Nothing has been recorded yet, so nothing is kept.",
       "ML5: quitting names the recording's length, or says nothing is kept before it starts")
+do {
+    var w = RecordingRules.MicrophoneWatch()
+    check(!w.recorded(seconds: 59, peak: 0) && w.recorded(seconds: 1, peak: 0.0004) && w.silent, "Audit 5: a minute without sound is said")
+    check(!w.recorded(seconds: 600, peak: 0), "Audit 5: and only once while it stays silent")
+    check(!w.recorded(seconds: 1, peak: 0.0005) && !w.silent, "Audit 5: sound clears it")
+    check(!w.recorded(seconds: 59, peak: 0) && w.recorded(seconds: 1, peak: 0), "Audit 5: a new silence is said again")
+}
+check(RecordingRules.isBluetooth(transport: 0x626C7565) && RecordingRules.isBluetooth(transport: 0x626C6561)
+      && !RecordingRules.isBluetooth(transport: 0x75736220) && !RecordingRules.isBluetooth(transport: 0x626C746E), "Audit 10b: Bluetooth (blue, blea) is told from USB and built in")
+check(RecordingRules.microphoneRetryDelays.reduce(0, +) == 10, "Audit 10a: 10 seconds of tries")
+check(RecordingRules.cutShortMessage(count: 1, clientName: "Synthetic Client", seconds: 720).hasPrefix("Your recording with Synthetic Client ended early because the app closed. 12 minutes of it is kept. It is under Account")
+      && RecordingRules.cutShortMessage(count: 2, clientName: "", seconds: 5).hasPrefix("2 of your recordings ended early because the app closed. What was recorded is kept. They are under Account"), "Audit 14: the sentence")
 check(RecordingRules.callStatusLine == "Call sound isn't being recorded", "MH4: the menu bar and lock screen line names no client")
 check(RecordingRules.draftTakesRecording(draftRecordingId: nil, newId: "b", otherUnsaved: { _ in true })
       && RecordingRules.draftTakesRecording(draftRecordingId: "b", newId: "b", otherUnsaved: { _ in true })
@@ -6684,19 +6740,19 @@ def _r2target(name):
 _r2macapp, _r2macwidget = _r2target('CaseManagementMac'), _r2target('CaseManagementMacWidget')
 _r2pbx = (root / 'ios/CaseManagement.xcodeproj/project.pbxproj').read_text()
 _r2widgetplist = plistlib.loads((root / 'ios/MacWidget/Info.plist').read_bytes())
-static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.47\.2"\n    CURRENT_PROJECT_VERSION: "82"\n', _r2yml)
+static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.48\.0"\n    CURRENT_PROJECT_VERSION: "83"\n', _r2yml)
              and 'groups: [macVersion]' in _r2macapp and 'groups: [macVersion]' in _r2macwidget
              and 'MARKETING_VERSION:' not in _r2macapp and 'MARKETING_VERSION:' not in _r2macwidget
              and 'CFBundleShortVersionString: $(MARKETING_VERSION)' in _r2macwidget and 'CFBundleVersion: $(CURRENT_PROJECT_VERSION)' in _r2macwidget
              and 'postBuildScripts' not in _r2macwidget and 'PlistBuddy' not in _r2yml
-             and _r2yml.count('MARKETING_VERSION: "4.47.2"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "82"') == 3,
+             and _r2yml.count('MARKETING_VERSION: "4.48.0"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "83"') == 3,
              '4.45.0 round 2 IOS2-2: the Mac app and its widget take one version setting group, the widget\'s Info.plist is filled from build settings (no script writes into the built widget), and the version is still written in three places')
-static_check(_r2pbx.count('MARKETING_VERSION = 4.47.2;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 82;') == 8
-             and not re.search(r'MARKETING_VERSION = (?!4\.47\.2;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!82;)', _r2pbx)
+static_check(_r2pbx.count('MARKETING_VERSION = 4.48.0;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 83;') == 8
+             and not re.search(r'MARKETING_VERSION = (?!4\.48\.0;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!83;)', _r2pbx)
              and _r2widgetplist.get('CFBundleShortVersionString') == '$(MARKETING_VERSION)' and _r2widgetplist.get('CFBundleVersion') == '$(CURRENT_PROJECT_VERSION)'
              and 'Version as the Mac app' not in _r2pbx
              and all(name in _r2pbx for name in list(_r2) + list(_r2mac)),
-             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.47.2 (82) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
+             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.48.0 (83) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
 _r2check = _r2rel[_r2rel.index('plist_value() {'):_r2rel.index('# Asks a yes/no question')]
 with tempfile.TemporaryDirectory(prefix='cms-r2widget-') as _r2tmp:
     def _r2bundle(name, app, widget):

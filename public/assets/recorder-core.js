@@ -27,10 +27,11 @@
   /**
    * Whether a stretch of sound has anything in it worth turning into text: some second of it is
    * louder than a quiet room's hiss. A silent stretch is skipped, which is faster and keeps the
-   * speech model from inventing words for silence. pcm: Float32Array, mono.
+   * speech model from inventing words for silence. pcm: Float32Array, mono. The limit is 0.002,
+   * not 0.004, since the browser no longer turns a quiet microphone up (recorder.js, MICROPHONE).
    */
   function hasSound(pcm, sampleRate, threshold) {
-    const limit = threshold === undefined ? 0.004 : threshold;
+    const limit = threshold === undefined ? 0.002 : threshold;
     const frame = Math.max(1, Math.floor(sampleRate));
     for (let start = 0; start < pcm.length; start += frame) {
       const end = Math.min(pcm.length, start + frame);
@@ -154,5 +155,98 @@
   /** The stretches a recording is stored in: one every stretchSeconds of recorded time. */
   const STRETCH_SECONDS = 300;
 
-  return { durationWords, expired, expiresAtMs, hasSound, mixDown, cleanPieces, transcript, splitParts, setupProblems, startLabel, textProgress, itemName, keptSeconds, unreadableWords, STRETCH_SECONDS };
+  /**
+   * Whether this is Chrome or Edge on a computer, the only browsers the recorder is offered in.
+   * Others can have every part the recorder uses and still treat the microphone in ways that change
+   * other programs' sound. about: {brands: navigator.userAgentData.brands (or null when the browser
+   * has none), mobile, platform, ua}. Plain Chromium, which has no brand of its own, is accepted:
+   * it is Chrome's own engine (and what the browser test may run).
+   */
+  function browserAllowed(about) {
+    const a = about || {};
+    if (a.mobile || /^(Android|iOS)$/i.test(a.platform || '')) return false;
+    if (Array.isArray(a.brands) && a.brands.length) {
+      const names = a.brands.map(b => String((b && b.brand) || ''));
+      if (names.some(n => /^(Google Chrome|Microsoft Edge|HeadlessChrome)$/.test(n))) return true;
+      // The made-up brand every Chromium browser adds ("Not/A)Brand") names nobody.
+      return names.includes('Chromium') && names.every(n => n === 'Chromium' || /^\W*not.{0,3}a.{0,3}brand$/i.test(n));
+    }
+    const ua = String(a.ua || '');
+    return /\b(Headless)?Chrome\/\d/.test(ua) && !/Android|Mobile|iPhone|iPad|OPR\/|Opera|Vivaldi|YaBrowser|SamsungBrowser|Brave|DuckDuckGo|Electron/i.test(ua);
+  }
+
+  /**
+   * The time between two ticks of the recorder's clock. The clock ticks every second, or once a
+   * minute in a tab the browser has slowed down; a gap of 90 seconds or more means the computer was
+   * asleep. That time is not recorded time. Returns {counted: milliseconds to add, slept}.
+   */
+  const SLEEP_GAP_MS = 90000;
+  function tickTime(gapMs) {
+    if (!(gapMs > 0)) return { counted: 0, slept: false };   // the computer's clock was set back
+    return gapMs >= SLEEP_GAP_MS ? { counted: 0, slept: true } : { counted: gapMs, slept: false };
+  }
+
+  /** A recording paused this long is stopped and kept, so the microphone is not held for ever. */
+  const PAUSE_LIMIT_MS = 30 * 60000;
+
+  /** The loudest point of some sound, from 0 to 1 (full scale). */
+  function peak(pcm) {
+    let top = 0;
+    for (let i = 0; i < pcm.length; i++) { const v = pcm[i] < 0 ? -pcm[i] : pcm[i]; if (v > top) top = v; }
+    return top;
+  }
+
+  /**
+   * The microphone watch, the same rule on every platform: a peak below 0.0005 of full scale for
+   * 60 seconds of recording time is said once. Sound clears it, and after that it can be said again.
+   * watch: {quietMs, warned} from the last check; ms: the recording time this check stands for
+   * (5 seconds at most, so a slowed-down tab that looks once a minute does not warn on one look).
+   * Returns {watch, warn: say it now, heard: take the message away}.
+   */
+  const MIC_SILENT_PEAK = 0.0005, MIC_SILENT_MS = 60000;
+  function micWatch(watch, peakNow, ms) {
+    const was = watch || { quietMs: 0, warned: false };
+    if (peakNow >= MIC_SILENT_PEAK) return { watch: { quietMs: 0, warned: false }, warn: false, heard: was.warned };
+    const quietMs = was.quietMs + Math.max(0, Math.min(5000, ms));
+    const warn = !was.warned && quietMs >= MIC_SILENT_MS;
+    return { watch: { quietMs: quietMs, warned: was.warned || warn }, warn: warn, heard: false };
+  }
+  const MIC_SILENT_WORDS = 'No sound has come from the microphone for a minute. Check that it is not muted and that it is the right one.';
+  const MIC_MUTED_WORDS = 'The microphone is muted, so nothing is being heard from it. Unmute it on the computer or the headset.';
+  const SLEPT_WORDS = 'Recording paused because the computer was asleep. Choose Resume to go on.';
+  const PAUSED_TOO_LONG_WORDS = 'The recording was paused for 30 minutes, so it was stopped. What was recorded is kept in this browser.';
+  const NOTICE_MISSED_WORDS = 'The notice was not spoken. Say it yourself.';
+
+  /** The names of the locks a tab holds while it records, or turns into text, one recording. */
+  function recordLock(id) { return 'cms-recording:' + id; }
+  function textLock(id) { return 'cms-recording-text:' + id; }
+  /**
+   * Whether a tab is recording this row now. held: the names of the locks held in this browser, or
+   * null when it has no locks: then a row marked as recording counts as running for 3 minutes after
+   * the recording tab last wrote it (it writes every minute).
+   */
+  const ALIVE_MS = 180000;
+  function isRunning(meta, held, nowMs) {
+    if (held) return held.includes(recordLock(meta.id));
+    return meta.state === 'recording' && nowMs - (meta.aliveAt || 0) < ALIVE_MS;
+  }
+
+  /** Seconds of recording that fit in freeBytes: 32 kbit/s a track; a call keeps three tracks. A quarter is left over. */
+  function roomSeconds(freeBytes, mode) { return Math.floor(freeBytes * 0.75 / (4000 * (mode === 'call' ? 3 : 1))); }
+  /** With room for less than this (2 hours) the person is told before recording. */
+  const ROOM_WARN_SECONDS = 7200;
+
+  /**
+   * The microphones to choose from, as {id, label}. The browser's own "default" and
+   * "communications" entries repeat real ones, and a microphone with no name cannot be chosen
+   * (the browser gives names only once it has been allowed to use one).
+   */
+  function microphones(devices) {
+    return (devices || []).filter(d => d.kind === 'audioinput' && d.label && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
+      .map(d => ({ id: d.deviceId, label: String(d.label) }));
+  }
+
+  return { browserAllowed, tickTime, SLEEP_GAP_MS, PAUSE_LIMIT_MS, peak, micWatch, MIC_SILENT_PEAK, MIC_SILENT_MS, MIC_SILENT_WORDS, MIC_MUTED_WORDS, SLEPT_WORDS,
+    PAUSED_TOO_LONG_WORDS, NOTICE_MISSED_WORDS, recordLock, textLock, isRunning, ALIVE_MS, roomSeconds, ROOM_WARN_SECONDS, microphones,
+     durationWords, expired, expiresAtMs, hasSound, mixDown, cleanPieces, transcript, splitParts, setupProblems, startLabel, textProgress, itemName, keptSeconds, unreadableWords, STRETCH_SECONDS };
 });

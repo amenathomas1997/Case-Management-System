@@ -141,6 +141,36 @@ fun noteDraftKey(clientId: Int, sessionId: Int, editNoteId: Int, addendumTo: Int
     else -> "note-$clientId"
 }
 
+/** Where a note written from [recordingId] is kept when the form's own draft ([base]) belongs to another unsaved recording. */
+fun recordingDraftKey(base: String, recordingId: String): String = "$base-recording-$recordingId"
+private fun recordingDraftsKey(base: String): String = "$base-recordings"
+
+/**
+ * The draft a note form opens with, so that a note typed from one recording is never filled in under
+ * another of the same client, and is never lost either. [base]: the form's own key. [newRecording]:
+ * the recording the form was opened for, if any.
+ *  - Opened for a recording: the draft typed from it before, if there is one; else the form's own draft,
+ *    unless that one names another unsaved recording ([RecordingRules.draftTakesRecording]): that stays
+ *    as it is, and this recording's note is kept under a key of its own.
+ *  - Opened for none: the form's own draft; with none, one kept under a recording's key.
+ */
+fun noteDraftKeyFor(keeper: DraftKeeper, base: String, newRecording: String?, otherUnsaved: (String) -> Boolean): String {
+    if (base.isEmpty()) return base
+    fun holds(key: String) = DraftStore.load(keeper, key) != null || DraftStore.loadRetry(keeper, key).isNotEmpty()
+    val others = DraftStore.load(keeper, recordingDraftsKey(base))?.get("ids").orEmpty().split(',').filter { it.isNotEmpty() }
+    if (newRecording.isNullOrEmpty()) {
+        if (holds(base)) return base
+        return others.map { recordingDraftKey(base, it) }.firstOrNull { DraftStore.load(keeper, it) != null } ?: base
+    }
+    val own = recordingDraftKey(base, newRecording)
+    if (holds(own)) return own
+    if (org.casemanagement.app.RecordingRules.draftTakesRecording(DraftStore.load(keeper, base)?.get("recording_id"), newRecording, otherUnsaved)) return base
+    // Named, so it is found again after its recording is gone; those with nothing kept any more are dropped.
+    val ids = (others.filter { holds(recordingDraftKey(base, it)) } + newRecording).distinct()
+    DraftStore.save(keeper, recordingDraftsKey(base), mapOf("ids" to ids.joinToString(",")))
+    return own
+}
+
 /**
  * A note draft's fields. The type and format travel only with text; a subject the form filled in
  * itself ([autoSubject]: a session's, an addendum's) is not something typed, so alone it keeps no draft.

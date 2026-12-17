@@ -48,7 +48,7 @@ function recorderPage(markup) {
     + '<script>window.__recSpeech=' + JSON.stringify(speechUrls) + ';window.__csrf="synthetic-csrf";</script>'
     + ['recorder-core', 'recorder-store', 'recorder-speech', 'recorder'].map(n => '<script src="assets/' + n + '.js"></script>').join('') + '</main></body></html>';
 }
-const seen = { consent: [], condense: [], alive: 0, notes: [], uploads: [], served: [] };
+const seen = { consent: [], condense: [], alive: 0, notes: [], signouts: [], uploads: [], served: [] };
 const isolation = { 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Security-Policy': built.csp };
 const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); };
 // The token the stand-in website accepts now. It changes once, as after signing in again in another tab.
@@ -70,7 +70,13 @@ const server = http.createServer((req, res) => {
       // Any other staff page: it loads only the clean-up script, as the site's layout does.
       const saved = url.searchParams.get('saved');
       return send(200, 'text/html; charset=UTF-8', '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Another page</title></head><body><h1>Another page</h1>'
-        + '<script src="assets/recording-purge.js" defer data-days="30"' + (saved ? ' data-saved="' + escape(saved) + '"' : '') + '></script></body></html>');
+        + '<form method="post" action="logout.php"><input type="hidden" name="csrf" value="synthetic-csrf"><button type="submit" id="out">Sign out</button></form><div id="session-check-live" aria-live="polite"></div>'
+        + '<script src="assets/recording-purge.js" defer data-days="30"' + (saved ? ' data-saved="' + escape(saved) + '"' : '') + '></script><script src="assets/recording-signout.js" defer></script></body></html>');
+    }
+    if (url.pathname === '/logout.php' && req.method === 'POST') {
+      seen.signouts.push(Object.fromEntries(new URLSearchParams(sent.toString('utf8'))));
+      return send(200, 'text/html; charset=UTF-8', '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in</title></head><body><h1>Sign in</h1><p id="signout-recordings" role="status"></p>'
+        + '<script src="assets/recording-purge.js" defer data-days="30" data-signout="' + escape(seen.signouts[seen.signouts.length - 1].recordings || 'unknown') + '"></script></body></html>');
     }
     if (url.pathname.startsWith('/assets/') && req.method === 'GET' && /^\/assets\/[a-z-]+\.js$/.test(url.pathname)) {
       return send(200, 'text/javascript; charset=UTF-8', fs.readFileSync(path.join(root, 'public', url.pathname)));
@@ -160,6 +166,14 @@ async function textReady(page) {
     context.on('request', (r) => { const u = r.url(); if (!u.startsWith(base + '/') && !u.startsWith('blob:') && !u.startsWith('data:')) outside.push(u); });
     // The stand-in for the browser's share dialog: the picture is a blank square, the sound the spoken file.
     await context.addInitScript(() => {
+      // What the browser really gave for each microphone the page asked for (the first recording's is checked).
+      window.__micSettings = [];
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (options) => {
+        const stream = await ask(options), s = stream.getAudioTracks()[0].getSettings();
+        window.__micSettings.push({ echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, autoGainControl: s.autoGainControl });
+        return stream;
+      };
       window.__displayMode = 'speech'; window.__displayCalls = []; window.__fakeDisplay = null;
       navigator.mediaDevices.getDisplayMedia = async (options) => {
         window.__displayCalls.push(JSON.parse(JSON.stringify(options || {})));
@@ -203,7 +217,14 @@ async function textReady(page) {
     assert.equal(seen.consent.length, 1);
     assert.deepEqual({ ...seen.consent[0], confirmed_at: undefined }, { confirmed_at: undefined, action: 'consent', client_id: 7, track_id: 3, session_id: 0, mode: 'room' });
     pass('Choosing the button asks the website to record that everyone agreed, then records, with focus on the Recording heading and one announcement');
+    // The microphone as it is: the browser was asked for no processing, and did none.
+    assert.match(await text(page, 'rec-mic-name'), /^Microphone in use: .+\.$/);
+    assert.equal(await page.evaluate(() => window.cmsRecording), true);
+    const settings = await page.evaluate(() => window.__micSettings);
+    assert.deepEqual(settings, [{ echoCancellation: false, noiseSuppression: false, autoGainControl: false }]);
     await sleep(3000);
+    assert.equal(await hidden(page, 'rec-mic-state'), true, 'a microphone that gives sound is not said to be silent');
+    pass('The microphone is opened with echo cancellation, noise suppression and automatic gain off, is named on the page, and its sound is seen');
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     assert.equal(await text(page, 'rec-state'), 'Recording paused.');
     assert.equal(await text(page, 'rec-pause'), 'Resume');
@@ -216,6 +237,28 @@ async function textReady(page) {
     assert.equal(during.meta[0].state, 'recording');
     assert.ok(during.chunks.length >= 1, 'audio is stored while recording, not only at the end');
     pass('Pause and Resume work, and the audio is being stored while the recording runs');
+    /* ---- another tab, while it records ---- */
+    const second = await context.newPage();
+    await second.goto(base + '/record.php');
+    await until('the list in the second tab', async () => (await second.locator('#rec-items li').count()) === 1);
+    assert.match(await second.locator('#rec-items li').innerText(), /Being recorded in another tab now\./);
+    assert.equal(await second.locator('#rec-items button, #rec-items a').count(), 0);
+    assert.equal((await dump(second)).meta[0].state, 'recording');
+    await second.goto(base + '/plain.php');
+    await second.getByRole('button', { name: 'Sign out', exact: true }).click();
+    const question = second.getByRole('alertdialog', { name: 'Sign out and delete the recordings?', exact: true });
+    await question.waitFor();
+    assert.match(await text(second, 'signout-ask-p'), /^A recording is running now, on this page or in another tab\./);
+    assert.equal(await focused(second), 'signout-stay');
+    await second.keyboard.press('Tab'); assert.equal(await focused(second), 'signout-go');
+    await second.keyboard.press('Tab'); assert.equal(await focused(second), 'signout-stay');
+    await second.keyboard.press('Escape');
+    assert.equal(await question.count(), 0);
+    assert.equal(await focused(second), 'out');
+    assert.equal(seen.signouts.length, 0);
+    await second.close();
+    assert.equal(await text(page, 'rec-state'), 'Recording.');
+    pass('Another tab shows the running recording, offers nothing to do with it, and asks before signing out would end it; Escape stays signed in');
     await page.getByRole('button', { name: 'Stop and keep the recording', exact: true }).click();
     await until('the text section', async () => !(await hidden(page, 'rec-text')));
     assert.equal(await hidden(page, 'rec-live'), true);
@@ -406,12 +449,33 @@ async function textReady(page) {
     await until('the old recording to be deleted', async () => { const d = await dump(page); return d.meta.length === 0 && d.chunks.length === 0; });
     pass('A recording is kept at 29 days and deleted, with all its audio, once it is past 30, by any staff page');
 
+    /* ---- signing out ---- */
+    await page.goto(base + '/record.php?client=7');
+    await until('the list to be read', async () => (await text(page, 'rec-list-state')) === 'No recordings are kept in this browser.');
+    await page.locator('#rec-start').click();
+    await until('recording to start', async () => !(await hidden(page, 'rec-live')));
+    await sleep(4000);
+    const leaving = await context.newPage();
+    leaving.on('pageerror', (e) => problems.push('page error: ' + e.message));
+    await leaving.goto(base + '/plain.php');
+    await leaving.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await Promise.all([leaving.waitForURL('**/logout.php'), leaving.getByRole('button', { name: 'Sign out and delete the recordings', exact: true }).click()]);
+    assert.equal(seen.signouts.length, 1);
+    assert.equal(seen.signouts[0].recordings, 'delete');
+    await until('the recording tab to stop', async () => (await hidden(page, 'rec-live')) && !(await hidden(page, 'rec-outcome')));
+    assert.match(await text(page, 'rec-outcome'), /^Someone signed out in this browser, so every recording in it was deleted\./);
+    await sleep(1000);
+    const gone = await dump(leaving);
+    assert.deepEqual([gone.meta.length, gone.chunks.length, gone.keys.length], [0, 0, 0]);
+    await leaving.close();
+    pass('Choosing to sign out stops the recording in the other tab, which says so, and leaves no recording, sound or key in the browser');
+
     /* ---- nothing left the browser ---- */
     assert.deepEqual(outside, []);
-    assert.ok(seen.uploads.every(u => (u.path === '/recording_web.php' && u.type.startsWith('application/json')) || (u.path === '/client.php' && u.type.startsWith('application/x-www-form-urlencoded'))), JSON.stringify(seen.uploads));
+    assert.ok(seen.uploads.every(u => (u.path === '/recording_web.php' && u.type.startsWith('application/json')) || (['/client.php', '/logout.php'].includes(u.path) && u.type.startsWith('application/x-www-form-urlencoded'))), JSON.stringify(seen.uploads));
     const biggest = Math.max(...seen.uploads.map(u => u.bytes));
     assert.ok(biggest < 20000, 'the largest thing sent to the website was ' + biggest + ' bytes');
-    pass('Everything the browser sent was JSON to recording_web.php or the note form (largest: ' + biggest + ' bytes), nothing went to any other address, and no audio was sent');
+    pass('Everything the browser sent was JSON to recording_web.php, the note form or the sign-out form (largest: ' + biggest + ' bytes), nothing went to any other address, and no audio was sent');
     assert.deepEqual(problems, []);
     // The browser also notes the requests this test had refused on purpose (the stale token, answered 403 and sent again).
     const refusedNotes = notes.filter(n => /status of 403 \(Forbidden\).*\/recording_web\.php$/.test(n));

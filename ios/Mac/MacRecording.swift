@@ -81,6 +81,20 @@ struct MacRecordChoiceView: View {
     }
 }
 
+/// Before and while recording, only when the Mac's microphone is a Bluetooth headset's own: what
+/// that does to everything heard in it, and where to choose another. Nothing is here otherwise
+/// (the microphone's name is in the consent question).
+struct MacMicrophoneNotice: View {
+    @ObservedObject private var microphone = MacMicrophone.shared
+
+    var body: some View {
+        if microphone.bluetooth, let name = microphone.name {
+            Text(RecordingRules.bluetoothWarning(name))
+            Button("Open Sound Settings") { MacPrivacySettings.openSound() }
+        }
+    }
+}
+
 /// While a call is recorded: "I said the notice" (with the words to say in its label: one stop),
 /// the call playing from the speakers, and why the call's sound is not recorded, when it is not (with
 /// Try again, Open System Settings and, when offered, the microphone only). VoiceOver goes to the

@@ -1202,7 +1202,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
         foreach (['sec1', 'sec2', 'sec3', 'sec4'] as $sf) { $v = trim((string)($_POST[$sf] ?? '')); if ($v !== '') $raw .= "\n" . $v; }
         // 4.47.0: the text is a recording's, made on the website (the recorder posts here). Its details
         // are checked first; a call's text is labelled by speaker and the AI is told so, as in the apps.
-        $genRec = recording_web_posted($_POST);
+        // Only the recorder's own post (from_recording) is a recording's text. A note already drafted from a
+        // recording carries its details too, but what is in its form was typed here: Generate pressed again
+        // works as on any note, and the form keeps what was typed and the link to the recording.
+        $genRec = $noteIn('from_recording') === '1' ? recording_web_posted($_POST) : null;
         $genRecErr = null;
         if ($genRec !== null) {
             [$genRecVal, $genRecErr] = recording_input($genRec);
@@ -1228,7 +1231,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
                     . ($genRec !== null
                         // The recording's text is not a narrative for the note: it leaves the form and stays with the recording.
                         ? ' The text of the recording is not saved in the note; it stays with the recording in this browser.'
-                        : ' Your pasted notes are still in the narrative box and are saved after the sections under "Narrative" — clear that box if the sections already cover them.')
+                          . (($_POST['rec_shortened'] ?? '') === '1' ? ' ' . RECORDING_SHORTENED_MSG : '')
+                        : (recording_web_posted($_POST) !== null && trim($noteIn('body')) === '' ? '' : ' Your pasted notes are still in the narrative box and are saved after the sections under "Narrative" — clear that box if the sections already cover them.'))
                     . (!empty($g['updates_note']) ? ' ' . $g['updates_note'] : ''));
                 $genRecDrafted = $genRec !== null;
             } else flash($g['error'] . ($genRec !== null ? ' The recording and its text are still in this browser: open Recordings in this browser to try again.' : ''), 'error');

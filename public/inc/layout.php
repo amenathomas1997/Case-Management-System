@@ -337,11 +337,13 @@ if ($staffEn) $GLOBALS['PUBLIC_TRANSLATION'] = false;
         // 4.47.0: recordings made on the website are kept in the browser. Every staff page deletes
         // the ones past their days, and tells the browser when a note from one was just saved.
         // Also while recording is turned off: what was recorded before must still go when its days are up.
+        // Choosing Sign out deletes them all, asking first when one has no saved note (recording-signout.js).
         if (function_exists('recording_enabled')) {
             $recSaved = is_string($_SESSION['recording_saved'] ?? null) && preg_match('/^[0-9a-f-]{36}$/D', $_SESSION['recording_saved']) ? $_SESSION['recording_saved'] : '';
             unset($_SESSION['recording_saved']);
             ?>
 <script src="assets/recording-purge.js?v=<?= h(APP_VERSION) ?>" defer data-days="<?= (int)RECORDING_KEEP_DAYS ?>"<?= $recSaved !== '' ? ' data-saved="' . h($recSaved) . '"' : '' ?>></script>
+<script src="assets/recording-signout.js?v=<?= h(APP_VERSION) ?>" defer></script>
 <?php
         }
 ?>

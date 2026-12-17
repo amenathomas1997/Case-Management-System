@@ -5103,7 +5103,8 @@ switch ($action) {
         $res = recording_condense_part($text, $part, $parts, $client, $userId, $recMode);
         audit($userId, 'ai.draft', 'client', $cid, ($recMode === 'call' ? 'recording of a call' : 'session recording') . ' condensed, part ' . $part . ' of ' . $parts . api_via_suffix());
         if (!$res['ok']) fail($res['error'] !== '' ? api_ai_error($res['error']) : 'That part of the recording could not be condensed.');
-        out(['ok' => true, 'text' => $res['text']]);
+        // shortened (always sent): the part was cut to its share, so the note should be checked against the transcript.
+        out(['ok' => true, 'text' => $res['text'], 'shortened' => $res['shortened']]);
     }
 
     /* ---------- Per-track case notes (v2.62 parity) ---------- */

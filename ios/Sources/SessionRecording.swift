@@ -60,6 +60,8 @@ struct RecordingConsentReply: Decodable {
 struct CondensedPartReply: Decodable {
     let ok: Bool
     let text: String
+    /// The part had to be cut to fit (an older server does not say).
+    var shortened: Bool? = nil
 }
 
 // MARK: - Pure rules (compiled and run by tests/ios_api_regression.py)
@@ -113,7 +115,70 @@ enum RecordingRules {
     /// The app's own fixed phrases, taken out of a transcript if the microphone heard them (I-f).
     /// "This session is being recorded for case notes." stays: it documents the notice.
     static let ownPhrases = ["Recording paused. Choose Resume to go on.", "Recording paused. Choose Resume to go on",
-                             "Recording started.", "Recording started"]
+                             "Recording started.", "Recording started", noMicrophoneSound]
+
+    // MARK: After 4.47.1 (the recording audit)
+
+    /// The microphone watch, the same on every platform: its loudest moment stays below this part
+    /// of full scale for a minute of recording. An open microphone in a quiet room is above it; a
+    /// muted or dead one gives nothing.
+    static let microphoneQuietPeak: Float = 0.0005
+    static let microphoneQuietSeconds = 60
+    static let noMicrophoneSound = "No sound has come from the microphone for a minute. Check that it is not muted and that it is the right one."
+    /// Shown in the menu bar's menu and on the lock screen.
+    static let noMicrophoneSoundLine = "No sound from the microphone"
+
+    struct MicrophoneWatch: Equatable {
+        private(set) var quietSeconds = 0
+        private(set) var silent = false
+        /// Another stretch of `seconds` recorded, with its loudest moment. True: say it now (once
+        /// for each silence; sound clears it, and it can be said again after that).
+        mutating func recorded(seconds: Int, peak: Float) -> Bool {
+            if peak >= RecordingRules.microphoneQuietPeak {
+                quietSeconds = 0
+                silent = false
+                return false
+            }
+            quietSeconds += max(0, seconds)
+            guard !silent, quietSeconds >= RecordingRules.microphoneQuietSeconds else { return false }
+            silent = true
+            return true
+        }
+    }
+
+    static let noticeNotSpoken = "The notice was not spoken. Say it yourself."
+    static let pausedBySleep = "Recording paused because the Mac was asleep. Choose Resume to go on."
+    static let couldNotResume = "The recording could not go on. It is still paused. Check the microphone, then choose Resume again."
+    /// Part of a long transcript was cut to fit when it was condensed (the website's sentence).
+    static let shortenedNotice = "Part of this long recording was shortened to fit. Check the note against the recording's text."
+
+    /// The Mac's microphone (its default input), by name, in the consent question.
+    static func microphoneLine(_ name: String) -> String { "Microphone: \(name)." }
+    /// Opening a Bluetooth headset's own microphone puts the headset into its phone-call quality,
+    /// for every app, whichever app opens it.
+    static func isBluetooth(transport: UInt32) -> Bool {
+        ["blue", "blea"].contains { name in transport == name.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
+    }
+    static func bluetoothWarning(_ name: String) -> String {
+        "The microphone is \(name), a Bluetooth device. While its microphone is used, everything you hear in it, including the call and VoiceOver, drops to phone-call quality. To avoid that, choose another microphone in System Settings, Sound, Input."
+    }
+    /// Said when the microphone changed while recording.
+    static func microphoneChangedMessage(_ name: String, bluetooth: Bool) -> String {
+        "Now recording from \(name)." + (bluetooth ? " " + bluetoothWarning(name) : "")
+    }
+    /// Seconds between tries to start the microphone again after the sound device changed (10 in all).
+    static let microphoneRetryDelays = [0.5, 1, 1.5, 2, 2, 3]
+    /// Said when it came back only after some seconds: those are missing from the recording.
+    static let microphoneBack = "The microphone stopped for a few seconds because the sound device changed. It is recording again."
+
+    /// Recordings found cut short at launch: said and shown once.
+    static func cutShortMessage(count: Int, clientName: String, seconds: Int) -> String {
+        let place = Platform.onDevice("It is under Account, Recordings on this iPhone.")
+        if count == 1 {
+            return "Your recording\(clientName.isEmpty ? "" : " with \(clientName)") ended early because the app closed. \(durationWords(seconds).prefix(1).uppercased() + durationWords(seconds).dropFirst()) of it is kept. " + place
+        }
+        return "\(count) of your recordings ended early because the app closed. What was recorded is kept. " + place.replacingOccurrences(of: "It is", with: "They are")
+    }
 
     /// "YYYY-MM-DD HH:MM:SS" in the site's time zone, as add_note's recording fields take it.
     static func siteTimestamp(_ date: Date, zone: TimeZone) -> String {
@@ -579,9 +644,13 @@ struct RecordingMeta: Codable, Identifiable, Equatable {
     var finished: Bool?
     /// It was not stopped cleanly: the app closed while recording.
     var closedEarly: Bool?
+    /// false: found cut short at launch and its owner has not been told yet (nil: nothing to tell).
+    var closedEarlySaid: Bool? = nil
     /// Condensed parts (C1), kept for Try again: valid for the transcript with this SHA-256.
     var condensedKey: String?
     var condensedParts: [String]?
+    /// One of the kept parts was cut to fit.
+    var condensedShortened: Bool? = nil
     /// 4.42.0: how it was made on the Mac: "room" (the microphone) or "call" (the call's sound on
     /// channel 2, the microphone on channel 1); nil on the iPhone (the room). For a call, the name
     /// of the app its sound came from.
@@ -760,10 +829,21 @@ enum RecordingStore {
                 }
                 meta.finished = true
                 meta.closedEarly = true
+                meta.closedEarlySaid = false
                 save(meta)
             }
             if fm.fileExists(atPath: cafURL(id).path) || fm.fileExists(atPath: callURL(id).path) { convertWhenReady(id) }
         }
+    }
+
+    /// This account's recordings found cut short and not yet told, newest first; marked as told.
+    @MainActor static func takeCutShort(owner: Int) -> [RecordingMeta] {
+        let found = all(owner: owner).filter { $0.closedEarlySaid == false }
+        for var meta in found {
+            meta.closedEarlySaid = nil
+            save(meta)
+        }
+        return found
     }
 
     /// Conversions to AAC under way, by recording id.
@@ -1016,9 +1096,16 @@ enum RecordingStore {
     func record() -> Bool
     func pause()
     func stop()
+    /// The microphone's loudest moment (0 to 1) since this was last asked.
+    func takePeak() -> Float
 }
 
-extension AVAudioRecorder: SessionAudioSource {}
+extension AVAudioRecorder: SessionAudioSource {
+    func takePeak() -> Float {
+        updateMeters()
+        return pow(10, peakPower(forChannel: 0) / 20)
+    }
+}
 
 /// Records one session to 16 kHz mono 16-bit audio in a CAF file with AVAudioRecorder (converted
 /// to AAC once stopped). Pauses (never resumes by
@@ -1060,6 +1147,14 @@ extension AVAudioRecorder: SessionAudioSource {}
     var onStop: ((RecordingMeta, StopReason) -> Void)?
     /// Goes up when VoiceOver should go to the editor's Stop (the controls it was on went away).
     @Published private(set) var focusStopRequests = 0
+    /// No sound from the microphone for a minute (the panel shows it until sound is heard).
+    @Published private(set) var microphoneSilent = false
+    private var microphoneWatch = RecordingRules.MicrophoneWatch()
+    private var watchedSeconds = 0
+    /// Why it is paused, or why Resume did not work, shown on the panel until it goes on.
+    @Published private(set) var pausedNote: String?
+    /// The app was to say the notice and could not (the panel says so).
+    @Published private(set) var noticeNotSpoken = false
 
     var activeId: String? { phase == .idle || phase == .stopped ? nil : meta?.id }
     var isActive: Bool { phase == .notice || phase == .recording || phase == .paused }
@@ -1095,7 +1190,10 @@ extension AVAudioRecorder: SessionAudioSource {}
     /// The call's extras (the notice, problems) are shown.
     var showsCallExtras: Bool { isActive && startedAsCall }
     /// Shown in the menu bar's menu and on the lock screen while the call's sound is not recorded.
-    var callStatusLine: String? { callIssue == nil ? nil : RecordingRules.callStatusLine }
+    var callStatusLine: String? {
+        let lines = [callIssue == nil ? nil : RecordingRules.callStatusLine, microphoneSilent ? RecordingRules.noMicrophoneSoundLine : nil].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: ". ")
+    }
     #endif
 
     /// The recorder a case-note editor uses: its own on the iPhone (as before); on the Mac the
@@ -1137,28 +1235,43 @@ extension AVAudioRecorder: SessionAudioSource {}
         #endif
         lastSavedMinute = 0
         saidLimitWarning = false
+        microphoneWatch = RecordingRules.MicrophoneWatch()
+        microphoneSilent = false
+        watchedSeconds = 0
+        pausedNote = nil
+        noticeNotSpoken = false
+        interrupted = false
+        pausedByInterruption = false
+        pausedSaid = false
         wallBefore = 0
         segmentStart = nil
         SessionRecorder.current = self
         watchSession()
         phase = .notice
         if spokenNotice {
+            // Yes only once it has really been said to the end (noticeFinished).
+            meta?.spokenNotice = false
             let u = AVSpeechUtterance(string: "This session is being recorded for case notes.")
             u.voice = AVSpeechSynthesisVoice(language: RecordingRules.speechLocale(preferred: Locale.preferredLanguages))
             synth.speak(u)
             // Never stuck on the notice if the synthesizer does not report back.
             noticeFallback = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
-                if self?.phase == .notice, self?.pending == nil { self?.prepareRecorder() }
+                self?.noticeFinished(spoken: false)
             }
         } else {
             prepareRecorder()
         }
     }
 
-    fileprivate func noticeFinished() {
+    fileprivate func noticeFinished(spoken: Bool) {
+        guard phase == .notice, pending == nil, recorder == nil else { return }
         noticeFallback?.cancel()
-        if phase == .notice, pending == nil, recorder == nil { prepareRecorder() }
+        meta?.spokenNotice = spoken
+        noticeNotSpoken = !spoken
+        // Not left to start late, over the recording.
+        if !spoken { synth.stopSpeaking(at: .immediate) }
+        prepareRecorder()
     }
 
     /// The recorder is made, then "Recording started" is said, and only then does it record, so
@@ -1220,6 +1333,7 @@ extension AVAudioRecorder: SessionAudioSource {}
         let url = dir.appendingPathComponent(current.id + "." + RecordingStore.audioExtension)
         guard let r = try? AVAudioRecorder(url: url, settings: RecordingStore.recordSettings), r.prepareToRecord() else { return nil }
         r.delegate = self
+        r.isMeteringEnabled = true
         return r
     }
 
@@ -1244,6 +1358,7 @@ extension AVAudioRecorder: SessionAudioSource {}
         startedCount += 1
         startTimer()
         if !A11y.isVoiceOverRunning { announce("Recording started") }
+        if noticeNotSpoken { announceQueued(RecordingRules.noticeNotSpoken) }
         #if os(macOS)
         activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated], reason: "Recording a session")
         if current.isCall {
@@ -1264,19 +1379,23 @@ extension AVAudioRecorder: SessionAudioSource {}
 
     func resume() {
         guard phase == .paused, let recorder else { return }
+        var ready = true
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // Refused while a phone call has the microphone.
+        ready = (try? AVAudioSession.sharedInstance().setActive(true)) != nil
         #endif
-        interrupted = false
-        pausedByInterruption = false
-        if recorder.record() {
+        if ready && recorder.record() {
+            interrupted = false
+            pausedByInterruption = false
+            pausedNote = nil
             segmentStart = Date()
             phase = .recording
         } else {
-            #if os(macOS)
-            // CH3: still paused (nothing is recorded while Paused shows).
-            announce("The recording could not go on. It is still paused. Check the microphone, then choose Resume again.")
-            #endif
+            // CH3: still paused (nothing is recorded while Paused shows), and said on every
+            // device. Still during a call: "Recording paused" is said again once it has ended.
+            if interrupted { pausedSaid = false }
+            pausedNote = RecordingRules.couldNotResume
+            announce(RecordingRules.couldNotResume)
         }
     }
 
@@ -1479,6 +1598,7 @@ extension AVAudioRecorder: SessionAudioSource {}
         guard recorder != nil, phase == .recording else { return }
         let now = seconds
         if clock.seconds != now { clock.seconds = now }
+        watchMicrophone(now)
         if now >= RecordingRules.maxSeconds { finish(.limit); return }
         if now >= RecordingRules.limitWarningSeconds, !saidLimitWarning {
             // Once, after whatever VoiceOver is saying; the panel shows the same from now on.
@@ -1494,8 +1614,20 @@ extension AVAudioRecorder: SessionAudioSource {}
         }
     }
 
+    /// A muted or dead microphone: said once and shown, until sound is heard again.
+    private func watchMicrophone(_ now: Int) {
+        guard let recorder, now > watchedSeconds else { return }
+        let sayIt = microphoneWatch.recorded(seconds: now - watchedSeconds, peak: recorder.takePeak())
+        watchedSeconds = now
+        if microphoneSilent != microphoneWatch.silent { microphoneSilent = microphoneWatch.silent }
+        if sayIt { announceQueued(RecordingRules.noMicrophoneSound) }
+    }
+
     private func endSession() {
         timer?.invalidate(); timer = nil
+        microphoneSilent = false
+        pausedNote = nil
+        noticeNotSpoken = false
         #if os(macOS)
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
@@ -1550,17 +1682,23 @@ extension AVAudioRecorder: SessionAudioSource {}
     }
 
     #if os(macOS)
+    /// The Mac sleeps (a closed lid): the recording pauses, and stays paused when it wakes until
+    /// Resume is chosen, as after a call on the iPhone: who is in the room may have changed.
     private func wentToSleep() {
-        guard phase == .recording, !asleep else { return }
+        guard phase == .recording || phase == .notice, !asleep else { return }
         asleep = true
-        endSegment()
-        saveDuration()
+        if phase == .recording { pause() }
     }
 
     private func wokeUp() {
         guard asleep else { return }
         asleep = false
-        if phase == .recording { segmentStart = Date() }
+        // It had not begun yet: it does not begin now.
+        if phase == .notice { finish(.staff); return }
+        if phase == .recording { pause() }
+        guard phase == .paused else { return }
+        pausedNote = RecordingRules.pausedBySleep
+        announceQueued(RecordingRules.pausedBySleep)
     }
     #endif
 
@@ -1642,10 +1780,10 @@ extension SessionRecorder: AVAudioRecorderDelegate {
 
 extension SessionRecorder: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.noticeFinished() }
+        Task { @MainActor in self.noticeFinished(spoken: true) }
     }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.noticeFinished() }
+        Task { @MainActor in self.noticeFinished(spoken: false) }
     }
 }
 
@@ -2111,6 +2249,10 @@ struct RecordingPanel: View {
             Text("\(paused ? "Paused" : "Recording") \(RecordingRules.clock(clock.seconds))")
                 .font(.title3.monospacedDigit())
                 .accessibilityLabel(RecordingRules.elapsedLabel(clock.seconds, paused: paused))
+            // Each said once when it happens; shown for as long as it is so.
+            if paused, let note = recorder.pausedNote { Text(note) }
+            if recorder.microphoneSilent { Text(RecordingRules.noMicrophoneSound) }
+            if recorder.noticeNotSpoken { Text(RecordingRules.noticeNotSpoken) }
             // 4.45.0 (IP11): the 6-hour limit, shown for the last 10 minutes (said once then).
             if let notice = RecordingRules.limitNotice(clock.seconds) {
                 Label(notice, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
@@ -2128,6 +2270,14 @@ struct RecordingPanel: View {
 /// Says `message` after whatever VoiceOver is saying now, instead of cutting it off.
 @MainActor func announceQueued(_ message: String) {
     A11y.announce(message, queued: true)
+}
+
+/// Open while a recording is being started (the wait for recording_consent); closed by Cancel and
+/// by the form going away. An object, so it can be read after the form has gone.
+@MainActor final class RecordingStartGate {
+    private(set) var isOpen = false
+    func open() { isOpen = true }
+    func close() { isOpen = false }
 }
 
 /// The first of two answers (recording_consent's reply, or 5 seconds passing).

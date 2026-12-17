@@ -448,6 +448,11 @@ class Api(context: Context) {
         scope.launch { checkRefusedSession() }
     }
 
+    /** Recordings past the days they are kept are deleted, at each return to the app (as at its start and when their list opens). */
+    fun purgeOldRecordings() {
+        scope.launch(Dispatchers.IO) { try { recordings.purgeExpired(System.currentTimeMillis(), recordingKeepDays, SessionRecorder.meta?.id) } catch (e: Exception) { } }
+    }
+
     /* ---------- The server ---------- */
 
     /** A build that names its server always uses it; the sign-in choice is only for builds without one. */

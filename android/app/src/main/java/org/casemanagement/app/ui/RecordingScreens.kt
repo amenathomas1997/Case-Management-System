@@ -1,6 +1,7 @@
 package org.casemanagement.app.ui
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,6 +32,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.casemanagement.app.Api
 import org.casemanagement.app.ApiException
+import org.casemanagement.app.CondensedParts
 import org.casemanagement.app.OnDeviceSpeech
 import org.casemanagement.app.RecordingMeta
 import org.casemanagement.app.RecordingPlayer
@@ -38,6 +40,7 @@ import org.casemanagement.app.RecordingRules
 import org.casemanagement.app.RecordingService
 import org.casemanagement.app.SessionRecorder
 import org.casemanagement.app.SpeechCheck
+import org.casemanagement.app.StartGate
 import org.casemanagement.app.Transcriptions
 import org.json.JSONObject
 
@@ -56,6 +59,8 @@ object RecordingHandoff {
 
 /** The rough notes box is kept in the recording's own encrypted file, not the saved screen state, when it holds a long transcript. */
 const val ROUGH_STATE_LIMIT = 40_000
+/** Longer than this never goes in the saved screen state: Android ends an app whose state is too large. */
+const val ROUGH_STATE_MOST = 150_000
 const val ROUGH_KEPT_WITH_RECORDING = "\u0000kept-with-recording"
 
 const val RECORDING_BUSY = "Another session is being recorded. Stop that recording first."
@@ -67,38 +72,43 @@ const val RECORDINGS_TITLE = "Recordings on this phone"
 fun recordedLine(meta: RecordingMeta): String =
     "Recorded ${whenText(meta.recordedAt)}, ${RecordingRules.durationWords(meta.durationSeconds)}. The recording stays on this phone."
 
+fun playFailed(client: String, whenWords: String): String = "The recording of $client, $whenWords, could not be played to its end. It is still kept on this phone."
+
 fun recordingsAbout(keepDays: Int): String =
     "Recordings stay on this phone, encrypted. They are never sent anywhere and are not in the phone's backups. Each is deleted ${RecordingRules.keepDays(keepDays)} days after it was made, and all of them when you sign out."
 
 /**
  * A long transcript goes to the AI in condensed parts first (ai_condense_transcript), as the iPhone
  * app and the server's own limits; parts already condensed are kept with the recording, so a
- * failure half way does not start again. Only this text is ever sent: never the sound.
+ * failure half way does not start again, with whether the server shortened any of them. Only this text is ever sent: never the sound.
  */
-suspend fun condensedForNote(api: Api, clientId: Int, recordingId: String, text: String, status: (String) -> Unit): String {
-    if (!RecordingRules.needsCondensing(text)) return text
+suspend fun condensedForNote(api: Api, clientId: Int, recordingId: String, text: String, status: (String) -> Unit): CondensedParts {
+    if (!RecordingRules.needsCondensing(text)) return CondensedParts(listOf(text), false)
     val parts = RecordingRules.splitTranscript(text)
     if (parts.size > RecordingRules.MAX_CONDENSE_PARTS) throw ApiException(RecordingRules.TOO_LONG)
     val key = RecordingRules.transcriptKey(text)
-    var done = api.recordings.load(recordingId)?.takeIf { it.condensedKey == key }?.condensedParts ?: emptyList()
-    for (i in done.size until parts.size) {
+    var done = withContext(Dispatchers.IO) { api.recordings.load(recordingId) }?.takeIf { it.condensedKey == key }
+        ?.let { CondensedParts(it.condensedParts, it.condensedShortened) } ?: CondensedParts(emptyList(), false)
+    for (i in done.parts.size until parts.size) {
         status(RecordingRules.condensingStatus(i + 1, parts.size))
         val r = api.call("ai_condense_transcript", body = JSONObject().put("client_id", clientId).put("part", i + 1).put("parts", parts.size).put("text", parts[i]))
-        done = done + r.optString("text")
+        done = done.plus(r)
         val kept = done
-        api.recordings.update(recordingId) { it.copy(condensedKey = key, condensedParts = kept) }
+        // Not written (a full phone): only this part is asked for again next time.
+        withContext(Dispatchers.IO) { api.recordings.update(recordingId) { it.copy(condensedKey = key, condensedParts = kept.parts, condensedShortened = kept.shortened) } }
     }
-    return done.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
+    return done
 }
 
 /**
  * "Session recording" on a new case note: Record session, the consent confirmed every time, the
  * recording's panel (time, Pause, Stop), then the recording turned into text on this phone and put
- * in the rough notes box for Generate structured note. [recordingId] is the note's recording.
+ * in the rough notes box for Generate structured note. [recordingId] is the note's recording;
+ * [notice] what the form's notice says now.
  */
 @Composable
 fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, recordingId: String?, onRecordingId: (String?) -> Unit,
-                     rough: () -> String, onRough: (String) -> Unit, onError: (String?) -> Unit, onNotice: (String?) -> Unit) {
+                     rough: () -> String, onRough: (String) -> Unit, onError: (String?) -> Unit, notice: () -> String?, onNotice: (String?) -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -108,7 +118,12 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
     var asking by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    var starting by remember { mutableStateOf(false) }
+    // The phone's check, before the consent question: it goes on after the phone is turned.
+    var checking by rememberSaveable { mutableStateOf(false) }
+    // This form, for a start that waits for the consent record ([RecordingStarts]): the same form after the phone is turned.
+    val form = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val started = RecordingStarts.result
+    val starting = RecordingStarts.form == form || started?.form == form
     // Read again when the recording or its text changes.
     var version by remember { mutableIntStateOf(0) }
     val active = SessionRecorder.meta
@@ -117,12 +132,27 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
     // until it is read nothing of the recording is offered, so no button shows and then changes.
     var readMeta by remember { mutableStateOf<RecordingMeta?>(null) }
     var metaRead by remember { mutableStateOf(recordingId == null) }
-    LaunchedEffect(recordingId, version, mine) {
+    val turning = Transcriptions.runningId == recordingId
+    LaunchedEffect(recordingId, version, mine, turning) {
         readMeta = recordingId?.let { id -> withContext(Dispatchers.IO) { api.recordings.load(id) } }
         metaRead = true
     }
     val meta = readMeta?.takeIf { it.id == recordingId }
-    // 4.45.0: while this panel is on screen it says its own recording's stop, and a pause the phone made, itself.
+    /** Says [text] once, in the form's notice; words already there are no change to a screen reader, so they are said by the status line. */
+    fun say(text: String) { if (notice() == text) announce(view, text) else onNotice(text) }
+    fun put(o: org.casemanagement.app.TranscriptOutcome, box: String) {
+        onRough(box)
+        edits?.dirty = true
+        val kept = Transcriptions.placed(api.recordings, o.id, o.text)
+        scope.launch { kept.join(); version++ }
+        say(o.message)
+    }
+    /** Puts a recording's text in the rough notes box and says so; asks first when its earlier text there was edited. */
+    fun place(o: org.casemanagement.app.TranscriptOutcome) {
+        val box = RecordingRules.placing(o.text, rough(), o.earlier)
+        if (box == null) Transcriptions.asking = o else put(o, box)
+    }
+    // 4.45.0: while this panel is on screen it says its own recording's stop itself.
     androidx.compose.runtime.DisposableEffect(recordingId) {
         SessionRecorder.panelFor = recordingId
         onDispose { if (SessionRecorder.panelFor == recordingId) SessionRecorder.panelFor = null }
@@ -151,24 +181,66 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
         if (s.reason == org.casemanagement.app.StopReason.STAFF) onNotice(s.message) else onError(s.message)
         Transcriptions.start(context, api.recordings, s.id)
     }
-    // Turned into text (or not): said once; the text goes into the rough notes box, after anything typed there.
+    // Turned into text (or not): said once; the text goes into the rough notes box, after anything typed there or in
+    // place of its earlier text. The outcome brings the text with it and nothing here waits, so clearing the outcome
+    // (this effect's own key) can never cut it off before the text is in the box.
     val outcome = Transcriptions.outcome
     LaunchedEffect(outcome) {
         val o = outcome ?: return@LaunchedEffect
         if (o.id != recordingId) return@LaunchedEffect
-        Transcriptions.outcome = null
-        version++
         // 4.45.0 (W2-4): the wait leaves the status line now that it is over.
         Spoken.over(RecordingRules.TURNING)
-        if (!o.ok) { onError(o.message); return@LaunchedEffect }
-        val text = withContext(Dispatchers.IO) { api.recordings.load(o.id) }?.transcript ?: ""
-        onRough(RecordingRules.appending(text, rough()))
-        edits?.dirty = true
-        onNotice(o.message)
+        if (o.ok) place(o) else onError(o.message)
+        version++
+        Transcriptions.outcome = null
     }
-    // A pause the phone made (a call took the microphone) is said once.
-    val pausedWhy = SessionRecorder.pausedWhy
-    LaunchedEffect(pausedWhy, mine) { if (mine && pausedWhy != null) onNotice(pausedWhy) }
+    Transcriptions.asking?.takeIf { it.id == recordingId }?.let { o ->
+        // Confirm closes before it does what was chosen, so which it was is known a moment after it has closed.
+        val replaced = remember(o) { booleanArrayOf(false) }
+        Confirm(RecordingRules.REPLACE_TITLE, RecordingRules.REPLACE_TEXT, RecordingRules.REPLACE_YES, { replaced[0] = true; put(o, o.text.trim()) }, {
+            Transcriptions.asking = null
+            scope.launch { if (!replaced[0]) say(RecordingRules.NOT_REPLACED) }
+        })
+    }
+
+    // The start that waited for the consent record: it follows this form (turned, left), and how it ended comes back here.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(form, lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) RecordingStarts.onScreen(form, true)
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) RecordingStarts.onScreen(form, false)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); RecordingStarts.gone(form, turned = context.findActivity()?.isChangingConfigurations == true) }
+    }
+    LaunchedEffect(started) {
+        val r = started ?: return@LaunchedEffect
+        if (r.form != form) return@LaunchedEffect
+        if (r.recordingId != null) { onRecordingId(r.recordingId); edits?.dirty = true } else onError(r.error)
+        RecordingStarts.result = null
+    }
+    // Back during that wait: nothing will be recorded; then Back does what it does on this form.
+    val back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    var goingBack by remember { mutableStateOf(false) }
+    BackHandler(enabled = RecordingStarts.form == form) { RecordingStarts.leave(form); goingBack = true }
+    LaunchedEffect(goingBack) { if (goingBack) { back?.onBackPressed(); goingBack = false } }
+
+    LaunchedEffect(checking) {
+        if (!checking) return@LaunchedEffect
+        // On this phone or not at all: a phone that cannot turn speech into text itself cannot record.
+        when (val can = OnDeviceSpeech.check(context)) {
+            SpeechCheck.Cannot -> onError(RecordingRules.CANNOT)
+            is SpeechCheck.NeedsModel -> onError(OnDeviceSpeech.needsModelMessage(can.language))
+            is SpeechCheck.Ready -> {
+                val needsNotifications = Build.VERSION.SDK_INT >= 33 &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                    !api.store.bool("recordingAskedNotifications")
+                // The phone's own question comes only now, after the app has said why.
+                if (!RecordingService.microphoneAllowed(context) || needsNotifications) explaining = true else asking = true
+            }
+        }
+        checking = false
+    }
 
     when {
         mine -> {
@@ -183,6 +255,10 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
             // 4.45.0: the spoken notice was asked for and the phone could not say it: said once by the recording itself
             // (RecordingNews, or a notification when the app is away), and here in words for as long as it records.
             SpokenNoticeNotPlayed(recordingId)
+            MicrophoneSilent(recordingId)
+            // Why the phone paused it, for as long as it is paused: said once each time by RecordingNews, gone on Resume.
+            val pausedWhy = SessionRecorder.pausedWhy
+            if (paused && pausedWhy != null) Text(pausedWhy, modifier = Modifier.oneStopWith(pausedWhy))
             // 4.45.0: "Recording paused…" and "Recording again." are said once by the recording itself (RecordingNews), wherever it is paused from.
             SecondaryButton(if (paused) "Resume recording" else "Pause recording") {
                 if (paused) RecordingService.resume(context) else RecordingService.pause(context)
@@ -199,23 +275,32 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
                     val percent = Transcriptions.percent
                     Text(RecordingRules.TURNING, modifier = Modifier.semantics { contentDescription = RecordingRules.TURNING + " $percent percent done." })
                     SecondaryButton("Stop turning into text") {
-                        Transcriptions.cancel(); version++
+                        Transcriptions.cancel()
                         Spoken.over(RecordingRules.TURNING)
-                        val said = "Stopped. The recording is kept; choose Turn the recording into text to start again."
-                        onNotice(said)
+                        scope.launch {
+                            val now = withContext(Dispatchers.IO) { api.recordings.load(meta.id) }
+                            version++
+                            say(RecordingRules.stoppedTurning(now))
+                        }
                     }
                 }
                 Transcriptions.runningId != null -> Text("Another recording is being turned into text. This one can be done when that has finished.")
-                else -> SecondaryButton(if (meta.transcriptComplete) "Turn the whole recording into text again" else "Turn the recording into text") {
-                    onError(null)
-                    Transcriptions.start(context, api.recordings, meta.id)
-                    announce(view, RecordingRules.TURNING)
+                else -> {
+                    val turn = { again: Boolean ->
+                        onError(null); onNotice(null)
+                        Transcriptions.start(context, api.recordings, meta.id, again)
+                        announce(view, RecordingRules.TURNING)
+                    }
+                    if (meta.canGoOn && meta.transcriptPartial) SecondaryButton(RecordingRules.TURN_REST) { turn(false) }
+                    if (meta.transcriptComplete || meta.transcriptPartial) SecondaryButton(RecordingRules.TURN_AGAIN) { turn(true) }
+                    else SecondaryButton(RecordingRules.TURN_INTO_TEXT) { turn(false) }
                 }
             }
-            if (Transcriptions.runningId != meta.id && !meta.transcript.isNullOrBlank() && rough().isBlank()) {
-                SecondaryButton("Put the recording's text in the rough notes box") {
-                    onRough(meta.transcript); edits?.dirty = true
-                    onNotice(RecordingRules.NOW_TEXT)
+            // Part of a recording's text is never offered as if it were all of it.
+            if (Transcriptions.runningId != meta.id && RecordingRules.offersText(meta, rough())) {
+                SecondaryButton(if (meta.transcriptPartial) RecordingRules.PUT_PART_TEXT else RecordingRules.PUT_TEXT) {
+                    place(org.casemanagement.app.TranscriptOutcome(meta.id, true, if (meta.transcriptPartial) RecordingRules.NOW_PART_TEXT else RecordingRules.NOW_TEXT,
+                        meta.transcript.orEmpty(), listOfNotNull(meta.boxTranscript)))
                 }
             }
             SecondaryButton("Delete this recording") { deleting = true }
@@ -230,30 +315,14 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
         }
         !metaRead -> Text("Reading the recording…")
         else -> {
-            SecondaryButton(if (starting) "Checking this phone…" else RecordingRules.recordLabel(reader)) {
-                if (starting) return@SecondaryButton
+            SecondaryButton(if (checking) "Checking this phone…" else if (starting) "Starting the recording…" else RecordingRules.recordLabel(reader)) {
+                if (checking || starting) return@SecondaryButton
                 onError(null)
                 if (SessionRecorder.meta != null) { onError(RECORDING_BUSY); return@SecondaryButton }
                 // As the iPhone needs a passcode: no recording is kept on a phone without a screen lock.
                 if (!api.store.phoneCanKeepClientData) { onError(RecordingRules.NO_SCREEN_LOCK); return@SecondaryButton }
                 if (!RecordingRules.enoughToStart(api.recordings.availableBytes())) { onError("Recording: " + RecordingRules.NO_SPACE); return@SecondaryButton }
-                starting = true
-                scope.launch {
-                    try {
-                        // On this phone or not at all: a phone that cannot turn speech into text itself cannot record.
-                        when (val can = OnDeviceSpeech.check(context)) {
-                            SpeechCheck.Cannot -> onError(RecordingRules.CANNOT)
-                            is SpeechCheck.NeedsModel -> onError(OnDeviceSpeech.needsModelMessage(can.language))
-                            is SpeechCheck.Ready -> {
-                                val needsNotifications = Build.VERSION.SDK_INT >= 33 &&
-                                    androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
-                                    !api.store.bool("recordingAskedNotifications")
-                                // The phone's own question comes only now, after the app has said why.
-                                if (!RecordingService.microphoneAllowed(context) || needsNotifications) explaining = true else asking = true
-                            }
-                        }
-                    } finally { starting = false }
-                }
+                checking = true
             }
         }
     }
@@ -263,9 +332,49 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
     }, { explaining = false })
     // Consent, confirmed every time, before anything is recorded.
     if (asking) Confirm(RecordingRules.consentTitle(clientName), RecordingRules.consentText(api.recordingKeepDays), RecordingRules.CONSENT_YES, {
-        if (starting) return@Confirm
-        starting = true
-        scope.launch {
+        if (!starting) RecordingStarts.begin(context, api, form, clientId, clientName, trackId, sessionId)
+    }, { asking = false })
+}
+
+/** How a start ended, for its form: the recording being made, or why there is none. */
+class RecordingStart(val form: String, val recordingId: String?, val error: String? = null)
+
+/**
+ * The one start under way, from "Everyone agreed, record" until the recording is made. It is held
+ * here, not by the form's screen, so turning the phone while the consent record is waited for does
+ * not lose it; and it is tied to its form ([StartGate]): once the person has left the form nothing
+ * starts, because a recording with no Stop on the screen must never be made.
+ */
+object RecordingStarts {
+    /** The form whose start is under way. */
+    var form by mutableStateOf<String?>(null)
+        private set
+    var result by mutableStateOf<RecordingStart?>(null)
+    private var gate = StartGate()
+
+    fun onScreen(of: String, now: Boolean) { if (form == of) gate.onScreen(now) }
+    fun gone(of: String, turned: Boolean) {
+        if (result?.form == of && !turned) result = null
+        if (form != of) return
+        gate.gone(turned)
+        if (!turned) leave(of)
+    }
+
+    /** The person left the form: nothing starts, and that is said once. */
+    fun leave(of: String) {
+        if (form != of) return
+        gate.leave(); form = null
+        announce(null, RecordingRules.NOT_STARTED_LEFT)
+    }
+
+    fun begin(from: Context, api: Api, of: String, clientId: Int, clientName: String, trackId: Int, sessionId: Int) {
+        if (form != null) return
+        val context = from.applicationContext
+        val mine = StartGate()
+        gate = mine; form = of; result = null
+        val owner = api.userId; val server = api.base
+        fun ended(recordingId: String?, error: String? = null) { if (gate === mine && form == of) { form = null; result = RecordingStart(of, recordingId, error) } }
+        consentScope.launch {
             try {
                 val zone = api.serverZone
                 val local = RecordingRules.siteTimestamp(System.currentTimeMillis(), zone)
@@ -277,17 +386,25 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
                 val sent = consentScope.async { try { Result.success(api.call("recording_consent", body = body)) } catch (e: ApiException) { Result.failure(e) } }
                 val answer = withTimeoutOrNull(RecordingRules.CONSENT_WAIT_MS) { sent.await() }
                 val refusal = answer?.exceptionOrNull() as? ApiException
-                if (refusal != null && (RecordingRules.consentRefuses(refusal.status) || refusal.status == 401)) { onError(refusal.message); return@launch }
+                if (refusal != null && (RecordingRules.consentRefuses(refusal.status) || refusal.status == 401)) { ended(null, refusal.message); return@launch }
+                // The form must be on the screen now. A phone being turned is waited for a moment; a form that was left starts nothing.
+                fun gateNow() = mine.answer(org.casemanagement.app.AppFront.staffHere)
+                withTimeoutOrNull(RecordingRules.FORM_WAIT_MS) { while (gateNow() == StartGate.Answer.WAIT) kotlinx.coroutines.delay(50) }
+                when (gateNow()) {
+                    StartGate.Answer.NEVER -> return@launch
+                    StartGate.Answer.WAIT -> { ended(null, RecordingRules.NOT_STARTED_AWAY); return@launch }
+                    StartGate.Answer.GO -> { }
+                }
+                if (api.userId != owner || api.base != server) { ended(null); return@launch }
                 val startedAt = System.currentTimeMillis()
                 val recordedAt = RecordingRules.siteTimestamp(startedAt, zone)
-                val made = RecordingMeta(RecordingMeta.newId(), api.userId, api.base, clientId, clientName, trackId.takeIf { it > 0 }, sessionId.takeIf { it > 0 },
+                val made = RecordingMeta(RecordingMeta.newId(), owner, server, clientId, clientName, trackId.takeIf { it > 0 }, sessionId.takeIf { it > 0 },
                     recordedAt, startedAt, consentConfirmedAt = RecordingRules.consentTime(answer?.getOrNull()?.optString("confirmed_at"), local, recordedAt),
                     soundKey = RecordingMeta.newSoundKey())
                 val spoken = api.recording?.spokenNotice == true
                 val noticesBefore = SessionRecorder.noticeEnded
-                if (!RecordingService.start(context, api.recordings, made, spoken)) { onError(RECORDING_NOT_STARTED); return@launch }
-                onRecordingId(made.id)
-                edits?.dirty = true
+                if (!RecordingService.start(context, api.recordings, made, spoken)) { ended(null, RECORDING_NOT_STARTED); return@launch }
+                ended(made.id)
                 // 4.45.0: with the spoken notice on, the phone's own voice says "This session is being recorded…" for the
                 // client; a screen reader is told "Recording started." only when that voice has ended (or after 8 seconds),
                 // so the two do not talk over each other.
@@ -297,11 +414,11 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
                     }
                     // 4.45.0: when the phone could not say the notice, what is said instead is that, with what to do
                     // (RecordingRules.NOTICE_NOT_SPOKEN, said once by the recording itself): it ends "The recording has started."
-                    if (SessionRecorder.meta?.id == made.id && SessionRecorder.noticeNotSpoken != made.id) announce(view, RecordingRules.STARTED)
+                    if (SessionRecorder.meta?.id == made.id && SessionRecorder.noticeNotSpoken != made.id) announce(null, RecordingRules.STARTED)
                 }
-            } finally { starting = false }
+            } finally { if (gate === mine && form == of) form = null }
         }
-    }, { asking = false })
+    }
 }
 
 /** The note form for a recording: its client, and its track and session when it has them. */
@@ -319,6 +436,7 @@ fun RecordingBar() {
     // 4.45.0 (W2-6): in its last ten minutes the bar says so too, until the recording ends (the same stop, not a live region).
     Text(RecordingRules.barText(SessionRecorder.paused, SessionRecorder.seconds))
     SpokenNoticeNotPlayed(recording.id)
+    MicrophoneSilent(recording.id)
     // 4.45.0: a paused recording can be taken up again from here too (a call paused it while another screen was open).
     if (SessionRecorder.paused) SecondaryButton("Resume recording") { RecordingService.resume(context) }
     SecondaryButton("Stop recording") { RecordingService.stop(context) }
@@ -336,6 +454,13 @@ fun SpokenNoticeNotPlayed(recordingId: String?) {
     if (recordingId == null || SessionRecorder.noticeNotSpoken != recordingId) return
     Text(RecordingRules.NOTICE_NOT_SPOKEN, color = androidx.compose.material3.MaterialTheme.colorScheme.error,
         modifier = Modifier.oneStopWith(RecordingRules.NOTICE_NOT_SPOKEN))
+}
+
+/** The microphone gives nothing (muted, or the wrong one): in words for as long as that is so; said once by the recording itself, as above. */
+@Composable
+fun MicrophoneSilent(recordingId: String?) {
+    if (recordingId == null || SessionRecorder.micSilent != recordingId) return
+    Text(RecordingRules.MIC_SILENT, color = androidx.compose.material3.MaterialTheme.colorScheme.error, modifier = Modifier.oneStopWith(RecordingRules.MIC_SILENT))
 }
 
 /**
@@ -376,6 +501,8 @@ fun RecordingsScreen(api: Api, nav: NavHostController) {
     var version by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<RecordingMeta?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // The recording that could not be played: said once, without moving the person (it can come long after Play was chosen), by its Play button.
+    var notPlayed by remember { mutableStateOf<String?>(null) }
     val recordingNow = SessionRecorder.meta?.id
     val turning = Transcriptions.runningId
     // 4.45.0: read off the main thread (each recording's details are opened with the phone's Keystore).
@@ -404,6 +531,8 @@ fun RecordingsScreen(api: Api, nav: NavHostController) {
         val items = items ?: run { Loading("recordings"); return@Page }
         if (items.isEmpty()) Text("There are no recordings on this phone.")
         val now = System.currentTimeMillis()
+        val failed = RecordingPlayer.failedId
+        LaunchedEffect(failed) { if (failed != null) { notPlayed = failed; RecordingPlayer.failedId = null } }
         items.forEach { m ->
             val whenWords = whenText(m.recordedAt)
             val which = "${m.clientName.ifBlank { "client ${m.clientId}" }}, $whenWords"
@@ -411,8 +540,10 @@ fun RecordingsScreen(api: Api, nav: NavHostController) {
             Text(RecordingRules.summary(m, now, api.recordingKeepDays, whenWords))
             val playing = RecordingPlayer.playingId == m.id
             SecondaryButton(if (playing) "Stop playing: $which" else "Play: $which") {
+                notPlayed = null
                 if (playing) RecordingPlayer.stop() else RecordingPlayer.play(api.recordings, m)
             }
+            if (notPlayed == m.id) ErrorText(playFailed(m.clientName.ifBlank { "client ${m.clientId}" }, whenWords), takeFocus = false)
             if (!m.noteSaved && api.recordingAllowed) SecondaryButton("Write the note: $which") {
                 RecordingPlayer.stop()
                 RecordingHandoff.give(m.id)

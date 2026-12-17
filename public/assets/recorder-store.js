@@ -42,12 +42,16 @@
     return new Promise((resolve, reject) => { req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
   }
 
-  /** This person's key in this browser, made the first time it is needed. It cannot be exported. */
+  /**
+   * This person's key in this browser. It cannot be exported. Only a new recording makes one: for
+   * anything else a missing key means the recordings were deleted (signing out), and none is left behind.
+   */
   const keyCache = new Map();
-  async function key(userId) {
+  async function key(userId, make) {
     if (keyCache.has(userId)) return keyCache.get(userId);
     const db = await open();
     let row = await ask(db.transaction('keys').objectStore('keys').get(userId));
+    if (!row && !make) throw deleted();
     if (!row) {
       const made = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
       const tx = db.transaction('keys', 'readwrite');
@@ -62,32 +66,49 @@
     return row.key;
   }
 
-  async function seal(userId, bytes) {
+  /** Read the keys from the store again: signing out deletes them, and a new recording needs a key that is kept. */
+  function forgetKeys() { keyCache.clear(); }
+
+  async function seal(userId, bytes, make) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, await key(userId), bytes);
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, await key(userId, make), bytes);
     return { iv: iv, data: data };
   }
   async function unseal(userId, sealed) {
     return crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.iv }, await key(userId), sealed.data);
   }
-  async function sealText(userId, value) { return seal(userId, new TextEncoder().encode(JSON.stringify(value))); }
+  async function sealText(userId, value, make) { return seal(userId, new TextEncoder().encode(JSON.stringify(value)), make); }
   async function unsealText(userId, sealed) { return JSON.parse(new TextDecoder().decode(await unseal(userId, sealed))); }
 
   /**
    * A recording's row. Readable: id, userId, clientId, trackId, sessionId, recordedAt (ms),
    * consentAt and recordedAtServer (the website's own times, as text), seconds, mode, state,
-   * stretches, noteSavedAt. Encrypted in `secret`: clientName, trackTitle, callSource, text, parts.
+   * stretches, noteSavedAt, aliveAt (when the recording tab last wrote it), endedWhy (why it
+   * stopped by itself). Encrypted in `secret`: clientName, trackTitle, callSource, text, parts, condensed.
+   * The whole row is written, so only the tab that is recording calls this; others use patchMeta.
+   * Only isNew makes a row: one that has been deleted meanwhile (signing out) is never put back.
    */
-  async function saveMeta(meta, secret) {
+  async function saveMeta(meta, secret, isNew) {
     const db = await open();
     const row = Object.assign({}, meta);
-    if (secret !== undefined) row.secret = await sealText(meta.userId, secret);
+    if (secret !== undefined) row.secret = await sealText(meta.userId, secret, isNew);
     const tx = db.transaction('meta', 'readwrite');
-    if (secret === undefined) {
-      const old = await ask(tx.objectStore('meta').get(meta.id));
-      if (old && old.secret) row.secret = old.secret;
-    }
+    const old = await ask(tx.objectStore('meta').get(meta.id));
+    if (!old && !isNew) throw deleted();
+    if (secret === undefined && old && old.secret) row.secret = old.secret;
     tx.objectStore('meta').put(row);
+    await done(tx);
+  }
+  function deleted() { const e = new Error('The recording was deleted.'); e.name = 'RecordingDeleted'; return e; }
+
+  /** Change only these fields of a kept row (and its encrypted part, when given); the rest stays as it is in the store now. */
+  async function patchMeta(meta, fields, secret) {
+    const db = await open();
+    const sealed = secret === undefined ? null : await sealText(meta.userId, secret);
+    const tx = db.transaction('meta', 'readwrite');
+    const old = await ask(tx.objectStore('meta').get(meta.id));
+    if (!old) throw deleted();
+    tx.objectStore('meta').put(Object.assign(old, fields, sealed ? { secret: sealed } : {}));
     await done(tx);
   }
 
@@ -113,7 +134,9 @@
   async function putChunk(userId, id, track, stretch, n, blob) {
     const sealed = await seal(userId, await blob.arrayBuffer());
     const db = await open();
-    const tx = db.transaction('chunks', 'readwrite');
+    const tx = db.transaction(['meta', 'chunks'], 'readwrite');
+    // Only for a recording that is still there: audio is never left behind without its row.
+    if (!await ask(tx.objectStore('meta').get(id))) throw deleted();
     tx.objectStore('chunks').put({ id: id, track: track, stretch: stretch, n: n, type: blob.type || 'audio/webm', iv: sealed.iv, data: sealed.data });
     await done(tx);
   }
@@ -164,5 +187,28 @@
     } catch (e) { return null; }
   }
 
-  root.CMSRecorderStore = { supported, open, saveMeta, loadMeta, loadSecret, list, putChunk, stretchBlob, remove, purge, persist, freeBytes, DB_NAME };
+  /**
+   * Hold a lock for as long as this tab works on a recording, so other tabs leave it alone (the
+   * browser lets it go if the tab closes or fails). Gives a function that lets it go, or null when
+   * another tab has it. Without locks in this browser it is always given: see Core.isRunning.
+   */
+  const mine = new Set();   // until the browser has really let each go
+  function hold(name) {
+    if (!hasLocks()) return Promise.resolve(() => {});
+    return new Promise(resolve => {
+      navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+        if (!lock) { resolve(null); return undefined; }
+        mine.add(name);
+        return new Promise(letGo => resolve(() => letGo()));
+      }).then(() => mine.delete(name), () => { mine.delete(name); resolve(() => {}); });
+    });
+  }
+  function hasLocks() { return typeof navigator !== 'undefined' && !!(navigator.locks && navigator.locks.request && navigator.locks.query); }
+  /** The names of the locks other tabs of this site hold now, or null when the browser cannot say. */
+  async function heldLocks() {
+    if (!hasLocks()) return null;
+    try { return ((await navigator.locks.query()).held || []).map(l => String(l.name)).filter(n => !mine.has(n)); } catch (e) { return null; }
+  }
+
+  root.CMSRecorderStore = { supported, open, forgetKeys, hold, heldLocks, saveMeta, patchMeta, loadMeta, loadSecret, list, putChunk, stretchBlob, remove, purge, persist, freeBytes, DB_NAME };
 })(typeof self !== 'undefined' ? self : this);

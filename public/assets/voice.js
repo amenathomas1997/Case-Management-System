@@ -481,6 +481,15 @@
   // the status line says the microphone was turned off; it is opened again only on
   // request (Continue listening or Alt+L).
   var timeoutWarn = document.getElementById('timeout-warn'), micPaused = false;
+  // While a session is being recorded on this page (recorder.js), the assistant's microphone stays
+  // off: the browser may send what it hears to its maker, and the recording never leaves this computer.
+  var RECORDING = 'The microphone is in use for the recording, so the voice assistant cannot listen. Type your request, or stop the recording first.';
+  function recordingNow() { return window.cmsRecording === true; }
+  if (document.addEventListener) document.addEventListener('cms:recording', function () {
+    if (!recordingNow()) return;
+    if (convMode) setConvo(false);
+    else if (listening || listenTimer) stopListen(true);
+  });
   function warningOpen() { return !!timeoutWarn && timeoutWarn.hidden === false; }
   if (timeoutWarn && window.MutationObserver) {
     try {
@@ -497,11 +506,12 @@
   function startListen() {
     if (speaking) return; // automatic re-listening never captures our own voice (see listenNow)
     if (warningOpen()) { micPaused = true; return; }
+    if (recordingNow()) { if (convMode) setConvo(false); setStatus(RECORDING); return; }
     if (!SR) { setStatus('Voice input is not supported in this browser — type your request below.'); input.focus(); return; }
     if (listening || listenTimer) return;
     if (window.Earcon && Earcon.muted) {
       setStatus(LISTENING);
-      listenTimer = setTimeout(function () { listenTimer = null; if (!panel.hidden && !speaking && !listening && !warningOpen()) openMic(); }, readTime(LISTENING));
+      listenTimer = setTimeout(function () { listenTimer = null; if (!panel.hidden && !speaking && !listening && !warningOpen() && !recordingNow()) openMic(); }, readTime(LISTENING));
       return;
     }
     openMic();
@@ -548,6 +558,7 @@
 
   // --- Conversation mode (persistent across pages) -------------------------
   function setConvo(on) {
+    if (on && recordingNow()) { setStatus(RECORDING); return; }
     convMode = !!on;
     convoBtn.classList.toggle('on', convMode);
     convoBtn.textContent = convMode ? 'End conversation' : 'Start conversation';

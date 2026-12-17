@@ -25,7 +25,7 @@ function fixture() {
     document: {getElementById:()=>({querySelector:el}), createElement:()=>({})},
     sessionStorage: {getItem:k=>storage.get(k), setItem:(k,v)=>storage.set(k,v), removeItem:k=>storage.delete(k)},
   });
-  return {el, storage, focus:()=>focused, mic:()=>micStarts, cancelled:()=>cancelled};
+  return {el, storage, window, focus:()=>focused, mic:()=>micStarts, cancelled:()=>cancelled};
 }
 
 // A leftover conversation flag with no saved history of this account: voice.js
@@ -58,6 +58,20 @@ f.el('.vfab-stop').handlers.click();
 assert.equal(f.el('.vfab-panel').hidden, false);
 assert.match(f.el('.vfab-status').textContent, /Speech stopped/);
 console.log('PASS: Stop speaking preserves the open panel and reports the stopped state');
+// While a session is being recorded on the page (recorder.js sets cmsRecording), the assistant's microphone stays off.
+const during = fixture();
+during.window.cmsRecording = true;
+during.el('.vfab-btn').handlers.click();
+during.el('.vfab-listen').handlers.click();
+assert.equal(during.mic(), 0);
+assert.match(during.el('.vfab-status').textContent, /^The microphone is in use for the recording/);
+during.el('.vfab-convo').handlers.click();
+assert.equal(during.mic(), 0);
+assert.equal(during.storage.has('cms_convo'), false);
+during.window.cmsRecording = false;
+during.el('.vfab-listen').handlers.click();
+assert.equal(during.mic(), 1);
+console.log('PASS: While a session is being recorded the assistant opens no microphone and says why; afterwards it works again');
 
 // A fuller page for the voice assistant: browser storage, timers, the server
 // endpoint and document-level listeners are all stand-ins the test controls.

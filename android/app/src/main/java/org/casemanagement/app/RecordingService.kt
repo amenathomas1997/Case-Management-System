@@ -41,12 +41,14 @@ data class RecordingStopped(val id: String, val reason: StopReason, val seconds:
 data class RecorderEvent(val key: Int, val id: String, val kind: String, val text: String,
                          /** Nothing more to say in the app: a notification said it while the app was away, or the person did it themselves from the notification. */
                          val done: Boolean,
-                         /** The recording's own panel on the note form says this one itself while it is on screen (a stop, a pause the phone made). */
+                         /** The recording's own panel on the note form says this one itself while it is on screen (a stop). A pause is said by [RecordingNews] alone, so each interruption is said once, the second one too. */
                          val byPanel: Boolean)
 
 /** Whether the app's screens are in front of the person now (set by MainActivity): a recording's news is said there, otherwise by a notification. */
 object AppFront {
     var started by mutableStateOf(false)
+    /** Counts each time the app is left (set by MainActivity): whether it was away for some of a piece of work. */
+    @Volatile var left = 0
     /** 4.45.0: the app lock is up (set by AppLock, whenever it changes). */
     var locked by mutableStateOf(false)
     /**
@@ -133,6 +135,10 @@ object SessionRecorder {
     var noticeNotSpoken by mutableStateOf<String?>(null)
         internal set
 
+    /** The recording being made whose microphone has given no sound for a minute ([MicrophoneWatch]); null again as soon as there is some. */
+    var micSilent by mutableStateOf<String?>(null)
+        internal set
+
     /** The last event said in the app (each is said once, whichever screen is open and however often it is redrawn). */
     @Volatile var saidKey = 0
 
@@ -166,7 +172,7 @@ class RecordingService : Service() {
     @Volatile private var stopping = false
     @Volatile private var reason = StopReason.STAFF
     @Volatile private var cancelled = false
-    @Volatile private var wantPaused = false
+    private val wantPaused = java.util.concurrent.atomic.AtomicBoolean(false)
     private var worker: Thread? = null
     private var speech: TextToSpeech? = null
 
@@ -201,7 +207,7 @@ class RecordingService : Service() {
             ended(meta, StopReason.COULD_NOT_START, 0, 0, if (microphoneAllowed(this)) null else RecordingRules.MIC_OFF)
             return START_NOT_STICKY
         }
-        stopping = false; cancelled = false; wantPaused = false; reason = StopReason.STAFF; nearLimit = false
+        stopping = false; cancelled = false; wantPaused.set(false); reason = StopReason.STAFF; nearLimit = false
         SessionRecorder.paused = false; SessionRecorder.pausedWhy = null; SessionRecorder.seconds = 0
         val notice = intent.getBooleanExtra(EXTRA_SPOKEN_NOTICE, false)
         worker = Thread({ record(meta) }, "session-recording").also { it.start() }
@@ -248,6 +254,7 @@ class RecordingService : Service() {
 
     /** True when the notification went out (notifications are allowed for the app). */
     private fun alert(text: String): Boolean {
+        lastAlert = text
         try {
             if (!androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) return false
             val manager = getSystemService(NotificationManager::class.java) ?: return false
@@ -268,6 +275,9 @@ class RecordingService : Service() {
         } catch (e: Exception) { return false /* notifications are off: the app says it when it is next in front */ }
     }
 
+    /** What the alert notification last said. */
+    private var lastAlert = ""
+
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
@@ -285,7 +295,9 @@ class RecordingService : Service() {
         // do not talk over each other; it is told once, however the notice ended (or failed to start).
         fun played() = main.post {
             if (state.played() != SpokenNoticeState.Step.SPOKEN) return@post
-            store.update(id) { it.copy(spokenNotice = true) }?.let { if (SessionRecorder.meta?.id == id) SessionRecorder.meta = it }
+            // Held here too: when it cannot be written now (the phone is full), it is written with the recording's end.
+            store.update(id) { it.copy(spokenNotice = true) }
+            SessionRecorder.meta?.let { if (it.id == id) SessionRecorder.meta = it.copy(spokenNotice = true) }
             SessionRecorder.noticeEnded++
         }
         fun notPlayed() = main.post {
@@ -319,24 +331,33 @@ class RecordingService : Service() {
         main.postDelayed({ if (!began.get()) notPlayed() }, RecordingRules.NOTICE_START_MS)
     }
 
+    /** On the main thread, as [resume], so the two are told in their order. [why]: the phone took the microphone; null when staff paused it. Each pause is told once: one already paused is left as it is. */
     private fun pause(why: String?) {
         if (worker == null || stopping) return
-        val already = wantPaused
-        wantPaused = true
+        if (wantPaused.getAndSet(true)) return
         SessionRecorder.paused = true; SessionRecorder.pausedWhy = why
         notifyNow(true)
         // 4.45.0 (4.1.3): said once wherever the person is. A pause the phone made (a call) also alerts when the app is away.
-        if (!already) SessionRecorder.meta?.let { tell(it.id, "paused", why ?: RecordingRules.PAUSED, alertIfAway = why != null, byPanel = why != null) }
+        SessionRecorder.meta?.let { tell(it.id, "paused", why ?: RecordingRules.PAUSED, alertIfAway = why != null) }
     }
 
     private fun resume() {
         if (worker == null || stopping) return
-        val was = wantPaused
-        wantPaused = false
+        if (!wantPaused.get()) return
         SessionRecorder.paused = false; SessionRecorder.pausedWhy = null
+        // The last of these: an interruption noticed from here on is a new pause, and is told again.
+        wantPaused.set(false)
         notifyNow(false)
         try { getSystemService(NotificationManager::class.java)?.cancel(ALERT_ID) } catch (e: Exception) { }
-        if (was) SessionRecorder.meta?.let { tell(it.id, "resumed", SessionRecorder.RESUMED, alertIfAway = false) }
+        SessionRecorder.meta?.let { tell(it.id, "resumed", SessionRecorder.RESUMED, alertIfAway = false) }
+    }
+
+    /** The microphone gives nothing ([MicrophoneWatch.Step.SILENT]), said once, or there is sound again. Run on the main thread. */
+    private fun microphone(id: String, silent: Boolean) {
+        if (SessionRecorder.meta?.id != id || stopping) return
+        SessionRecorder.micSilent = if (silent) id else null
+        if (silent) tell(id, "microphone", RecordingRules.MIC_SILENT)
+        else if (lastAlert == RecordingRules.MIC_SILENT) try { getSystemService(NotificationManager::class.java)?.cancel(ALERT_ID) } catch (e: Exception) { }
     }
 
     private fun finish(why: StopReason) {
@@ -354,12 +375,19 @@ class RecordingService : Service() {
     private fun warnNearLimit(id: String) {
         if (nearLimit) return
         nearLimit = true
-        notifyNow(wantPaused)
+        notifyNow(wantPaused.get())
         tell(id, "warning", SessionRecorder.LIMIT_WARNING)
     }
 
+    /** The phone gives this recorder silence (a call or another app has the microphone), also when that was so before it started. */
+    private fun silencedNow(rec: AudioRecord): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && try { rec.activeRecordingConfiguration?.isClientSilenced == true } catch (e: Exception) { false }
+
     private fun record(meta: RecordingMeta) {
         var bytes = 0L
+        // Of those, what is in the file: what is left when a write fails.
+        var written = 0L
+        var noRoom = false
         var why = StopReason.COULD_NOT_START
         var recorder: AudioRecord? = null
         var silenced: AudioManager.AudioRecordingCallback? = null
@@ -371,39 +399,54 @@ class RecordingService : Service() {
                 AudioFormat.ENCODING_PCM_16BIT, maxOf(least, RecordingRules.CHUNK_BYTES * 2))
             recorder = rec
             if (rec.state != AudioRecord.STATE_INITIALIZED) return
-            rec.startRecording()
-            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
             // A call or another app taking the microphone pauses the recording, and says so; nothing is recorded as silence unnoticed.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 silenced = object : AudioManager.AudioRecordingCallback() {
                     override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
-                        if (configs?.any { it.clientAudioSessionId == rec.audioSessionId && it.isClientSilenced } == true && !wantPaused) pause(RecordingRules.INTERRUPTED)
+                        if (configs?.any { it.clientAudioSessionId == rec.audioSessionId && it.isClientSilenced } == true) pause(RecordingRules.INTERRUPTED)
                     }
                 }
+                // Before it starts, so an interruption in its first moment is not missed.
                 rec.registerAudioRecordingCallback(mainExecutor, silenced)
             }
+            rec.startRecording()
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
+            val interrupted = Runnable { pause(RecordingRules.INTERRUPTED) }
+            if (silencedNow(rec)) mainExecutor().execute(interrupted)
             why = StopReason.STAFF
             val key = SoundFile.key(meta)
             val chunk = ByteArray(RecordingRules.CHUNK_BYTES)
             var filled = 0
             var index = 0L
+            val watch = MicrophoneWatch()
             FileOutputStream(store.soundFile(meta.id), false).use { out ->
                 while (!stopping) {
-                    if (wantPaused) {
+                    if (wantPaused.get()) {
                         if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec.stop()
                         try { Thread.sleep(100) } catch (e: InterruptedException) { }
                         continue
                     }
                     if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                         rec.startRecording()
-                        if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) { pause(RecordingRules.INTERRUPTED); continue }
+                        if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                            mainExecutor().execute(interrupted)
+                            try { Thread.sleep(200) } catch (e: InterruptedException) { }
+                            continue
+                        }
+                        if (silencedNow(rec)) mainExecutor().execute(interrupted)
                     }
                     val n = rec.read(chunk, filled, minOf(chunk.size - filled, 3200))
                     if (n < 0) { why = StopReason.FAILED; break }
+                    when (watch.heard(RecordingRules.peak(chunk, filled, n), n / 2)) {
+                        MicrophoneWatch.Step.SILENT -> mainExecutor().execute { microphone(meta.id, true) }
+                        MicrophoneWatch.Step.SOUND -> mainExecutor().execute { microphone(meta.id, false) }
+                        MicrophoneWatch.Step.NONE -> { }
+                    }
                     filled += n; bytes += n
                     if (filled < chunk.size) continue
                     out.write(SoundFile.seal(key, index++, chunk))
-                    filled = 0
+                    filled = 0; written = bytes
+                    if (silencedNow(rec)) mainExecutor().execute(interrupted)
                     val seconds = (bytes / RecordingRules.CHUNK_BYTES).toInt()
                     SessionRecorder.seconds = seconds
                     if (index % 5 == 0L) out.fd.sync()
@@ -412,35 +455,46 @@ class RecordingService : Service() {
                         store.update(meta.id) { it.copy(durationSeconds = seconds) }
                         if (!RecordingRules.enoughToGoOn(store.availableBytes())) { why = StopReason.NO_SPACE; break }
                     }
-                    if (RecordingRules.warnNow(seconds) && !nearLimit) ContextCompat.getMainExecutor(this).execute { warnNearLimit(meta.id) }
+                    if (RecordingRules.warnNow(seconds) && !nearLimit) mainExecutor().execute { warnNearLimit(meta.id) }
                     if (seconds >= RecordingRules.MAX_SECONDS) { why = StopReason.LIMIT; break }
                 }
                 if (filled > 0) out.write(SoundFile.seal(key, index, chunk, filled))
+                written = bytes
                 out.fd.sync()
             }
             if (stopping) why = reason
         } catch (e: Exception) {
-            why = if (bytes > 0) StopReason.FAILED else StopReason.COULD_NOT_START
+            // A full phone is said as that, not as a fault of the microphone.
+            noRoom = RecordingRules.isDiskFull(e) || (e is java.io.IOException && !RecordingRules.enoughToGoOn(store.availableBytes()))
+            why = if (bytes == 0L) StopReason.COULD_NOT_START else if (noRoom) StopReason.NO_SPACE else StopReason.FAILED
+            bytes = written
         } finally {
             try { if (silenced != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) recorder?.unregisterAudioRecordingCallback(silenced) } catch (e: Exception) { }
             try { recorder?.stop() } catch (e: Exception) { }
             try { recorder?.release() } catch (e: Exception) { }
             val seconds = RecordingRules.durationFromBytes(bytes)
-            ContextCompat.getMainExecutor(this).execute { ended(meta, if (cancelled) StopReason.CANCELLED else why, bytes, seconds) }
+            val said = if (noRoom && bytes < KEPT_BYTES) RecordingAlerts.NO_ROOM_TO_START else null
+            mainExecutor().execute { ended(meta, if (cancelled) StopReason.CANCELLED else why, bytes, seconds, said) }
         }
     }
+
+    private fun mainExecutor() = ContextCompat.getMainExecutor(this)
 
     /** The recording is closed: kept (with its length, marked finished) unless it was abandoned or never started. */
     private fun ended(meta: RecordingMeta, why: StopReason, bytes: Long, seconds: Int, said: String? = null) {
         worker = null
-        val kept = why != StopReason.CANCELLED && bytes >= RecordingRules.CHUNK_BYTES / 2
-        if (kept) store.update(meta.id) { it.copy(finished = true, durationSeconds = seconds) } else store.delete(meta.id)
+        val kept = why != StopReason.CANCELLED && bytes >= KEPT_BYTES
+        val spoken = SessionRecorder.meta?.let { it.id == meta.id && it.spokenNotice } == true
+        // False when its details could not be written (the phone is full): said with the stop.
+        val noted = !kept || store.update(meta.id) { it.copy(finished = true, durationSeconds = seconds, spokenNotice = it.spokenNotice || spoken) } != null
+        if (!kept) store.delete(meta.id)
         val shown = if (!kept && why != StopReason.CANCELLED) StopReason.COULD_NOT_START else why
         if (SessionRecorder.meta?.id == meta.id) SessionRecorder.meta = null
         if (SessionRecorder.noticeNotSpoken == meta.id) SessionRecorder.noticeNotSpoken = null
+        if (SessionRecorder.micSilent == meta.id) SessionRecorder.micSilent = null
         SessionRecorder.paused = false; SessionRecorder.pausedWhy = null
         // [said]: a plainer reason than the general one (the microphone permission was taken away).
-        val message = said ?: SessionRecorder.stopMessage(shown, seconds)
+        val message = (said ?: SessionRecorder.stopMessage(shown, seconds)) + if (noted) "" else " " + RecordingRules.DETAILS_NOT_SAVED
         SessionRecorder.lastStop = RecordingStopped(meta.id, shown, seconds, message, kept)
         // 4.45.0 (4.1.3): a stop is said once wherever the person is, in words that say why. One the person asked for
         // (Stop, sign-out) makes no alert when the app is away; one that happened by itself does.
@@ -517,6 +571,8 @@ class RecordingService : Service() {
         const val ACTION_RESUME = "org.casemanagement.app.recording.RESUME"
         const val ACTION_ABANDON = "org.casemanagement.app.recording.ABANDON"
         const val EXTRA_SPOKEN_NOTICE = "spoken_notice"
+        /** Less sound than this (half a second) is not a recording. */
+        private const val KEPT_BYTES = RecordingRules.CHUNK_BYTES / 2L
 
         fun microphoneAllowed(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -531,7 +587,7 @@ class RecordingService : Service() {
             SessionRecorder.lastStop = null
             try { context.getSystemService(NotificationManager::class.java)?.cancel(ALERT_ID) } catch (e: Exception) { }
             SessionRecorder.seconds = 0; SessionRecorder.paused = false; SessionRecorder.pausedWhy = null
-            SessionRecorder.noticeNotSpoken = null
+            SessionRecorder.noticeNotSpoken = null; SessionRecorder.micSilent = null
             SessionRecorder.meta = meta
             return try {
                 ContextCompat.startForegroundService(context, Intent(context, RecordingService::class.java).setAction(ACTION_START).putExtra(EXTRA_SPOKEN_NOTICE, spokenNotice))
@@ -563,11 +619,13 @@ class RecordingService : Service() {
  */
 object RecordingAlerts {
     const val GENERIC = "Session recording: open the app to see what happened."
+    /** The phone was full before anything was recorded. */
+    const val NO_ROOM_TO_START = "Recording: " + RecordingRules.NO_SPACE
 
     /** Whether [text] is one of the app's own sentences about a recording ([seconds]: its length, which a stop says in words). */
     fun isOwn(text: String, seconds: Int): Boolean =
-        text in setOf(RecordingRules.PAUSED, RecordingRules.INTERRUPTED, SessionRecorder.LIMIT_WARNING, SessionRecorder.RESUMED, RecordingRules.NOTICE_NOT_SPOKEN, RecordingRules.MIC_OFF) ||
-            StopReason.values().any { SessionRecorder.stopMessage(it, seconds) == text }
+        text in setOf(RecordingRules.PAUSED, RecordingRules.INTERRUPTED, SessionRecorder.LIMIT_WARNING, SessionRecorder.RESUMED, RecordingRules.NOTICE_NOT_SPOKEN, RecordingRules.MIC_OFF, RecordingRules.MIC_SILENT, NO_ROOM_TO_START) ||
+            StopReason.values().any { r -> SessionRecorder.stopMessage(r, seconds).let { it == text || it + " " + RecordingRules.DETAILS_NOT_SAVED == text } }
 
     /** What the notification says for [text]. */
     fun text(text: String, seconds: Int = 0): String = if (isOwn(text, seconds)) text else GENERIC
@@ -610,13 +668,17 @@ object RecordingPlayer {
      */
     private val turn = java.util.concurrent.atomic.AtomicInteger(0)
 
+    /** The recording that could not be played (or not to its end), until the screen has said so. */
+    var failedId by mutableStateOf<String?>(null)
+
     fun stop() { turn.incrementAndGet(); playingId = null }
 
     fun play(store: RecordingStore, meta: RecordingMeta) {
         val mine = turn.incrementAndGet()
-        playingId = meta.id
+        playingId = meta.id; failedId = null
         Thread({
             var track: AudioTrack? = null
+            var ok = false
             try {
                 val rate = RecordingRules.SAMPLE_RATE
                 val format = AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
@@ -627,19 +689,29 @@ object RecordingPlayer {
                 track.play()
                 val key = SoundFile.key(meta)
                 val file = store.soundFile(meta.id)
+                val total = SoundFile.pcmBytes(key, file)
                 var at = 0L
                 while (PlayTurns.mine(turn.get(), mine)) {
                     val pcm = SoundFile.read(key, file, at, RecordingRules.CHUNK_BYTES)
                     if (pcm.isEmpty()) break
-                    track.write(pcm, 0, pcm.size)
-                    at += pcm.size
+                    val n = track.write(pcm, 0, pcm.size)
+                    if (n <= 0) break
+                    at += n
                 }
-                if (PlayTurns.mine(turn.get(), mine)) { track.stop() } else { track.pause(); track.flush() }
+                ok = total > 0 && at >= total
+                if (PlayTurns.mine(turn.get(), mine)) {
+                    // stop() lets what was written play out, but release() cuts it off: waited for first (a Stop meanwhile still stops at once).
+                    val until = System.nanoTime() + PlayTurns.drainMs(at / 2, track.playbackHeadPosition.toLong(), rate) * 1_000_000
+                    track.stop()
+                    while (PlayTurns.mine(turn.get(), mine) && System.nanoTime() < until) Thread.sleep(20)
+                }
+                if (!PlayTurns.mine(turn.get(), mine)) { track.pause(); track.flush() }
             } catch (e: Exception) {
+                ok = false
             } finally {
                 try { track?.release() } catch (e: Exception) { }
-                // Only the player whose turn it still is says "not playing" (on the main thread, where Play and Stop run).
-                android.os.Handler(android.os.Looper.getMainLooper()).post { if (PlayTurns.mine(turn.get(), mine)) playingId = null }
+                // Only the player whose turn it still is says "not playing", and whether it failed (on the main thread, where Play and Stop run).
+                android.os.Handler(android.os.Looper.getMainLooper()).post { if (PlayTurns.mine(turn.get(), mine)) { playingId = null; if (!ok) failedId = meta.id } }
             }
         }, "recording-player").start()
     }
@@ -648,4 +720,10 @@ object RecordingPlayer {
 /** The rule of [RecordingPlayer]: a player may go on only while its own turn is the latest one. */
 object PlayTurns {
     fun mine(current: Int, mine: Int): Boolean = current == mine
+
+    /** A little over what the phone's own sound path adds. */
+    const val DRAIN_EXTRA_MS = 300L
+
+    /** How long until [written] samples have been heard, when [played] have been so far. */
+    fun drainMs(written: Long, played: Long, rate: Int): Long = (written - played).coerceIn(0L, 4L * rate) * 1000 / rate + DRAIN_EXTRA_MS
 }

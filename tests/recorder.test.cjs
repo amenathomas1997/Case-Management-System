@@ -89,8 +89,8 @@ assert.equal(Core.STRETCH_SECONDS, 300);
 pass('A call needs the program\'s name (one line, 60 characters at most), and the buttons, progress and list rows are worded for a screen reader');
 
 /* ---- what the scripts may do (read from their source) ---- */
-const recorder = read('recorder.js'), store = read('recorder-store.js'), speechJs = read('recorder-speech.js'), worker = read('speech-worker.js'), purge = read('recording-purge.js');
-const all = { 'recorder.js': recorder, 'recorder-store.js': store, 'recorder-speech.js': speechJs, 'speech-worker.js': worker, 'recording-purge.js': purge, 'recorder-core.js': read('recorder-core.js') };
+const recorder = read('recorder.js'), store = read('recorder-store.js'), speechJs = read('recorder-speech.js'), worker = read('speech-worker.js'), purge = read('recording-purge.js'), signout = read('recording-signout.js');
+const all = { 'recorder.js': recorder, 'recorder-store.js': store, 'recorder-speech.js': speechJs, 'speech-worker.js': worker, 'recording-purge.js': purge, 'recording-signout.js': signout, 'recorder-core.js': read('recorder-core.js') };
 for (const [name, source] of Object.entries(all)) {
   assert.ok(!/https?:\/\//.test(source), name + ' names no web address: everything it loads is this website\'s own');
   assert.ok(!/SpeechRecognition|webkitSpeechRecognition/.test(source), name + ' never uses the browser\'s own speech recognition, which can send audio to the browser\'s maker');
@@ -103,6 +103,7 @@ const fetches = recorder.match(/fetch\(([^,)]*)/g) || [];
 assert.deepEqual(fetches, ["fetch('ping.php'", "fetch('recording_web.php'"]);
 assert.match(recorder, /fetch\('ping\.php', \{ credentials: 'same-origin', cache: 'no-store' \}\)/);
 for (const other of [store, speechJs, purge]) assert.ok(!/\bfetch\(|\.submit\b|FormData/.test(other));
+assert.ok(!/\bfetch\(|FormData/.test(signout) && (signout.match(/\.submit\b/g) || []).length === 1, 'signing out sends its own form and nothing else');
 assert.ok(!/FormData|arrayBuffer\(\)|new Blob\(/.test(recorder), 'the page script never reads the audio into something it could send');
 assert.deepEqual((recorder.match(/post\('([a-z]+)'/g) || []).sort(), ["post('alive'", "post('condense'", "post('consent'"]);
 assert.match(recorder, /post\('condense', \{ client_id: meta\.clientId, part: i \+ 1, parts: parts\.length, text: parts\[i\], mode: meta\.mode \}\)/);
@@ -130,7 +131,7 @@ pass('Sharing a call never mutes it for the staff member, and only its sound rea
 // Storage: a key that cannot be exported, a fresh random IV for every piece.
 assert.match(store, /generateKey\(\{ name: 'AES-GCM', length: 256 \}, false, \['encrypt', 'decrypt'\]\)/);
 assert.match(store, /const iv = crypto\.getRandomValues\(new Uint8Array\(12\)\);/);
-assert.ok(!/exportKey|localStorage|sessionStorage|document\.cookie/.test(store + recorder + speechJs + purge));
+assert.ok(!/exportKey|localStorage|sessionStorage|document\.cookie/.test(store + recorder + speechJs + purge + signout));
 assert.match(purge, /indexedDB\.databases\(\)/);
 assert.match(purge, /now - row\.recordedAt >= days \* 86400000/);
 pass('The audio and text are encrypted with a key that cannot leave the browser, nothing is put in other storage, and every staff page deletes recordings past their days');
@@ -140,7 +141,7 @@ const ids = new Set([...recorder.matchAll(/\$\('([a-z-]+)'\)/g)].map(m => m[1]).
 const missing = [...ids].filter(id => !markup.includes('id="' + id + '"'));
 assert.deepEqual(missing, []);
 assert.ok(ids.size >= 25);
-for (const name of ['csrf', 'body', 'track_id', 'session_id', 'rec_at', 'rec_seconds', 'rec_consent', 'rec_spoken', 'rec_mode', 'rec_source', 'rec_id']) {
+for (const name of ['csrf', 'body', 'track_id', 'session_id', 'rec_at', 'rec_seconds', 'rec_consent', 'rec_spoken', 'rec_mode', 'rec_source', 'rec_id', 'rec_shortened']) {
   assert.ok(recorder.includes("set('" + name + "'"), 'the note form\'s ' + name + ' is filled in');
 }
 pass('Every element the recorder uses (' + ids.size + ') is in the page, and every field of the note form is filled in');
@@ -169,4 +170,16 @@ assert.ok(!/\.disabled = i/.test(recorder), 'the player\'s buttons keep the keyb
 assert.match(markup, /id="rec-note-form" autocomplete="off"/);
 assert.match(markup, /readonly autocomplete="off"/);
 pass('The review\'s findings stay fixed: the 6-hour length, Return in the form, the list drawn once, delete during text, a lost microphone, a refreshed token, one note per press');
+// 4.48.0: the audit of 2026-12-15 (how the page behaves is in recorder_page.test.cjs).
+assert.match(recorder, /const MICROPHONE = \{ echoCancellation: false, noiseSuppression: false, autoGainControl: false \};/);
+assert.equal((recorder.match(/mediaDevices\.getUserMedia\(/g) || []).length, 1, 'the microphone is asked for in one place');
+assert.ok(!/(echoCancellation|noiseSuppression|autoGainControl): true/.test(recorder), 'nothing asks the computer to process the microphone, which can change every program\'s sound');
+assert.match(read('voice.js'), /if \(recordingNow\(\)\) \{/);
+assert.equal(Core.isRunning({ id: 'a', state: 'recording', aliveAt: 1000 }, ['cms-recording:a'], 1e12), true);
+assert.equal(Core.isRunning({ id: 'a', state: 'recording', aliveAt: 1e12 }, [], 1e12), false);
+assert.equal(Core.isRunning({ id: 'a', state: 'recording', aliveAt: 1e12 - 60000 }, null, 1e12), true);
+assert.equal(Core.isRunning({ id: 'a', state: 'recording', aliveAt: 1e12 - Core.ALIVE_MS }, null, 1e12), false);
+assert.ok(signout.includes('ALIVE = ' + Core.ALIVE_MS + ';') && signout.includes("'" + Core.recordLock('') + "'") && signout.includes("'" + Core.textLock('') + "'"), 'the sign-out script looks for the locks the recorder holds');
+assert.deepEqual(Core.microphones([{ kind: 'audioinput', deviceId: 'default', label: 'Default - One' }, { kind: 'audioinput', deviceId: 'communications', label: 'Communications - One' }, { kind: 'audioinput', deviceId: 'x', label: 'One' }, { kind: 'audioinput', deviceId: '', label: '' }, { kind: 'audiooutput', deviceId: 'y', label: 'Speakers' }]), [{ id: 'x', label: 'One' }]);
+pass('4.48.0: the microphone is never processed, the assistant\'s microphone stays off while recording, and which tab is recording is known with locks and without');
 console.log('recorder.test.cjs: ' + passed + ' groups passed');

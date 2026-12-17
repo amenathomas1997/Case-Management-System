@@ -293,6 +293,12 @@ final class SpeechController: NSObject, ObservableObject {
         // .speaking is allowed for the hands-free re-listen (started from the synthesizer's
         // didFinish, also after a confirmation question) and for interrupting a reply.
         guard phase == .idle || phase == .speaking || phase == .confirming else { return }
+        // A session is being recorded: the assistant's microphone would take the recording's sound
+        // device over (on the iPhone it can end the recording), and record what is said to it.
+        guard SessionRecorder.current == nil else {
+            failToListen("A session is being recorded, so the assistant isn't listening. Stop the recording, then try again.")
+            return
+        }
         stopSpeaking()
         stopAudio()
         let gen = generation
@@ -598,6 +604,8 @@ final class SpeechController: NSObject, ObservableObject {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard self.phase == .idle else { return }
             #if os(iOS)
+            // A recording's own audio session is never ended from here.
+            guard SessionRecorder.current == nil else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             #endif
         }
@@ -913,11 +921,14 @@ final class SpeechController: NSObject, ObservableObject {
             return
         }
         #if os(iOS)
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try session.setActive(true)
-        } catch { /* best-effort; still attempt to speak */ }
+        // Never while a session is being recorded: it would take the microphone away from it.
+        if SessionRecorder.current == nil {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                try session.setActive(true)
+            } catch { /* best-effort; still attempt to speak */ }
+        }
         #endif
         let u = AVSpeechUtterance(string: text)
         u.voice = AVSpeechSynthesisVoice(language: "en-US")

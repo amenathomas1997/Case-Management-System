@@ -16,11 +16,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -128,22 +131,22 @@ object OnDeviceSpeech {
 
     /**
      * One part of a recording as text: the sound is handed to the on-device recogniser through a pipe
-     * inside this phone. Returns the text and how many bytes of the sound it covers (fewer than given
-     * when the recogniser stopped at a pause; the rest is then sent as the next part).
+     * inside this phone. Returns the text, how the recogniser ended and how much of the sound went to it;
+     * [PartReader] decides from that whether all of it was heard.
      */
     @RequiresApi(33)
-    suspend fun part(context: Context, pcm: ByteArray, language: String): Pair<String, Int> {
+    suspend fun part(context: Context, pcm: ByteArray, language: String): PartHeard {
         val written = AtomicLong(0)
         return try {
             withContext(Dispatchers.Main) { withTimeout(PART_TIMEOUT_MS) { listen(context.applicationContext, pcm, language, written) } }
         } catch (e: TimeoutCancellationException) {
             // Nothing was read at all: this phone's recogniser does not take a kept recording.
-            throw TranscribeException(if (written.get() < 64_000 && pcm.size > 256_000) RecordingRules.CANNOT else TOOK_TOO_LONG)
+            throw TranscribeException(if (written.get() <= PartReader.PIPE_BYTES && pcm.size > 256_000) RecordingRules.CANNOT else TOOK_TOO_LONG)
         }
     }
 
     @RequiresApi(33)
-    private suspend fun listen(context: Context, pcm: ByteArray, language: String, written: AtomicLong): Pair<String, Int> = suspendCancellableCoroutine { cont ->
+    private suspend fun listen(context: Context, pcm: ByteArray, language: String, written: AtomicLong): PartHeard = suspendCancellableCoroutine { cont ->
         val pipe = ParcelFileDescriptor.createPipe()
         val recognizer = try { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) } catch (e: Exception) {
             pipe.forEach { try { it.close() } catch (x: Exception) { } }
@@ -156,17 +159,13 @@ object OnDeviceSpeech {
             pipe.forEach { try { it.close() } catch (e: Exception) { } }
         }
         fun add(results: Bundle?) { results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { pieces.add(it) } }
-        fun finish(error: TranscribeException?) {
+        fun finish(end: PartEnd, error: TranscribeException? = null) {
             if (done) return
             done = true
-            val sent = written.get()
+            val sent = written.get().toInt()
             close()
             if (!cont.isActive) return
-            if (error != null) { cont.resumeWithException(error); return }
-            // It ended before all the sound was given: what it took, less a second so no word is missed.
-            val covered = if (sent >= pcm.size) pcm.size else (sent - RecordingRules.CHUNK_BYTES).coerceAtLeast(0).toInt() and 1.inv()
-            if (covered <= 0 && pcm.size > RecordingRules.CHUNK_BYTES * 4) cont.resumeWithException(TranscribeException(RecordingRules.CANNOT))
-            else cont.resume(RecordingRules.joinParts(pieces) to (if (covered <= 0) pcm.size else covered))
+            if (error != null) cont.resumeWithException(error) else cont.resume(PartHeard(RecordingRules.joinParts(pieces), end, sent))
         }
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -177,15 +176,15 @@ object OnDeviceSpeech {
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onSegmentResults(segmentResults: Bundle) { add(segmentResults) }
-            override fun onEndOfSegmentedSession() { finish(null) }
-            override fun onResults(results: Bundle?) { add(results); finish(null) }
+            override fun onEndOfSegmentedSession() { finish(PartEnd.SESSION) }
+            override fun onResults(results: Bundle?) { add(results); finish(PartEnd.RESULT) }
             override fun onError(error: Int) {
                 when (error) {
-                    // Silence, or nothing it could make out: an empty part, not a failure.
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> finish(null)
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> finish(TranscribeException(RecordingRules.MIC_OFF))
-                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> finish(TranscribeException(needsModelMessage(language)))
-                    else -> finish(TranscribeException(failedMessage(error)))
+                    // Silence, or nothing it could make out: not a failure. Whether that is all there is, PartReader decides.
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> finish(PartEnd.NOTHING)
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> finish(PartEnd.NOTHING, TranscribeException(RecordingRules.MIC_OFF))
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> finish(PartEnd.NOTHING, TranscribeException(needsModelMessage(language)))
+                    else -> finish(PartEnd.NOTHING, TranscribeException(failedMessage(error)))
                 }
             }
         })
@@ -196,7 +195,7 @@ object OnDeviceSpeech {
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RecordingRules.SAMPLE_RATE)
                 .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE))
-        } catch (e: Exception) { finish(TranscribeException(RecordingRules.CANNOT)); return@suspendCancellableCoroutine }
+        } catch (e: Exception) { finish(PartEnd.NOTHING, TranscribeException(RecordingRules.CANNOT)); return@suspendCancellableCoroutine }
         // The sound goes into the pipe from another thread; the pipe's other end is the recogniser on this phone.
         Thread({
             try {
@@ -215,13 +214,23 @@ object OnDeviceSpeech {
     }
 }
 
-/** How turning a recording into text ended: [ok] with the text kept on the recording, or the reason said once. */
-data class TranscriptOutcome(val id: String, val ok: Boolean, val message: String)
+/**
+ * How turning a recording into text ended: [ok] with its [text] (which is also kept with the
+ * recording), or the reason said once. [earlier]: the recording's text as it may be in the rough
+ * notes box already, which the new text takes the place of.
+ */
+data class TranscriptOutcome(val id: String, val ok: Boolean, val message: String, val text: String = "", val earlier: List<String> = emptyList())
 
 /**
  * The one recording being turned into text, for every screen: the work carries on when the screen
  * that asked for it is left, the phone is turned or the app locks, and what is done so far is
- * kept on the recording as it goes.
+ * kept on the recording as it goes, with the place it got to, so it goes on from there.
+ *
+ * No foreground service keeps it going in the background. None of the types Android 14 and 15 allow
+ * fits without a Play Console declaration but shortService, which ends after about three minutes and
+ * does not let the recogniser be used from the background. When the phone stops the work because the
+ * app was away, it goes on by itself when the app is back ([hear]); if the phone closed the app, "Turn
+ * the rest of the recording into text" goes on from the place kept.
  */
 object Transcriptions {
     var runningId by mutableStateOf<String?>(null)
@@ -230,23 +239,26 @@ object Transcriptions {
     var percent by mutableIntStateOf(0)
         private set
     var outcome by mutableStateOf<TranscriptOutcome?>(null)
+    /** A text waiting for the answer to "Replace the text from this recording in the rough notes box?" (here, so a turned phone still asks). */
+    var asking by mutableStateOf<TranscriptOutcome?>(null)
     private var job: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    /** Stops, and forgets any text not yet put in its box (sign-out: it is client text). What is done so far stays on the recording. */
     fun cancel() {
-        val id = runningId
         job?.cancel(); job = null
         runningId = null
-        if (id != null) outcome = null
+        outcome = null; asking = null
     }
 
-    fun start(context: Context, store: RecordingStore, id: String) {
+    /** [again]: from the start, even when some or all of it is text already; otherwise it goes on from where it stopped. */
+    fun start(context: Context, store: RecordingStore, id: String, again: Boolean = false) {
         if (runningId != null) return
-        outcome = null; percent = 0; runningId = id
+        outcome = null; asking = null; percent = 0; runningId = id
         val app = context.applicationContext
         job = scope.launch {
             val result = try {
-                run(app, store, id)
+                run(app, store, id, again)
             } catch (e: TranscribeException) {
                 TranscriptOutcome(id, false, e.message ?: OnDeviceSpeech.failedMessage(0))
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -258,7 +270,26 @@ object Transcriptions {
         }
     }
 
-    private suspend fun run(context: Context, store: RecordingStore, id: String): TranscriptOutcome {
+    /** The recording's text as just put in the rough notes box, kept so that a newer one can take its place. */
+    fun placed(store: RecordingStore, id: String, text: String): Job =
+        scope.launch(Dispatchers.IO) { store.update(id) { it.copy(boxTranscript = text.trim()) } }
+
+    /** One part, as the recogniser hears it. A part that failed while the app was away (Android may stop it then) is heard again once the app is back. */
+    @RequiresApi(33)
+    private suspend fun hear(context: Context, pcm: ByteArray, language: String): PartHeard {
+        while (true) {
+            val left = AppFront.left
+            try {
+                return OnDeviceSpeech.part(context, pcm, language)
+            } catch (e: TranscribeException) {
+                if (AppFront.started && AppFront.left == left) throw e
+                snapshotFlow { AppFront.started }.first { it }
+                delay(500)
+            }
+        }
+    }
+
+    private suspend fun run(context: Context, store: RecordingStore, id: String, again: Boolean): TranscriptOutcome {
         if (Build.VERSION.SDK_INT < OnDeviceSpeech.MIN_SDK) throw TranscribeException(RecordingRules.CANNOT)
         val language = when (val c = OnDeviceSpeech.check(context)) {
             is SpeechCheck.Ready -> c.language
@@ -270,31 +301,56 @@ object Transcriptions {
         val file = store.soundFile(id)
         val total = withContext(Dispatchers.IO) { SoundFile.pcmBytes(key, file) }
         if (total < RecordingRules.CHUNK_BYTES / 2) throw TranscribeException(OnDeviceSpeech.NO_SPEECH)
+        val from = if (!again && meta.canGoOn) meta.partAt.coerceAtMost(total) else 0L
         val pieces = mutableListOf<String>()
-        var at = 0L
-        val window = RecordingRules.PART_SECONDS * RecordingRules.CHUNK_BYTES
+        if (from > 0) meta.partText?.let { pieces.add(it) }
+        var missed = from > 0 && meta.partMissed
+        val reader = PartReader { hear(context, it, language) }
+        var at = from
+        var keptAt = from
+        percent = ((at * 100) / total).toInt().coerceIn(0, 100)
         while (at < total) {
+            val seconds = reader.windowSeconds
+            val window = seconds * RecordingRules.CHUNK_BYTES
             val pcm = withContext(Dispatchers.IO) {
                 val all = SoundFile.read(key, file, at, window)
-                if (at + all.size >= total) all else {
+                if (all.size < window || at + all.size >= total) all else {
                     // Cut where the room is quietest in the last seconds, so a word is not cut in two.
-                    val tail = RecordingRules.QUIET_SEARCH_SECONDS * RecordingRules.CHUNK_BYTES
+                    val tail = minOf(RecordingRules.QUIET_SEARCH_SECONDS, seconds / 2) * RecordingRules.CHUNK_BYTES
                     val quiet = RecordingRules.rmsBlocks(all.copyOfRange(all.size - tail, all.size), RecordingRules.SAMPLE_RATE / 10)
-                    val end = RecordingRules.partEnd(at / 2, total / 2, quiet)
+                    val end = RecordingRules.partEnd(at / 2, total / 2, quiet, seconds)
                     all.copyOf(((end - at / 2) * 2).toInt().coerceIn(2, all.size))
                 }
             }
-            if (pcm.isEmpty()) break
-            val (text, covered) = OnDeviceSpeech.part(context, pcm, language)
+            if (pcm.isEmpty()) {
+                // A second of the file that does not open: left out, and the text is then not all of it.
+                missed = true
+                at = (at / RecordingRules.CHUNK_BYTES + 1) * RecordingRules.CHUNK_BYTES
+                continue
+            }
+            val text = reader.read(pcm)
             if (text.isNotBlank()) pieces.add(text)
-            at += covered.coerceAtLeast(2)
+            at += pcm.size
             percent = ((at * 100) / total).toInt().coerceIn(0, 100)
-            // What is done so far is kept, marked as not the whole recording yet.
-            val soFar = RecordingRules.removingOwnPhrases(RecordingRules.joinParts(pieces))
-            withContext(Dispatchers.IO) { store.update(id) { it.copy(transcript = soFar, transcriptComplete = false) } }
+            // What is done so far is kept with the place it got to, marked as not the whole recording yet.
+            if (at - keptAt >= KEEP_EVERY_BYTES && at < total) {
+                val soFar = RecordingRules.removingOwnPhrases(RecordingRules.joinParts(pieces))
+                val upTo = at; val some = missed || reader.missed
+                withContext(Dispatchers.IO) { store.update(id) { it.withPart(soFar, upTo, some) } }
+                keptAt = at
+            }
         }
         val text = RecordingRules.removingOwnPhrases(RecordingRules.joinParts(pieces))
-        withContext(Dispatchers.IO) { store.update(id) { it.copy(transcript = text, transcriptComplete = true, condensedKey = null, condensedParts = emptyList()) } }
-        return if (text.isBlank()) TranscriptOutcome(id, false, OnDeviceSpeech.NO_SPEECH) else TranscriptOutcome(id, true, RecordingRules.NOW_TEXT)
+        val part = missed || reader.missed
+        // Read before it is replaced: what of this recording may be in the rough notes box already.
+        val (earlier, kept) = withContext(Dispatchers.IO) {
+            listOfNotNull(store.load(id)?.boxTranscript, meta.transcript?.takeIf { again }) to (store.update(id) { it.withText(text, part) } != null)
+        }
+        if (text.isBlank()) return TranscriptOutcome(id, false, OnDeviceSpeech.NO_SPEECH)
+        val message = (if (part) RecordingRules.NOW_PART_TEXT else RecordingRules.NOW_TEXT) + if (kept) "" else " " + RecordingRules.TEXT_NOT_KEPT
+        return TranscriptOutcome(id, true, message, text, earlier)
     }
+
+    /** How much more sound is done before the text so far is written again: about one part. */
+    private const val KEEP_EVERY_BYTES = 40L * RecordingRules.CHUNK_BYTES
 }

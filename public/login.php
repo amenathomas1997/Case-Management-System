@@ -142,6 +142,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $fieldErrs) {
 // with the staff member's Microsoft session or passkey; the password and code still work.
 $handedOver = handover_marked();
 if (is_array($_SESSION['kiosk_sign'] ?? null) && !handover_cookie_fresh()) handover_mark();
+// Set by logout.php only, for this one page: a session that ended by itself never deletes a recording.
+$recSignout = in_array($_SESSION['recording_signout'] ?? null, ['delete', 'unknown'], true) ? $_SESSION['recording_signout'] : '';
+unset($_SESSION['recording_signout']);
 page_header(($error || form_errors() ? 'Error — ' : '') . 'Sign in');
 $typedEmail = $email ?? '';
 ?>
@@ -188,7 +191,11 @@ $typedEmail = $email ?? '';
   <a class="btn btn-secondary mt-1" style="display:block; text-align:center;" href="sso.php?start=1">Sign in with Microsoft</a>
   <?php endif; ?>
   <p class="mt-1"><a href="forgot.php" style="display:inline-flex; align-items:center; min-height:2.75rem;">Forgot your password?</a></p>
+  <?php if ($recSignout !== ''): // Empty unless recordings were left in this browser (recording-purge.js). ?>
+  <p id="signout-recordings" role="status"></p>
+  <?php endif; ?>
 </div>
+<script src="assets/recording-purge.js?v=<?= h(APP_VERSION) ?>" defer data-days="<?= (int)RECORDING_KEEP_DAYS ?>"<?= $recSignout !== '' ? ' data-signout="' . h($recSignout) . '"' : '' ?>></script>
 <?php if (!$handedOver): ?>
 <script>
 (function(){

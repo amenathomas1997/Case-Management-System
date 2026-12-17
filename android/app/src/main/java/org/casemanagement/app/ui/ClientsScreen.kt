@@ -533,7 +533,14 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     val baseTypes = api.formList("note_types", noteTypeFallback())
     // 4.45.0: a new note's (or an addendum's) unsaved text is kept on this phone as it is typed, as the iPhone
     // app does, and put back when the same note is opened again. An edit of a saved note keeps none.
-    val draft = rememberDraft(api, noteDraftKey(clientId, sessionId, editNoteId, addendumTo), use = editNoteId == 0)
+    // 4.45.0: the session recording this note is written from (Recording.kt), if any. Its transcript
+    // goes into the rough notes box; a long one is kept with the recording, not in the saved screen state.
+    var recordingId by rememberSaveable { mutableStateOf(if (editNoteId == 0 && addendumTo == 0) RecordingHandoff.take() else null) }
+    // A draft typed from another unsaved recording of this client stays that recording's (noteDraftKeyFor); chosen once, as the form opens.
+    val draftKey = rememberSaveable {
+        noteDraftKeyFor(api.drafts, noteDraftKey(clientId, sessionId, editNoteId, addendumTo), recordingId) { id -> api.recordings.load(id)?.let { !it.noteSaved } == true }
+    }
+    val draft = rememberDraft(api, draftKey, use = editNoteId == 0)
     val kept = draft.initial.takeIf { noteDraftTyped(it) } ?: emptyMap()
     var type by rememberSaveable { mutableStateOf(if (addendumTo > 0) "Addendum" else kept["note_type"]?.takeIf { it in baseTypes } ?: baseTypes.first()) }
     var format by rememberSaveable { mutableStateOf(kept["note_format"]?.takeIf { it == "free" || it in NOTE_LABELS } ?: "free") }
@@ -544,9 +551,6 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     var original by rememberSaveable { mutableStateOf<String?>(null) }
     var sections by rememberSaveable { mutableStateOf(List(4) { kept["sec${it + 1}"].orEmpty() }) }
     var sectionsBefore by rememberSaveable { mutableStateOf<List<String>?>(null) }
-    // 4.45.0: the session recording this note is written from (Recording.kt), if any. Its transcript
-    // goes into the rough notes box; a long one is kept with the recording, not in the saved screen state.
-    var recordingId by rememberSaveable { mutableStateOf(if (editNoteId == 0 && addendumTo == 0) RecordingHandoff.take() else null) }
     // 4.45.0: or the recording the kept draft was being written from, while it is still on this phone and has no note.
     // Looked up off the main thread (the recording's details are opened with the phone's Keystore), once.
     var draftRecordingAsked by rememberSaveable { mutableStateOf(false) }
@@ -559,7 +563,9 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     }
     var rough by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<String, String>(
         // Written at once, where the system asks for the screen's state (it may end the app right after): not moved off the main thread.
-        save = { t -> val id = recordingId; if (t.length > ROUGH_STATE_LIMIT && id != null && api.recordings.update(id) { it.copy(boxText = t) } != null) ROUGH_KEPT_WITH_RECORDING else t },
+        // One that could not be written (a full phone) goes in the screen's state when that can hold it; a longer one is still held with
+        // the recording for as long as the app runs (RecordingStore.update), which a turned phone needs.
+        save = { t -> val id = recordingId; if (t.length > ROUGH_STATE_LIMIT && id != null && (api.recordings.update(id) { it.copy(boxText = t) } != null || t.length > ROUGH_STATE_MOST)) ROUGH_KEPT_WITH_RECORDING else t },
         restore = { s -> if (s == ROUGH_KEPT_WITH_RECORDING) recordingId?.let { api.recordings.load(it)?.boxText } ?: "" else s })) { mutableStateOf("") }
     var roughError by remember { mutableStateOf<String?>(null) }
     // 4.35.0: the generated questions, homework items (with their edits) and ticks are kept across
@@ -745,15 +751,17 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
         if (mode == "new" && (api.recordingAllowed || recordingId != null)) {
             // 4.46.0: the suggested hours belong to the recording they were worked out from: when it is deleted or
             // another takes its place they go too, and Generate suggests them again for the new one.
-            RecordingSection(api, clientId, noteTrack, sessionId, recordingId, { if (it != recordingId) { hoursRows = emptyList(); hoursNote = null; updateErrors = updateErrors - setOf("hours", "hours_description") }; recordingId = it }, { rough }, { rough = it; roughError = null }, { error = it; if (it != null) presses++ }, { notice = it })
+            RecordingSection(api, clientId, noteTrack, sessionId, recordingId, { if (it != recordingId) { hoursRows = emptyList(); hoursNote = null; updateErrors = updateErrors - setOf("hours", "hours_description") }; recordingId = it }, { rough }, { rough = it; roughError = null }, { error = it; if (it != null) presses++ }, { notice }, { notice = it })
         }
         if (api.aiHas("draft") && mode != "edit") {
             Field("Rough notes", rough, { rough = it; roughError = null }, hint = "optional; leave empty to use what you typed in the note", singleLine = false, minLines = 3, error = roughError)
-            SecondaryButton(if (aiBusy) "Generating… this can take up to a minute" else "Generate structured note") {
-                if (aiBusy) return@SecondaryButton
+            // Asked before a note is drafted from a recording of which only part is text.
+            var partAsked by remember { mutableStateOf<org.casemanagement.app.RecordingMeta?>(null) }
+            val generate: (Boolean) -> Unit = generate@{ partIsFine ->
+                if (aiBusy) return@generate
                 presses++
                 val source = org.casemanagement.app.ui.generatorSource(rough, body, sections)
-                if (source.isEmpty()) { roughError = GENERATE_NOTHING; error = GENERATE_NOTHING; return@SecondaryButton }
+                if (source.isEmpty()) { roughError = GENERATE_NOTHING; error = GENERATE_NOTHING; return@generate }
                 roughError = null
                 val before = sections
                 val wasFree = !structured
@@ -762,10 +770,14 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                 // a long one condensed in parts first, as the iPhone app. Only text is sent, never the sound.
                 val roughFrom = recordingId?.takeIf { rough.isNotBlank() }
                 scope.launch {
+                    val from = roughFrom?.let { id -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { api.recordings.load(id) } }
+                    if (aiBusy) return@launch
+                    if (from?.transcriptPartial == true && !partIsFine) { partAsked = from; return@launch }
                     aiBusy = true; error = null
                     try {
-                        val fromRecording = roughFrom?.takeIf { id -> !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { api.recordings.load(id) }?.transcript.isNullOrBlank() }
-                        val sent = if (fromRecording != null) condensedForNote(api, clientId, fromRecording, source) { notice = it } else source
+                        val fromRecording = from?.takeIf { !it.transcript.isNullOrBlank() }?.id
+                        val condensed = fromRecording?.let { id -> condensedForNote(api, clientId, id, source) { notice = it } }
+                        val sent = condensed?.text ?: source
                         val request = org.json.JSONObject().put("client_id", clientId).put("note_format", fmt).put("text", sent)
                         if (fromRecording != null) request.put("source", "recording")
                         // 4.46.0: a new note also asks for the drafts of what the session changes (goal progress and
@@ -800,9 +812,14 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         if (questions.isNotEmpty()) summary += " ${questions.size} ${if (questions.size == 1) "thing" else "things"} to double-check."
                         if (homework.isNotEmpty()) summary += " ${homework.size} homework ${if (homework.size == 1) "item" else "items"} found."
                         summary += org.casemanagement.app.SessionUpdateRules.drafted(goalUpdates.size, noteTasks.size, hoursRows.firstOrNull(), hoursNote, r.str("updates_note"))
-                        notice = "$summary Review before saving."
+                        notice = "$summary Review before saving." + if (condensed?.shortened == true) " " + org.casemanagement.app.RecordingRules.SHORTENED else ""
                     } catch (e: ApiException) { error = e.message } finally { aiBusy = false }
                 }
+            }
+            SecondaryButton(if (aiBusy) "Generating… this can take up to a minute" else "Generate structured note") { generate(false) }
+            partAsked?.let { m ->
+                Confirm(org.casemanagement.app.RecordingRules.GENERATE_PART_TITLE, org.casemanagement.app.RecordingRules.generatePartText(m.canGoOn, org.casemanagement.app.Transcriptions.runningId == m.id),
+                    org.casemanagement.app.RecordingRules.GENERATE_PART_YES, { generate(true) }, { partAsked = null })
             }
         }
         // 4.37.0 (S9): "Format with AI" splits the narrative into the chosen format's sections, as the website.
@@ -928,13 +945,14 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                 // with the draft before the request goes.
                 // 4.46.0: the key is tied to the note itself, not to the goal, task and hours rows that go with it (retryContent).
                 payload.put("idem_key", draft.idemFor("add_note" + org.casemanagement.app.SessionUpdateRules.retryContent(payload), idem, lastTry) { lastTry = it })
+                var marked = true
                 val saved = try {
                     saveOrQueue(api, "add_note", payload, (if (mode == "addendum") "Addendum: " else "Case note: ") + subject.trim().take(40), savedWords, settled = { s ->
                         // Saved, or kept to send later: the draft is no longer needed. Done with the save itself, in the scope
                         // that outlives this screen, so a form left while saving leaves no draft to save a second time.
                         draft.clear()
                         if (recorded != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            api.recordings.update(recorded.id) { it.copy(noteSaved = true, noteId = s.reply?.optInt("id")?.takeIf { n -> n > 0 }, boxText = null) }
+                            api.recordings.update(recorded.id) { it.copy(noteSaved = true, noteId = s.reply?.optInt("id")?.takeIf { n -> n > 0 }, boxText = null) }.let { marked = it != null }
                         }
                     })
                 } catch (e: ApiException) {
@@ -944,7 +962,7 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                     throw e
                 }
                 // 4.34.0: the homework added and the session warning, as the website says them.
-                val said = org.casemanagement.app.noteSavedMessage(saved.reply, savedWords) ?: saved.message
+                val said = (org.casemanagement.app.noteSavedMessage(saved.reply, savedWords) ?: saved.message) + if (marked) "" else " " + org.casemanagement.app.RecordingRules.NOTE_NOT_MARKED
                 // 4.35.0: a group's notes are written in turn: saving one opens the next (as the website).
                 val next = if (forSession) nextInQueue(GroupNoteQueue.items, sessionId) else null
                 if (next != null) {

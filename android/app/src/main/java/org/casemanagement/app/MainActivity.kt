@@ -58,6 +58,8 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         // 4.45.0: news of a session recording is said on the open screen while the app is in front, by a notification otherwise.
         AppFront.started = true
+        // Recordings past their 30 days go at each return too, not only when the app starts.
+        api.purgeOldRecordings()
         lock.cameBack(api.isSignedIn || api.reauthRequired)
     }
 
@@ -70,7 +72,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) AppFront.started = false
+        if (!isChangingConfigurations) { AppFront.started = false; AppFront.left++ }
         if (!isChangingConfigurations) lock.wentAway()
         if (!isChangingConfigurations && MicrosoftSignIn.pending != null) MicrosoftSignIn.leftApp = true
     }

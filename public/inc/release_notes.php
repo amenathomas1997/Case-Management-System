@@ -6,6 +6,13 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.48.0' => [
+        'Session recording is safer and tells you more, on the Mac, iPhone, Android and the website. Cancel, or Stop while the notice is spoken, now stops a recording before it starts. If no sound comes from the microphone for a minute, you are told once. After the computer sleeps, a recording stays paused until you choose Resume, and the time asleep is not counted.',
+        'When a recording stops by itself, the reason stays on screen. A recording cut short when the app or computer stopped is announced when you open the app again. If part of a long recording had to be shortened to fit, the drafted note says so.',
+        'On the Mac, the consent question names the microphone, and you are warned when it is a Bluetooth headset, which lowers the quality of everything you hear in it. If the sound device changes, the Mac keeps trying the microphone for 10 seconds. On the website you can choose the microphone, and recording is offered only in Chrome and Edge.',
+        'Signing out of the website deletes the recordings kept in that browser, as signing out of the apps does. If any has no saved note, you are asked first. Being signed out for inactivity does not delete them.',
+        'Android keeps finished text, says when only part of a recording is text, and checks free space properly. The voice assistant does not use the microphone while a session is being recorded. There is no database change. Install the new apps to get the app fixes.',
+    ],
     '4.47.2' => [
         'AI features that gave an empty or cut-off answer work again. With a current Claude model, progress reviews, case briefings and other short AI answers could stop before anything was written, on the website and in the apps. The AI now has room to finish. If it ever does run out of room, the message says so.',
         'There is nothing to set up and no database change. The iPhone, Mac and Android apps need no update for this.',

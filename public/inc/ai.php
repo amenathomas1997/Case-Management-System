@@ -592,6 +592,16 @@ function ai_rate_limit(int $userId, int $max = 60, int $mins = 10): bool {
     return true;
 }
 
+/** How many AI calls this person has left now under ai_rate_limit() (its own limits); counting uses none. */
+function ai_calls_left(int $userId, int $max = 60, int $mins = 10): int {
+    if ($userId <= 0) return $max;
+    try {
+        $q = db()->prepare("SELECT COUNT(*) FROM login_attempts WHERE email = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL ? MINUTE)");
+        $q->execute(['ai-' . $userId, $mins]);
+        return max(0, $max - (int)$q->fetchColumn());
+    } catch (Throwable $e) { return $max; }
+}
+
 function ai_run(string $feature, string $system, string $prompt, int $maxTokens = 1500, ?array $redactClient = null, ?int $actorId = null): array {
     if (!ai_feature_enabled($feature)) return ['ok' => false, 'text' => '', 'error' => 'That AI feature is turned off. An administrator can enable it under AI assistant settings.'];
     if ($actorId !== null && !ai_rate_limit((int)$actorId)) return ['ok' => false, 'text' => '', 'error' => 'You have reached the AI usage limit for now. Please wait a few minutes and try again.'];

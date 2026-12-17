@@ -330,7 +330,8 @@ final class MacCallWriter: @unchecked Sendable {
     private let slack: Int64 = 320
     /// Told on the main queue: a file could not be written; the microphone's seconds so far.
     var onError: (@Sendable () -> Void)?
-    var onMicSeconds: (@Sendable (Double) -> Void)?
+    /// The microphone's seconds written so far, and the loudest moment of its latest samples.
+    var onMic: (@Sendable (Double, Float) -> Void)?
 
     init() {
         scratch = .allocate(capacity: scratchCount)
@@ -417,7 +418,7 @@ final class MacCallWriter: @unchecked Sendable {
                 return
             }
             let seconds = Double(mic.frames) / mic.sampleRate
-            self.onMicSeconds?(seconds)
+            self.onMic?(seconds, samples.reduce(0) { max($0, abs($1)) })
         }
     }
 
@@ -828,6 +829,15 @@ final class MacCallRecorder: SessionAudioSource {
     private var capture: MacTapCapture?
     private var engine: AVAudioEngine?
     private var engineObserver: NSObjectProtocol?
+    /// The loudest moment since takePeak().
+    private var micPeak: Float = 0
+    /// The microphone is being started again after the sound device changed; which tries are
+    /// current (a newer change starts them afresh).
+    private var restartRound = 0
+    /// The engine's microphone is being listened to (not after a device change left none).
+    private var micTapped = false
+    /// The microphone's name as last used, to say when it changes while recording.
+    private var micName: String?
     private var silenceTimer: Timer?
     /// The silence watch's own clock (6): seconds recorded by the clock (not the microphone),
     /// not counting pauses or sleep; when it (re)started; when call sound was last heard.
@@ -856,8 +866,14 @@ final class MacCallRecorder: SessionAudioSource {
         writer.onError = { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.failed() } }
         }
-        writer.onMicSeconds = { [weak self] seconds in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.currentTime = seconds } }
+        writer.onMic = { [weak self] seconds, peak in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.currentTime = seconds
+                    self.micPeak = max(self.micPeak, peak)
+                }
+            }
         }
         guard let made = makeEngine() else { writer.finish(); return false }
         engine = made
@@ -870,6 +886,8 @@ final class MacCallRecorder: SessionAudioSource {
     func record() -> Bool {
         switch state {
         case .paused:
+            // The microphone went while paused: a new engine for the one there is now.
+            if let old = engine, !micTapped || !Self.hasMicrophone(old.inputNode), !replaceEngine() { return false }
             guard let engine else { return false }
             writer.beginSegment(host: mach_absolute_time())
             guard (try? engine.start()) != nil else { return false }
@@ -891,6 +909,11 @@ final class MacCallRecorder: SessionAudioSource {
         }
     }
 
+    func takePeak() -> Float {
+        defer { micPeak = 0 }
+        return micPeak
+    }
+
     func pause() {
         guard state == .recording else { return }
         writer.ring.setPaused(true)
@@ -903,6 +926,7 @@ final class MacCallRecorder: SessionAudioSource {
     func stop() {
         guard state != .stopped else { return }
         state = .stopped
+        restartRound += 1
         silenceTimer?.invalidate()
         silenceTimer = nil
         if let appObserver { NSWorkspace.shared.notificationCenter.removeObserver(appObserver) }
@@ -953,10 +977,11 @@ final class MacCallRecorder: SessionAudioSource {
     ///
     /// Never voice processing (echo cancellation) here. It takes over the sound device that the
     /// call and VoiceOver are playing on: on a real call it turned every other app's sound down (to 18% as
-    /// it started, 63% at best after that, with ducking at its least), stopped the call app's and VoiceOver's
-    /// sound while it started, and put a Bluetooth headset into its hands-free profile. A call must
-    /// sound the same recorded or not; the cost is that a call played from speakers is also picked
-    /// up by the microphone (headphones are advised then). The output is not used either.
+    /// it started, 63% at best after that, with ducking at its least) and stopped the call app's and
+    /// VoiceOver's sound while it started. A call must sound the same recorded or not; the cost is
+    /// that a call played from speakers is also picked up by the microphone (headphones are advised
+    /// then). The output is not used either. A Bluetooth headset's own microphone still puts that
+    /// headset into its hands-free quality whoever opens it, so it is warned of (MacMicrophone).
     private func makeEngine() -> AVAudioEngine? {
         let engine = AVAudioEngine()
         guard Self.hasMicrophone(engine.inputNode) else { return nil }
@@ -973,6 +998,7 @@ final class MacCallRecorder: SessionAudioSource {
 
     private func installMicTap(_ input: AVAudioInputNode) {
         let writer = self.writer
+        micTapped = true
         input.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, time in
             // AVAudioEngine's tap is not the real-time thread: the samples are copied here and
             // written on the writer queue, with their host time (CM1).
@@ -984,6 +1010,8 @@ final class MacCallRecorder: SessionAudioSource {
 
     private func startMicrophone() -> Bool {
         guard let engine, (try? engine.start()) != nil else { return false }
+        MacMicrophone.shared.refresh()
+        micName = MacMicrophone.shared.name
         watchEngine()
         return true
     }
@@ -997,13 +1025,64 @@ final class MacCallRecorder: SessionAudioSource {
         }
     }
 
+    /// A headset being plugged in or turned on can change the device several times over a few
+    /// seconds, with no microphone in between: it is tried at once, then for 10 seconds
+    /// (RecordingRules.microphoneRetryDelays), and only then is the recording stopped and kept.
     private func restartMicrophone() {
-        guard state == .recording || state == .paused, let engine else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        guard Self.hasMicrophone(engine.inputNode) else { failed(); return }
-        installMicTap(engine.inputNode)
-        guard state == .recording else { return }
-        if (try? engine.start()) == nil { failed() }
+        guard state == .recording || state == .paused else { return }
+        restartRound += 1
+        tryMicrophone(round: restartRound, attempt: 0)
+    }
+
+    private func tryMicrophone(round: Int, attempt: Int) {
+        guard round == restartRound, state == .recording || state == .paused else { return }
+        if microphoneRestarted(newEngine: attempt > 0) {
+            guard state == .recording else { return }
+            let waited = RecordingRules.microphoneRetryDelays.prefix(attempt).reduce(0, +)
+            MacMicrophone.shared.refresh()
+            let name = MacMicrophone.shared.name
+            if let name, name != micName {
+                announceQueued((waited >= 2 ? RecordingRules.microphoneBack + " " : "")
+                               + RecordingRules.microphoneChangedMessage(name, bluetooth: MacMicrophone.shared.bluetooth))
+            } else if waited >= 2 {
+                announceQueued(RecordingRules.microphoneBack)
+            }
+            micName = name
+            return
+        }
+        guard attempt < RecordingRules.microphoneRetryDelays.count else {
+            // While paused nothing is lost: Resume tries again, and says so if it cannot.
+            if state == .recording { failed() }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + RecordingRules.microphoneRetryDelays[attempt]) { [weak self] in
+            MainActor.assumeIsolated { self?.tryMicrophone(round: round, attempt: attempt + 1) }
+        }
+    }
+
+    /// Whether the microphone is there and, unless paused, running again. A later try uses a new
+    /// engine: one made before the change can keep the old device's format.
+    private func microphoneRestarted(newEngine: Bool) -> Bool {
+        if newEngine {
+            guard replaceEngine() else { return false }
+        } else {
+            guard let engine else { return false }
+            engine.inputNode.removeTap(onBus: 0)
+            micTapped = false
+            guard Self.hasMicrophone(engine.inputNode) else { return false }
+            installMicTap(engine.inputNode)
+        }
+        guard state == .recording else { return true }
+        return (try? engine?.start()) != nil
+    }
+
+    private func replaceEngine() -> Bool {
+        guard let made = makeEngine() else { return false }
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = made
+        watchEngine()
+        return true
     }
 
     // MARK: The call's sound
@@ -1133,11 +1212,62 @@ enum MacSoundOutput {
     }
 }
 
+/// The Mac's microphone: the default input in System Settings, Sound, which both ways of recording
+/// use. Only asks Core Audio; changes nothing and opens nothing.
+@MainActor final class MacMicrophone: ObservableObject {
+    static let shared = MacMicrophone()
+    @Published private(set) var name: String?
+    @Published private(set) var bluetooth = false
+
+    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private init() {
+        refresh()
+        var where_ = Self.address(kAudioHardwarePropertyDefaultInputDevice)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &where_, .main) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    func refresh() {
+        let device = Self.number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice) ?? AudioObjectID(kAudioObjectUnknown)
+        let found = device == AudioObjectID(kAudioObjectUnknown) ? nil : Self.text(device, kAudioObjectPropertyName)
+        let blue = Self.number(device, kAudioDevicePropertyTransportType).map { RecordingRules.isBluetooth(transport: $0) } ?? false
+        if name != found { name = found }
+        if bluetooth != blue { bluetooth = blue }
+    }
+
+    private static func number(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+        var where_ = address(selector)
+        var found: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(object, &where_, 0, nil, &size, &found) == noErr ? found : nil
+    }
+
+    private static func text(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+        var where_ = address(selector)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &where_, 0, nil, &size, $0) }
+        guard status == noErr, let found = value?.takeRetainedValue() as String?, !found.isEmpty else { return nil }
+        return found
+    }
+}
+
 /// System Settings, Privacy & Security, Screen & System Audio Recording, at System Audio
 /// Recording Only (the Privacy_AudioCapture anchor of System Settings' Privacy & Security
 /// extension; Privacy_ScreenCapture is the screen part).
 enum MacPrivacySettings {
     static let systemAudioURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
+
+    /// System Settings, Sound (its Input is where the microphone is chosen).
+    static let soundURL = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")!
+
+    @MainActor static func openSound() {
+        NSWorkspace.shared.open(soundURL)
+    }
 
     @MainActor static func openSystemAudio() {
         NSWorkspace.shared.open(systemAudioURL)

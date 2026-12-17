@@ -83,7 +83,8 @@
    * progress(done, total) is called before each stretch; shouldStop() is asked between the steps
    * of a stretch; isGone() says the recording was deleted meanwhile, and then nothing more is saved.
    * Returns {text, complete, unreadable}. The stretches' text is saved in the row as it goes.
-   * A stretch whose sound cannot be read is marked so and left out; the count comes back, to be said.
+   * A stretch whose sound is missing or cannot be read is marked so and left out; the count comes
+   * back, to be said. Missing is not silence: only a stretch its recorder marked empty has no sound.
    */
   async function transcribe(meta, secret, progress, shouldStop, isGone) {
     const halted = () => !!(shouldStop && shouldStop());
@@ -91,6 +92,10 @@
     const GONE = { text: '', complete: false, unreadable: 0, gone: true };
     const tracks = meta.mode === 'call' ? ['mic', 'call'] : ['mic'];
     const jobs = [];
+    // The list of stretches as it is kept now, not as this page read it when it opened.
+    const kept = await Store.loadMeta(meta.id);
+    if (!kept || gone()) return GONE;
+    meta.stretches = kept.stretches || [];
     for (const track of tracks) for (const s of (meta.stretches || []).filter(x => x.track === track)) jobs.push(s);
     jobs.sort((a, b) => a.at - b.at || (a.track === b.track ? 0 : a.track === 'mic' ? -1 : 1));
     secret.parts = secret.parts || {};
@@ -103,7 +108,8 @@
         const blob = await Store.stretchBlob(meta.userId, meta.id, s.track, s.stretch);
         if (halted()) break;
         let pieces = [], unreadable = false;
-        if (blob && blob.size > 0) {
+        if (!blob || !blob.size) unreadable = !s.empty;
+        else {
           let pcm = null;
           try { pcm = await decode(blob); } catch (e) { unreadable = true; }
           if (halted()) break;
@@ -113,7 +119,7 @@
         secret.parts[partKey] = { who: s.track, at: s.at, pieces: pieces };
         if (unreadable) secret.parts[partKey].unreadable = true;
         secret.text = Core.transcript(Object.values(secret.parts), meta.mode);
-        await Store.saveMeta(meta, secret);
+        await Store.patchMeta(meta, {}, secret);
       }
       done++;
     }
@@ -121,7 +127,7 @@
     const complete = done === jobs.length;
     secret.text = Core.transcript(Object.values(secret.parts), meta.mode);
     meta.state = complete ? 'text' : meta.state;
-    await Store.saveMeta(meta, secret);
+    await Store.patchMeta(meta, { state: meta.state }, secret);
     return { text: secret.text, complete: complete, unreadable: Object.values(secret.parts).filter(p => p && p.unreadable).length };
   }
 

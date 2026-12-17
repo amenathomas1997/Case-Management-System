@@ -1449,6 +1449,8 @@ struct AddNoteSheet: View {
     @State private var canRecord: RecordingCapability?
     @State private var askingConsent = false
     @State private var consentBusy = false
+    /// Cancel, or the form going away, while the recording is being started: it does not start.
+    @State private var startGate = RecordingStartGate()
     @State private var askingStopToLeave = false
     /// The editor is closing: a recording stopped now is kept, not turned into text here.
     @State private var leaving = false
@@ -1734,6 +1736,12 @@ struct AddNoteSheet: View {
             if !r.questions.isEmpty { summary += " \(r.questions.count) thing\(r.questions.count == 1 ? "" : "s") to double-check." }
             if !r.homework.isEmpty { summary += " \(r.homework.count) homework item\(r.homework.count == 1 ? "" : "s") found." }
             summary += SessionUpdateRules.drafted(goals: goalUpdates.count, tasks: genTasks.count, hours: r.hours?.hours, hoursNote: r.hoursNote, updatesNote: r.updatesNote)
+            // Part of a long transcript was cut to fit: shown by the recording, and said here once.
+            if recordingNotice == RecordingRules.shortenedNotice { recordingNotice = nil }
+            if condensedNow && attached?.condensedShortened == true {
+                recordingNotice = RecordingRules.shortenedNotice
+                summary += " " + RecordingRules.shortenedNotice
+            }
             announce(summary + " Review before saving.")
         } catch {
             condensingStatus = nil
@@ -1756,7 +1764,9 @@ struct AddNoteSheet: View {
         guard parts.count <= RecordingRules.maxCondenseParts else { throw APIError.server(RecordingRules.tooLongMessage) }
         let key = RecordingRules.transcriptKey(text)
         var done = attached?.condensedKey == key ? (attached?.condensedParts ?? []) : []
-        if done.count != parts.count { done = Array(repeating: "", count: parts.count) }
+        // Whether a kept part was cut to fit travels with the kept parts.
+        var shortened = attached?.condensedKey == key && attached?.condensedShortened == true
+        if done.count != parts.count { done = Array(repeating: "", count: parts.count); shortened = false }
         let first = (done.firstIndex { $0.isEmpty } ?? 0) + 1
         condensingStatus = RecordingRules.condensingStatus(part: first, of: parts.count)
         announce(RecordingRules.condensingStatus(part: first, of: parts.count))
@@ -1768,9 +1778,11 @@ struct AddNoteSheet: View {
             if let mode = attached?.mode { partBody["mode"] = mode }
             let r: CondensedPartReply = try await api.call("ai_condense_transcript", body: partBody)
             done[i] = r.text
+            if r.shortened == true { shortened = true }
             if var kept = attached {
                 kept.condensedKey = key
                 kept.condensedParts = done
+                kept.condensedShortened = shortened
                 attached = kept
                 RecordingStore.save(kept)
             }
@@ -2008,6 +2020,7 @@ struct AddNoteSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(cancelLabel) {
+                        startGate.close()
                         if recordingHere { askingStopToLeave = true }
                         else if hasChanges { askingDiscard = true } else { dismiss() }
                     }
@@ -2046,6 +2059,7 @@ struct AddNoteSheet: View {
             .onValueChange(of: attached?.id) { _ in saveDraft() }
             // The escape gesture while recording asks about the recording, not about discarding.
             .onValueChange(of: askingDiscard) { asking in
+                if asking { startGate.close() }
                 if asking && recordingHere { askingDiscard = false; askingStopToLeave = true }
             }
             // I-g: VoiceOver goes to Stop once the recording really starts.
@@ -2108,6 +2122,7 @@ struct AddNoteSheet: View {
         // On the sheet itself, not the form: a picker's own screen (accessibility text sizes)
         // must not stop a recording. Closed some other way (signed out, for example): it is kept.
         .onDisappear {
+            startGate.close()
             // The Mac's recording carries on when the editor goes because the app locked (the
             // window then shows only the lock screen); it is stopped from the menu bar, the Dock,
             // the lock screen or the editor opened again (4.42.0).
@@ -2327,6 +2342,7 @@ struct AddNoteSheet: View {
             #if os(macOS)
             // 4.42.0: a call: the notice to say, and anything stopping the call's sound.
             MacCallRecordingExtras(recorder: recorder)
+            MacMicrophoneNotice()
             #endif
         } else if let attached {
             Text(Platform.onDevice("Recorded \(formatDateTime(attached.recordedAt)), \(RecordingRules.durationWords(attached.durationSeconds))\(attached.closedEarly == true ? ", stopped when the app closed" : ""). The recording stays on this iPhone."))
@@ -2377,6 +2393,7 @@ struct AddNoteSheet: View {
             // 4.42.0: this room, or a call on this Mac and which app's sound (a server that can
             // take calls: me.recording.calls).
             if callsOffered { MacRecordChoiceView() }
+            MacMicrophoneNotice()
             #endif
             Button { Task { await prepareToRecord() } } label: {
                 Label(consentBusy ? "Starting…" : RecordingRules.recordLabel(voiceOver: voiceOverOn), systemImage: "record.circle")
@@ -2392,7 +2409,7 @@ struct AddNoteSheet: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text(Platform.onDevice("Only continue if everyone on this session agreed to be recorded. The recording stays on this iPhone and is deleted after \(api.recording?.keepDays ?? RecordingRules.defaultKeepDays) days.")
-                     + " " + RecordingRules.limitInConsent)
+                     + " " + RecordingRules.limitInConsent + microphoneInConsent)
             }
         } else if case .needsModel(let language) = canRecord {
             Text(Platform.onDevice("Recording needs the speech model for \(language). Connect to the internet once so the iPhone can download it."))
@@ -2400,6 +2417,16 @@ struct AddNoteSheet: View {
             Text(Platform.onDevice("Recording needs an iPhone that can turn speech into text on the phone itself. This iPhone can't, so recording is off."))
         }
         if let recordingNotice { Text(recordingNotice) }
+    }
+
+    /// Which microphone the Mac records from, at the end of the consent question.
+    private var microphoneInConsent: String {
+        #if os(macOS)
+        guard let name = MacMicrophone.shared.name else { return "" }
+        return " " + (MacMicrophone.shared.bluetooth ? RecordingRules.bluetoothWarning(name) : RecordingRules.microphoneLine(name))
+        #else
+        return ""
+        #endif
     }
 
     /// Before the consent question: a passcode (so the audio is encrypted), free space, the
@@ -2438,6 +2465,7 @@ struct AddNoteSheet: View {
         guard !consentBusy, !recorder.isActive else { return }
         consentBusy = true
         defer { consentBusy = false }
+        startGate.open()
         let local = RecordingRules.siteTimestamp(Date(), zone: APIDate.central)
         var body: [String: Any] = ["client_id": clientId, "idem_key": UUID().uuidString]
         if attachTrackId > 0 { body["track_id"] = attachTrackId }
@@ -2459,6 +2487,11 @@ struct AddNoteSheet: View {
             if let at, at.count == 19 { confirmed = at }
         case .unanswered:
             break
+        }
+        // Cancelled, or the form closed, during the wait: nothing records without a Stop on screen.
+        guard startGate.isOpen else {
+            announceQueued("Recording cancelled.")
+            return
         }
         let spoken = api.recording?.spokenNotice ?? true
         var meta = RecordingMeta(id: UUID().uuidString, owner: api.userId, server: API.base.absoluteString,
@@ -2563,6 +2596,7 @@ struct AddNoteSheet: View {
         guard var kept = attached else { return }
         kept.condensedKey = nil
         kept.condensedParts = nil
+        kept.condensedShortened = nil
         attached = kept
         RecordingStore.save(kept)
     }

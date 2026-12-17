@@ -869,6 +869,15 @@ struct SignedInBehaviour: ViewModifier {
     }
     /// A sync notice that changed while the app was locked: said once the lock is gone.
     @State private var unannouncedSync: String?
+    /// Recordings found cut short when the app closed, told once (after any lock).
+    @State private var cutShort: String?
+
+    private func tellCutShort() {
+        guard cutShort == nil, mayNavigate, !lock.locked, !lock.handedOver, api.userId > 0 else { return }
+        let found = RecordingStore.takeCutShort(owner: api.userId)
+        guard let first = found.first else { return }
+        cutShort = RecordingRules.cutShortMessage(count: found.count, clientName: first.clientName, seconds: first.durationSeconds)
+    }
 
     func body(content: Content) -> some View {
         content
@@ -881,13 +890,19 @@ struct SignedInBehaviour: ViewModifier {
             await api.flushQueue()
             // A reminder tapped to launch the app: go there now that the permissions are known.
             if mayNavigate { navigation.apply(api) }
+            tellCutShort()
+        }
+        .alert("A recording ended early", isPresented: Binding(get: { cutShort != nil }, set: { if !$0 { cutShort = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(cutShort ?? "")
         }
         .onValueChange(of: scenePhase) { phase in
             // Coming back to the foreground retries anything written offline (not while the
             // phone is in a signer's hands: it uploads once the owner unlocks).
             if phase == .active, !lock.handedOver { Task { await api.flushQueue() } }
             // 4.40.0: and on coming back to the foreground.
-            if phase == .active { RecordingStore.recoverUnfinished(); RecordingStore.sweep() }
+            if phase == .active { RecordingStore.recoverUnfinished(); RecordingStore.sweep(); tellCutShort() }
         }
         // The connection coming back (4.26.0) sends what was kept with no signal, such as a
         // document signed in a client's home, without waiting for the app to be reopened.
@@ -914,6 +929,7 @@ struct SignedInBehaviour: ViewModifier {
                     if !handedOver { await api.flushQueue() }
                 }
                 if mayNavigate { navigation.apply(api) }
+                tellCutShort()
                 if !lock.handedOver, let message = unannouncedSync {
                     unannouncedSync = nil
                     // After VoiceOver has settled back on the screen (AppLock restores its place).

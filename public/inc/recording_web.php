@@ -76,7 +76,8 @@ function recording_web_consent(array $in, array $user): array {
 
 /**
  * recording_web.php, action "condense": one part of a long transcript, condensed by the AI as the
- * apps' ai_condense_transcript does (the client's identifiers redacted). Returns [status, reply].
+ * apps' ai_condense_transcript does (the client's identifiers redacted). Returns [status, reply];
+ * the reply's shortened says whether the part had to be cut to fit (recording_condense_part).
  */
 function recording_web_condense(array $in, array $user): array {
     if (!ai_feature_enabled('draft')) return [422, ['ok' => false, 'error' => 'That AI feature is turned off.']];
@@ -94,7 +95,7 @@ function recording_web_condense(array $in, array $user): array {
     $res = recording_condense_part($text, $part, $parts, $client, (int)$user['id'], $mode);
     audit((int)$user['id'], 'ai.draft', 'client', (int)$client['id'], ($mode === 'call' ? 'recording of a call' : 'session recording') . ' condensed, part ' . $part . ' of ' . $parts . ' (website)');
     if (!$res['ok']) return [502, ['ok' => false, 'error' => $res['error'] !== '' ? $res['error'] : 'That part of the recording could not be condensed.']];
-    return [200, ['ok' => true, 'text' => $res['text']]];
+    return [200, ['ok' => true, 'text' => $res['text'], 'shortened' => $res['shortened']]];
 }
 
 /**
@@ -131,6 +132,9 @@ function recording_web_form_words(array $raw): string {
         . 'The text of the recording is not saved in the note; it stays with the recording in the browser it was made in.';
 }
 
+/** Said once with a note drafted from a recording some condensed part of which had to be cut to fit. */
+const RECORDING_SHORTENED_MSG = 'Part of this long recording was shortened to fit. Check the note against the recording\'s text.';
+
 /** Where the recorder page is for this client (and track or session), for links on the note forms. */
 function recording_web_url(int $clientId, int $trackId = 0, int $sessionId = 0): string {
     return 'record.php?client=' . $clientId . ($trackId > 0 ? '&track=' . $trackId : '') . ($sessionId > 0 ? '&session=' . $sessionId : '');
@@ -154,12 +158,14 @@ function recorder_markup(array $ctx): string {
         'maxParts' => RECORDING_MAX_PARTS, 'textLimit' => RECORDING_TEXT_LIMIT, 'model' => SPEECH_MODEL_ID, 'version' => APP_VERSION,
         'tooLong' => RECORDING_TOO_LONG_MSG, 'offered' => !array_key_exists('offered', $ctx) || !empty($ctx['offered'])];
     $h = '<div id="recorder" data-config="' . h((string)json_encode($cfg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . '">';
+    $h .= '<p id="rec-outcome" class="alert alert-info" hidden></p>';
     $h .= '<p id="rec-unsupported" class="alert alert-error" hidden>Recording needs a current version of Chrome or Microsoft Edge on a computer. This browser cannot record, or cannot keep a recording safely.</p>';
     if ($cid > 0) {
         $h .= '<section class="card" id="rec-setup" aria-labelledby="rec-setup-h">'
             . '<h2 id="rec-setup-h" tabindex="-1">Before you record</h2>'
             . '<div id="rec-errors" class="alert alert-error" tabindex="-1" hidden></div>'
-            . '<p>Speech is turned into text on this computer, in this browser. The audio is never sent to the website or to the AI: it is kept in this browser, encrypted, for ' . $days . ' days and then deleted. One recording can be up to 6 hours long; it stops by itself then and is kept. If you use a screen reader, wear headphones so its speech is not recorded by the microphone.</p>'
+            . '<p>Speech is turned into text on this computer, in this browser. The audio is never sent to the website or to the AI: it is kept in this browser, encrypted, for ' . $days . ' days and then deleted. Choosing Sign out deletes it sooner. One recording can be up to 6 hours long; it stops by itself then and is kept. If you use a screen reader, wear headphones so its speech is not recorded by the microphone. A wired or USB headset is best: using a Bluetooth headset\'s own microphone lowers the quality of everything you hear in it.</p>'
+            . '<p id="rec-storage" hidden>This browser has not agreed to keep recordings if the computer\'s disk gets full, so it may delete them before the ' . $days . ' days are up. Write each note soon after the session.</p>'
             . '<form id="rec-form" class="stacked" novalidate>';
         if ($calls) {
             $h .= '<fieldset><legend>What to record</legend>'
@@ -174,6 +180,9 @@ function recorder_markup(array $ctx): string {
         } else {
             $h .= '<input type="hidden" name="rec_mode" value="room">';
         }
+        // Plain names, and nothing is said as the choice changes. The browser names the microphones once it has been allowed to use one.
+        $h .= '<div class="field"><label for="rec-mic">Microphone <span class="hint">More are listed once this browser has been allowed to use a microphone.</span></label>'
+            . '<select id="rec-mic" autocomplete="off" aria-describedby="rec-mic-err"><option value="">The computer\'s default microphone</option></select><p class="field-error" id="rec-mic-err" hidden></p></div>';
         $h .= '<p id="rec-notice">' . ($notice
                 ? 'When you choose the button, this computer says: “This session is being recorded for case notes.” Then the recording starts.'
                 : 'Before you choose the button, say: “This session is being recorded for case notes.”') . '</p>'
@@ -183,6 +192,9 @@ function recorder_markup(array $ctx): string {
             . '<h2 id="rec-live-h" tabindex="-1">Recording ' . h($name) . '</h2>'
             . '<p id="rec-state">Starting…</p>'
             . '<p id="rec-time">Time recorded: under a minute.</p>'
+            . '<p id="rec-notice-missed" class="alert alert-info" hidden></p>'
+            . '<p id="rec-mic-name" hidden></p>'
+            . '<p id="rec-mic-state" class="alert alert-info" hidden></p>'
             . '<p id="rec-call-state" hidden></p>'
             . '<p class="btn-row"><button type="button" id="rec-pause" class="btn btn-secondary">Pause</button> '
             . '<button type="button" id="rec-stop" class="btn btn-primary">Stop and keep the recording</button> '
@@ -190,6 +202,7 @@ function recorder_markup(array $ctx): string {
             . '</section>';
         $h .= '<section class="card" id="rec-text" aria-labelledby="rec-text-h" hidden>'
             . '<h2 id="rec-text-h" tabindex="-1">Turn the recording into text</h2>'
+            . '<p id="rec-ended-why" class="alert alert-info" hidden></p>'
             . '<p id="rec-text-state"></p>'
             . '<p class="btn-row"><button type="button" id="rec-text-start" class="btn btn-primary" hidden>Turn the recording into text</button> '
             . '<button type="button" id="rec-text-stop" class="btn btn-secondary" hidden>Stop turning it into text</button></p>'
@@ -200,6 +213,7 @@ function recorder_markup(array $ctx): string {
             . '<input type="hidden" name="track_id" value="' . (int)($ctx['track_id'] ?? 0) . '">'
             . ((int)($ctx['session_id'] ?? 0) > 0 ? '<input type="hidden" name="session_id" value="' . (int)$ctx['session_id'] . '">' : '')
             . recording_web_fields_html(['recorded_at' => '', 'duration_seconds' => 0, 'consent_confirmed_at' => '', 'spoken_notice' => false, 'mode' => 'room', 'call_source' => '', 'local_id' => ''])
+            . '<input type="hidden" name="rec_shortened" value="0">'
             . '<button type="submit" id="rec-write" class="btn btn-primary" hidden>Write the note</button></form>'
             . '</section>';
     }

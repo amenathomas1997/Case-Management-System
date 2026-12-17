@@ -32,7 +32,7 @@ import javax.crypto.spec.SecretKeySpec
  *    anywhere in the app, sends audio anywhere: the audio is only ever read back by the player and
  *    the on-device recogniser. Only the transcript TEXT goes to the server, when staff choose Generate.
  *  - The audio is kept on the phone for the server's keep_days, never more than KEEP_DAYS_MAX (30),
- *    then deleted (RecordingStore.purgeExpired, at each start of the app and whenever the list opens).
+ *    then deleted (RecordingStore.purgeExpired, at each start of the app, each return to it, and whenever the list opens).
  *  - It is encrypted (AES-256-GCM, each second on its own, with a key that never leaves this phone's
  *    Keystore) and kept under noBackupFilesDir, which Android leaves out of cloud backups and device
  *    transfers; backup_rules.xml and data_extraction_rules.xml leave out everything besides.
@@ -112,6 +112,8 @@ object RecordingRules {
     fun waitsForNotice(spokenNotice: Boolean, screenReader: Boolean): Boolean = spokenNotice && screenReader
     const val PAUSED = "Recording paused. Choose Resume to go on."
     const val INTERRUPTED = "Recording paused because a call or another app took the microphone. Choose Resume to go on."
+    /** Said once, and shown on the recording's panel and bar, while the microphone gives nothing at all ([MicrophoneWatch]). */
+    const val MIC_SILENT = "No sound has come from the microphone for a minute. Check that it is not muted and that it is the right one."
     private const val NOTICE_NOT_SPOKEN_HEAD = "The spoken notice was not played."
     private const val NOTICE_SAY_IT = "Say it to the client yourself now"
     private const val NOTICE_NOT_SPOKEN_TAIL = "The recording has started."
@@ -125,7 +127,7 @@ object RecordingRules {
     val OWN_PHRASES = listOf(
         NOTICE_NOT_SPOKEN, NOTICE_NOT_SPOKEN_HEAD, "$NOTICE_SAY_IT: “$SPOKEN_NOTICE”", NOTICE_SAY_IT, NOTICE_NOT_SPOKEN_TAIL,
         "$LIMIT_SOON $RECORD_MORE", LIMIT_SOON, RECORD_MORE,
-        INTERRUPTED, PAUSED, STARTED, RESUMED)
+        INTERRUPTED, PAUSED, STARTED, RESUMED, MIC_SILENT)
 
     /** A number the app says, as the phone may write it when it hears it. */
     private val NUMBER_WORDS = mapOf("6" to "six", LIMIT_WARNING_MINUTES.toString() to "ten")
@@ -157,6 +159,79 @@ object RecordingRules {
     const val STOP_TO_LEAVE = "Stop recording? The recording so far is kept on this phone."
     const val TURNING = "Turning the recording into text on this phone…"
     const val NOW_TEXT = "The recording is now text in the rough notes box."
+
+    /* Only part of a recording is text: said on the button, in the notice and before Generate, never passed off as all of it. */
+    const val NOW_PART_TEXT = "Only part of the recording is text. That part is in the rough notes box."
+    const val PUT_TEXT = "Put the recording's text in the rough notes box"
+    const val PUT_PART_TEXT = "Put the part of the recording that is text in the rough notes box"
+    const val TURN_INTO_TEXT = "Turn the recording into text"
+    const val TURN_REST = "Turn the rest of the recording into text"
+    const val TURN_AGAIN = "Turn the whole recording into text again"
+    const val GENERATE_PART_TITLE = "Only part of this recording is text. Generate the note from that part?"
+    const val GENERATE_PART_YES = "Generate from the part"
+    /** [running]: the rest is being turned into text now. */
+    fun generatePartText(canGoOn: Boolean, running: Boolean): String =
+        if (running) "The rest is being turned into text now. To use the whole recording, choose Cancel and wait until it has finished."
+        else "To use the whole recording, choose Cancel, then ${if (canGoOn) TURN_REST else TURN_AGAIN}."
+    /** After [NOW_TEXT] or [NOW_PART_TEXT] when the text could not be written to the recording's details. */
+    const val TEXT_NOT_KEPT = "It could not be kept with the recording: check this phone's free space."
+    /** After a stop's message when the recording's details could not be written (the sound itself is kept). */
+    const val DETAILS_NOT_SAVED = "Its details could not be saved yet. Free up space on this phone, then open the app again."
+    const val NOTE_NOT_MARKED = "The recording's details could not be updated, so Recordings on this phone may still say it has no note."
+
+    /** What Stop turning into text says: what there is, and the button that goes on. */
+    fun stoppedTurning(meta: RecordingMeta?): String = when {
+        meta == null || meta.transcript.isNullOrBlank() -> "Stopped. No text was made yet. The recording is kept; choose $TURN_INTO_TEXT to go on."
+        meta.transcriptComplete -> "Stopped. The text made from the recording before is kept."
+        else -> "Stopped. The text made so far is kept with the recording. Choose ${if (meta.canGoOn) TURN_REST else TURN_AGAIN} to go on."
+    }
+
+    /* The earlier text of a recording in the rough notes box is replaced, not added to (the iPhone app's words). */
+    const val REPLACE_TITLE = "Replace the text from this recording in the rough notes box?"
+    const val REPLACE_TEXT = "The text from this recording could not be told apart from what was typed, so the whole box is replaced."
+    const val REPLACE_YES = "Replace"
+    const val NOT_REPLACED = "The rough notes box was not changed. The new text is kept with the recording."
+
+    /**
+     * The rough notes box with a recording's [text] put in it, or null when the person is asked first.
+     * [earlier]: this recording's text as it was put there before. Where that is found it is replaced;
+     * with none put there before, the text goes after anything typed; when there was one and it
+     * cannot be found (it was edited), nothing is changed without asking.
+     */
+    fun placing(text: String, box: String, earlier: List<String>): String? {
+        val new = text.trim()
+        val before = earlier.map { it.trim() }.filter { it.isNotEmpty() }
+        if (box.isBlank()) return new
+        before.forEach { old -> val at = box.indexOf(old); if (at >= 0) return box.replaceRange(at, at + old.length, new) }
+        if (new.isNotEmpty() && box.contains(new)) return box
+        return if (before.isEmpty()) appending(new, box) else null
+    }
+
+    /** Whether the button that puts the recording's text in the box is offered: not while the box already holds it, or what was put there is being edited. */
+    fun offersText(meta: RecordingMeta, box: String): Boolean {
+        val text = meta.transcript?.trim().orEmpty()
+        return text.isNotEmpty() && (box.isBlank() || (meta.boxTranscript?.trim() != text && !box.contains(text)))
+    }
+
+    /** Said once with the drafted note when the server had to shorten a part of a long recording. */
+    const val SHORTENED = "Part of this long recording was shortened to fit. Check the note against the recording's text."
+
+    /* The start, between "Everyone agreed, record" and the recording itself ([StartGate]). */
+    const val NOT_STARTED_LEFT = "The recording was not started, because the note was left."
+    const val NOT_STARTED_AWAY = "Recording: the recording was not started, because the app was left or locked first. Choose Record session to try again."
+    /** How long a start waits for its form to be on the screen again (the phone was turned), at most. */
+    const val FORM_WAIT_MS = 4_000L
+
+    /**
+     * Whether a note's kept draft takes the recording [newId]: it names none, names this one, or names one
+     * that is gone or has its note. Never another unsaved recording (the iPhone app's draftTakesRecording).
+     */
+    fun draftTakesRecording(draftRecordingId: String?, newId: String, otherUnsaved: (String) -> Boolean): Boolean =
+        draftRecordingId.isNullOrEmpty() || draftRecordingId == newId || !otherUnsaved(draftRecordingId)
+
+    /** Whether a write failed because the phone is full. */
+    fun isDiskFull(e: Throwable?): Boolean = generateSequence(e) { it.cause?.takeIf { c -> c !== it } }.take(10)
+        .any { x -> x.message.orEmpty().let { m -> listOf("ENOSPC", "No space left", "EDQUOT", "quota exceeded").any { m.contains(it, ignoreCase = true) } } }
     /** recording_consent is waited for this long; unanswered, the recording starts and the note carries the confirmation. */
     const val CONSENT_WAIT_MS = 5_000L
 
@@ -284,16 +359,28 @@ object RecordingRules {
     /**
      * Where a part of the sound ends: [PART_SECONDS] on, moved back to the quietest tenth of a second
      * in its last [QUIET_SEARCH_SECONDS] seconds, so a word is not cut in two. [quiet] gives the
-     * loudness of each tenth of a second in that stretch. Sample positions.
+     * loudness of each tenth of a second in that stretch. Sample positions. [seconds]: how long a part is.
      */
-    fun partEnd(start: Long, total: Long, quiet: List<Double>): Long {
-        val limit = start + PART_SECONDS.toLong() * SAMPLE_RATE
+    fun partEnd(start: Long, total: Long, quiet: List<Double>, seconds: Int = PART_SECONDS): Long {
+        val limit = start + seconds.toLong() * SAMPLE_RATE
         if (limit >= total) return total
         if (quiet.isEmpty()) return limit
         val block = SAMPLE_RATE / 10
         val searchStart = limit - quiet.size.toLong() * block
         val quietest = quiet.indices.minByOrNull { quiet[it] } ?: return limit
         return (searchStart + quietest.toLong() * block + block / 2).coerceIn(start + 1, limit)
+    }
+
+    /** The loudest sample of [length] bytes of 16-bit little-endian sound from [from], as a fraction of full scale. */
+    fun peak(pcm: ByteArray, from: Int, length: Int): Double {
+        var most = 0
+        var i = from
+        while (i + 1 < from + length) {
+            val v = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)).toShort().toInt()
+            most = maxOf(most, Math.abs(v))
+            i += 2
+        }
+        return most / 32768.0
     }
 
     /** The loudness (root mean square) of each [blockSamples] of 16-bit little-endian sound. */
@@ -341,10 +428,28 @@ data class RecordingMeta(
     val condensedKey: String? = null, val condensedParts: List<String> = emptyList(),
     /** What the rough notes box held when the app was last put away, so nothing typed over a long transcript is lost (never in the saved screen state). */
     val boxText: String? = null,
+    /** Turning into text, as far as it has got: the text, the byte of the sound it goes on from (0: from the start), and whether some could not be read. */
+    val partText: String? = null, val partAt: Long = 0, val partMissed: Boolean = false,
+    /** This recording's text as it was last put in the rough notes box, so a newer one takes its place. */
+    val boxTranscript: String? = null,
+    /** The server shortened one of [condensedParts] to fit. */
+    val condensedShortened: Boolean = false,
     /** This recording's own sound key (AES-256), itself kept only inside the file encrypted by the phone's Keystore. */
     val soundKey: String,
 ) {
-    val transcriptPartial: Boolean get() = transcript != null && !transcriptComplete
+    val transcriptPartial: Boolean get() = !transcript.isNullOrBlank() && !transcriptComplete
+    /** Turning it into text can go on from where it stopped. */
+    val canGoOn: Boolean get() = !transcriptComplete && partAt > 0
+
+    /** The text so far, up to byte [at]. Text made before is kept while it is the whole, or longer. */
+    fun withPart(text: String, at: Long, missed: Boolean): RecordingMeta = copy(partText = text, partAt = at, partMissed = missed,
+        transcript = if (transcriptComplete || (transcript ?: "").length >= text.length) transcript else text)
+
+    /** All of the sound was gone through. [missed]: some of it could not be read, so the text is only part. A new text with nothing in it takes nothing away. */
+    fun withText(text: String, missed: Boolean): RecordingMeta {
+        val done = copy(partText = null, partAt = 0, partMissed = false, condensedKey = null, condensedParts = emptyList(), condensedShortened = false)
+        return if (text.isBlank() && !transcript.isNullOrBlank()) done else done.copy(transcript = text, transcriptComplete = !missed)
+    }
 
     /** add_note's `recording` object, exactly the iPhone's four fields (no mode: the room). */
     fun notePayload(): JSONObject = JSONObject().put("recorded_at", recordedAt)
@@ -358,6 +463,8 @@ data class RecordingMeta(
         .put("note_id", noteId ?: JSONObject.NULL).put("finished", finished).put("closed_early", closedEarly)
         .put("condensed_key", condensedKey ?: JSONObject.NULL).put("condensed_parts", JSONArray(condensedParts))
         .put("box_text", boxText ?: JSONObject.NULL).put("sound_key", soundKey)
+        .put("part_text", partText ?: JSONObject.NULL).put("part_at", partAt).put("part_missed", partMissed)
+        .put("box_transcript", boxTranscript ?: JSONObject.NULL).put("condensed_shortened", condensedShortened)
 
     companion object {
         fun fromJson(o: JSONObject): RecordingMeta? {
@@ -369,11 +476,139 @@ data class RecordingMeta(
             return RecordingMeta(id, o.optInt("owner"), o.optString("server"), o.optInt("client_id"), o.optString("client_name"), int("track_id"), int("session_id"),
                 o.optString("recorded_at"), o.optLong("started_at"), o.optInt("duration_seconds"), o.optString("consent_confirmed_at"), o.optBoolean("spoken_notice"),
                 text("transcript"), o.optBoolean("transcript_complete"), o.optBoolean("note_saved"), int("note_id"), o.optBoolean("finished"), o.optBoolean("closed_early"),
-                text("condensed_key"), List(parts?.length() ?: 0) { parts!!.optString(it) }, text("box_text"), key)
+                text("condensed_key"), List(parts?.length() ?: 0) { parts!!.optString(it) }, text("box_text"),
+                text("part_text"), o.optLong("part_at"), o.optBoolean("part_missed"), text("box_transcript"), o.optBoolean("condensed_shortened"), key)
         }
 
         fun newSoundKey(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.let { java.util.Base64.getEncoder().encodeToString(it) }
         fun newId(): String = UUID.randomUUID().toString().lowercase(Locale.US)
+    }
+}
+
+/** A long transcript's condensed parts so far, and whether the server shortened any of them to fit. */
+data class CondensedParts(val parts: List<String>, val shortened: Boolean) {
+    /** With one more part, from ai_condense_transcript's [reply] (no `shortened` in it: an older server, or nothing shortened). */
+    fun plus(reply: JSONObject): CondensedParts = CondensedParts(parts + reply.optString("text"), shortened || reply.optBoolean("shortened", false))
+    val text: String get() = parts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
+}
+
+/**
+ * Notices a microphone that gives nothing (muted, or the wrong one): its peak stays under
+ * [QUIET_PEAK] of full scale for [QUIET_SECONDS] of recording time. Said once, until sound is heard.
+ */
+class MicrophoneWatch {
+    enum class Step { NONE, SILENT, SOUND }
+    private var quiet = 0L
+    private var told = false
+
+    /** [peak]: the loudest of the [samples] just recorded, as a fraction of full scale. */
+    fun heard(peak: Double, samples: Int): Step {
+        if (peak >= QUIET_PEAK) {
+            quiet = 0
+            return if (told) { told = false; Step.SOUND } else Step.NONE
+        }
+        quiet += samples
+        if (told || quiet < QUIET_SECONDS * RecordingRules.SAMPLE_RATE) return Step.NONE
+        told = true
+        return Step.SILENT
+    }
+
+    companion object {
+        const val QUIET_PEAK = 0.0005
+        const val QUIET_SECONDS = 60L
+    }
+}
+
+/**
+ * Whether a recording whose consent was just confirmed may start now. The answer to the consent
+ * record is waited for (up to 5 seconds); meanwhile the phone may be turned (the form comes back:
+ * it still starts) or the person may leave the form (it never starts): nothing is recorded without
+ * its form, and so its Stop, on the screen.
+ */
+class StartGate {
+    enum class Answer { GO, WAIT, NEVER }
+    private var shown = true
+    private var left = false
+    fun onScreen(now: Boolean) { shown = now }
+    /** The form went away: for good, unless the phone is being [turned]. */
+    fun gone(turned: Boolean) { shown = false; if (!turned) left = true }
+    fun leave() { left = true }
+    /** [staffHere]: the app is in front, not locked and not handed over ([AppFront.staffHere]). */
+    fun answer(staffHere: Boolean): Answer = when { left -> Answer.NEVER; shown && staffHere -> Answer.GO; else -> Answer.WAIT }
+}
+
+/** How the phone's recogniser ended one stretch of sound: at the end of the sound given, with one result, or with nothing it could make out. */
+enum class PartEnd { SESSION, RESULT, NOTHING }
+
+/** What it made of it. [sent]: how many bytes went into the pipe to it (the last of them it may not have read). */
+data class PartHeard(val text: String, val end: PartEnd, val sent: Int)
+
+/**
+ * Reads a part of a recording so that no speech is lost unsaid. Only a recogniser that ended at the
+ * end of the sound is known to have heard all of it. One that ended earlier (at a pause, or finding
+ * nothing) is given the part again in two halves, cut where it is quietest, down to [SMALLEST_SECONDS];
+ * the fuller text is kept. A part that is silent is simply empty. What the smallest part did not
+ * take is [missed]: the text is then only part of the recording. Every half is shorter, so it always
+ * ends. Apart from Android, so the unit tests run it.
+ */
+class PartReader(private val hear: suspend (ByteArray) -> PartHeard) {
+    enum class Next { KEEP, SPLIT, KEEP_PART }
+    var missed = false
+        private set
+    /** This recogniser answers once and stops: it is given short parts from now on. */
+    private var small = false
+    private var taken = false
+    private var tries = 0
+    val windowSeconds: Int get() = if (small) SMALLEST_SECONDS else RecordingRules.PART_SECONDS
+
+    suspend fun read(pcm: ByteArray): String {
+        val heard = hear(pcm)
+        tries++
+        if (heard.text.isNotBlank() || heard.sent > PIPE_BYTES) taken = true
+        // Nothing was ever read from the pipe: this phone's recogniser does not take a kept recording.
+        if (!taken && tries >= TRIES_UNREAD) throw TranscribeException(RecordingRules.CANNOT)
+        return when (next(pcm, heard)) {
+            Next.KEEP -> heard.text
+            Next.KEEP_PART -> { missed = true; heard.text }
+            Next.SPLIT -> {
+                if (heard.end == PartEnd.RESULT) small = true
+                val cut = cutInTwo(pcm)
+                val halves = RecordingRules.joinParts(listOf(read(pcm.copyOfRange(0, cut)), read(pcm.copyOfRange(cut, pcm.size))))
+                if (halves.length >= heard.text.length) halves else heard.text
+            }
+        }
+    }
+
+    companion object {
+        const val SMALLEST_SECONDS = 5
+        const val SMALLEST_BYTES = SMALLEST_SECONDS * RecordingRules.CHUNK_BYTES
+        /** What a pipe holds unread. */
+        const val PIPE_BYTES = 65_536
+        const val TRIES_UNREAD = 12
+        /** Under this loudness (a thousandth of full scale) all through, a part is silence. */
+        const val SILENCE_RMS = 33.0
+
+        fun silent(pcm: ByteArray): Boolean = RecordingRules.rmsBlocks(pcm, RecordingRules.SAMPLE_RATE / 10).all { it < SILENCE_RMS }
+
+        fun next(pcm: ByteArray, heard: PartHeard): Next {
+            val all = heard.sent >= pcm.size
+            return when {
+                heard.end == PartEnd.SESSION && all -> Next.KEEP
+                heard.end == PartEnd.NOTHING && heard.text.isBlank() && silent(pcm) -> Next.KEEP
+                pcm.size > SMALLEST_BYTES -> Next.SPLIT
+                all -> Next.KEEP
+                else -> Next.KEEP_PART
+            }
+        }
+
+        /** The byte to cut [pcm] at: the quietest tenth of a second in its middle half. */
+        fun cutInTwo(pcm: ByteArray): Int {
+            val block = RecordingRules.SAMPLE_RATE / 10
+            val loud = RecordingRules.rmsBlocks(pcm, block)
+            val middle = (loud.size / 4)..(loud.size * 3 / 4)
+            val at = middle.filter { it in loud.indices }.minByOrNull { loud[it] } ?: return (pcm.size / 4) * 2
+            return ((at * block + block / 2) * 2).coerceIn(2, pcm.size - 2)
+        }
     }
 }
 
@@ -469,10 +704,10 @@ class RecordingStore(context: Context) {
     fun soundFile(id: String) = File(folder, "$id.snd")
     private fun metaFile(id: String) = File(folder, "$id.meta")
 
-    /** The space the phone can give this app (counting what it would clear to make room); null when it cannot say. */
+    /** The space the phone can give this app (counting what it would clear to make room), 0 when there is none; null when it cannot say. */
     fun availableBytes(): Long? = try {
         val storage = app.getSystemService(android.os.storage.StorageManager::class.java)
-        storage.getAllocatableBytes(storage.getUuidForPath(folder)).takeIf { it > 0 }
+        storage.getAllocatableBytes(storage.getUuidForPath(folder)).coerceAtLeast(0)
     } catch (e: Exception) { null }
 
     private fun masterKey(): SecretKey {
@@ -485,16 +720,21 @@ class RecordingStore(context: Context) {
         return gen.generateKey()
     }
 
-    @Synchronized fun save(meta: RecordingMeta): Boolean = try {
+    /** Details that could not be written (the phone is full): used for as long as the app runs, and written as soon as there is room. */
+    private val unsaved = java.util.concurrent.ConcurrentHashMap<String, RecordingMeta>()
+
+    @Synchronized fun save(meta: RecordingMeta): Boolean = write(meta).also { if (it) unsaved.remove(meta.id) }
+
+    private fun write(meta: RecordingMeta): Boolean = try {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, masterKey())
         val sealed = cipher.doFinal(meta.toJson().toString().toByteArray(Charsets.UTF_8))
         val tmp = File(folder, meta.id + ".tmp")
         tmp.outputStream().use { it.write(cipher.iv.size); it.write(cipher.iv); it.write(sealed); it.fd.sync() }
         tmp.renameTo(metaFile(meta.id)) || run { metaFile(meta.id).delete(); tmp.renameTo(metaFile(meta.id)) }
-    } catch (e: Exception) { false }
+    } catch (e: Exception) { File(folder, meta.id + ".tmp").delete(); false }
 
-    @Synchronized fun load(id: String): RecordingMeta? = try {
+    @Synchronized fun load(id: String): RecordingMeta? = unsaved[id] ?: try {
         val raw = metaFile(id).readBytes()
         val n = raw[0].toInt()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -502,9 +742,14 @@ class RecordingStore(context: Context) {
         RecordingMeta.fromJson(JSONObject(String(cipher.doFinal(raw, 1 + n, raw.size - 1 - n), Charsets.UTF_8)))
     } catch (e: Exception) { null }
 
+    /**
+     * Changes a recording's details. Null when that was NOT written (there is no such recording, or
+     * the phone is full): nothing may then say it was kept. The change still holds while the app
+     * runs, and is written again later ([purgeExpired]).
+     */
     fun update(id: String, change: (RecordingMeta) -> RecordingMeta): RecordingMeta? = synchronized(this) {
-        val now = load(id) ?: return null
-        change(now).also { save(it) }
+        val changed = change(load(id) ?: return null)
+        if (save(changed)) changed else { unsaved[id] = changed; null }
     }
 
     private fun ids(): List<String> = (folder.listFiles() ?: emptyArray()).filter { it.name.endsWith(".meta") }.map { it.name.removeSuffix(".meta") }
@@ -514,11 +759,13 @@ class RecordingStore(context: Context) {
         ids().mapNotNull { load(it) }.filter { it.owner == owner && owner > 0 && it.server == server }.sortedByDescending { it.startedAt }
 
     @Synchronized fun delete(id: String) {
+        unsaved.remove(id)
         soundFile(id).delete(); metaFile(id).delete(); File(folder, "$id.tmp").delete()
     }
 
     /** Signing out, a lost-phone wipe and another organisation's server remove every recording, and the key they were kept with. */
     @Synchronized fun deleteAll(): Boolean {
+        unsaved.clear()
         val gone = folder.deleteRecursively()
         try { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(KEY_ALIAS) } catch (e: Exception) { }
         return gone && !File(app.noBackupFilesDir, FOLDER).exists()
@@ -526,11 +773,12 @@ class RecordingStore(context: Context) {
 
     /**
      * Recordings past the days they are kept are deleted (the owner's decision: 30 days), with any
-     * sound file whose details cannot be read. Run at each start of the app and when the list opens.
+     * sound file whose details cannot be read. Run at each start of the app, each return to it, and when the list opens.
      * [recordingNow]: the one being made is left alone.
      */
     @Synchronized fun purgeExpired(now: Long, keepDays: Int, recordingNow: String? = null): Int {
         var removed = 0
+        unsaved.values.toList().forEach { save(it) }
         val files = folder.listFiles() ?: return 0
         val known = mutableSetOf<String>()
         files.filter { it.name.endsWith(".meta") }.forEach { f ->
