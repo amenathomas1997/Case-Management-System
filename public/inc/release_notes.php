@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.47.2' => [
+        'AI features that gave an empty or cut-off answer work again. With a current Claude model, progress reviews, case briefings and other short AI answers could stop before anything was written, on the website and in the apps. The AI now has room to finish. If it ever does run out of room, the message says so.',
+        'There is nothing to set up and no database change. The iPhone, Mac and Android apps need no update for this.',
+    ],
     '4.47.1' => [
         'Start a session recording from the training track. On a track, under Case notes for this track, choose Record this session: the recording and the note drafted from it belong to that track, and the note form opens with the track already chosen. The button on a client\'s Add a note form is still there, for general notes.',
         'The recording does not log hours. Log them on the track under Record a session, as before. Website only: there is no database change, and the iPhone, Mac and Android apps are unchanged apart from their version number.',

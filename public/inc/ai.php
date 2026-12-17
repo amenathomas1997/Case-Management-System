@@ -149,8 +149,7 @@ function ai_generate(string $system, string $prompt, int $maxTokens = 1500): arr
     if ($cfg['type'] === 'anthropic') {
         [$status, $data, $err] = ai_http($cfg['endpoint'],
             ['content-type: application/json', 'anthropic-version: 2023-06-01', 'x-api-key: ' . $cfg['key']],
-            (string)json_encode(['model' => $cfg['model'], 'max_tokens' => $maxTokens, 'system' => $system,
-                'messages' => [['role' => 'user', 'content' => $prompt]]], $enc));
+            (string)json_encode(ai_anthropic_request($cfg['model'], $system, $prompt, $maxTokens), $enc));
         if ($status !== 200) return ai_err($status, $data, $err);
         $text = '';
         foreach ($data['content'] ?? [] as $b) if (($b['type'] ?? '') === 'text') $text .= $b['text'];
@@ -192,6 +191,23 @@ function ai_generate(string $system, string $prompt, int $maxTokens = 1500): arr
     return ai_done($text, ($data['choices'][0]['finish_reason'] ?? '') === 'length');
 }
 
+// Claude 5 models reason before they answer, and the reasoning counts against max_tokens. A budget
+// sized for the answer alone could be spent before a word of it was written: an empty or cut-off
+// reply. With this much on top, the largest request (4,096 + 4,000) still fits ai_http()'s 90 seconds.
+const AI_REASONING_TOKENS = 4000;
+
+/** The Messages API request. $maxTokens is the room for the answer; a model that reasons first gets
+ * room for that too, and is asked to keep it short. Older models reject "effort" and are sent neither. */
+function ai_anthropic_request(string $model, string $system, string $prompt, int $maxTokens): array {
+    $request = ['model' => $model, 'max_tokens' => $maxTokens, 'system' => $system,
+        'messages' => [['role' => 'user', 'content' => $prompt]]];
+    if (preg_match('/claude-(?:fable|mythos|opus|sonnet|haiku)-5(?!\d)/i', $model)) {
+        $request['max_tokens'] += AI_REASONING_TOKENS;
+        $request['output_config'] = ['effort' => 'low'];
+    }
+    return $request;
+}
+
 /** A failed provider call, as a fixed sentence for whoever clicked: provider and
  * cURL error text can carry endpoint details or a masked fragment of the API key,
  * so it is never shown or logged (only the HTTP status is logged). The two opening
@@ -213,6 +229,10 @@ function ai_err(int $status, $data, string $curlErr): array {
  * the text ends early (callers must say so rather than present it as complete). */
 function ai_done(string $text, bool $truncated = false): array {
     $text = trim($text);
+    if ($text === '' && $truncated) {
+        error_log('AI provider reached the output limit before any text');
+        return ['ok' => false, 'text' => '', 'error' => 'The AI service ran out of room before it wrote an answer. Please try again.', 'truncated' => false];
+    }
     return $text === ''
         ? ['ok' => false, 'text' => '', 'error' => 'The AI service returned an empty response.', 'truncated' => false]
         : ['ok' => true, 'text' => $text, 'error' => '', 'truncated' => $truncated];
