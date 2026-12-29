@@ -1248,11 +1248,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
         else {
             // The output budget follows the note's length (as the app's clean-up does),
             // and a draft cut off at the limit never replaces what was typed.
-            $res = ai_run('draft', ai_system_base() . ' Rewrite the following raw session note into a clear, professional client-note entry. Keep every fact; fix grammar and structure; do not add facts or opinions.',
+            $res = ai_run_neutral('draft', ai_system_base() . ' Rewrite the following raw session note into a clear, professional client-note entry. Keep every fact; fix grammar and structure; do not add facts or opinions.',
                 "Raw note:\n\n" . $raw, ai_output_tokens($raw, 1.3), $client, (int)$user['id']);
             if ($res['ok'] && !empty($res['truncated'])) {
                 flash('The AI clean-up stopped before the end of your note, so nothing was changed: your text is still in the box. Shorten the note or split it into parts, then try again.', 'error');
-            } elseif ($res['ok']) { $aiNoteDraft = $res['text']; flash('Draft note created — review and edit it below, then save.'); }
+            } elseif ($res['ok']) { $aiNoteDraft = $res['text']; flash('Draft note created — review and edit it below, then save.' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : '')); }
             else flash($res['error'], 'error');
             audit($user['id'], 'ai.draft', 'client', $id, 'session note cleanup');
         }

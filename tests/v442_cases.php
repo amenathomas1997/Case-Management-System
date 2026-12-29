@@ -313,8 +313,9 @@ $audit3 = $lastAudit442('ai.draft');
 [$st4, $d4] = $gen442([]);
 $s = $sent442();
 $genRoom442 = $s[0][0] ?? '';
-check($st1 === 200 && $st2 === 200 && $st3 === 200 && $st4 === 200 && count($s) === 4 && str_ends_with($genRoom442, 'only when the notes give one, otherwise "".') && !str_contains($genRoom442, 'Others on the call')
-    && $s[1][0] === $genRoom442 && $s[3][0] === $genRoom442 && $s[2][0] === $genRoom442 . ' ' . $rule442 && $d3['sections'][0] === 'Synthetic behavior',
+check($st1 === 200 && $st2 === 200 && $st3 === 200 && $st4 === 200 && count($s) === 4 && str_ends_with($genRoom442, 'only when the notes give one, otherwise "".' . ai_neutral_rule()) && !str_contains($genRoom442, 'Others on the call')
+    // Since 2026-12-29 the never-he-or-she rule (ai_neutral_rule) follows the instructions, the call sentences included.
+    && $s[1][0] === $genRoom442 && $s[3][0] === $genRoom442 && $s[2][0] === substr($genRoom442, 0, -strlen(ai_neutral_rule())) . ' ' . $rule442 . ai_neutral_rule() && $d3['sections'][0] === 'Synthetic behavior',
     'S4: the note generator\'s instructions are unchanged for a room recording (no mode or "room") and without a recording; a call adds the call sentences at the end');
 check($audit3 === 'case note generator from a recording of a call (Mac app), ' . number_format(mb_strlen('Staff member: we practised headings. Others on the call: heading level 2.')) . ' characters'
     && $audit2 === 'case note generator from a session recording (Mac app), ' . number_format(mb_strlen('Staff member: we practised headings. Others on the call: heading level 2.')) . ' characters'

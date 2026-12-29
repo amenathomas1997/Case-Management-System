@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.48.1' => [
+        'Case notes drafted with AI now always say "the client" and "the clinician", never he, him, his, she, her or hers. This covers Generate structured note, notes from a recording, Format with AI and Draft with AI. If a draft still uses one of those words, the AI is asked again; if any are left, you are told which to change before saving.',
+        'An assessment date in a later year now says the date cannot be in the future, instead of asking for a valid date. There is no database change and no app change.',
+    ],
     '4.48.0' => [
         'Session recording is safer and tells you more, on the Mac, iPhone, Android and the website. Cancel, or Stop while the notice is spoken, now stops a recording before it starts. If no sound comes from the microphone for a minute, you are told once. After the computer sleeps, a recording stays paused until you choose Resume, and the time asleep is not counted.',
         'When a recording stops by itself, the reason stays on screen. A recording cut short when the app or computer stopped is announced when you open the app again. If part of a long recording had to be shortened to fit, the drafted note says so.',

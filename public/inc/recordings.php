@@ -291,7 +291,7 @@ function recording_condense_part(string $part, int $n, int $of, ?array $client, 
     $sys = 'This is part ' . $n . ' of ' . $of . ' of a transcript of a session between a staff member and a client of an assistive technology and vocational rehabilitation service. '
         . ($mode === 'call' ? recording_call_prompt_rule() . ' ' : '')
         . 'Write down every fact, skill practised, problem, decision, plan and follow-up in plain sentences. Leave out small talk. Do not add anything that was not said. '
-        . 'Use at most ' . $budget . ' characters.' . ai_plain_text_rule();
+        . 'Use at most ' . $budget . ' characters.' . ai_neutral_rule() . ai_plain_text_rule();
     // About 4 characters a token, with room to finish the last sentence.
     $tokens = (int)max(400, min(4096, ceil($budget / 4 * 1.25) + 200));
     $started = microtime(true);
@@ -302,7 +302,7 @@ function recording_condense_part(string $part, int $n, int $of, ?array $client, 
     // Still to come: this second call, the other parts, and the note (which may take two).
     if (mb_strlen($text) > $budget && microtime(true) - $started < RECORDING_SHORTEN_WITHIN && ai_calls_left($userId) >= 1 + ($of - $n) + 2) {
         $again = ai_run('draft', 'The text is part ' . $n . ' of ' . $of . ' of the notes of a session between a staff member and a client. It has ' . mb_strlen($text) . ' characters and is too long. '
-            . 'Write it again in at most ' . $budget . ' characters. Keep every fact, problem, decision, plan and follow-up: use shorter sentences, and leave out repetition and wording. Do not add anything.' . ai_plain_text_rule(),
+            . 'Write it again in at most ' . $budget . ' characters. Keep every fact, problem, decision, plan and follow-up: use shorter sentences, and leave out repetition and wording. Do not add anything.' . ai_neutral_rule() . ai_plain_text_rule(),
             $text, $tokens, $client, $userId);
         $shorter = trim((string)($again['text'] ?? ''));
         // A failed or cut-off second reply is not used: the first one is whole.

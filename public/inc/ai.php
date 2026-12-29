@@ -614,6 +614,53 @@ function ai_run(string $feature, string $system, string $prompt, int $maxTokens 
 }
 
 /**
+ * Case notes never call anyone he or she (owner, 2026-12-29): the client is "the client" and the
+ * staff member "the clinician". Added to every prompt that drafts a case note: the structured note
+ * generator (also used for recordings), Format with AI, the note clean-up and the condensed parts
+ * of a long recording.
+ */
+function ai_neutral_rule(): string {
+    return ' Never use gendered pronouns for anyone: not he, him, his, himself, she, her, hers or herself. '
+        . 'Call the person served "the client" and the staff member "the clinician", and repeat those words instead of a pronoun '
+        . '(for example "the client\'s mother", not "his mother"; "the clinician showed the client", not "she showed him"). '
+        . 'Anyone else is called by name or role, such as "the counselor" or "the employer". '
+        . 'Do this even where the notes or a transcript say he or she.';
+}
+
+/** The gendered pronouns in $text, lower case, each once, in the order found. */
+function ai_gendered_words(string $text): array {
+    if (!preg_match_all('/(?<![\p{L}\p{N}\'’-])(he|him|his|himself|she|her|hers|herself)(?![\p{L}\p{N}-])/iu', $text, $m)) return [];
+    return array_values(array_unique(array_map('mb_strtolower', $m[1])));
+}
+
+/** What staff are told when a draft still has gendered pronouns after the second try. */
+function ai_gendered_warning(array $words): string {
+    return 'The draft still uses ' . implode(', ', $words) . ': change it to "the client" or "the clinician" before saving.';
+}
+
+/** A first reply slower than this, in seconds, is not asked for again without he or she: the apps wait 100 seconds for the whole reply. */
+const AI_NEUTRAL_RETRY_WITHIN = 25;
+
+/**
+ * ai_run() for a case note: the prompt gets ai_neutral_rule(), and a reply that still uses he, she
+ * or another gendered pronoun is asked for once more, naming the words, when there is time and an AI
+ * call to spare. The reply with fewer of them is kept. 'gendered' lists what is left (empty when
+ * none) and 'gender_warning' says it for staff (null when none).
+ */
+function ai_run_neutral(string $feature, string $system, string $prompt, int $maxTokens = 1500, ?array $redactClient = null, ?int $actorId = null): array {
+    $started = microtime(true);
+    $res = ai_run($feature, $system . ai_neutral_rule(), $prompt, $maxTokens, $redactClient, $actorId);
+    if (!$res['ok'] || !empty($res['truncated'])) return $res + ['gendered' => [], 'gender_warning' => null];
+    $found = ai_gendered_words((string)$res['text']);
+    if ($found && microtime(true) - $started < AI_NEUTRAL_RETRY_WITHIN && ($actorId === null || ai_calls_left((int)$actorId) >= 1)) {
+        $again = ai_run($feature, $system . ai_neutral_rule() . ' Your last draft used ' . implode(', ', $found) . '. This draft must use none of them.',
+            $prompt, $maxTokens, $redactClient, $actorId);
+        if (!empty($again['ok']) && empty($again['truncated']) && count($left = ai_gendered_words((string)$again['text'])) < count($found)) { $res = $again; $found = $left; }
+    }
+    return $res + ['gendered' => $found, 'gender_warning' => $found ? ai_gendered_warning($found) : null];
+}
+
+/**
  * Case-note generator: turn a clinician's messy, raw session notes directly into
  * a clean structured note in the chosen format (BIRP/PAIP/SOAP), plus clarifying
  * questions and any homework the notes imply. Returns
@@ -645,7 +692,8 @@ function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $
     // Room for four full sections, which run about as long as the notes themselves (and, with
     // updates, for a few lines for each goal and task).
     $room = max(1600, ai_output_tokens($messy, 1.6)) + ($updates !== null ? 500 + 120 * count($updates['goals'] ?? []) : 0);
-    $res = ai_run('draft', $sys, "Messy session notes:\n\n" . $messy . $upGoals, $room, $client, $actorId);
+    // Never he or she (owner, 2026-12-29): the rule is added and a reply that still has them is asked for once more.
+    $res = ai_run_neutral('draft', $sys, "Messy session notes:\n\n" . $messy . $upGoals, $room, $client, $actorId);
     if (!$res['ok']) { $blank['error'] = $res['error']; return $blank; }
     // Cut off at the token limit: the JSON is incomplete, and retrying fails the same way.
     if (!empty($res['truncated'])) {
@@ -694,6 +742,8 @@ function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $
             $homework[] = ['title' => mb_substr($title, 0, 190), 'instructions' => mb_substr($str($hw['instructions'] ?? ''), 0, 1000), 'due' => $due];
         }
     }
+    // A he or she the second try did not remove is said first among the questions, which every platform shows.
+    if (!empty($res['gender_warning'])) array_unshift($questions, $res['gender_warning']);
     $out = ['ok' => true, 'error' => '', 'sections' => $sections, 'questions' => array_slice($questions, 0, 8), 'homework' => array_slice($homework, 0, 10)];
     // 4.46.0: the drafts for the goals, tasks and hours, read leniently: a reply without them still gives the note.
     if ($updates !== null) $out += session_update_parse($j, $updates['goals'] ?? [], !empty($updates['hours']));

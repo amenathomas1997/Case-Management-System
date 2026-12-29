@@ -899,6 +899,7 @@ require __DIR__.'/v446_cases.php';
 require __DIR__.'/v447_cases.php';
 require __DIR__.'/v4472_cases.php';
 require __DIR__.'/v448_cases.php';
+require __DIR__.'/neutral_pronoun_cases.php';
 
     // Upgrade path: mig_3.0.8.sql applied to a database still in the 3.0.7 shape
     // must give exactly the columns, indexes and foreign keys schema_full.sql

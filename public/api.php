@@ -3738,7 +3738,7 @@ switch ($action) {
             $noteClient = $c->fetch() ?: null;
             if ($noteClient === null) fail('Client not found.', 404);
             $auditId = $ncid;
-            $res = ai_run('draft', ai_system_base() . ' Rewrite the following raw session note into a clear, professional client-note entry. Keep every fact; fix grammar and structure; do not add facts or opinions.' . API_AI_PLAIN_TEXT,
+            $res = ai_run_neutral('draft', ai_system_base() . ' Rewrite the following raw session note into a clear, professional client-note entry. Keep every fact; fix grammar and structure; do not add facts or opinions.' . API_AI_PLAIN_TEXT,
                 "Raw note:\n\n" . $raw, ai_output_tokens($raw, 1.3), $noteClient, $userId);
         } elseif ($type === 'case') {
             $cid = (int)($input['client_id'] ?? 0);
@@ -3804,7 +3804,7 @@ switch ($action) {
         audit($userId, 'ai.draft', 'client', $auditId, $type . api_via_suffix());
         // 'truncated': the provider stopped at the output limit, so the draft is missing
         // its end. The app must say so and keep the user's own text rather than replace it.
-        out(['ok' => true, 'text' => api_ai_plain($res['text']), 'truncated' => !empty($res['truncated'])]);
+        out(['ok' => true, 'text' => api_ai_plain($res['text']), 'truncated' => !empty($res['truncated']), 'warning' => $res['gender_warning'] ?? null]);
     }
 
     /* ========================= Equipment lifecycle ========================= */

@@ -88,7 +88,7 @@ function note_format_ai(string $format, string $body, array $sections, array $cl
         . implode(', ', $labels) . '). Return exactly four tagged sections and nothing else: '
         . '[S1]' . $labels[0] . '[/S1][S2]' . $labels[1] . '[/S2][S3]' . $labels[2] . '[/S3][S4]' . $labels[3] . '[/S4]. '
         . 'Keep every fact; do not invent anything.';
-    $res = ai_run('draft', $sys, "Session notes:\n\n" . $raw, 1200, $client, $uid);
+    $res = ai_run_neutral('draft', $sys, "Session notes:\n\n" . $raw, 1200, $client, $uid);
     if (!$res['ok']) return ['ok' => false, 'format' => $fmt, 'error' => (string)$res['error'], 'field' => null, 'asked' => true];
     $found = [];
     foreach (['S1', 'S2', 'S3', 'S4'] as $i => $tag) {
@@ -99,5 +99,6 @@ function note_format_ai(string $format, string $body, array $sections, array $cl
     $out = [];
     for ($i = 0; $i < 4; $i++) $out[$i] = ($found[$i] ?? '') !== '' ? $found[$i] : $typed[$i];
     return ['ok' => true, 'format' => $fmt, 'sections' => $out, 'truncated' => !empty($res['truncated']),
-        'message' => 'Formatted as ' . $fmt . ' — review each section, then save. Text left in the narrative box is saved after the sections under "Narrative" — clear that box if the sections already cover it.'];
+        'message' => 'Formatted as ' . $fmt . ' — review each section, then save. Text left in the narrative box is saved after the sections under "Narrative" — clear that box if the sections already cover it.'
+            . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : '')];
 }

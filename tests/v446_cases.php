@@ -116,7 +116,7 @@ $queue446([$reply446(), $reply446(['goals' => [['goal' => 1, 'status' => 'In Pro
 [$st1, $d1] = $gen446();
 [$st2, $d2] = $gen446(['updates' => true, 'track_id' => $tA446]);
 $s = $sent446();
-check($st1 === 200 && str_ends_with($s[0][0], 'only when the notes give one, otherwise "".') && !str_contains($s[0][0], '"goals"') && !str_contains($s[0][1], 'goals')
+check($st1 === 200 && str_ends_with($s[0][0], 'only when the notes give one, otherwise "".' . ai_neutral_rule()) && !str_contains($s[0][0], '"goals"') && !str_contains($s[0][1], 'goals')
     && !array_key_exists('goal_updates', $d1) && !array_key_exists('tasks', $d1) && !array_key_exists('hours', $d1),
     'S1: without "updates" the note generator is told exactly what it was told before, and its reply has no new keys');
 check($st2 === 200 && str_contains($s[1][0], '"homework":[{"title":"...","instructions":"...","due":"YYYY-MM-DD"}],"goals":[{"goal":1,"status":"In Progress","progress_pct":50,"note":"..."}],"tasks":[{"title":"...","due":"YYYY-MM-DD"}]}. ')

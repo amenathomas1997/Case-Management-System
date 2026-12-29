@@ -13,7 +13,8 @@ function tech_assessment_date_error(string $date, int $slackDays = 0): ?string {
     $date = trim($date);
     $latest = date('Y-m-d', strtotime('+' . max(0, $slackDays) . ' days'));
     if ($date === '') return 'Assessment date is required.';
-    if (!valid_date($date, 2000, (int)substr($latest, 0, 4))) return 'Enter the assessment date as a valid date (YYYY-MM-DD) from the year 2000 onwards.';
+    // No upper year here: a date in a later year is told it is in the future (below), not that it is invalid.
+    if (!valid_date($date, 2000)) return 'Enter the assessment date as a valid date (YYYY-MM-DD) from the year 2000 onwards.';
     if ($date > $latest) return 'The assessment date cannot be in the future. Check the year.';
     return null;
 }
