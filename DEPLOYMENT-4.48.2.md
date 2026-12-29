@@ -17,4 +17,6 @@ Web 4.48.2. The apps change only their version number: iPhone and Mac 4.48.2 (bu
 - The four app replies with only a `warning` field show no warning until the apps are updated.
 
 **Release record (2026-12-29)**
-- To be filled in after the release.
+- Commit 2bde0d0, tag v4.48.2. GitHub checks: the website (PHP 8.1 + MariaDB) and Android jobs passed. The optional iPhone and Mac job was not started for lack of a Mac runner and was queued again; the apps change only their version number.
+- Published as the latest GitHub release. Installed on the live site at 16:36 Central with the site's own updater over SSH, after a verified backup (database dump of 108 tables, docroot and cron) in the private folder's deploy-4.48.2 folder of that minute. The updater replaced 20 files and removed none; its own backup is backup-4.48.1-to-4.48.2-20261229-163636.zip. Afterwards every file equals the tag except the five the site owns; health.php reports 4.48.2 and the database ok.
+- Tried on the live site with made-up facts that said he, his, him, she and her, with the live model (claude-opus-5-5): the report cover note, barriers and recommendations, worksite recommendations and the amendment request letter each came back with none of those words on the first try ("the client's mother", "the clinician also introduced the rotor"), in 6.8, 3.6, 9.3 and 6.1 seconds; the [CLIENT] and [COUNSELOR] tags were kept and the amendment letter's names were put back. Those four AI calls are counted in the AI usage under user 1. Nothing was saved.
