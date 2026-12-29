@@ -275,7 +275,7 @@ function api_437(string $action, array $input, int $userId): ?array {
             audit($userId, 'ai.draft', 'client', (int)$wa['client_id'], 'worksite recommendations' . api_via_suffix());
             // Nothing is saved: the draft goes below what was typed, for the app to save with the assessment.
             return ['ok' => true, 'text' => ai_merge_draft($in('recommendations'), $res['text']), 'draft' => $res['text'], 'truncated' => $res['truncated'],
-                'message' => 'Recommendations drafted. Read and edit them, then save the assessment.'];
+                'message' => 'Recommendations drafted. Read and edit them, then save the assessment.' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : '')];
         }
         case 'worksite_report': {
             $wa = api_437_worksite(api_437_id($q('id')), $userId);
@@ -356,8 +356,8 @@ function api_437(string $action, array $input, int $userId): ?array {
             if (!empty($res['asked'])) audit($userId, 'ai.draft', 'client', $cid, 'letter: ' . LETTER_TEMPLATES[$key][0] . ($res['ok'] ? '' : ' (AI call failed; nothing drafted)') . api_via_suffix());
             if (!$res['ok']) return ['ok' => false, 'error' => api_ai_error((string)$res['error']), 'status' => 502];
             return ['ok' => true, 'text' => $res['text'], 'separate' => $edited, 'truncated' => $res['truncated'],
-                'message' => $edited ? 'Your letter is unchanged. The AI draft is in a separate box below it — review it, and use it only if you want it.'
-                    : 'The AI draft is in the letter box below — review and edit it before saving.'];
+                'message' => ($edited ? 'Your letter is unchanged. The AI draft is in a separate box below it — review it, and use it only if you want it.'
+                    : 'The AI draft is in the letter box below — review and edit it before saving.') . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : '')];
         }
         case 'save_letter': {
             $cid = api_437_id($input['client_id'] ?? 0);

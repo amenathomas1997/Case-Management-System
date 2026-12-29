@@ -214,13 +214,14 @@ function letter_ai_draft(int $cid, string $key, int $uid): array {
     $c = db()->prepare('SELECT * FROM clients WHERE id = ?');
     $c->execute([$cid]);
     $clientRow = $c->fetch() ?: [];
-    $res = ai_run('draft', ai_system_base() . ' Write a short, warm, professional ' . strtolower(LETTER_TEMPLATES[$key][0]) . ' from an assistive technology agency, in plain language, from the facts given. Use only these facts; where a fact is "[not on file]", leave it out. Bracketed tags such as [CLIENT] stand for names that were withheld: keep them exactly as written.' . ai_plain_text_rule(),
-        "Facts for the letter:\n" . implode("\n", $facts), 600, $clientRow, $uid);
+    // Never he or she (owner, 2026-12-29): a letter to the client says "you".
+    $res = ai_run_neutral('draft', ai_system_base() . ' Write a short, warm, professional ' . strtolower(LETTER_TEMPLATES[$key][0]) . ' from an assistive technology agency, in plain language, from the facts given. Use only these facts; where a fact is "[not on file]", leave it out. Bracketed tags such as [CLIENT] stand for names that were withheld: keep them exactly as written.' . ai_plain_text_rule(),
+        "Facts for the letter:\n" . implode("\n", $facts), 600, $clientRow, $uid, true);
     // asked: the facts reached the provider (ai_run() logged the call), so the use is audited.
     $asked = array_key_exists('usage_id', $res);
     if (!$res['ok']) return ['ok' => false, 'text' => '', 'error' => (string)$res['error'], 'truncated' => false, 'asked' => $asked];
     $restore = array_filter(['[CLIENT]' => $vals['{client}'], '[COUNSELOR]' => $vals['{counselor}'], '[STAFF]' => $vals['{instructor}']], fn($v) => $v !== '[not on file]' && $v !== '');
-    return ['ok' => true, 'text' => strtr(trim((string)$res['text']), $restore), 'error' => null, 'truncated' => !empty($res['truncated']), 'asked' => $asked];
+    return ['ok' => true, 'text' => strtr(trim((string)$res['text']), $restore), 'error' => null, 'truncated' => !empty($res['truncated']), 'asked' => $asked, 'gender_warning' => $res['gender_warning']];
 }
 
 /** The quizzes a client has answered (4.45.0), for the portal's history: each with its latest

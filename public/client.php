@@ -1271,7 +1271,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
         // The context and prompt the apps' case summary shares (inc/client_ai.php, 4.37.0): tracks with
         // their goals, 5 assessments and the 10 newest notes that may go to the AI.
         $res = case_summary_ai($client, case_summary_context($id, $user), (int)$user['id']);
-        if ($res['ok']) { $aiCaseDraft = $res['text']; flash('Case summary drafted — review it, then save it as a note if useful.'); }
+        if ($res['ok']) { $aiCaseDraft = $res['text']; flash('Case summary drafted — review it, then save it as a note if useful.' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : '')); }
         else flash($res['error'], 'error');
         audit($user['id'], 'ai.draft', 'client', $id, 'case summary');
         $tab = 'overview';

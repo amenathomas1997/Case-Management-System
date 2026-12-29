@@ -153,9 +153,10 @@ function amendment_ai_draft(array $track, string $facts, string $staffName, int 
     $sys = ai_system_base() . ' Write a brief, professional authorization amendment request letter to a vocational rehabilitation counselor. '
         . 'Use [CLIENT] wherever the individual\'s name belongs, [COUNSELOR] for the counselor\'s name and [STAFF] for the sender\'s name, exactly as written — do not invent names. '
         . 'Facts only; no promises of outcomes. Keep it under 200 words.';
-    $res = ai_run('draft', $sys, $facts, 600,
-        ['name' => $track['client'], 'counselor_name' => $track['counselor_name'], 'counselor_email' => $track['counselor_email']], $uid);
+    // Never he or she (owner, 2026-12-29).
+    $res = ai_run_neutral('draft', $sys, $facts, 600,
+        ['name' => $track['client'], 'counselor_name' => $track['counselor_name'], 'counselor_email' => $track['counselor_email']], $uid, true);
     if (!$res['ok']) return ['ok' => false, 'text' => '', 'error' => (string)$res['error']];
-    return ['ok' => true, 'error' => null, 'text' => str_replace(['[CLIENT]', '[COUNSELOR]', '[STAFF]'],
+    return ['ok' => true, 'error' => null, 'gender_warning' => $res['gender_warning'], 'text' => str_replace(['[CLIENT]', '[COUNSELOR]', '[STAFF]'],
         [$track['client'], $track['counselor_name'] ?: 'Counselor', $staffName], (string)$res['text'])];
 }

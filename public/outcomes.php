@@ -239,7 +239,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['ai_narrative'
     csrf_check();
     $nr = report_ai_narrative('annual outcome report', 'Period: ' . fmt_date($from) . ' to ' . fmt_date($to) . "\n" . report_ai_facts($m) . "\n" . implode("\n", array_map(fn($r) => $r[0] . ': ' . $r[1], $omRows))
         . "\n" . report_ai_facts(array_map(fn($d) => array_map(fn($g) => $g['clients'] . ' clients, ' . round($g['hours'], 1) . ' hours, ' . $g['rehab'] . ' rehabilitated', $d), ['by age band' => $ob['age'], 'by vision status' => $ob['vision']])), (int)$user['id']);
-    if ($nr['ok']) { $aiNarrative = $nr['text']; audit($user['id'], 'ai.draft', 'report', null, 'outcome report narrative'); } else flash($nr['error'], 'error');
+    if ($nr['ok']) { $aiNarrative = $nr['text']; audit($user['id'], 'ai.draft', 'report', null, 'outcome report narrative'); if (!empty($nr['gender_warning'])) flash($nr['gender_warning']); } else flash($nr['error'], 'error');
 }
 page_header('Outcome report', $user, 'analytics');
 ?>

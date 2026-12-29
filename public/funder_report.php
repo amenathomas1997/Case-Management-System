@@ -135,7 +135,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['ai_narrative'
     $facts = 'Funding agency: ' . $agency . "\nPeriod: " . fmt_date($from) . ' to ' . fmt_date($to) . "\n"
         . implode("\n", array_map(fn($r) => $r[0] . ': ' . $r[1], funder_stat_rows($agency, $from, $to, $m, $retentionPct, $goalPct)));
     $nr = report_ai_narrative('report to the funding agency ' . $agency, $facts, (int)$user['id']);
-    if ($nr['ok']) { $aiNarrative = $nr['text']; audit($user['id'], 'ai.draft', 'report', null, 'funder report narrative'); } else flash($nr['error'], 'error');
+    if ($nr['ok']) { $aiNarrative = $nr['text']; audit($user['id'], 'ai.draft', 'report', null, 'funder report narrative'); if (!empty($nr['gender_warning'])) flash($nr['gender_warning']); } else flash($nr['error'], 'error');
 }
 page_header('Funder report', $user, 'analytics');
 ?>

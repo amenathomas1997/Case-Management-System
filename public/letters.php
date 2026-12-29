@@ -46,10 +46,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $client && $key !== '' && isset($_P
     if (!$res['ok']) flash($res['error'], 'error');
     elseif ($edited) {
         $aiLetterAlt = $res['text'];
-        flash('Your letter is unchanged. The AI draft is in a separate box below it — review it, and use it only if you want it.' . (!empty($res['truncated']) ? ' Incomplete: the AI stopped before the end. Review it closely.' : ''));
+        flash('Your letter is unchanged. The AI draft is in a separate box below it — review it, and use it only if you want it.' . (!empty($res['truncated']) ? ' Incomplete: the AI stopped before the end. Review it closely.' : '') . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
     } else {
         $GLOBALS['OLD_INPUT']['body'] = $res['text'];
-        flash('The AI draft is in the letter box below — review and edit it before saving.' . (!empty($res['truncated']) ? ' Incomplete: the AI stopped before the end. Review it closely.' : ''));
+        flash('The AI draft is in the letter box below — review and edit it before saving.' . (!empty($res['truncated']) ? ' Incomplete: the AI stopped before the end. Review it closely.' : '') . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
     }
 }
 

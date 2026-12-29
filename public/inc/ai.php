@@ -633,31 +633,49 @@ function ai_gendered_words(string $text): array {
     return array_values(array_unique(array_map('mb_strtolower', $m[1])));
 }
 
-/** What staff are told when a draft still has gendered pronouns after the second try. */
-function ai_gendered_warning(array $words): string {
-    return 'The draft still uses ' . implode(', ', $words) . ': change it to "the client" or "the clinician" before saving.';
+/** What staff are told when a draft still has gendered pronouns after the second try; $document for a report or letter. */
+function ai_gendered_warning(array $words, bool $document = false): string {
+    return 'The draft still uses ' . implode(', ', $words) . ($document
+        ? ': change it to the client\'s name, "the client" or "the clinician" before you use it.'
+        : ': change it to "the client" or "the clinician" before saving.');
+}
+
+/**
+ * The same rule for reports and letters (owner, 2026-12-29): where a report or letter names the
+ * person with a withheld-name tag such as [CLIENT], the tag is kept, and a letter to the client
+ * says "you". Added to every report and letter AI drafts: progress and final report cover notes,
+ * barriers and recommendations, aggregate narratives, worksite recommendations, the device
+ * justification, the AT evaluation report, the case summary, letters and the amendment request.
+ */
+function ai_neutral_doc_rule(): string {
+    return ' Never use gendered pronouns for anyone: not he, him, his, himself, she, her, hers or herself. '
+        . 'Call the person served "the client", or by the [CLIENT] tag where that tag is given, and the staff member "the clinician", or by their tag where one is given, and repeat those words instead of a pronoun '
+        . '(for example "the client\'s mother", not "his mother"; "the clinician showed the client", not "she showed him"). '
+        . 'In a letter written to the client, "you" is right. Anyone else is called by name, tag or role, such as "the counselor" or "the employer". '
+        . 'Do this even where the facts given say he or she.';
 }
 
 /** A first reply slower than this, in seconds, is not asked for again without he or she: the apps wait 100 seconds for the whole reply. */
 const AI_NEUTRAL_RETRY_WITHIN = 25;
 
 /**
- * ai_run() for a case note: the prompt gets ai_neutral_rule(), and a reply that still uses he, she
+ * ai_run() for a case note (or, with $document, a report or letter: ai_neutral_doc_rule()): the prompt gets ai_neutral_rule(), and a reply that still uses he, she
  * or another gendered pronoun is asked for once more, naming the words, when there is time and an AI
  * call to spare. The reply with fewer of them is kept. 'gendered' lists what is left (empty when
  * none) and 'gender_warning' says it for staff (null when none).
  */
-function ai_run_neutral(string $feature, string $system, string $prompt, int $maxTokens = 1500, ?array $redactClient = null, ?int $actorId = null): array {
+function ai_run_neutral(string $feature, string $system, string $prompt, int $maxTokens = 1500, ?array $redactClient = null, ?int $actorId = null, bool $document = false): array {
     $started = microtime(true);
-    $res = ai_run($feature, $system . ai_neutral_rule(), $prompt, $maxTokens, $redactClient, $actorId);
+    $rule = $document ? ai_neutral_doc_rule() : ai_neutral_rule();
+    $res = ai_run($feature, $system . $rule, $prompt, $maxTokens, $redactClient, $actorId);
     if (!$res['ok'] || !empty($res['truncated'])) return $res + ['gendered' => [], 'gender_warning' => null];
     $found = ai_gendered_words((string)$res['text']);
     if ($found && microtime(true) - $started < AI_NEUTRAL_RETRY_WITHIN && ($actorId === null || ai_calls_left((int)$actorId) >= 1)) {
-        $again = ai_run($feature, $system . ai_neutral_rule() . ' Your last draft used ' . implode(', ', $found) . '. This draft must use none of them.',
+        $again = ai_run($feature, $system . $rule . ' Your last draft used ' . implode(', ', $found) . '. This draft must use none of them.',
             $prompt, $maxTokens, $redactClient, $actorId);
         if (!empty($again['ok']) && empty($again['truncated']) && count($left = ai_gendered_words((string)$again['text'])) < count($found)) { $res = $again; $found = $left; }
     }
-    return $res + ['gendered' => $found, 'gender_warning' => $found ? ai_gendered_warning($found) : null];
+    return $res + ['gendered' => $found, 'gender_warning' => $found ? ai_gendered_warning($found, $document) : null];
 }
 
 /**

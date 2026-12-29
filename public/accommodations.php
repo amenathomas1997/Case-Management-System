@@ -129,7 +129,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ai_recommend']) && ai
         $mine = $in('recommendations');
         $_SESSION['old_input']['recommendations'] = $mine === '' ? $res['text'] : $mine . "\n" . $res['text'];
         audit($user['id'], 'ai.draft', 'client', (int)$r['client_id'], 'worksite recommendations');
-        flash('Recommendations drafted. Read and edit them, then save the assessment.');
+        flash('Recommendations drafted. Read and edit them, then save the assessment.' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
     } else {
         flash($res['error'], 'error');
     }

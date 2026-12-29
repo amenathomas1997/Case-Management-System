@@ -60,7 +60,8 @@ if ($posted && isset($_POST['ai_draft']) && !ai_feature_enabled('draft')) {
         $typedIntro = trim($introIn) !== '';
         $left = report_placeholder($aiDraft);
         flash(($typedIntro ? 'Draft added below your message' : 'Draft created') . ' — review and edit it below, then send.'
-            . ($left !== null ? ' It still contains the placeholder ' . $left . ': replace it with the actual detail before sending.' : ''));
+            . ($left !== null ? ' It still contains the placeholder ' . $left . ': replace it with the actual detail before sending.' : '')
+            . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
         // Recorded only when a draft was written (a refused or failed request drafts nothing).
         audit($user['id'], 'ai.draft', 'client', (int)$t['cid'], 'VRC progress cover note');
     }
@@ -80,7 +81,7 @@ if ($posted && isset($_POST['ai_sections']) && ai_feature_enabled('draft')) {
         $recommendIn = $fill($recommendIn, $sec['recommendations']);
         $report = build_track_report($trackId, $user['name'], trim($introIn), 3,
             ['since' => $periodOn ? $lastReportAt : null, 'final' => $finalMode, 'barriers' => $barriersIn, 'recommendations' => $recommendIn]);
-        flash('Barriers and recommendations drafted. Read and edit them below before sending.');
+        flash('Barriers and recommendations drafted. Read and edit them below before sending.' . (!empty($sec['gender_warning']) ? ' ' . $sec['gender_warning'] : ''));
         audit($user['id'], 'ai.draft', 'client', (int)$t['cid'], ($finalMode ? 'final' : 'progress') . ' report barriers and recommendations');
     } else {
         flash($sec['error'], 'error');

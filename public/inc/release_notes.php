@@ -6,6 +6,10 @@
 // Keep the key equal to APP_VERSION when a release ships, or the Dashboard says nothing.
 // Plain text only: the pages escape each bullet.
 return [
+    '4.48.2' => [
+        'Reports and letters drafted with AI now also say "the client" and "the clinician", never he, him, his, she, her or hers. This covers progress and final report cover notes, barriers and recommendations, the outcome, funder and business summary narratives, worksite recommendations, the device justification of need, the AT evaluation report, the case summary, every kind of letter and the authorization amendment request. Where a draft fills in the client\'s name, the name is kept; a letter written to the client still says "you".',
+        'If a draft still uses one of those words, the AI is asked again; if any are left, you are told which to change before you use it. There is no database change. The apps get the new drafts from the website; they show the warning for evaluation reports, worksite recommendations, letters and the amendment request now, and for the rest after their next update.',
+    ],
     '4.48.1' => [
         'Case notes drafted with AI now always say "the client" and "the clinician", never he, him, his, she, her or hers. This covers Generate structured note, notes from a recording, Format with AI and Draft with AI. If a draft still uses one of those words, the AI is asked again; if any are left, you are told which to change before saving.',
         'An assessment date in a later year now says the date cannot be in the future, instead of asking for a valid date. There is no database change and no app change.',

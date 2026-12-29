@@ -10,14 +10,15 @@ declare(strict_types=1);
  * text. Returns ['ok', 'barriers', 'recommendations', 'error'].
  */
 function report_ai_sections(string $aiText, array $clientRow, int $actor, bool $final): array {
-    $res = ai_run('draft',
+    // Never he or she (owner, 2026-12-29): every report and letter draft goes through ai_run_neutral().
+    $res = ai_run_neutral('draft',
         ai_system_base() . ' You help a vocational rehabilitation assistive technology instructor write the '
             . ($final ? 'final report at the close of training' : 'progress report') . ' to the VR counselor. From the report data, write two short sections. '
             . 'Barriers: what is slowing progress or could put the outcome at risk (attendance, skills, equipment, health, transport), one per line, '
             . 'only what the data supports. Recommendations: concrete next steps' . ($final ? ' after closure (further services, follow-up, equipment, supports)' : ' for the next period')
             . ', one per line. Keep placeholders in square brackets as they are and do not invent names, dates or numbers. '
             . 'Answer in exactly this form:' . "\nBARRIERS:\n- ...\nRECOMMENDATIONS:\n- ...",
-        "Report data:\n\n" . $aiText, 700, $clientRow, $actor);
+        "Report data:\n\n" . $aiText, 700, $clientRow, $actor, true);
     if (!$res['ok']) return ['ok' => false, 'barriers' => '', 'recommendations' => '', 'error' => $res['error']];
     $txt = (string)$res['text'];
     $grab = function (string $label, string $next) use ($txt): string {
@@ -27,7 +28,7 @@ function report_ai_sections(string $aiText, array $clientRow, int $actor, bool $
     };
     $b = $grab('BARRIERS', 'RECOMMENDATIONS'); $r = $grab('RECOMMENDATIONS', 'BARRIERS');
     if ($b === '' && $r === '') return ['ok' => false, 'barriers' => '', 'recommendations' => '', 'error' => 'The AI answer could not be read as barriers and recommendations. Try again, or write them yourself.'];
-    return ['ok' => true, 'barriers' => $b, 'recommendations' => $r, 'error' => null, 'truncated' => !empty($res['truncated'])];
+    return ['ok' => true, 'barriers' => $b, 'recommendations' => $r, 'error' => null, 'truncated' => !empty($res['truncated']), 'gender_warning' => $res['gender_warning']];
 }
 
 /**
@@ -35,24 +36,24 @@ function report_ai_sections(string $aiText, array $clientRow, int $actor, bool $
  * client is named in what is sent. Returns ['ok', 'text', 'error'].
  */
 function report_ai_narrative(string $reportName, string $facts, int $actor): array {
-    $res = ai_run('draft',
+    $res = ai_run_neutral('draft',
         ai_system_base() . ' You help an assistive technology training provider write the narrative summary for its ' . $reportName
             . ' for funders and the board. Write 2 or 3 short plain-language paragraphs from the figures given: what was delivered, the results, and anything notable. '
             . 'Use only the figures given; do not invent numbers, names or trends.',
-        $facts, 700, null, $actor);
-    return ['ok' => $res['ok'], 'text' => $res['ok'] ? trim((string)$res['text']) : '', 'error' => $res['ok'] ? null : $res['error']];
+        $facts, 700, null, $actor, true);
+    return ['ok' => $res['ok'], 'text' => $res['ok'] ? trim((string)$res['text']) : '', 'error' => $res['ok'] ? null : $res['error'], 'gender_warning' => $res['gender_warning'] ?? null];
 }
 
 /** Recommendations for a worksite (employer) report from the job tasks and barriers. */
 function worksite_ai_recommendations(array $wa, array $clientRow, int $actor): array {
     $facts = 'Job title: ' . ($wa['job_title'] ?: 'not given') . "\nJob tasks:\n" . ($wa['job_tasks'] ?: 'not recorded') . "\nBarriers observed:\n" . ($wa['barriers'] ?: 'not recorded');
-    $res = ai_run('draft',
+    $res = ai_run_neutral('draft',
         ai_system_base() . ' You help an assistive technology specialist write the recommendations of a worksite accessibility assessment for an employer. '
             . 'From the job tasks and barriers, list specific, reasonable accommodations (assistive technology, software settings, workstation changes, training), '
             . 'one per line with a short reason. Do not name the employee; do not invent facts.',
-        $facts, 700, $clientRow, $actor);
+        $facts, 700, $clientRow, $actor, true);
     // truncated (4.37.0): the apps and the page say an incomplete draft is incomplete.
-    return ['ok' => $res['ok'], 'text' => $res['ok'] ? trim((string)$res['text']) : '', 'error' => $res['ok'] ? null : $res['error'], 'truncated' => !empty($res['truncated'])];
+    return ['ok' => $res['ok'], 'text' => $res['ok'] ? trim((string)$res['text']) : '', 'error' => $res['ok'] ? null : $res['error'], 'truncated' => !empty($res['truncated']), 'gender_warning' => $res['gender_warning'] ?? null];
 }
 
 /** The employer's recommendation report for one worksite assessment (4.37.0: moved from
@@ -119,14 +120,14 @@ function device_justification_ai(array $client, string $device, string $category
     if (trim((string)($client['ipe_goal'] ?? '')) !== '') $facts .= 'Vocational goal (IPE): ' . trim((string)$client['ipe_goal']) . "\n";
     $facts .= 'Device / technology requested: ' . $device . ($category !== '' ? ' (' . $category . ')' : '') . "\n";
     if (trim($typed) !== '') $facts .= "Already written (do not repeat it):\n" . trim($typed) . "\n";
-    $res = ai_run('draft',
+    $res = ai_run_neutral('draft',
         ai_system_base() . ' You help an assistive technology specialist write the "Justification of need" for a funding request to a vocational rehabilitation agency. In one or two short paragraphs, explain why the named device is necessary for the client to reach their vocational goal, tied to the disability, the assessment and the goals given. Do not invent facts, prices or names. Bracketed tags such as [CLIENT] stand for names that were withheld: keep them exactly as written.' . ai_plain_text_rule(),
-        trim($facts), 600, $client, $uid);
+        trim($facts), 600, $client, $uid, true);
     // asked: the client's facts reached the provider (ai_run() logged the call), so the use is audited.
     $asked = array_key_exists('usage_id', $res);
     if (!$res['ok']) return ['ok' => false, 'text' => '', 'error' => $res['error'], 'truncated' => false, 'asked' => $asked];
     $restore = report_ai_restore_map(['client_name' => (string)($client['name'] ?? ''), 'counselor_name' => (string)($client['counselor_name'] ?? ''), 'cid' => $cid]);
-    return ['ok' => true, 'text' => strtr(trim((string)$res['text']), $restore), 'error' => null, 'truncated' => !empty($res['truncated']), 'asked' => $asked];
+    return ['ok' => true, 'text' => strtr(trim((string)$res['text']), $restore), 'error' => null, 'truncated' => !empty($res['truncated']), 'asked' => $asked, 'gender_warning' => $res['gender_warning']];
 }
 
 /** A draft added to what was typed, as every AI button does: an empty field gets the draft, else it
@@ -179,13 +180,13 @@ function report_ai_narrative_card(string $action, ?string $draft, string $what):
  *  with the app's ai_draft report_intro). The prompt is the report's masked text; the full client
  *  row lets ai_run() also mask the client's own details wherever else they appear. */
 function report_ai_cover_note(string $aiText, array $clientRow, int $actor, bool $final): array {
-    return ai_run('draft',
+    return ai_run_neutral('draft',
         ai_system_base() . ' You are drafting a brief cover note (2–3 short paragraphs) that a VR instructor will put at '
             . 'the top of a ' . ($final ? 'final report at the close of training, summarizing what the client achieved and the outcome' : 'training progress report') . ' to the counselor. Summarize progress and next steps warmly and professionally. '
             . 'Do not restate the tables of hours — those follow below your note. Details in square brackets, such as [CLIENT] '
             . 'or [COUNSELOR], were withheld for privacy: keep them as placeholders and do not invent names, dates or numbers.',
         "Write the cover note for this training progress report.\n\n" . $aiText,
-        900, $clientRow, $actor);
+        900, $clientRow, $actor, true);
 }
 
 /** The details withheld from the AI, to put back in its draft (as amendment_request.php does).

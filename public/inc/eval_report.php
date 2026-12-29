@@ -178,14 +178,15 @@ function eval_ai_draft(array $a, array $sections, int $uid, string $channel = 'w
         . ($a['software_version'] ? "Software: {$a['software_version']}\n" : '')
         . "Assessment summary / findings notes: " . ($a['summary'] ?: '[none recorded]') . "\n"
         . "VR Counselor: " . eval_counselor($a);
-    $res = ai_run('draft',
+    // Never he or she (owner, 2026-12-29).
+    $res = ai_run_neutral('draft',
         ai_system_base() . " You are drafting a formal Assistive Technology Evaluation Report. Return exactly four "
             . "sections, each wrapped in the given tags and nothing else: "
             . "[BACKGROUND]...[/BACKGROUND][FINDINGS]...[/FINDINGS][RECOMMENDATIONS]...[/RECOMMENDATIONS][JUSTIFICATION]...[/JUSTIFICATION]. "
             . "Justification must explain why the technology is necessary for the vocational goal. "
             . "Bracketed tags such as [CLIENT] and [COUNSELOR] stand for names that were withheld: keep them exactly as written and do not invent names.",
         "Draft the evaluation report sections from this assessment:\n\n" . $ctx,
-        2000, $clientRow, $uid);
+        2000, $clientRow, $uid, true);
     // Recorded only when the assessment was actually sent to the provider (ai_run() logged the
     // call); a refusal before sending (feature off, usage limit) is not a draft.
     if (array_key_exists('usage_id', $res)) audit($uid, 'ai.draft', 'client', (int)$a['cid'], 'AT evaluation narrative' . ($res['ok'] ? '' : ' (AI call failed; nothing drafted)') . ($channel === 'mobile' ? api_via_suffix() : ''));
@@ -206,6 +207,7 @@ function eval_ai_draft(array $a, array $sections, int $uid, string $channel = 'w
     $truncated = !empty($res['truncated']);
     // 4.37.0: an incomplete reply says so, on the website too.
     if ($truncated) $message .= ' Incomplete: the AI stopped before the end. Review it closely.';
+    if (!empty($res['gender_warning'])) $message .= ' ' . $res['gender_warning'];
     return ['ok' => true, 'sections' => $fields, 'drafted' => $drafted, 'kept' => array_keys($kept), 'missing' => array_keys($missing), 'message' => $message, 'is_error' => $isError, 'truncated' => $truncated];
 }
 

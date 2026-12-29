@@ -76,7 +76,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['ai_narrative'
     csrf_check();
     $facts = 'Period: ' . $range([$from, $to]) . "\n" . implode("\n", array_map(fn($r) => $r[0] . ': ' . $r[1] . ' (previous period ' . $r[2] . ', ' . $r[3] . '; last year ' . $r[4] . ', ' . $r[5] . ')', $cmpRows));
     $nr = report_ai_narrative('business summary', $facts, $uid);
-    if ($nr['ok']) { $aiNarrative = $nr['text']; audit($uid, 'ai.draft', 'report', null, 'business summary narrative'); } else flash($nr['error'], 'error');
+    if ($nr['ok']) { $aiNarrative = $nr['text']; audit($uid, 'ai.draft', 'report', null, 'business summary narrative'); if (!empty($nr['gender_warning'])) flash($nr['gender_warning']); } else flash($nr['error'], 'error');
 }
 
 page_header('Business summary', $user, 'analytics');

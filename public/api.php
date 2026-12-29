@@ -3718,12 +3718,13 @@ switch ($action) {
                 $left = report_placeholder($draftText);
                 audit($userId, 'ai.draft', 'client', (int)$rt['cid'], 'VRC progress cover note' . api_via_suffix());
                 out(['ok' => true, 'text' => $draftText, 'truncated' => !empty($res['truncated']),
-                    'placeholder_warning' => $left !== null ? 'The draft still contains the placeholder ' . $left . ': replace it with the actual detail before sending.' : null]);
+                    'placeholder_warning' => $left !== null ? 'The draft still contains the placeholder ' . $left . ': replace it with the actual detail before sending.' : null,
+                    'warning' => $res['gender_warning'] ?? null]);
             }
             $sec = report_ai_sections($rep['ai_text'], $clientRow, $userId, $ro['final']);
             if (!$sec['ok']) fail(api_ai_error((string)$sec['error']));
             audit($userId, 'ai.draft', 'client', (int)$rt['cid'], ($ro['final'] ? 'final' : 'progress') . ' report barriers and recommendations' . api_via_suffix());
-            out(['ok' => true, 'barriers' => strtr($sec['barriers'], $restore), 'recommendations' => strtr($sec['recommendations'], $restore), 'truncated' => !empty($sec['truncated'])]);
+            out(['ok' => true, 'barriers' => strtr($sec['barriers'], $restore), 'recommendations' => strtr($sec['recommendations'], $restore), 'truncated' => !empty($sec['truncated']), 'warning' => $sec['gender_warning'] ?? null]);
         }
         if ($type === 'note') {
             $raw = api_text($input, 'text', 20000, 'The note text');
@@ -3796,7 +3797,7 @@ switch ($action) {
             if (!empty($jr['asked'])) audit($userId, 'ai.draft', 'client', $jcid, 'justification' . ($jr['ok'] ? '' : ' (AI call failed; nothing drafted)') . api_via_suffix());
             if (!$jr['ok']) fail(api_ai_error((string)$jr['error']));
             $jr += device_justification_fit($jr, $typedJ);
-            out(['ok' => true, 'text' => $jr['merged'], 'draft' => $jr['text'], 'truncated' => !empty($jr['truncated']), 'shortened' => $jr['shortened']]);
+            out(['ok' => true, 'text' => $jr['merged'], 'draft' => $jr['text'], 'truncated' => !empty($jr['truncated']), 'shortened' => $jr['shortened'], 'warning' => $jr['gender_warning'] ?? null]);
         } else {
             fail('Unknown draft type.');
         }
@@ -5598,6 +5599,8 @@ switch ($action) {
                 if ($letterEdited) $letter = $sentLetter;
                 $aiNote = 'AI draft unavailable (' . rtrim(api_ai_error($res['error']), '.') . ').' . ($letterEdited ? ' Your letter is unchanged.' : ' Showing the standard draft.');
             }
+            // Never he or she (owner, 2026-12-29): a draft that still has them says so.
+            if ($res['ok'] && !empty($res['gender_warning'])) $aiNote .= ' ' . $res['gender_warning'];
             // The track's facts went to the provider: recorded as on the website.
             audit($userId, 'ai.amendment_draft', 'track', $trackId, api_via_tag());
         }

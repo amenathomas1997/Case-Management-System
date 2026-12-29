@@ -1,6 +1,6 @@
 <?php
-// Included by full_schema.php after v448_cases.php, against its synthetic database only: case notes the AI
-// drafts never call anyone he or she (owner, 2026-12-29). The provider is never called: its transport is
+// Included by full_schema.php after v448_cases.php, against its synthetic database only: case notes, reports and
+// letters the AI drafts never call anyone he or she (owner, 2026-12-29). The provider is never called: its transport is
 // substituted by one that answers as Anthropic's API does, uses he and his until it is told which words
 // it used, and records every instruction it was given. Every setting and the temporary core are put back.
 $settingsNP = $db->query('SELECT name, value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -23,6 +23,8 @@ $stubNP = 'function ai_http(string $url,array $headers,string $body): array { $b
     . ' $who = $clean ? "The client" : "He"; $whose = $clean ? "the client\'s" : "his";'
     . ' if (str_contains($s, "\"sections\"")) $t = json_encode(["sections" => ["$who practised VoiceOver gestures on $whose phone.", "The clinician demonstrated the rotor.", "$who used the rotor without help.", "Practise daily."], "questions" => ["Which phone model?"], "homework" => []]);'
     . ' elseif (str_contains($s, "[S1]")) $t = "[S1]$who practised on $whose phone.[/S1][S2]The clinician demonstrated.[/S2][S3]Done.[/S3][S4]Practise.[/S4]";'
+    . ' elseif (str_contains($s, "BARRIERS:")) $t = "BARRIERS:\\n- $who missed $whose sessions.\\nRECOMMENDATIONS:\\n- $who keeps practising.";'
+    . ' elseif (str_contains($s, "[BACKGROUND]")) $t = "[BACKGROUND]$who uses $whose phone.[/BACKGROUND][FINDINGS]$who reads with VoiceOver.[/FINDINGS][RECOMMENDATIONS]A braille display.[/RECOMMENDATIONS][JUSTIFICATION]$who needs it for work.[/JUSTIFICATION]";'
     . ' else $t = "$who practised on $whose phone.";'
     . ' return [200,["content"=>[["type"=>"text","text"=>$t]],"stop_reason"=>"end_turn"],""]; }' . "\n\n";
 try {
@@ -68,6 +70,45 @@ try {
     $d = $runNP('echo json_encode(ai_run_neutral("draft", ai_system_base(), "notes", 500, ' . $client . ', ' . $uidNP . '));');
     check($d['ok'] === true && $d['text'] === 'The client practised on the client\'s phone.' && $d['gendered'] === [] && $d['gender_warning'] === null,
         'Case notes: a clean second draft carries no warning');
+
+    // Reports and letters (owner, 2026-12-29): the same rule, worded for documents, and the same second try.
+    check(str_contains(ai_neutral_doc_rule(), '"the client"') && str_contains(ai_neutral_doc_rule(), '"the clinician"') && str_contains(ai_neutral_doc_rule(), '[CLIENT]')
+        && str_contains(ai_neutral_doc_rule(), '"you" is right') && str_contains(ai_neutral_doc_rule(), 'he, him, his, himself, she, her, hers or herself'),
+        'Reports and letters: the AI is told never to use he or she, to say "the client" and "the clinician" or keep the [CLIENT] tag, and to say "you" in a letter to the client');
+    $cidNP = (int)$db->query('SELECT MIN(id) FROM clients')->fetchColumn();
+    $aidNP = (int)$db->query('SELECT MIN(id) FROM tech_assessments')->fetchColumn();
+    $docsNP = '$c = db()->query("SELECT * FROM clients WHERE id = ' . $cidNP . '")->fetch(); $o = [];'
+        . ' $o["cover"] = report_ai_cover_note("Client: [CLIENT]", $c, ' . $uidNP . ', false);'
+        . ' $o["sections"] = report_ai_sections("Client: [CLIENT]", $c, ' . $uidNP . ', true);'
+        . ' $o["narrative"] = report_ai_narrative("annual outcome report", "Clients served: 4", ' . $uidNP . ');'
+        . ' $o["worksite"] = worksite_ai_recommendations(["job_title" => "Clerk", "job_tasks" => "Typing", "barriers" => "Small print"], $c, ' . $uidNP . ');'
+        . ' $o["justification"] = device_justification_ai($c, "Braille display", "", "", ' . $uidNP . ');'
+        . ' $o["summary"] = case_summary_ai($c, "Tracks: one", ' . $uidNP . ');'
+        . ' $o["letter"] = letter_ai_draft(' . $cidNP . ', "welcome", ' . $uidNP . ');'
+        . ' $o["amendment"] = amendment_ai_draft(["client" => "Testa Madeup", "counselor_name" => "Pat Example", "counselor_email" => "pat@example.test"], "Hours used: 9", "Sam Sample", ' . $uidNP . ');'
+        . ($aidNP ? ' $o["eval"] = eval_ai_draft(eval_load(' . $aidNP . '), [], ' . $uidNP . ');' : '')
+        . ' echo json_encode($o);';
+    $e = $runNP($docsNP);
+    $nDocsNP = $aidNP ? 9 : 8;
+    check($e['cover']['ok'] === true && $e['cover']['text'] === 'The client practised on the client\'s phone.' && $e['cover']['gender_warning'] === null
+        && $e['sections']['barriers'] === 'The client missed the client\'s sessions.' && $e['sections']['recommendations'] === 'The client keeps practising.'
+        && $e['narrative']['text'] === 'The client practised on the client\'s phone.' && $e['worksite']['text'] === 'The client practised on the client\'s phone.'
+        && $e['justification']['text'] === 'The client practised on the client\'s phone.' && $e['summary']['text'] === 'The client practised on the client\'s phone.'
+        && $e['letter']['text'] === 'The client practised on the client\'s phone.' && $e['amendment']['text'] === 'The client practised on the client\'s phone.'
+        && (!$aidNP || ($e['eval']['ok'] === true && in_array('The client uses the client\'s phone.', $e['eval']['sections'], true) && !str_contains($e['eval']['message'], 'still uses')))
+        && count($e['prompts']) === 2 * $nDocsNP
+        && count(array_filter($e['prompts'], fn($s) => str_contains($s, ai_neutral_doc_rule()))) === 2 * $nDocsNP
+        && count(array_filter($e['prompts'], fn($s) => str_contains($s, 'Your last draft used he, his.'))) === $nDocsNP,
+        'Reports and letters: cover notes, barriers and recommendations, report narratives, worksite recommendations, the device justification, the case summary, letters, the amendment request' . ($aidNP ? ' and the AT evaluation report' : '') . ' are all told never to use he or she, a draft that does is asked for once more, and the draft without them is the one kept');
+    touch($stubbornNP);
+    $f = $runNP($docsNP);
+    $docWarnNP = 'The draft still uses he, his: change it to the client\'s name, "the client" or "the clinician" before you use it.';
+    check($f['letter']['ok'] === true && $f['letter']['gender_warning'] === $docWarnNP && $f['sections']['gender_warning'] === $docWarnNP
+        && $f['cover']['gender_warning'] === $docWarnNP && $f['amendment']['gender_warning'] === $docWarnNP && $f['summary']['gender_warning'] === $docWarnNP
+        && $f['justification']['gender_warning'] === $docWarnNP && $f['worksite']['gender_warning'] === $docWarnNP && $f['narrative']['gender_warning'] === $docWarnNP
+        && (!$aidNP || str_ends_with($f['eval']['message'], ' ' . $docWarnNP)),
+        'Reports and letters: when the second draft still says he or his, the draft is kept and staff are told which words to change to the client\'s name, "the client" or "the clinician"');
+    @unlink($stubbornNP);
 } finally {
     file_put_contents($tmp . '/core.php', $coreNP);
     foreach (['np_page.php', 'aiNP.php', 'np.log', 'np_prompts.log', 'np_stubborn'] as $f) @unlink($tmp . '/' . $f);

@@ -135,7 +135,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['draft_justification']
         $_POST['ai_drafted'] = '1';
         keep_input();
         flash('Justification drafted — review and edit it, then create the request.' . ($res['shortened'] ? ' The draft was shortened to fit 4,000 characters.' : '')
-            . (!empty($res['truncated']) ? ' Incomplete: the AI stopped before the end. Review it closely.' : ''));
+            . (!empty($res['truncated']) ? ' Incomplete: the AI stopped before the end. Review it closely.' : '')
+            . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
     } else {
         $_POST['ai_drafted'] = '1';
         keep_input();
