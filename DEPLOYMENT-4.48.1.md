@@ -16,3 +16,8 @@ Web 4.48.1. The apps change only their version number: iPhone and Mac 4.48.1 (bu
 **Known limits**
 - A gendered word inside a quotation or a name the notes give (for example a product name that is exactly "Her") is changed or flagged like any other.
 - The apps' note clean-up gets the second try, but shows no warning until the apps are updated.
+
+**Release record (2026-12-29)**
+- Commit 51b363b, tag v4.48.1. GitHub checks: the website (PHP 8.1 + MariaDB) and Android jobs passed. The optional iPhone and Mac job was not started for lack of a Mac runner and was queued again; the apps change only their version number.
+- Published as the latest GitHub release. Installed on the live site at 12:38 Central with the site's own updater over SSH, after a verified backup (database dump of 108 tables, docroot and cron) in the private folder's deploy-4.48.1 folder of that minute. The updater replaced 9 files and removed none; its own backup is backup-4.48.0-to-4.48.1-20261229-123810.zip. Afterwards every file equals the tag except the five the site owns; health.php reports 4.48.1 and the database ok.
+- Tried on the live site with made-up notes that said he, his, him and she, with the live model (claude-opus-5-5): the structured note, Format with AI and the note clean-up each came back with none of those words on the first try ("the client's mother", "the clinician showed the client"), in 5.0, 4.5 and 3.5 seconds. Those three AI calls are counted in the AI usage under user 1. Nothing was saved.
