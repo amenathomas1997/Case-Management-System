@@ -276,6 +276,15 @@ struct InvoicesView: View {
             } else {
                 filterSection
             }
+            // 4.49.0: what the app's list does not do (payments, write-off, void, memo, creating
+            // invoices) is the website's Invoices page, drawn in the app.
+            if api.offersPage("billing") {
+                Section {
+                    // One invoice was asked for: the page opens on that invoice, as invoices.php?id= does.
+                    WebsitePageLink(title: "Payments, write-off, void and memo (Invoices page)", systemImage: "doc.plaintext", page: "invoices",
+                                    query: invoiceId.map { ["id": String($0)] } ?? [:])
+                }
+            }
             if let d = data {
                 if invoiceId == nil {
                     Section {
@@ -329,6 +338,8 @@ struct InvoicesView: View {
         }
         #endif
         .navigationTitle("Invoices")
+        // 4.49.0: the Invoices page and an invoice's file open from this screen.
+        .websitePages()
         // The pickers' choices are not cut short at the accessibility text sizes.
         .modifier(ReadablePickers(inNavigationStack: true))
         // 4.34.0: asks for the date it was sent, as the website does (the due date follows from it).
@@ -400,6 +411,13 @@ struct InvoicesView: View {
         Task { await load(announceView: true) }
     }
 
+    /// 4.49.0: "Download the invoice": the website's invoice file (invoice_pdf.php), offered as
+    /// a downloaded document is. Said with the invoice's number.
+    private func invoiceDownload(_ inv: InvoiceItem) -> some View {
+        WebsitePageLink(title: "Download the invoice", systemImage: "arrow.down.doc", page: "invoice_pdf",
+                        query: ["invoice": String(inv.id)], spoken: "Download the invoice \(inv.invoiceNumber)")
+    }
+
     /// One invoice, opening the client's record when allowed; then, outside its one VoiceOver
     /// stop, Open invoice and (for a draft) Mark submitted.
     @ViewBuilder
@@ -437,6 +455,8 @@ struct InvoicesView: View {
                         .accessibilityLabel("Mark invoice \(inv.invoiceNumber) submitted")
                 }
             }
+            // 4.49.0: the invoice as the website's file to print or save.
+            if api.offersPage("billing") { invoiceDownload(inv) }
         }
         .padding(.vertical, 2)
         #else
@@ -457,6 +477,8 @@ struct InvoicesView: View {
                 Label("Open invoice \(inv.invoiceNumber)", systemImage: "doc.text").frame(minHeight: 44)
             }
         }
+        // 4.49.0: the invoice as the website's file to print or save.
+        if api.offersPage("billing") { invoiceDownload(inv) }
         // A visible single-tap way, as well as the swipe and the Actions rotor: its own stop
         // after the row's one stop, so it is reached by swiping with VoiceOver too (4.38.0).
         if inv.status == "Draft" {

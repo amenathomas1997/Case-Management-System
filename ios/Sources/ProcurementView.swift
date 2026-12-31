@@ -15,7 +15,8 @@ struct DeviceRow: Decodable, Identifiable {
         clientId = (try? c.decode(Int.self, forKey: .clientId)) ?? 0
     }
 }
-struct DeviceRowsResponse: Decodable { let requests: [DeviceRow] }
+/// 4.49.0: `offset` and `more` when the server pages the list ("Show more device requests").
+struct DeviceRowsResponse: Decodable { let requests: [DeviceRow]; let offset: Int?; let more: Bool? }
 struct DeviceQuote: Decodable, Identifiable { let id: Int; let vendor: String; let amount: Double; let quoteRef: String?; let notes: String? }
 struct DeviceRequest: Decodable {
     let id: Int; let clientName: String; let deviceName: String; let category: String?
@@ -49,6 +50,9 @@ struct ProcurementView: View {
     /// 4.45.0: the record the sheet created, opened once the sheet has closed (as the Android app).
     @State private var createdId: Int?
     @State private var openCreatedId: Int?
+    /// 4.49.0: "Show more device requests", and the request VoiceOver is put on when more arrive.
+    @State private var paging = ShowMore()
+    @AccessibilityFocusState private var focusedRequest: Int?
 
     /// 4.45.0: closed requests (trained, denied or cancelled) are listed after the open ones.
     static let closedStatuses: Set<String> = ["Trained", "Denied", "Cancelled"]
@@ -68,6 +72,7 @@ struct ProcurementView: View {
                     Text(Self.statusLine(r)).font(.caption2.weight(.semibold)).foregroundStyle(Color.brand)
                 }
             }
+            .accessibilityFocused($focusedRequest, equals: r.id)
         }
     }
 
@@ -90,6 +95,8 @@ struct ProcurementView: View {
                     if closedRows.isEmpty { Text("No closed requests.").foregroundStyle(Color.secondaryText) }
                     requestRows("request-closed", closedRows)
                 }
+                // 4.49.0: the next 300 (they join Open or Closed above, by their status).
+                ShowMoreRow(noun: "device requests", paging: paging) { Task { await loadMore() } }
             }
         }
         .opensCreated($openCreatedId, route: { DeviceRoute.request($0) }) { id in
@@ -126,8 +133,31 @@ struct ProcurementView: View {
         sheetResult = nil
     }
     private func load() async {
-        do { error = nil; let r: DeviceRowsResponse = try await api.call("device_requests"); rows = r.requests; loaded = true }
+        do {
+            error = nil
+            let r: DeviceRowsResponse = try await api.call("device_requests")
+            rows = r.requests
+            paging = ShowMore(more: r.more, count: r.requests.count, offset: r.offset)
+            loaded = true
+        }
         catch { showFormError(error.localizedDescription, in: &self.error) }
+    }
+
+    /// 4.49.0: the next page of device requests (device_requests with offset).
+    private func loadMore() async {
+        guard paging.begin() else { return }
+        let token = paging.token
+        do {
+            let r: DeviceRowsResponse = try await api.call("device_requests", query: ["offset": String(paging.next)])
+            guard paging.token == token else { return }
+            let fresh = ShowMore.fresh(r.requests, known: rows)
+            rows += fresh
+            paging.ended(more: r.more, count: r.requests.count, offset: r.offset)
+            showedMore(fresh.count) { focusedRequest = fresh.first?.id }
+        } catch {
+            guard paging.token == token else { return }
+            showMoreFailed(&paging, error)
+        }
     }
 }
 
@@ -450,7 +480,7 @@ struct DeviceActionSheet: View {
     }
     private func submit() async {
         if typed.refuses(&error) { return }
-        guard let amountText = checkedAmount(amount) else { showFormError(amountFormatMessage("Authorized amount"), in: &error); return }
+        guard let amountText = checkedAmount(amount) else { showFormError(amountFormatMessage("Authorized amount", typed: amount), in: &error); return }
         if action == .deliver && !warranty.isEmpty && APIDate.strictDay(warranty) == nil {
             showFormError(TypedDateRules.unreadableDate("Warranty until", today: TypedDay.today), in: &error); return
         }
@@ -554,7 +584,7 @@ struct DeviceQuoteSheet: View {
         if amount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("Amount: enter the quoted price in digits, like 1250.00.", in: &error); return
         }
-        guard let amountText = checkedAmount(amount) else { showFormError(amountFormatMessage("Amount"), in: &error); return }
+        guard let amountText = checkedAmount(amount) else { showFormError(amountFormatMessage("Amount", typed: amount), in: &error); return }
         busy = true; error = nil
         // The presenter announces the result once the sheet has gone.
         var body: [String: Any] = ["id": requestId, "op": "add_quote", "vendor": vendor, "amount": amountText, "quote_ref": ref, "notes": notes]

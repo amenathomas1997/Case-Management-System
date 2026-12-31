@@ -385,3 +385,78 @@ function session_check_in(int $sid, int $actor, ?int $scopeUser, ?int $atTs, str
     return ['ok' => true, 'error' => null, 'status' => 200, 'checked_in_at' => $checkedIn, 'client_name' => (string)$sess['client_name'],
         'message' => $sess['client_name'] . ' checked in at ' . date('g:i A', strtotime($checkedIn)) . '.'];
 }
+
+/**
+ * 4.49.0: the Schedule page's closed sessions (Completed, No Show or Cancelled), newest first,
+ * moved here so the apps list the same rows (closed_sessions in inc/api_449.php). $scopeUser:
+ * the user whose caseload limits the list, null for everyone's. $f: what the apps can narrow it
+ * by: client (a client id), office (the client's office id), status (one closed status), from
+ * and to (the days the sessions started on) and mine (the instructor's user id). The WHERE and
+ * its values, for the rows and for their count.
+ */
+function schedule_closed_where(?int $scopeUser, array $f = []): array {
+    $where = "s.status <> 'Scheduled'"; $args = [];
+    if ($scopeUser !== null) { $where .= ' AND c.assigned_to = ?'; $args[] = $scopeUser; }
+    if (!empty($f['client'])) { $where .= ' AND s.client_id = ?'; $args[] = (int)$f['client']; }
+    if (!empty($f['office'])) { $where .= ' AND c.office_id = ?'; $args[] = (int)$f['office']; }
+    if (!empty($f['status'])) { $where .= ' AND s.status = ?'; $args[] = (string)$f['status']; }
+    if (!empty($f['from'])) { $where .= ' AND s.start_at >= ?'; $args[] = $f['from'] . ' 00:00:00'; }
+    if (!empty($f['to'])) { $where .= ' AND s.start_at <= ?'; $args[] = $f['to'] . ' 23:59:59'; }
+    if (!empty($f['mine'])) { $where .= ' AND s.user_id = ?'; $args[] = (int)$f['mine']; }
+    return [$where, $args];
+}
+/** The rows, as schedule.php's session_row() reads them: the latest 30 unless told otherwise. */
+function schedule_closed_sessions(?int $scopeUser, array $f = [], int $limit = 30, int $offset = 0): array {
+    [$where, $args] = schedule_closed_where($scopeUser, $f);
+    $q = db()->prepare("SELECT s.*, c.name AS client_name, c.time_zone AS client_time_zone, c.state AS client_state, c.office_id AS client_office_id, u.name AS staff_name, t.title AS track_title
+        FROM scheduled_sessions s JOIN clients c ON c.id = s.client_id
+        LEFT JOIN users u ON u.id = s.user_id LEFT JOIN training_tracks t ON t.id = s.track_id
+        WHERE " . $where . " ORDER BY s.start_at DESC, s.id DESC LIMIT " . max(1, $limit) . ($offset > 0 ? ' OFFSET ' . $offset : ''));
+    $q->execute($args);
+    return $q->fetchAll();
+}
+/** How many closed sessions match in all. */
+function schedule_closed_total(?int $scopeUser, array $f = []): int {
+    [$where, $args] = schedule_closed_where($scopeUser, $f);
+    $q = db()->prepare('SELECT COUNT(*) FROM scheduled_sessions s JOIN clients c ON c.id = s.client_id WHERE ' . $where);
+    $q->execute($args);
+    return (int)$q->fetchColumn();
+}
+
+/**
+ * 4.49.0: several ended sessions recorded as No Show or Cancelled at once (4.0.0), moved from
+ * schedule.php so the apps' close_sessions does the same. Only a one-to-one session that has
+ * ended and is still Scheduled, on the caller's caseload when they are limited to it; each goes
+ * through session_set_outcome(), so the notices and the audit row are those of a single one.
+ * Completed sessions are recorded one by one, because each logs hours. At most 200 ids.
+ * $via: the audit line's channel. Returns ['to', 'done' => [ids], 'skipped' => [id => why]]:
+ * why is 'missing' (no ended one-to-one session with that id), 'scope' (not on the caller's
+ * caseload) or session_set_outcome()'s own sentence.
+ */
+function sessions_bulk_outcome(array $ids, string $to, int $userId, string $via = 'website, several at once'): array {
+    $to = $to === 'Cancelled' ? 'Cancelled' : 'No Show';
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    $done = []; $skipped = [];
+    foreach (array_slice($ids, 0, 200) as $sid) {
+        $own = db()->prepare("SELECT c.assigned_to FROM scheduled_sessions s JOIN clients c ON c.id = s.client_id WHERE s.id = ? AND s.end_at < NOW() AND s.group_uid IS NULL");
+        $own->execute([$sid]);
+        $owner = $own->fetchColumn();
+        if ($owner === false) { $skipped[$sid] = 'missing'; continue; }
+        if (caseload_scoped() && (int)$owner !== $userId) { $skipped[$sid] = 'scope'; continue; }
+        $why = session_set_outcome($sid, $to, $userId, $via);
+        if ($why === null) $done[] = $sid; else $skipped[$sid] = $why;
+    }
+    return ['to' => $to, 'done' => $done, 'skipped' => $skipped];
+}
+/** What is said afterwards (schedule.php and the apps). */
+function sessions_bulk_message(int $done, int $failed, string $to): string {
+    return $done ? $done . ' session' . ($done === 1 ? '' : 's') . ' recorded as ' . $to . '.' . ($failed ? ' ' . $failed . ' could not be (already recorded, or not on your caseload).' : '') : 'Nothing was recorded: choose at least one session.';
+}
+/** The ended sessions that can be chosen for it: still Scheduled, ended, not a sitting of a group
+ *  (schedule.php's $bulkable), oldest first. $scopeUser as schedule_closed_sessions(). */
+function sessions_bulkable(?int $scopeUser): array {
+    $q = db()->prepare("SELECT s.id, s.client_id, s.start_at, s.end_at, c.name AS client_name FROM scheduled_sessions s JOIN clients c ON c.id = s.client_id
+        WHERE s.status = 'Scheduled' AND s.end_at < NOW() AND s.group_uid IS NULL" . ($scopeUser !== null ? ' AND c.assigned_to = ?' : '') . ' ORDER BY s.start_at');
+    $q->execute($scopeUser !== null ? [$scopeUser] : []);
+    return $q->fetchAll();
+}

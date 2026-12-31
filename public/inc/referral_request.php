@@ -283,3 +283,30 @@ function referral_contact_text(?string $due): ?string {
 
 /** The list heading for a status filter. */
 const REFERRAL_LIST_HEADINGS = ['open' => 'Open referrals', 'converted' => 'Converted referrals', 'closed' => 'Closed referrals', 'all' => 'All referrals'];
+
+/**
+ * 4.49.0: a referral a staff member enters with a name and a reason, moved from the voice command
+ * (inc/voice.php, "create a referral for ...") so the apps' add_referral saves the same row. It is
+ * the staff member's referral, not a counselor's: the "referred by" columns (NOT NULL, no default)
+ * name the staff member who made it, and it is a new referral with the service still to be decided,
+ * as the referral form records one. The same contact task the referral form creates follows, so
+ * assignment and conversion handle it alike. $how: 'voice', or 'app' from the apps; $audit: the
+ * audit line's detail (the voice command's is 'voice'). The caller has checked the referrals
+ * permission and the lengths (name 120, reason 255). Returns [the referral's id, whether its
+ * contact task was created].
+ */
+function referral_staff_add(string $name, string $reason, int $uid, string $how = 'voice', ?string $audit = null): array {
+    $word = $how === 'voice' ? 'Voice' : 'Staff';
+    $by = db()->prepare('SELECT name, email FROM users WHERE id = ?'); $by->execute([$uid]); $staff = $by->fetch() ?: [];
+    db()->prepare("INSERT INTO referrals (client_name, reason, subject, body, status, referral_source, referral_purpose, requested_service, counselor_name, counselor_agency, counselor_email, counselor_phone) VALUES (?,?,?,?, 'New', 'other', 'New referral', 'Not sure', ?, ?, ?, '')")
+        ->execute([$name, $reason !== '' ? $reason : $word . ' referral',
+            mb_substr($word . ' referral: ' . $name, 0, 255), $reason !== '' ? $reason : $word . ' referral',
+            mb_substr((string)($staff['name'] ?? 'Staff member'), 0, 120), 'Staff (' . $how . ')', mb_substr((string)($staff['email'] ?? ''), 0, 190)]);
+    $rid = (int)db()->lastInsertId();
+    $tasked = add_task('Contact new referral: ' . $name,
+        'Reach out to the referral within 3 business days of receipt.',
+        null, $rid, business_days_from(3), null, null, 'ref-contact-' . $rid);
+    notify_admin_users('New referral (' . $how . '): ' . $name, 'referrals.php?view=' . $rid);
+    audit($uid, 'referral.add', 'referral', $rid, $audit ?? $how);
+    return [$rid, (bool)$tasked];
+}

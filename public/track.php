@@ -342,18 +342,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_log'])) {
 /* ---- POST: generate invoice from unbilled entries (needs the billing permission) ---- */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['mark_billed'])) {
     require_perm('billing');
-    $invId = generate_invoice($id, $user['id']);
-    if ($invId) {
-        audit($user['id'], 'invoice.create', 'invoice', $invId, 'from track #' . $id);
+    // 4.49.0: the invoice, its audit entry and its sentence come from the function the apps use too (inc/billing.php).
+    $made = track_invoice_generate($track, (int)$user['id']);
+    if ($made) {
         // Name the new draft, and land on it alone (with a link back to every invoice).
-        $ni = db()->prepare('SELECT invoice_number, total_amount FROM invoices WHERE id = ?');
-        $ni->execute([$invId]);
-        $newInv = $ni->fetch() ?: ['invoice_number' => '', 'total_amount' => 0];
-        flash('Draft invoice ' . $newInv['invoice_number'] . ' for ' . $track['client_name'] . ', ' . fmt_money((float)$newInv['total_amount'])
-            . ', created. Review it below, then mark it submitted when it goes to the funder.');
-        redirect('invoices.php?id=' . $invId);
+        flash($made['message']);
+        redirect('invoices.php?id=' . $made['id']);
     }
-    flash('No unbilled entries dated today or earlier to invoice.', 'error');
+    flash(TRACK_INVOICE_NOTHING, 'error');
     redirect("track.php?id=$id#logs");
 }
 
@@ -653,7 +649,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['draft_homework'])) {
         else {
             $instr = $d['instructions'];
             if ($d['minutes'] > 0) $instr .= ($instr !== '' ? "\n\n" : '') . 'Practice time: about ' . $d['minutes'] . ' minutes a day.';
-            $hwDraft = ['subject' => (string)$draftNote['subject'], 'minutes' => $d['minutes'], 'due_days' => $d['due_days']];
+            $hwDraft = ['subject' => (string)$draftNote['subject'], 'minutes' => $d['minutes'], 'due_days' => $d['due_days'], 'warning' => $d['gender_warning'] ?? null];   // 4.49.0: he or she left in the draft
             // The Assign homework form reads these as it reads a kept draft.
             $GLOBALS['OLD_INPUT'] = ['hw_title' => $d['title'], 'hw_instructions' => $instr,
                 'hw_due' => $d['due_days'] > 0 ? date('Y-m-d', strtotime('+' . $d['due_days'] . ' days')) : ''] + ($GLOBALS['OLD_INPUT'] ?? []);
@@ -952,17 +948,17 @@ page_header((form_errors() ? 'Error — ' : '') . $track['title'] . ' — ' . $t
   </script>
 
   <h3>Log entries (<?= count($logs) ?>)</h3>
-  <?php $unbilledTotal = round($r['unbilled_amount'] + $r['unbilled_expenses'], 2);
+  <?php // 4.49.0: the sentence, the button and its question come from track_invoice_offer() (inc/billing.php), shared with the apps.
   // What Generate invoice bills now: unbilled entries dated today or earlier (as generate_invoice()).
-  $billableTotal = round($r['billable_amount'] + $r['billable_expenses'], 2); ?>
-  <p>On invoices so far, including drafts: <?= fmt_money($r['invoiced_amount']) ?> (<?= fmt_money($r['submitted_amount']) ?> submitted to the funder or paid). Not yet on an invoice: <?= fmt_money($unbilledTotal) ?><?= $r['unbilled_expenses'] > 0 ? ' (including ' . fmt_money($r['unbilled_expenses']) . ' of expenses)' : '' ?>.<?= $billableTotal < $unbilledTotal ? ' ' . fmt_money(round($unbilledTotal - $billableTotal, 2)) . ' of that is dated after today and is invoiced once its date has come.' : '' ?></p>
+  $invOffer = track_invoice_offer($track, $r); ?>
+  <p><?= $invOffer['summary'] ?></p>
   <?php // Expenses or mileage alone are billable too, so any billable item offers the button. ?>
-  <?php if (($r['billable_hours'] > 0 || $r['billable_mileage'] > 0 || $r['billable_expenses'] > 0) && can('billing') && track_mode($track) !== 'none'): ?>
+  <?php if ($invOffer['billable'] && can('billing')): ?>
   <form method="post" action="track.php?id=<?= $id ?>" class="inline-form">
     <?= csrf_field() ?>
     <button type="submit" name="mark_billed" value="1" class="btn btn-secondary btn-sm"
-      onclick="<?= js_confirm('Create an invoice from all unbilled entries and expenses dated today or earlier on the track ' . $track['title'] . ' for ' . $track['client_name'] . '?') ?>">
-      Generate invoice for <?= fmt_money($billableTotal) ?> unbilled (<?= fmt_hours($r['billable_hours']) ?><?= $r['billable_expenses'] > 0 ? ' and ' . fmt_money($r['billable_expenses']) . ' of expenses' : '' ?>)</button>
+      onclick="<?= js_confirm($invOffer['confirm']) ?>">
+      <?= $invOffer['button'] ?></button>
   </form>
   <?php endif; ?>
   <div class="table-scroll" tabindex="0" role="region" aria-labelledby="logs-cap">
@@ -1313,7 +1309,7 @@ $expenses->execute([$id]); $expenses = $expenses->fetchAll();
   </div>
   <h3 id="assign-hw-h">Assign homework</h3>
   <?php if ($hwDraft): // The new draft is announced by moving focus to the notice, as the generated note is. ?>
-  <div class="alert alert-success" role="note" id="hw-draft-note" tabindex="-1">Draft from the note "<?= h($hwDraft['subject']) ?>": review and change it before assigning.<?= $hwDraft['due_days'] > 0 ? ' The AI suggests it is due in ' . (int)$hwDraft['due_days'] . ' day' . ($hwDraft['due_days'] === 1 ? '' : 's') . '.' : '' ?> Nothing is saved until you choose Assign.</div>
+  <div class="alert alert-success" role="note" id="hw-draft-note" tabindex="-1">Draft from the note "<?= h($hwDraft['subject']) ?>": review and change it before assigning.<?= $hwDraft['due_days'] > 0 ? ' The AI suggests it is due in ' . (int)$hwDraft['due_days'] . ' day' . ($hwDraft['due_days'] === 1 ? '' : 's') . '.' : '' ?><?= !empty($hwDraft['warning']) ? ' ' . h($hwDraft['warning']) : '' ?> Nothing is saved until you choose Assign.</div>
   <script>(window.cmsFocusAfterLoad||function(f){document.addEventListener("DOMContentLoaded",f);})(function(){var d=document.getElementById("hw-draft-note");if(d){d.focus();if(window.Earcon)Earcon.play("success");}});</script>
   <?php endif; ?>
   <form method="post" action="track.php?id=<?= $id ?>" class="stacked" novalidate>

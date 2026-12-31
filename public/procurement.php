@@ -43,7 +43,8 @@ function dr_date(string $field, string $label, bool $ahead = false): array {
     $bad = $label . ': enter the full date (month, day and year) with a year from 2000 to ' . $max . ($ahead ? ', or leave it blank.' : '.');
     if ((is_array($flagged) && in_array($field, $flagged, true)) || !is_string($raw)) return [null, $bad];
     if (trim($raw) === '') return [null, null];
-    $d = valid_date($raw, 2000, $max);
+    // 4.49.0: next year passes the date check, so a date after today gets the "in the future" message below (on December 31 it got the format message).
+    $d = valid_date($raw, 2000, $max + ($ahead ? 0 : 1));
     if ($d === null) return [null, $bad];
     if (!$ahead && $d > date('Y-m-d')) return [null, $label . ' cannot be in the future.'];
     return [$d, null];

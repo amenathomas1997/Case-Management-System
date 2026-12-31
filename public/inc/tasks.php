@@ -4,14 +4,18 @@ declare(strict_types=1);
 /**
  * Create a follow-up task. $autoKey makes system-generated tasks idempotent
  * (the same event never creates the task twice).
+ * 4.49.0: $added says whether a task was really added: false when one with the same key was
+ * already there (open or done), so a caller can say only what is true.
  */
 function add_task(string $title, ?string $details, ?int $clientId, ?int $referralId,
-                  ?string $due, ?int $assignedTo, ?int $createdBy, ?string $autoKey = null): bool {
+                  ?string $due, ?int $assignedTo, ?int $createdBy, ?string $autoKey = null, ?bool &$added = null): bool {
+    $added = false;
     try {
-        db()->prepare('INSERT ' . ($autoKey ? 'IGNORE ' : '') . 'INTO tasks
+        $q = db()->prepare('INSERT ' . ($autoKey ? 'IGNORE ' : '') . 'INTO tasks
             (title, details, client_id, referral_id, due_date, assigned_to, created_by, auto_key)
-            VALUES (?,?,?,?,?,?,?,?)')
-            ->execute([mb_substr($title, 0, 190), $details, $clientId, $referralId, $due, $assignedTo, $createdBy, $autoKey]);
+            VALUES (?,?,?,?,?,?,?,?)');
+        $q->execute([mb_substr($title, 0, 190), $details, $clientId, $referralId, $due, $assignedTo, $createdBy, $autoKey]);
+        $added = $q->rowCount() > 0;
         return true;
     } catch (Throwable $e) {
         error_log('add_task failed: ' . get_class($e) . ' code=' . (string)$e->getCode() . ' at ' . basename($e->getFile()) . ':' . $e->getLine());

@@ -49,8 +49,9 @@ fun bookableFilter(rows: List<JSONObject>): List<JSONObject> =
 
 /**
  * Schedule a session (once, or weekly), as on the website: client, track, instructor, date, time,
- * length, place or online meeting. Authorization warnings are shown and must be approved. Times
- * are the organisation's time zone, as on the website.
+ * length, place or online meeting. Authorization warnings are shown and must be approved.
+ * 4.49.0: the date and time typed are this phone's, and are sent as the organisation's (siteDateTime), as the
+ * iPhone app; with the phone in the organisation's time zone nothing changes.
  */
 @Composable
 fun NewSessionScreen(api: Api, nav: NavHostController) {
@@ -73,7 +74,8 @@ fun NewSessionScreen(api: Api, nav: NavHostController) {
         var client by rememberSaveable { mutableStateOf("") }
         var track by rememberSaveable { mutableStateOf("0") }
         var who by rememberSaveable { mutableStateOf(api.userId.toString()) }
-        var date by rememberSaveable { mutableStateOf(today()) }
+        // 4.49.0: the date and time are this phone's (sent as the site's, see siteDateTime), as the iPhone app.
+        var date by rememberSaveable { mutableStateOf(phoneToday()) }
         var time by rememberSaveable { mutableStateOf("") }
         var duration by rememberSaveable { mutableStateOf("1") }
         var weeks by rememberSaveable { mutableStateOf("1") }
@@ -160,11 +162,13 @@ fun NewSessionScreen(api: Api, nav: NavHostController) {
                 presses++
                 info = null
                 val t = time24(time); val d = number(duration); val w = weeks.trim().toIntOrNull()
+                // 4.49.0: this phone's date and time as the site's; null for a date that is no real day.
+                val site = t?.let { siteDateTime(date, it) }
                 fieldErrors = listOfNotNull(
                     if (client.isEmpty()) "client" to "Choose a client." else null,
-                    if (!DAY.matches(date.trim())) "date" to "Session date: enter a date such as ${showDate(today())}." else null,
+                    if (!DAY.matches(date.trim()) || (t != null && site == null)) "date" to "Session date: enter a date such as ${showDate(today())}." else null,
                     if (t == null) "time" to "Session time: enter a time such as 2:30 PM." else null,
-                    if (d == null || d < 0.25 || d > 12) "duration" to "Enter a length from 0.25 to 12 hours." else null,
+                    if (d == null || d < 0.25 || d > 12) "duration" to (commaProblem(duration, "Length in hours") ?: "Enter a length from 0.25 to 12 hours.") else null,
                     // The website's own sentences (session_plan.php); a last date stands in for the weeks.
                     if ((usePattern == "weekly" || (usePattern == "days" && planUntil.isBlank())) && (w == null || w !in weeksRange(usePattern))) "weeks" to weeksError(usePattern) else null,
                     if ((usePattern == "days" || usePattern == "fill") && days.isEmpty()) "plan_days" to PLAN_NO_DAYS else null,
@@ -173,12 +177,12 @@ fun NewSessionScreen(api: Api, nav: NavHostController) {
                     if (remote && (providers.isNullOrEmpty() || meetingMake.isEmpty()) && link.isNotBlank() && !link.trim().startsWith("https://")) "link" to "The meeting link must start with https://." else null,
                 ).toMap()
                 error = errorSummary(fieldErrors.values)
-                if (error != null) return@PrimaryButton
+                if (error != null || site == null) return@PrimaryButton
                 // Busy at once (launchSave), so a double tap never books the series twice (4.28.0).
                 scope.launchSave({ busy = it }, { }) {
                     try {
                         val b = JSONObject().put("client_id", client.toInt()).put("track_id", track.toInt()).put("staff_id", who.toInt())
-                            .put("date", date.trim()).put("time", t).put("duration", d).put("repeat_weeks", w ?: 1)
+                            .put("date", site.first).put("time", site.second).put("duration", d).put("repeat_weeks", w ?: 1)
                             .put("location", location.trim()).put("notes", notes.trim())
                             .put("is_remote", if (remote) 1 else 0).put("authorization_ack", approved)
                         val meeting = meetingBody(remote, if (providers.isNullOrEmpty()) "" else meetingMake, link)
@@ -186,7 +190,8 @@ fun NewSessionScreen(api: Api, nav: NavHostController) {
                         if (approved) warningsHash?.let { b.put("authorization_ack_hash", it) }
                         // Only with a server that offers plans (booking_options); the preview's hash once ticked.
                         if (patterns.isNotEmpty()) {
-                            val plan = planBody(usePattern, days, planUntil, typedDateLines(planDates).first?.joinToString("\n") ?: planDates, if (planOk) preview?.hash else null)
+                            // 4.49.0: a listed date with a time of its own is this phone's too.
+                            val plan = planBody(usePattern, days, planUntil, typedDateLines(planDates).first?.let { siteDateLines(it) }?.joinToString("\n") ?: planDates, if (planOk) preview?.hash else null)
                             plan.keys().forEach { k -> b.put(k, plan.get(k)) }
                         }
                         val r = api.callOnce("schedule_session", b, idem, { idem = it }, "the booking")
@@ -234,8 +239,11 @@ fun MoveDialog(api: Api, s: JSONObject, onDone: (String) -> Unit, onCancel: () -
     val endTs = parseServer(s.str("end_at"))?.time ?: 0L
     // Kept by the session's id (4.29.0): a later Move for another session never takes these.
     val sid = s.optInt("id")
-    var date by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-date", sid)) { mutableStateOf(start.take(10)) }
-    var time by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-time", sid)) { mutableStateOf(time24(timeText(start)) ?: "") }
+    // 4.49.0: the boxes start with the session's date and time on this phone, and what is typed is sent as the
+    // site's (siteDateTime), as the schedule shows it and as the iPhone app.
+    val shown = phoneDateTime(start)
+    var date by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-date", sid)) { mutableStateOf(shown?.first ?: start.take(10)) }
+    var time by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-time", sid)) { mutableStateOf(shown?.second ?: "") }
     var duration by rememberSaveable(sid, key = org.casemanagement.app.dialogKey("move-length", sid)) { mutableStateOf(hoursText(if (endTs > startTs) Math.round((endTs - startTs) / 900_000.0) / 4.0 else 1.0)) }
     var dateError by remember { mutableStateOf<String?>(null) }
     var timeError by remember { mutableStateOf<String?>(null) }
@@ -257,12 +265,14 @@ fun MoveDialog(api: Api, s: JSONObject, onDone: (String) -> Unit, onCancel: () -
         if (busy) return
         presses++
         val t = time24(time); val d = number(duration)
-        dateError = if (!DAY.matches(date.trim())) "Session date: enter a date such as ${showDate(today())}." else null
+        val site = t?.let { siteDateTime(date, it) }
+        dateError = if (!DAY.matches(date.trim()) || (t != null && site == null)) "Session date: enter a date such as ${showDate(today())}." else null
         timeError = if (t == null) "Session time: enter a time such as 2:30 PM." else null
-        lengthError = if (d == null || d < 0.25 || d > 12) "Enter a length from 0.25 to 12 hours." else null
+        lengthError = if (d == null || d < 0.25 || d > 12) commaProblem(duration, "Length in hours") ?: "Enter a length from 0.25 to 12 hours." else null
         errorSummary(listOf(boxes, dateError, timeError, lengthError))?.let { error = it; return }
+        if (site == null) return
         scope.launchSave({ busy = it }, { error = it }) {
-            val b = JSONObject().put("session_id", s.optInt("id")).put("start_at", "${date.trim()} $t").put("duration", d).put("confirm", confirm)
+            val b = JSONObject().put("session_id", s.optInt("id")).put("start_at", "${site.first} ${site.second}").put("duration", d).put("confirm", confirm)
             if (confirm) warningsHash?.let { b.put("confirm_hash", it) }
             val r = try { api.call("move_session", body = b) } catch (e: ApiException) {
                 // A refusal with warnings (4.28.0): shown with their hash, to approve or not.

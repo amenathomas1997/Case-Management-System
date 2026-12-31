@@ -349,7 +349,7 @@
       recordedAtServer: confirmedAt, consentAt: confirmedAt, seconds: 0, mode: m, spoken: spoken, state: 'recording', stretches: [], noteSavedAt: null, aliveAt: Date.now(), endedWhy: null };
     const secret = { clientName: cfg.clientName, trackTitle: cfg.trackTitle, callSource: source, text: '', parts: {} };
     const session = start.session = { meta: meta, secret: secret, mic: mic, display: display, recorders: {}, counters: {}, streams: {}, writes: Promise.resolve(), failed: null,
-      recordedMs: 0, last: Date.now(), paused: false, pausedAt: 0, stretchStartedMs: 0, warned: false, callHeard: false, callWarned: false, ctx: null, mixDest: null, callNode: null, analyser: null, wake: null,
+      recordedMs: 0, last: Date.now(), paused: false, pausedAt: 0, stretchStartedMs: 0, warned: false, callHeard: false, callWarned: false, callWatch: null, callTold: false, callSound: null, callTime: -1, ctx: null, mixDest: null, callNode: null, analyser: null, wake: null,
       release: null, writtenAt: Date.now(), watchCtx: null, micAnalyser: null, micSound: null, micWatch: null, micMuted: false, watchTime: -1 };
     // Other tabs leave this recording alone while this one holds its lock.
     session.release = await Store.hold(Core.recordLock(id));
@@ -368,7 +368,7 @@
     live.streams.mic = mic;
     // A headset that is unplugged or switched off: the recording stops and is kept, and the page says so.
     mic.getAudioTracks().forEach(t => t.addEventListener('ended', () => {
-      if (live && live.mic === mic) stopRecording('The microphone stopped, so the recording was stopped. What was recorded is kept in this browser.');
+      if (live && live.mic === mic) stopRecording(MIC_STOPPED);
     }));
     if (m === 'call') {
       live.mixDest = live.ctx.createMediaStreamDestination();
@@ -403,6 +403,7 @@
     return true;
   }
   function recordingWords() { return live.meta.mode === 'call' ? 'Recording the call\'s sound and your microphone.' : 'Recording.'; }
+  const MIC_STOPPED = 'The microphone stopped, so the recording was stopped. What was recorded is kept in this browser.';
 
   /* ---------- the microphone watch: one that is muted, or the wrong one, is said (Core.micWatch) ---------- */
   function watchMicrophone(mic) {
@@ -451,25 +452,67 @@
     live.callNode = live.ctx.createMediaStreamSource(sound);
     live.callNode.connect(live.mixDest);
     live.analyser = live.ctx.createAnalyser();
-    live.analyser.fftSize = 2048;
+    // 4.49.0: the longest there is, so most of each second is looked at (it was 2048: a twentieth of it).
+    live.analyser.fftSize = 32768;
+    live.callSound = new Float32Array(live.analyser.fftSize);
     live.callNode.connect(live.analyser);
     live.callSince = live.recordedMs; live.callHeard = false; live.callWarned = false;
+    live.callWatch = null; live.callTold = false; live.callTime = -1;
     display.getTracks().forEach(t => t.addEventListener('ended', () => callEnded(display)));
-    show($('rec-call-state'), false);
-    if (document.activeElement === $('rec-call-retry')) focusOn($('rec-pause'));   // the button that was pressed goes away
-    show($('rec-call-retry'), false);
+    callLine('');
+  }
+
+  /** What is wrong with the call's sound, on the page with the button that chooses it again; '' takes both away. */
+  function callLine(text) {
+    $('rec-call-state').textContent = text; show($('rec-call-state'), !!text);
+    if (!text && document.activeElement === $('rec-call-retry')) focusOn($('rec-pause'));   // the button goes away
+    show($('rec-call-retry'), !!text);
   }
 
   function callEnded(display) {
     if (!live || live.display !== display) return;
-    stopTracks(display);
+    callLost('The call\'s sound is no longer being recorded, because sharing was stopped. Your microphone is still being recorded. To record the call again, choose Choose the call\'s sound again.');
+  }
+
+  /** The call's side has gone (sharing was stopped, or its recorder ended by itself): said once; the microphone goes on. */
+  function callLost(text) {
+    const display = live.display;
     live.display = null;
+    stopTracks(display);
     const rec = live.recorders.call;
-    if (rec && rec.state !== 'inactive') { try { rec.stop(); } catch (e) {} }
     delete live.recorders.call; delete live.streams.call;
-    const text = 'The call\'s sound is no longer being recorded, because sharing was stopped. Your microphone is still being recorded. To record the call again, choose Choose the call\'s sound again.';
-    $('rec-call-state').textContent = text; show($('rec-call-state'), true); show($('rec-call-retry'), true);
+    if (rec && rec.state !== 'inactive') { try { rec.stop(); } catch (e) {} }
+    live.callWatch = null; live.callTold = false;
+    callLine(text);
     say(text);
+  }
+
+  /**
+   * 4.49.0: the call's sound is watched for the whole recording, as the Mac app does. None in the
+   * first minute is said once (as before); sound that was heard and then stops for a minute of
+   * recording is said once (Core.callWatch); and when sound comes after either, that is said once.
+   */
+  function checkCall(ms) {
+    const ctx = live.ctx;
+    // As for the microphone: an engine that stands still hears nothing, and that is not silence.
+    if (!ctx || ctx.state !== 'running' || ctx.currentTime === live.callTime) return;
+    live.callTime = ctx.currentTime;
+    live.analyser.getFloatTimeDomainData(live.callSound);
+    const heard = Core.hasSound(live.callSound, 2048, 0.002);
+    const r = Core.callWatch(live.callWatch, heard, ms);
+    live.callWatch = r.watch;
+    if (heard) {
+      live.callHeard = true;
+      if (live.callTold) { live.callTold = false; callLine(''); say(Core.CALL_BACK_WORDS); }
+      return;
+    }
+    if (r.warn) { live.callTold = true; callLine(Core.CALL_STOPPED_WORDS); say(Core.CALL_STOPPED_WORDS); return; }
+    if (!live.callHeard && !live.callWarned && live.recordedMs - live.callSince > 60000) {
+      live.callWarned = live.callTold = true;
+      const text = 'No sound has come from the call yet. If the call has started, its sound may not have been shared: choose Choose the call\'s sound again and turn on Also share system audio. Your microphone is being recorded.';
+      callLine(text);
+      say(text);
+    }
   }
 
   async function retryCall() {
@@ -480,7 +523,7 @@
       try { display = await chooseCallSound(); } catch (e) { say('Nothing was chosen. The call\'s sound is still not being recorded.'); return; }
       if (!live || live.stopping) { stopTracks(display); return; }   // the recording stopped while the browser's dialog was open
       if (!display.getAudioTracks().length) { stopTracks(display); say('The call\'s sound was not shared. Turn on Also share system audio in the browser\'s dialog.'); return; }
-      if (live.display) { const old = live.display; live.display = null; stopTracks(old); const r = live.recorders.call; if (r && r.state !== 'inactive') { try { r.stop(); } catch (e) {} } }
+      if (live.display) { const old = live.display; live.display = null; stopTracks(old); const r = live.recorders.call; delete live.recorders.call; if (r && r.state !== 'inactive') { try { r.stop(); } catch (e) {} } }
       attachCall(display);
       startStretch('call');
       if (live.paused) { try { live.recorders.call.pause(); } catch (e) {} }
@@ -500,6 +543,9 @@
     // A stretch that ended before there was any sound to store is marked, so that a stretch with
     // nothing stored and no mark is known to be missing.
     rec.addEventListener('stop', () => { if (n === 0) entry.empty = true; });
+    // 4.49.0: a recorder that ends by itself is noticed at once, not when the next stretch would start.
+    rec.addEventListener('stop', () => recorderEnded(session, track, rec));
+    rec.addEventListener('error', () => recorderEnded(session, track, rec));
     rec.ondataavailable = (event) => {
       if (!event.data || !event.data.size) return;
       const piece = n++;
@@ -509,6 +555,26 @@
     meta.stretches.push(entry);
     live.recorders[track] = rec;
     session.writes = session.writes.then(() => Store.saveMeta(meta)).catch(e => { session.failed = session.failed || e; });
+  }
+
+  /**
+   * 4.49.0: a recorder ended and nobody asked it to (the browser stopped it, or it failed). One
+   * that was asked to (Stop, a new stretch, the call's sound chosen again) is no longer its track's
+   * recorder by then, or the recording is stopping. The microphone's: the recording stops, is kept,
+   * and the reason is said at once. The call's: its sound is no longer recorded, and that is said.
+   */
+  function recorderEnded(session, track, rec) {
+    if (live !== session || session.stopping || session.recorders[track] !== rec) return;
+    if (track === 'call') {
+      const display = session.display;
+      // Sharing that was stopped has its own words, whichever of the two is noticed first.
+      const shared = !!display && display.getAudioTracks().some(t => t.readyState === 'live');
+      if (display && !shared) callEnded(display); else callLost(Core.CALL_STOPPED_ITSELF_WORDS);
+      return;
+    }
+    // A microphone that was unplugged has its own words too.
+    const micLive = session.mic.getAudioTracks().some(t => t.readyState === 'live');
+    stopRecording(micLive ? Core.STOPPED_ITSELF_WORDS : MIC_STOPPED);
   }
 
   function rotate() {
@@ -552,6 +618,12 @@
       session.writes = session.writes.then(() => Store.saveMeta(session.meta)).catch(e => { session.failed = session.failed || e; });
     }
     if (live.failed) { stopRecording('The recording could not be saved in this browser; the disk may be full. It was stopped. What was saved before that is kept.'); return; }
+    // 4.49.0: a recorder found ended when no event said so.
+    for (const track of Object.keys(live.recorders)) {
+      const rec = live.recorders[track];
+      if (rec && rec.state === 'inactive') recorderEnded(live, track, rec);
+      if (!live || live.stopping) return;
+    }
     // Someone who did not agree may be in the room when the computer wakes: it does not go on by itself.
     if (slept && !live.paused) { pauseAsleep(); return; }
     if (live.paused) { if (Date.now() - live.pausedAt >= Core.PAUSE_LIMIT_MS) stopRecording(Core.PAUSED_TOO_LONG_WORDS); return; }
@@ -560,18 +632,8 @@
     const left = cfg.maxSeconds - seconds;
     if (left <= 300 && !live.warned) { live.warned = true; say('The recording stops by itself at 6 hours: 5 minutes left. It is kept.'); }
     if (left <= 0) { stopRecording('The recording reached 6 hours and stopped by itself. It is kept.'); return; }
-    // The call's sound: said once if nothing has come from it in the first minute.
-    if (live.analyser && live.streams.call && !live.callHeard) {
-      const data = new Float32Array(live.analyser.fftSize);
-      live.analyser.getFloatTimeDomainData(data);
-      if (Core.hasSound(data, data.length, 0.002)) live.callHeard = true;
-      else if (!live.callWarned && live.recordedMs - live.callSince > 60000) {
-        live.callWarned = true;
-        const text = 'No sound has come from the call yet. If the call has started, its sound may not have been shared: choose Choose the call\'s sound again and turn on Also share system audio. Your microphone is being recorded.';
-        $('rec-call-state').textContent = text; show($('rec-call-state'), true); show($('rec-call-retry'), true);
-        say(text);
-      }
-    }
+    // The call's sound: none in the first minute, or none for a minute after some was heard, is said once.
+    if (live.analyser && live.streams.call) checkCall(live.counted);
   }
 
   function setPaused(paused, words) {

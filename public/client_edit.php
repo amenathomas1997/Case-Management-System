@@ -78,7 +78,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $dobIn = trim($_POST['dob'] ?? '');
     // Same bounds as the app's update_client: a mistyped year would otherwise
     // reach RSA-911 as a plausible age.
-    if ($dobIn !== '' && !valid_date($dobIn, 1900, (int)date('Y'))) $errors['dob'] = 'Enter the date of birth as a valid date (YYYY-MM-DD) from the year 1900 onwards.';
+    if ($dobIn !== '' && !valid_date($dobIn, 1900, (int)date('Y') + 1)) $errors['dob'] = 'Enter the date of birth as a valid date (YYYY-MM-DD) from the year 1900 onwards.';
     elseif ($dobIn !== '' && $dobIn > date('Y-m-d')) $errors['dob'] = 'The date of birth cannot be in the future. Check the year.';
     $assignedTo = (int)($_POST['assigned_to'] ?? 0) ?: null;
     if (caseload_scoped()) {

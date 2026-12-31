@@ -76,6 +76,11 @@ struct EquipmentView: View {
     @State private var search = ""
     /// The item whose Service & details page VoiceOver opened from its row (the row's default action).
     @State private var detailItem: EquipmentItem?
+    /// 4.49.0: this screen's opener for the equipment website pages and their files.
+    @StateObject private var pages = WebsitePages()
+    /// 4.49.0: the label scanner is open, and the item number it read (iPhone only).
+    @State private var scanning = false
+    @State private var readLabel: Int?
 
     var body: some View {
         // 4.44.0: on the Mac a row opens only when asked (Return, a double-click or VoiceOver's
@@ -99,6 +104,18 @@ struct EquipmentView: View {
                     }
                     OpenRow(value: EquipmentRoute.reservations) {
                         Label("Reservations & waitlist", systemImage: "calendar.badge.clock")
+                    }
+                    // 4.49.0: the website's equipment pages, in the app; on the iPhone a label's
+                    // QR code is read with the camera and its item opens as the website shows a
+                    // scanned item.
+                    if api.offersPage("equipment") {
+                        #if os(iOS)
+                        ScanEquipmentLabelRow { scanning = true }
+                        #endif
+                        WebsitePageLink(title: "Import equipment", systemImage: "square.and.arrow.down", page: "equipment_import")
+                        WebsitePageLink(title: "QR labels", systemImage: "qrcode", page: "equipment_labels")
+                        WebsitePageLink(title: "Equipment page (loan from a scanned label, correct a last service date)",
+                                        systemImage: "shippingbox", page: "equipment")
                     }
                     if !loaded && error == nil {
                         ProgressView("Loading equipment…")
@@ -145,6 +162,20 @@ struct EquipmentView: View {
             .pushedDestination(isPresented: Binding(get: { detailItem != nil }, set: { if !$0 { detailItem = nil } })) {
                 if let item = detailItem { EquipmentDetailView(itemId: item.id, itemName: item.name) }
             }
+            // 4.49.0: the equipment website pages and their files open from this screen.
+            .websitePages(pages, steps: true)
+            #if os(iOS)
+            // 4.49.0: the label scanner. What it read is said once, when the sheet has gone,
+            // and the item's page is asked for.
+            .sheet(isPresented: $scanning, onDismiss: {
+                guard let id = readLabel else { return }
+                readLabel = nil
+                announceAfterDismiss(PageRules.scanRead)
+                ScanEquipmentLabelRow.open(item: id, with: pages, api: api)
+            }) {
+                EquipmentLabelScanner { id in readLabel = id }
+            }
+            #endif
             .navigationTitle("Equipment")
             .searchable(text: $search, prompt: "Search name, serial, borrower")
             .onValueChange(of: search) { _ in Task { await searchChanged() } }
@@ -603,6 +634,9 @@ struct EquipmentDetailResponse: Decodable {
     let manageable: Bool?
     /// 4.45.0: every service entry there is (the server lists the latest 50); nil from an older server.
     let maintenanceTotal: Int?
+    /// 4.49.0: where this page of service entries starts and whether older ones remain.
+    let offset: Int?
+    let more: Bool?
 }
 
 /// "Service history (latest 50 of 72)" when the list stops short, else "Service history (3)".
@@ -652,6 +686,11 @@ struct EquipmentDetailView: View {
     let itemId: Int
     let itemName: String
     @State private var data: EquipmentDetailResponse?
+    /// 4.49.0: older service entries fetched with "Show more service history" (shown after the
+    /// item's own page), and the entry VoiceOver is put on when more arrive (by position).
+    @State private var moreService: [MaintenanceEntry] = []
+    @State private var servicePaging = ShowMore()
+    @AccessibilityFocusState private var focusedService: Int?
     @State private var error: String?
     /// The service interval as typed, in whole days (0 turns the schedule off).
     @State private var intervalText = ""
@@ -748,12 +787,16 @@ struct EquipmentDetailView: View {
                     }
                 }
                 // 4.45.0: how many entries there are in all, and where the older ones are.
-                HeadedSection(countedHeading("Service history", shown: d.maintenance.count, total: d.maintenanceTotal)) {
+                // 4.49.0: with a server that pages them, the older entries are shown here on request.
+                let service = d.maintenance + moreService
+                let paged = servicePaging.more || !moreService.isEmpty
+                HeadedSection(paged ? CaseworkWords.counted("Service history", shown: service.count, total: d.maintenanceTotal)
+                              : countedHeading("Service history", shown: d.maintenance.count, total: d.maintenanceTotal)) {
                     if d.maintenance.isEmpty { Text("No service logged.").foregroundStyle(Color.secondaryText) }
-                    if (d.maintenanceTotal ?? 0) > d.maintenance.count {
+                    if !paged, (d.maintenanceTotal ?? 0) > d.maintenance.count {
                         Text("The older entries are on the website's equipment page.").font(.callout)
                     }
-                    ForEach(Array(d.maintenance.enumerated()), id: \.offset) { _, m in
+                    ForEach(Array(service.enumerated()), id: \.offset) { index, m in
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(m.serviceType) · \(formatDate(m.serviceDate))").font(.body.weight(.semibold))
                             if let c = m.cost { Text("Cost \(money(c))").font(.caption).foregroundStyle(Color.secondaryText) }
@@ -762,7 +805,9 @@ struct EquipmentDetailView: View {
                         }
                         // One stop per service entry.
                         .accessibilityElement(children: .combine)
+                        .accessibilityFocused($focusedService, equals: index)
                     }
+                    ShowMoreRow(noun: "service history", paging: servicePaging) { Task { await loadMoreService() } }
                 }
             }
         }
@@ -831,11 +876,31 @@ struct EquipmentDetailView: View {
         if let message = sheetResult { announceAfterDismiss(message) }
         sheetResult = nil
     }
+    /// 4.49.0: the next page of service entries (equipment_detail with offset). The entries
+    /// carry no ids: the page is added as the server sent it, in its order.
+    private func loadMoreService() async {
+        guard servicePaging.begin() else { return }
+        let token = servicePaging.token
+        do {
+            let r: EquipmentDetailResponse = try await api.call("equipment_detail", query: ["id": String(itemId), "offset": String(servicePaging.next)])
+            guard servicePaging.token == token else { return }
+            let first = (data?.maintenance.count ?? 0) + moreService.count
+            moreService += r.maintenance
+            servicePaging.ended(more: r.more, count: r.maintenance.count, offset: r.offset)
+            showedMore(r.maintenance.count) { focusedService = first }
+        } catch {
+            guard servicePaging.token == token else { return }
+            showMoreFailed(&servicePaging, error)
+        }
+    }
+
     private func load() async {
         do {
             error = nil
             let d: EquipmentDetailResponse = try await api.call("equipment_detail", query: ["id": String(itemId)])
             data = d
+            moreService = []
+            servicePaging = ShowMore(more: d.more, count: d.maintenance.count, offset: d.offset)
             // A reload after a sheet or a save keeps an interval typed but not yet saved.
             let server = String(d.item.maintenanceIntervalDays ?? 0)
             if savedIntervalText == nil || intervalText == savedIntervalText { intervalText = server }
@@ -906,7 +971,7 @@ struct LogServiceSheet: View {
     }
     private func submit() async {
         if typed.refuses(&error) { return }
-        guard let costText = checkedAmount(cost) else { showFormError(amountFormatMessage("Cost"), in: &error); return }
+        guard let costText = checkedAmount(cost) else { showFormError(amountFormatMessage("Cost", typed: cost), in: &error); return }
         busy = true; error = nil
         var body: [String: Any] = ["equipment_id": itemId, "service_type": type, "service_date": APIDate.day(date), "notes": notes, "cost": costText]
         body["idem_key"] = idem.key(for: body)
@@ -1279,7 +1344,7 @@ struct AddEquipmentSheet: View {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             showFormError("Item name: enter the item's name.", in: &error); return
         }
-        guard let valueText = checkedAmount(value) else { showFormError(amountFormatMessage("Value"), in: &error); return }
+        guard let valueText = checkedAmount(value) else { showFormError(amountFormatMessage("Value", typed: value), in: &error); return }
         let intervalDays: Int
         if interval.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { intervalDays = 0 }
         else if let days = parsedIntervalDays(interval) { intervalDays = days }

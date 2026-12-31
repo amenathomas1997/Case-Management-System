@@ -4,15 +4,24 @@ import Foundation
 // the rest of the API on purpose: an administration request is sent ONCE and never again by the
 // app (no wait for sign-in and resend, no offline queue, no retry key), its answer is never kept
 // (no offline copy), and nothing of the request or the answer is written anywhere.
+//
+// 4.49.0: the website's other pages are asked the same way (pages, page_read, page_save:
+// PageRules.actions), by this one function and under the same rules. The one difference: a page
+// may answer with a file (a spreadsheet, a ZIP, a PDF). That is decided by the answer's
+// Content-Disposition header before anything is read as JSON, and the file goes straight to the
+// protected temporary folder downloaded documents are opened from (API.pageAnswer,
+// WebsitePages.swift), where it stays only while it is offered.
 
 extension API {
     /// Whether a proof id is held (what it is stays here).
     var holdsAdminProof: Bool { adminProofId != nil }
 
     /// One administration action, sent once. `body` nil: a GET. The proof id goes in a header,
-    /// never in the address, and with administration actions only.
+    /// never in the address, and with administration actions only (4.49.0: and the three
+    /// website page actions, whose pages give an administrator more once identity is proved).
     func admin(_ action: String, body: [String: Any]? = nil, wait: TimeInterval = AdminRules.wait) async -> AdminAnswer {
-        guard action.hasPrefix("admin_"), var parts = URLComponents(url: API.base, resolvingAgainstBaseURL: false) else {
+        let isPage = PageRules.actions.contains(action)
+        guard action.hasPrefix("admin_") || isPage, var parts = URLComponents(url: API.base, resolvingAgainstBaseURL: false) else {
             return AdminAnswer(status: 0, reply: [:], network: false, message: "That is not an administration action.")
         }
         parts.queryItems = [URLQueryItem(name: "action", value: action)]
@@ -37,19 +46,38 @@ extension API {
         }
         let data: Data
         let response: URLResponse
+        // 4.49.0: the file a website page answered with (nil: the answer is JSON, as ever).
+        var file: PageFileResult?
         do {
-            (data, response) = try await API.session.data(for: request)
+            if isPage {
+                (data, response, file) = try await API.pageAnswer(for: request)
+            } else {
+                (data, response) = try await API.session.data(for: request)
+            }
         } catch {
             return .lost(APIError.network.localizedDescription)
         }
         // A device reported lost: what the app keeps here goes and it signs out, as for any request.
         if let refusal = wipeIfReportedLost(response, data: data, sessionToken: sessionToken) {
+            file?.discard()
             return AdminAnswer(status: 401, reply: [:], network: false, message: refusal)
         }
-        guard token == sessionToken else { return .lost("Your account changed while this was being sent.") }
+        guard token == sessionToken else {
+            file?.discard()
+            return .lost("Your account changed while this was being sent.")
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if API.isRedirect(response) {
             return AdminAnswer(status: status, reply: [:], network: false, message: API.redirectRefused)
+        }
+        // 4.49.0: a file. Nothing of it is read here; it is where it will be offered from. What
+        // the page did to send it is done: when the file could not be kept that is said, and
+        // nothing is asked for again by the app.
+        if let file {
+            guard let kept = file.kept else {
+                return AdminAnswer(status: status, reply: [:], network: false, message: file.problem, fileLost: true)
+            }
+            return AdminAnswer(status: status, reply: [:], network: false, message: "", file: kept)
         }
         let reply = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
         // An answer that is not the server's own JSON: for a change, whether it was done is not known.

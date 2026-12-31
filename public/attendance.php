@@ -8,7 +8,7 @@ require __DIR__ . '/inc/layout.php';
 $user = require_login();
 require_perm('analytics');
 $rs = report_table('scheduled_sessions', (int)$user['id']);
-$period = report_period($user, date('Y-m-01', strtotime('-2 months')), date('Y-m-d'));
+$period = report_period($user, date('Y-m-01', strtotime('first day of -2 months')), date('Y-m-d'));
 $from = $period['from']; $to = $period['to'];
 const ATTENDANCE_BY = ['client' => 'Client', 'instructor' => 'Instructor', 'service' => 'Service type', 'setting' => 'Remote or in person'];
 $by = isset(ATTENDANCE_BY[$_GET['by'] ?? '']) ? $_GET['by'] : 'client';

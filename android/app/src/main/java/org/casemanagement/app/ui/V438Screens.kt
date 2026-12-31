@@ -16,11 +16,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import kotlinx.coroutines.launch
 import org.casemanagement.app.Api
 import org.casemanagement.app.ApiException
 import org.casemanagement.app.InvoiceRow
@@ -71,6 +73,24 @@ fun InvoicesScreen(api: Api, nav: NavHostController, invoiceId: Int = 0) {
     var bulk by rememberSaveable { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // 4.49.0: the website's Invoices page and an invoice's file, in the app (each with the Billing permission).
+    val pages = pagesOffered(api) && api.can("billing")
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var downloading by remember { mutableStateOf(false) }
+    var waitSaid by remember { mutableIntStateOf(0) }
+    fun download(invoice: Int) {
+        if (downloading) { waitSaid++; return }
+        downloading = true; notice = null; error = null
+        scope.launch {
+            try {
+                val (said, problem) = downloadPageFile(api, context, "invoice_pdf", mapOf("invoice" to invoice.toString()), nav)
+                notice = said; error = problem
+            } finally { downloading = false }
+        }
+    }
+    Announce(if (downloading) org.casemanagement.app.PageRules.DOWNLOADING else null)
+    Announce(if (waitSaid > 0) org.casemanagement.app.PageRules.ANOTHER_OPENING else null, key = waitSaid)
     fun apply(f: InvoiceFilters) {
         applied = mapOf("status" to f.status, "agency" to f.agency.trim(), "month" to f.month.trim(), "q" to f.q.trim())
         page = 1; notice = null; error = null
@@ -95,7 +115,9 @@ fun InvoicesScreen(api: Api, nav: NavHostController, invoiceId: Int = 0) {
                 status = ""; agency = ""; month = ""; q = ""; apply(InvoiceFilters())
             }
         }
-        Text(INVOICE_PAYMENTS_NOTE)
+        Text(if (pages) INVOICE_PAYMENTS_NOTE_PAGES else INVOICE_PAYMENTS_NOTE)
+        // One invoice was asked for: the page opens on that invoice, as invoices.php?id= does.
+        if (pages) PageOpenButton(nav, org.casemanagement.app.PageRules.INVOICES_PAGE, "invoices", if (single > 0) mapOf("id" to single.toString()) else emptyMap())
         NoticeText(notice)
         ErrorText(error)
         Show(state, "invoices") { d ->
@@ -122,6 +144,7 @@ fun InvoicesScreen(api: Api, nav: NavHostController, invoiceId: Int = 0) {
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (modern) TextButton(onClick = { chosenId = 0; nav.navigate("invoiceDocument/${i.id}") }) { Text(openInvoiceLabel(i.number)) }
+                    if (pages) TextButton(onClick = { chosenId = 0; download(i.id) }) { Text(org.casemanagement.app.PageRules.invoiceDownload(i.number)) }
                     if (i.status == "Draft") TextButton(onClick = { chosenId = 0; submitId = i.id }) { Text("Mark submitted") }
                     if (i.canOpenClient && api.can("clients")) TextButton(onClick = { chosenId = 0; nav.navigate("client/${i.clientId}") }) { Text("Open the client record") }
                 }
@@ -192,10 +215,14 @@ private fun BulkSubmitDialog(api: Api, drafts: List<InvoiceRow>, onDone: (String
 
 /** T5: the invoice as the website's accessible document: its text, shared as the HTML file, and copied. */
 @Composable
-fun InvoiceDocumentScreen(api: Api, id: Int) {
+fun InvoiceDocumentScreen(api: Api, id: Int, nav: NavHostController? = null) {
     val state = rememberLoaded(id) { api.call("invoice_document", invoiceDocumentQuery(id)) }
     Show(state, "the invoice") { r ->
-        Page { ServerDocument(api, r.str("title") ?: "Invoice", r, "invoice-$id", "Share the invoice (HTML file)", "Copy invoice", copied = "Invoice copied.") }
+        Page {
+            ServerDocument(api, r.str("title") ?: "Invoice", r, "invoice-$id", "Share the invoice (HTML file)", "Copy invoice", copied = "Invoice copied.")
+            // 4.49.0: the invoice as the website's file (its letterhead PDF).
+            if (pagesOffered(api) && api.can("billing")) PageDownloadButton(api, org.casemanagement.app.PageRules.INVOICE_DOWNLOAD, "invoice_pdf", mapOf("invoice" to id.toString()), nav)
+        }
     }
 }
 

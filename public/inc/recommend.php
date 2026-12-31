@@ -28,15 +28,17 @@ function recommend_context(array $client): string {
 }
 
 /** The recommendations for a client from a context (recommend_context() or as staff edited it).
- *  Returns ai_run()'s ['ok', 'text', 'error', 'truncated']. */
+ *  Returns ai_run()'s ['ok', 'text', 'error', 'truncated'] and, since 4.49.0 (never he or she),
+ *  'gender_warning': what staff are told when the draft still uses one, or null. */
 function recommend_ai(array $client, string $context, int $uid): array {
-    $res = ai_run('recommend',
+    $res = ai_run_neutral('recommend',
         ai_system_base() . ' You are an assistive technology (AT) specialist supporting a vocational rehabilitation provider. '
             . 'From the disability, functional limitations, goals and any job tasks provided, recommend specific assistive technologies. '
             . 'For each recommendation give: the AT category and one or two concrete example products; a one-line rationale tied to the '
             . 'functional need; and whether a hands-on trial or formal evaluation is advisable. Order by priority. Be concrete and realistic, '
             . 'never invent facts about the person, and where key information is missing say what to assess. Output a short numbered list, '
             . 'one recommendation per number.' . ai_plain_text_rule(),
-        "Recommend assistive technology for this client:\n\n" . $context, 1600, $client, $uid);
-    return ['ok' => (bool)$res['ok'], 'text' => $res['ok'] ? (string)$res['text'] : '', 'error' => $res['ok'] ? null : (string)$res['error'], 'truncated' => !empty($res['truncated'])];
+        "Recommend assistive technology for this client:\n\n" . $context, 1600, $client, $uid, true);
+    return ['ok' => (bool)$res['ok'], 'text' => $res['ok'] ? (string)$res['text'] : '', 'error' => $res['ok'] ? null : (string)$res['error'], 'truncated' => !empty($res['truncated']),
+        'gender_warning' => $res['gender_warning'] ?? null];
 }

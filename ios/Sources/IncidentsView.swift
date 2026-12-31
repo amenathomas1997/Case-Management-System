@@ -19,6 +19,9 @@ struct IncidentsView: View {
     /// place when it left the list (-1: the empty-list text; errorFocus: the error banner,
     /// after a failure).
     @AccessibilityFocusState private var focusedIncident: Int?
+    /// 4.49.0: incidents past the first 300, fetched with "Show more incidents".
+    @State private var moreIncidents: [Incident] = []
+    @State private var paging = ShowMore()
     private let errorFocus = -2
     private let errorRow = "incidentsError"
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -51,7 +54,7 @@ struct IncidentsView: View {
                         Text(showClosed ? "No incidents." : "No open incidents.").foregroundStyle(Color.secondaryText)
                             .accessibilityFocused($focusedIncident, equals: -1)
                     }
-                    ScopedForEach("incident", d.incidents) { inc in
+                    ScopedForEach("incident", d.incidents + moreIncidents) { inc in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text(inc.type).font(.body.weight(.semibold))
@@ -130,6 +133,8 @@ struct IncidentsView: View {
                             }
                         }.padding(.vertical, 2)
                     }
+                    // 4.49.0: the next 300, on a server that pages them.
+                    ShowMoreRow(noun: "incidents", paging: paging) { Task { await loadMore() } }
                 } else if error == nil { ProgressView() }
             }
             // The banner is the list's first row: a failed status change on an incident further
@@ -247,10 +252,31 @@ struct IncidentsView: View {
             let r: IncidentsResponse = try await api.call("incidents", query: wantsClosed ? ["all": "1"] : [:])
             guard wantsClosed == showClosed else { return }
             data = r
+            moreIncidents = []
+            paging = ShowMore(more: r.more, count: r.incidents.count, offset: r.offset)
             if announceView { announce(wantsClosed ? "Showing all incidents, including closed." : "Showing open incidents only.") }
         } catch {
             guard wantsClosed == showClosed else { return }
             showFormError(error.localizedDescription, in: &self.error)
+        }
+    }
+
+    /// 4.49.0: the next page of incidents (incidents with offset), for the view shown.
+    private func loadMore() async {
+        guard paging.begin() else { return }
+        let token = paging.token
+        do {
+            var query: [String: String] = showClosed ? ["all": "1"] : [:]
+            query["offset"] = String(paging.next)
+            let r: IncidentsResponse = try await api.call("incidents", query: query)
+            guard paging.token == token else { return }
+            let fresh = ShowMore.fresh(r.incidents, known: (data?.incidents ?? []) + moreIncidents)
+            moreIncidents += fresh
+            paging.ended(more: r.more, count: r.incidents.count, offset: r.offset)
+            showedMore(fresh.count) { focusedIncident = fresh.first?.id }
+        } catch {
+            guard paging.token == token else { return }
+            showMoreFailed(&paging, error)
         }
     }
 }

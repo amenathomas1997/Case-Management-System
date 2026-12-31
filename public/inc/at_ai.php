@@ -45,7 +45,9 @@ function at_ai_context(string $kind,string $field,array $values,int $actor,strin
 }
 function at_ai_draft(string $kind,string $field,array $values,int $actor,string $instruction='',int $id=0): array {
     $context=at_ai_context($kind,$field,$values,$actor,$instruction,$id);
-    $result=ai_run('draft',$context['system'],$context['prompt'],1800,$context['client'],$actor);
+    // 4.49.0: never he or she, as every report (ai_run_neutral(), the document rule); 'warning' says what is left, as the apps' other AI replies do.
+    $result=ai_run_neutral('draft',$context['system'],$context['prompt'],1800,$context['client'],$actor,true);
+    $result['warning']=$result['gender_warning']??null;
     // Audited against the client whose context was sent (as every other AI draft), so it
     // is in that client's history even for homework or a record not saved yet (no id).
     $cid=(int)($context['client']['id']??0);

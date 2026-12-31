@@ -104,6 +104,8 @@ fun BriefingScreen(api: Api, clientId: Int) {
     var items by remember { mutableStateOf<List<BriefItem>?>(null) }
     var omitted by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // 4.49.0: the server's warning with the briefing: shown with it and said once with the result.
+    var warning by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Page {
         if (!api.aiHas("briefing")) { Text("The AI case briefing is not switched on for your account."); return@Page }
@@ -125,12 +127,14 @@ fun BriefingScreen(api: Api, clientId: Int) {
             scope.launch {
                 try {
                     val r = api.call("workflow_briefing", body = JSONObject().put("client_id", chosen.toInt()).put("adapt", adapt))
+                    warning = org.casemanagement.app.Casework.warning(r)
                     items = parseBriefing(r); omitted = r.optInt("omitted")
                 } catch (e: ApiException) { error = e.message } finally { busy = false }
             }
         }
         val list = items ?: return@Page
-        Announce("Briefing ready. Verify its claims against the linked records.", key = list)
+        Announce(listOfNotNull("Briefing ready. Verify its claims against the linked records.", warning).joinToString(" "), key = list)
+        warning?.let { Text(it) }
         if (omitted > 0) NoticeText("$omitted older or lower-priority records were left out to fit, so the evidence is incomplete.")
         listOf(true to "Record summary", false to "Proposed next step").forEach { (fact, label) ->
             val part = list.filter { it.isFact == fact }

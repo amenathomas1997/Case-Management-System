@@ -2,6 +2,24 @@ import SwiftUI
 import QuickLook
 import UniformTypeIdentifiers
 
+/// 4.49.0: the time zones a client can be in, with the names the website's client form gives them
+/// (the server's US_TIME_ZONES, inc/agencies.php): identifier and name. "" is none picked: the
+/// state's usual zone applies, or the office's.
+let usTimeZones: [(id: String, name: String)] = [
+    ("America/New_York", "Eastern"),
+    ("America/Chicago", "Central"),
+    ("America/Denver", "Mountain"),
+    ("America/Phoenix", "Arizona (Mountain, no daylight saving)"),
+    ("America/Los_Angeles", "Pacific"),
+    ("America/Anchorage", "Alaska"),
+    ("Pacific/Honolulu", "Hawaii"),
+    ("America/Puerto_Rico", "Atlantic (Puerto Rico, Virgin Islands)"),
+    ("Pacific/Guam", "Chamorro (Guam, Northern Mariana Islands)"),
+    ("Pacific/Pago_Pago", "Samoa"),
+]
+/// The website's words for no zone picked (client_edit.php).
+let usTimeZoneNone = "The state's usual zone, or the office's"
+
 /// The states and territories a client can live in (the server's US_STATES, 4.19.0): code and name.
 let usStates: [(code: String, name: String)] = [
     ("AL", "Alabama"),
@@ -82,6 +100,9 @@ struct ClientEditSheet: View {
     @State private var email = ""
     @State private var address = ""
     @State private var usState = ""
+    /// 4.49.0: the client's time zone when one is picked ("" none: the state's usual zone, or the
+    /// office's), as the website's client form. It could be seen in the apps but not set.
+    @State private var clientZone = ""
     /// Required for a new client and for one whose state is known (as the website); an older record with none can still be saved.
     /// 4.29.0: compared with the record as last loaded (`base`, Reload's after a conflict), as the save is.
     private var stateRequired: Bool { existing == nil || !(base?.state ?? "").isEmpty }
@@ -230,6 +251,7 @@ struct ClientEditSheet: View {
         _email = State(initialValue: existing.email ?? "")
         _address = State(initialValue: existing.address ?? "")
         _usState = State(initialValue: existing.state ?? "")
+        _clientZone = State(initialValue: existing.timeZone ?? "")
         _status = State(initialValue: existing.status)
         _assignedTo = State(initialValue: existing.assignedTo ?? 0)
         _counselorName = State(initialValue: existing.counselorName ?? "")
@@ -284,7 +306,7 @@ struct ClientEditSheet: View {
          counselorEmail, counselorPhone, String(assignedTo), clientType, a11yScreenReader ? "1" : "0",
          a11yFormat, a11yPrimaryTech, a11yContact, a11yNotes, confirmEmail ? "1" : "0",
          guardianName, guardianPhone, guardianEmail, vrCaseNumber, ipeGoal, usState,
-         dob, school, ipeDate, ipeAmendedOn]
+         dob, school, ipeDate, ipeAmendedOn, clientZone]
     }
     /// The same fields as the form opens with them (see init and the property defaults).
     private static func values(of c: ClientInfo?) -> [String] {
@@ -293,7 +315,7 @@ struct ClientEditSheet: View {
          String(c?.assignedTo ?? 0), c?.clientType ?? "VR", (c?.a11yScreenReader ?? false) ? "1" : "0",
          c?.a11yFormat ?? "", c?.a11yPrimaryTech ?? "", c?.a11yContact ?? "", c?.a11yNotes ?? "", "0",
          c?.guardianName ?? "", c?.guardianPhone ?? "", c?.guardianEmail ?? "", c?.vrCaseNumber ?? "", c?.ipeGoal ?? "", c?.state ?? "",
-         c?.dob ?? "", c?.school ?? "", c?.ipeDate ?? "", c?.ipeAmendedOn ?? ""]
+         c?.dob ?? "", c?.school ?? "", c?.ipeDate ?? "", c?.ipeAmendedOn ?? "", c?.timeZone ?? ""]
     }
     private var originalCustom: [Int: String] {
         Dictionary(customFields.map { ($0.id, $0.value) }, uniquingKeysWith: { a, _ in a })
@@ -443,6 +465,13 @@ struct ClientEditSheet: View {
                     HelpedPicker(stateRequired ? "State (required)" : "State, not recorded yet", errorName: "State", selection: $usState) {
                         Text("Choose a state").tag("")
                         ForEach(usStates, id: \.code) { Text($0.name).tag($0.code) }
+                    }
+                    // 4.49.0: the website's own field and choices (client_edit.php); a zone no longer
+                    // offered stays choosable on a record that has it.
+                    Picker("Time zone for the client's emails and portal", selection: $clientZone) {
+                        Text(usTimeZoneNone).tag("")
+                        ForEach(usTimeZones, id: \.id) { Text($0.name).tag($0.id) }
+                        if !clientZone.isEmpty, !usTimeZones.contains(where: { $0.id == clientZone }) { Text(clientZone).tag(clientZone) }
                     }
                 }
                 HeadedSection("Case status") {
@@ -677,7 +706,9 @@ struct ClientEditSheet: View {
                 /// An older app's save-then-warn (4.34.0 apps are refused first) and the Pre-ETS age note.
                 let duplicateWarning: String?
                 let advisory: String?
-                private enum CodingKeys: String, CodingKey { case ok, clientId, unarchived, surveySent, duplicateWarning, advisory }
+                /// 4.49.0: the phone number changed, so texts are off until the client agrees again (as the website says).
+                let smsNote: String?
+                private enum CodingKeys: String, CodingKey { case ok, clientId, unarchived, surveySent, duplicateWarning, advisory, smsNote }
                 init(from decoder: Decoder) throws {
                     let c = try decoder.container(keyedBy: CodingKeys.self)
                     guard (try? c.decode(Bool.self, forKey: .ok)) == true else {
@@ -688,9 +719,16 @@ struct ClientEditSheet: View {
                     surveySent = try? c.decodeIfPresent(Bool.self, forKey: .surveySent)
                     duplicateWarning = (try? c.decodeIfPresent(String.self, forKey: .duplicateWarning)) ?? nil
                     advisory = (try? c.decodeIfPresent(String.self, forKey: .advisory)) ?? nil
+                    smsNote = (try? c.decodeIfPresent(String.self, forKey: .smsNote)) ?? nil
                 }
             }
             if usState.isEmpty && stateRequired {
+                showFormError("State: choose the state the client lives in. It sets their time zone for reminders and texts.", in: &error)
+                return
+            }
+            // 4.49.0: the server saves a time zone only with the state (save_client writes both
+            // together), so an older record with no state needs one before its zone can change.
+            if usState.isEmpty && clientZone != (base?.timeZone ?? "") {
                 showFormError("State: choose the state the client lives in. It sets their time zone for reminders and texts.", in: &error)
                 return
             }
@@ -727,6 +765,16 @@ struct ClientEditSheet: View {
                     if !t.isEmpty && (t.count > 2 || !t.allSatisfy(\.isASCII) || Int(t) == nil) {
                         showFormError("\(what): enter a whole number from 0 to 99, or leave it blank.", in: &error)
                         return
+                    }
+                }
+                // 4.49.0: hours and money are typed one way in every app (TypedNumber): a comma only as
+                // a thousands separator. (The server takes every comma out, so "12,5" was 125.)
+                if closureEmployed == "yes" {
+                    for (value, what) in [(closureHours, "Hours a week"), (closureWage, "Hourly wage (dollars)")] {
+                        if let comma = TypedNumber.commaProblem(moneyInput(value), field: what) {
+                            showFormError(comma, in: &error, field: what)
+                            return
+                        }
                     }
                 }
             }
@@ -797,6 +845,9 @@ struct ClientEditSheet: View {
             if offersCounselorConfirmation && confirmCounselor { body["counselor_verified"] = true }
             // Sent only when chosen: a server before 4.19.0 ignores it, and an empty one is refused.
             if !usState.isEmpty { body["state"] = usState }
+            // 4.49.0: the time zone, sent only when it was changed here ("" clears it: the state's
+            // usual zone applies again); unsent, the server keeps the one stored.
+            if clientZone != (base?.timeZone ?? "") { body["time_zone"] = clientZone }
             // Sent only when changed here (4.28.0): a save (after a Reload too) never records or
             // withdraws the texting agreement under this person unless they changed it; unsent,
             // the server keeps it as stored (and clears it for a new number itself).
@@ -873,6 +924,7 @@ struct ClientEditSheet: View {
             }
             if let warning = result.duplicateWarning, !warning.isEmpty { message += " " + warning }
             if let advisory = result.advisory, !advisory.isEmpty { message += " " + advisory }
+            if let texts = result.smsNote, !texts.isEmpty { message += " " + texts }
             onSaved(result.clientId > 0 ? result.clientId : (existing?.id ?? 0), message)
             dismiss()
         } catch {
@@ -940,6 +992,7 @@ struct ClientEditSheet: View {
             take(&email, old.email ?? "", now.email ?? "")
             take(&address, old.address ?? "", now.address ?? "")
             take(&usState, old.state ?? "", now.state ?? "")
+            take(&clientZone, old.timeZone ?? "", now.timeZone ?? "")
             take(&status, old.status, now.status)
             take(&assignedTo, old.assignedTo ?? 0, now.assignedTo ?? 0)
             take(&counselorName, old.counselorName ?? "", now.counselorName ?? "")
@@ -1983,6 +2036,8 @@ struct GoalSuggestionsSheet: View {
     let assessmentDate: String
     @State private var text: String?
     @State private var incomplete = false
+    /// 4.49.0: the server's warning about the draft's wording, read with the result.
+    @State private var warning: String?
     @State private var busy = false
     @State private var error: String?
     @State private var reveal = false
@@ -1993,7 +2048,8 @@ struct GoalSuggestionsSheet: View {
                 Text("Copy any of these into a training track's goal form and edit as needed.")
                 if busy { ProgressView("Drafting…") }
                 if let text {
-                    AIResultCard(text: text, caption: "AI goal suggestions (draft)", notice: incomplete ? aiDraftIncomplete : nil, reveal: $reveal)
+                    AIResultCard(text: text, caption: "AI goal suggestions (draft)",
+                                 notice: CaseworkNotes.notice(incomplete ? aiDraftIncomplete : nil, warning: warning), reveal: $reveal)
                     Button {
                         api.copyProtected(text)
                         announce("Suggestions copied.")
@@ -2017,6 +2073,7 @@ struct GoalSuggestionsSheet: View {
         do {
             let r: AIDraftResponse = try await api.call("ai_draft", body: ["type": "goals", "assessment_id": assessmentId, "client_id": clientId])
             incomplete = r.truncated == true
+            warning = r.warning
             text = r.text
             revealAIResult(&reveal)
         } catch {

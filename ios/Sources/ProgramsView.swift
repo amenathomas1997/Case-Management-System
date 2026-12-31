@@ -23,7 +23,9 @@ struct CohortSession: Decodable, Identifiable {
     let id: Int; let sessionDate: String; let activity: String; let topic: String?; let durationMin: Int; let presentN: Int
     /// 4.37.0 (S21): programs.php's line for the session and whether it can be deleted.
     let text: String?; let canDelete: Bool
-    private enum CodingKeys: String, CodingKey { case id, sessionDate, activity, topic, durationMin, presentN, text, canDelete }
+    /// 4.49.0: who was present and who was absent, by name (nil from an older server).
+    let presentNames: [String]?; let absentNames: [String]?
+    private enum CodingKeys: String, CodingKey { case id, sessionDate, activity, topic, durationMin, presentN, text, canDelete, presentNames, absentNames }
     // Tolerant decode: one odd session row must never blank the cohort screen.
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -35,6 +37,15 @@ struct CohortSession: Decodable, Identifiable {
         presentN = (try? c.decode(Int.self, forKey: .presentN)) ?? Int((try? c.decode(String.self, forKey: .presentN)) ?? "") ?? 0
         text = try? c.decodeIfPresent(String.self, forKey: .text)
         canDelete = (try? c.decode(Bool.self, forKey: .canDelete)) ?? ((try? c.decode(Int.self, forKey: .canDelete)).map { $0 != 0 } ?? false)
+        presentNames = try? c.decodeIfPresent([String].self, forKey: .presentNames)
+        absentNames = try? c.decodeIfPresent([String].self, forKey: .absentNames)
+    }
+}
+extension CohortSession {
+    /// 4.49.0: the website's attendance line ("Present: A, B. Absent: C."); nil when the server sends no names.
+    var attendance: String? {
+        guard let presentNames else { return nil }
+        return CaseworkWords.attendance(present: presentNames, absent: absentNames ?? [])
     }
 }
 /// The cohort row as the server sends it (its raw columns: dates as text, active as 1 or 0,
@@ -58,7 +69,9 @@ struct CohortDetailResponse: Decodable {
     let cohort: CohortInfo; let members: [CohortMember]; let sessions: [CohortSession]; let available: [CohortMember]
     let sessionsTotal: Int?
     let coordinatorName: String?; let notes: String?; let active: Bool?
-    private enum CodingKeys: String, CodingKey { case cohort, members, sessions, available, sessionsTotal, coordinatorName, notes, active }
+    /// 4.49.0: where this page of sessions starts and whether older ones remain.
+    let offset: Int?; let more: Bool?
+    private enum CodingKeys: String, CodingKey { case cohort, members, sessions, available, sessionsTotal, coordinatorName, notes, active, offset, more }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         cohort = try c.decode(CohortInfo.self, forKey: .cohort)
@@ -69,6 +82,8 @@ struct CohortDetailResponse: Decodable {
         coordinatorName = try? c.decodeIfPresent(String.self, forKey: .coordinatorName)
         notes = try? c.decodeIfPresent(String.self, forKey: .notes)
         active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? ((try? c.decodeIfPresent(Int.self, forKey: .active)).map { $0 != 0 })
+        offset = try? c.decodeIfPresent(Int.self, forKey: .offset)
+        more = try? c.decodeIfPresent(Bool.self, forKey: .more)
     }
 }
 /// cohort_choices (4.37.0, S21): the active staff who can coordinate, and the activities.
@@ -180,6 +195,11 @@ struct CohortDetail: View {
     @EnvironmentObject var api: API
     let id: Int
     @State private var data: CohortDetailResponse?
+    /// 4.49.0: older sessions fetched with "Show more sessions" (listed after the cohort's own
+    /// page), and the session VoiceOver is put on when more arrive.
+    @State private var moreSessions: [CohortSession] = []
+    @State private var sessionsPaging = ShowMore()
+    @AccessibilityFocusState private var focusedSession: Int?
     @State private var error: String?
     @State private var addMember: Int?
     @State private var logSession = false
@@ -263,21 +283,28 @@ struct CohortDetail: View {
                         Button { logSession = true } label: { Label("Log a group session", systemImage: "plus.circle") }
                             .disabled(d.members.isEmpty)
                     }
-                    HeadedSection("Recent sessions") {
+                    // 4.49.0: with a server that pages them, the older sessions are shown here on request.
+                    let sessions = d.sessions + moreSessions
+                    let paged = sessionsPaging.more || !moreSessions.isEmpty
+                    HeadedSection(paged ? CaseworkWords.counted("Recent sessions", shown: sessions.count, total: d.sessionsTotal) : "Recent sessions") {
                         if d.sessions.isEmpty { Text("None yet.").foregroundStyle(Color.secondaryText) }
-                        ScopedForEach("session", d.sessions) { s in
+                        ScopedForEach("session", sessions) { s in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.activity).font(.body.weight(.semibold))
                                 Text(s.text ?? "\(formatDate(s.sessionDate)) · \(s.durationMin) min · \(s.presentN) present").font(.caption).foregroundStyle(Color.secondaryText)
+                                // 4.49.0: who was present and who was absent, as the website's line.
+                                if let who = s.attendance { Text(who).font(.caption).foregroundStyle(Color.secondaryText) }
                             }
                             .accessibilityElement(children: .combine)
+                            .accessibilityFocused($focusedSession, equals: s.id)
                             // 4.37.0 (S21): a visible button after the session's one stop.
                             if s.canDelete {
                                 Button("Delete session: \(s.activity), \(formatDate(s.sessionDate))", role: .destructive) { deletingSession = s }.destructiveTint()
                                     .disabled(changing)
                             }
                         }
-                        if let total = d.sessionsTotal, total > d.sessions.count {
+                        ShowMoreRow(noun: "sessions", paging: sessionsPaging) { Task { await loadMoreSessions() } }
+                        if !paged, let total = d.sessionsTotal, total > d.sessions.count {
                             Text("Showing the newest \(d.sessions.count) sessions. Older ones are on the website's cohort page, where they can be deleted too.")
                                 .font(.callout).foregroundStyle(Color.secondaryText)
                         }
@@ -340,8 +367,30 @@ struct CohortDetail: View {
         sheetResult = nil
     }
     private func load() async {
-        do { error = nil; data = try await api.call("cohort", query: ["id": String(id)]) }
+        do {
+            error = nil
+            let d: CohortDetailResponse = try await api.call("cohort", query: ["id": String(id)])
+            data = d
+            moreSessions = []
+            sessionsPaging = ShowMore(more: d.more, count: d.sessions.count, offset: d.offset)
+        }
         catch { showFormError(error.localizedDescription, in: &self.error) }
+    }
+    /// 4.49.0: the next page of the cohort's sessions (cohort with offset).
+    private func loadMoreSessions() async {
+        guard sessionsPaging.begin() else { return }
+        let token = sessionsPaging.token
+        do {
+            let r: CohortDetailResponse = try await api.call("cohort", query: ["id": String(id), "offset": String(sessionsPaging.next)])
+            guard sessionsPaging.token == token else { return }
+            let fresh = ShowMore.fresh(r.sessions, known: (data?.sessions ?? []) + moreSessions)
+            moreSessions += fresh
+            sessionsPaging.ended(more: r.more, count: r.sessions.count, offset: r.offset)
+            showedMore(fresh.count) { focusedSession = fresh.first?.id }
+        } catch {
+            guard sessionsPaging.token == token else { return }
+            showMoreFailed(&sessionsPaging, error)
+        }
     }
     /// delete_cohort_session and set_cohort_active (4.37.0, S21): the server's sentence is shown
     /// and said once, then the cohort reloads.

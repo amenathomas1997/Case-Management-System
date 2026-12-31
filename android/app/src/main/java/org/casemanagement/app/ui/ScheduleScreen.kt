@@ -117,12 +117,21 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
     val context = LocalContext.current
     // 4.45.0: "My sessions only", kept between visits as on the iPhone.
     var mineOnly by remember { mutableStateOf(api.store.bool(SCHEDULE_MINE_KEY)) }
+    // 4.49.0: closed sessions, and several ended sessions recorded at once (offered only when the server says so).
+    val casework = caseworkOffered(api) && api.can("schedule")
+    val closeChoices = rememberLoaded(api.userId, casework) {
+        if (casework) try { org.casemanagement.app.Casework.closeChoices(api.call("close_sessions_choices")) } catch (e: ApiException) { if (e.status == 401) throw e; null } else null
+    }
+    var closingSeveral by rememberSaveable { mutableStateOf(false) }
 
     // 4.45.0: reminders follow the schedule as last loaded from the server (not the saved copy), as the iPhone app.
     androidx.compose.runtime.LaunchedEffect(state.data) {
         val (r, savedAt) = state.data ?: return@LaunchedEffect
         if (savedAt == null) org.casemanagement.app.Reminders.scheduleSessions(context, reminderSessions(parseSchedule(r), api.serverZone), api.userId)
     }
+    // 4.49.0: sessions whose completion is kept on this phone to send later (no signal): marked, and not offered
+    // an outcome a second time, as the iPhone app. Read again when an upload ends (a refusal changes the words).
+    val waiting = remember(api.pendingSync, api.syncNotice, state.data) { queuedSessionOutcomes(api.ownQueued()) }
     Show(state, "the schedule") { (r, savedAt) ->
         val sessions = mySessions(parseSchedule(r), mineOnly, api.userId)
         Page {
@@ -135,6 +144,12 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
             if (api.can("clients")) SecondaryButton("Log hours") { nav.navigate("hours/0/0") }
             ErrorText(error)
             Tick("My sessions only", mineOnly) { mineOnly = it; api.store.put(SCHEDULE_MINE_KEY, it) }
+            if (casework) {
+                ListRow(listOf(org.casemanagement.app.CaseworkWords.CLOSED), action = "open it", onClick = { nav.navigate("closedSessions") })
+                closeChoices.data?.takeIf { it.offered && savedAt == null }?.let { c ->
+                    ListRow(listOf(c.title.ifEmpty { org.casemanagement.app.CaseworkWords.CLOSE_TITLE }), action = "open it", onClick = { notice = null; error = null; closingSeveral = true })
+                }
+            }
             toWrite.data?.takeIf { it.items.isNotEmpty() && api.can("clients") }?.let { w ->
                 Heading("Notes not written yet (${w.total})")
                 w.items.forEach { n ->
@@ -144,26 +159,33 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
             val overdue = sessions.filter { it.overdue }
             if (overdue.isNotEmpty()) {
                 Heading("Ended, waiting for an outcome (${overdue.size})")
-                overdue.forEach { s -> SessionRow(s) { chosen = s.raw } }
+                overdue.forEach { s -> SessionRow(s, waiting[s.raw.optInt("id")]) { chosen = s.raw } }
             }
             val upcoming = sessions.filter { !it.overdue }
             if (upcoming.isEmpty() && overdue.isEmpty()) Text("Nothing scheduled.")
             scheduleCutText(upcoming.size, r.optInt("upcoming_total", upcoming.size))?.let { Text(it) }
-            upcoming.groupBy { (it.startAt ?: "").take(10) }.forEach { (day, list) ->
+            // 4.49.0: by the day on this phone, as the times in the rows are this phone's.
+            upcoming.groupBy { phoneDay(it.startAt) }.forEach { (day, list) ->
                 Heading(dayText(day))
-                list.forEach { s -> SessionRow(s) { chosen = s.raw } }
+                list.forEach { s -> SessionRow(s, waiting[s.raw.optInt("id")]) { chosen = s.raw } }
             }
-            SecondaryButton("Refresh") { state.reload(); toWrite.reload() }
+            SecondaryButton("Refresh") { state.reload(); toWrite.reload(); closeChoices.reload() }
         }
+    }
+
+    // 4.49.0: the result is the server's sentence, then each session it skipped and why; the schedule is read again.
+    if (closingSeveral) closeChoices.data?.let { c ->
+        CloseSeveralDialog(api, c, onDone = { said -> closingSeveral = false; error = null; notice = said; state.reload(); toWrite.reload(); closeChoices.reload() }, onCancel = { closingSeveral = false })
     }
 
     chosen?.let { s ->
         val id = s.optInt("id")
         val zone = api.serverZone
+        val kept = waiting[id]
         val offered = sessionActions(s.optString("status"), org.casemanagement.app.serverTimeMillis(s.str("start_at"), zone),
             org.casemanagement.app.serverTimeMillis(s.str("end_at"), zone), System.currentTimeMillis(),
             hasTrack = !s.isNull("track_id") && s.optInt("track_id") > 0, checkedIn = s.str("checked_in_at") != null,
-            inSeries = s.optBoolean("in_series"), groupUid = s.str("group_uid"))
+            inSeries = s.optBoolean("in_series"), groupUid = s.str("group_uid")).let { if (kept != null) it - QUEUED_OUTCOME_HIDES else it }
         fun act(block: suspend () -> String) {
             chosen = null; error = null
             scope.launch {
@@ -175,6 +197,7 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
             title = { Text(s.optString("client") + ", " + timeText(s.str("start_at")), modifier = Modifier.semantics { heading() }) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (kept != null) Text(kept)
                     // 4.45.0 (3.3.6): a check-in records the time and cannot be taken back here, so it asks first, naming the client and the session.
                     if ("check_in" in offered && !s.optBoolean("overdue")) TextButton(onClick = { chosen = null; confirmCheckIn = s }) { Text("Check in now") }
                     if ("group" in offered && serverAtLeast(api.serverVersion, "4.35")) TextButton(onClick = { chosen = null; groupUid = s.str("group_uid") }) { Text("Record attendance for the group") }
@@ -232,8 +255,10 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
                     try {
                         api.call("set_session_status", body = JSONObject().put("session_id", s.optInt("id")).put("to", to))
                         notice = if (to == "Cancelled") "Session with $who cancelled." else "Session with $who recorded as a no-show."
-                        state.reload()
                     } catch (e: ApiException) { error = e.message }
+                    // 4.49.0: read again after a failure too (the session may be closed already, or changed elsewhere);
+                    // the error stays on screen.
+                    state.reload()
                 }
             }, { confirmStatus = null })
     }
@@ -274,10 +299,11 @@ fun ScheduleScreen(api: Api, nav: androidx.navigation.NavHostController) {
 }
 
 @Composable
-private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
+private fun SessionRow(s: SessionItem, waiting: String? = null, onClick: () -> Unit) {
     val lines = listOf(
         timeText(s.startAt) + " to " + timeText(s.endAt) + ", " + s.client,
         listOfNotNull(
+            waiting,
             s.status.takeIf { it != "Scheduled" },
             if (s.isRemote) "Remote" else s.location,
             s.instructor?.let { "with $it" },
@@ -336,8 +362,9 @@ private fun CompleteDialog(api: Api, s: JSONObject, onDone: (String, NoteToWrite
         val m = if (hasTrack) number(miles.ifBlank { "0" }) else 0.0
         if (busy) return
         // Each error on its field as well as in the summary (4.28.0).
-        hoursError = if (h == null || h < 0 || h > 24) "Enter the hours as a number from 0 to 24." else null
-        milesError = if (m == null || m < 0 || m > 1000) "Enter the miles as a number from 0 to 1000." else null
+        // 4.49.0: a comma is never the decimal mark (TypedNumber).
+        hoursError = (if (hasTrack) commaProblem(hours, "Hours") else null) ?: if (h == null || h < 0 || h > 24) "Enter the hours as a number from 0 to 24." else null
+        milesError = (if (hasTrack) commaProblem(miles, "Miles driven") else null) ?: if (m == null || m < 0 || m > 1000) "Enter the miles as a number from 0 to 1000." else null
         if (hoursError != null || milesError != null) { error = errorSummary(listOf(hoursError, milesError)); return }
         if (h == null || m == null) return
         // Busy at once (launchSave), so a second tap in the same moment does not send twice (4.28.0).
@@ -354,7 +381,8 @@ private fun CompleteDialog(api: Api, s: JSONObject, onDone: (String, NoteToWrite
                 // Sent now, or with no signal kept to send later (in order, before the note written next).
                 val saved = saveOrQueue(api, "complete_session", body, "Session completed: " + s.optString("client"), "Session completed.")
                 val r = saved.reply
-                val msg = if (r != null) ("Session completed. " + (r.str("warning") ?: "")).trim() else saved.message
+                // 4.49.0: with the hours the server logged, as the iPhone app says it.
+                val msg = if (r != null) sessionCompletedMessage(r.optDouble("hours_logged", 0.0), s.optString("client"), r.str("warning")) else saved.message
                 // The reply's client, track and subject; an older server's (or none, offline) from the schedule's row.
                 onDone(msg, parseNoteToWrite(r ?: JSONObject(), s))
             } catch (e: ApiException) {
@@ -397,6 +425,14 @@ private fun CompleteDialog(api: Api, s: JSONObject, onDone: (String, NoteToWrite
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )
 }
+
+/**
+ * 4.49.0: what is said when the server completed a session: with the hours it logged ("Session completed — 1.50
+ * hours logged for Jane Doe."), the iPhone app's words; then its warning (logged outside the authorization), if any.
+ */
+fun sessionCompletedMessage(hoursLogged: Double, client: String, warning: String?): String =
+    (if (hoursLogged > 0) "Session completed — %.2f hours logged for %s.".format(java.util.Locale.US, hoursLogged, client) else "Session completed.") +
+        (warning?.trim()?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "")
 
 /** 4.45.0: the question asked before a check-in is recorded, naming the client and the session. */
 fun checkInTitle(client: String, time: String): String =

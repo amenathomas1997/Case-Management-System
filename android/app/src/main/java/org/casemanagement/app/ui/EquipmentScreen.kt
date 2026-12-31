@@ -59,6 +59,12 @@ fun EquipmentScreen(api: Api, nav: NavHostController) {
             ErrorText(error)
             SecondaryButton("Add equipment") { adding = true }
             SecondaryButton("Reservations and waitlist") { nav.navigate("reservations") }
+            // 4.49.0: the website's equipment pages, in the app. (No label scanner here: the Equipment page is the way to a loan from a label.)
+            if (pagesOffered(api) && api.can("equipment")) {
+                PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_IMPORT, "equipment_import")
+                PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_LABELS, "equipment_labels")
+                PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_PAGE, "equipment")
+            }
             Field("Find equipment", q, { q = it }, hint = "name, category, serial, borrower, status or condition")
             if (all.isEmpty()) Text("No equipment tracked yet. Use Add equipment to add an item.")
             else if (list.isEmpty()) Text("No equipment matches “${q.trim()}”.")
@@ -233,11 +239,22 @@ fun EquipmentDetailScreen(api: Api, id: Int, nav: NavHostController? = null) {
             NoticeText(intervalNote)
             SecondaryButton("Log a service") { logging = true }
             if (d.status != "Retired") SecondaryButton("Reserve for a client") { reserving = true }
-            Heading(countLabel("Service history", d.maintenance.size, d.maintenanceTotal))
+            // 4.49.0: the service history is read a page at a time ("Show more service history"); the entries carry no
+            // id, so one is told from another by what it says.
+            val paged = caseworkOffered(api)
+            val more = remember(d) { MoreRows(d.maintenance, pagedOn(api, org.casemanagement.app.PageInfo(d.maintenanceTotal, d.maintenanceTotal > d.maintenance.size))) { it.hashCode() } }
+            val rowAt = newRowModifier(more)
+            Heading(if (paged) org.casemanagement.app.CaseworkWords.counted(org.casemanagement.app.CaseworkWords.SERVICE_HISTORY, more.rows.size, more.total)
+                else countLabel("Service history", d.maintenance.size, d.maintenanceTotal))
             if (d.maintenance.isEmpty()) Text("No service logged.")
-            if (d.maintenanceTotal > d.maintenance.size) Text("The older entries are on the website's equipment page.")
-            d.maintenance.forEach { m ->
-                ListRow(listOfNotNull(m.serviceType + ", " + dayText(m.serviceDate), m.cost?.let { "Cost " + money(it) }, m.byName?.let { "By $it" }, m.notes))
+            if (!paged && d.maintenanceTotal > d.maintenance.size) Text("The older entries are on the website's equipment page.")
+            more.rows.forEachIndexed { i, m ->
+                ListRow(listOfNotNull(m.serviceType + ", " + dayText(m.serviceDate), m.cost?.let { "Cost " + money(it) }, m.byName?.let { "By $it" }, m.notes), modifier = rowAt(i))
+            }
+            ShowMore(more, org.casemanagement.app.CaseworkWords.NOUN_SERVICE) { shown ->
+                api.call("equipment_detail", org.casemanagement.app.Paging.next(mapOf("id" to id.toString()), shown)).let { r ->
+                    (parseEquipmentDetail(r)?.maintenance ?: emptyList()).let { it to org.casemanagement.app.Paging.info(r, shown + it.size, "maintenance_total") }
+                }
             }
         }
     }
@@ -264,7 +281,7 @@ private fun LogServiceDialog(api: Api, id: Int, onDone: (String) -> Unit, onCanc
         fieldErrors = listOfNotNull(
             if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "date" to "Date: enter a date such as ${showDate(today())}."
             else if (date.trim() > today()) "date" to "The service date cannot be in the future." else null,
-            if (c == null) "cost" to "Cost: enter digits, like 12.50, or leave it empty." else null,
+            if (c == null) "cost" to (commaProblem(moneyInput(cost), "Cost") ?: "Cost: enter digits, like 12.50, or leave it empty.") else null,
         ).toMap()
         when {
             fieldErrors.isNotEmpty() || c == null -> error = errorSummary(fieldErrors.values)
@@ -312,7 +329,7 @@ private fun AddEquipmentDialog(api: Api, onDone: (String) -> Unit, onCancel: () 
         // 4.29.0: each problem on its own field; 4.30.0: all of them in the summary.
         fieldErrors = listOfNotNull(
             if (name.isBlank()) "name" to "Item name: enter the item's name." else null,
-            if (v == null) "value" to "Value: enter digits, like 12.50, or leave it empty." else null,
+            if (v == null) "value" to (commaProblem(moneyInput(value), "Value") ?: "Value: enter digits, like 12.50, or leave it empty.") else null,
             if (days == null) "interval" to INTERVAL_MESSAGE else null,
         ).toMap()
         when {

@@ -121,7 +121,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
         . "Functional limitations (vision/hearing/motor/cognitive): " . ($answers['limitations'] ?: '[none]') . "\n"
         . "Technology tried / currently uses: " . ($answers['tried'] ?: '[none]') . "\n"
         . "Work / education context: " . ($answers['context'] ?: '[none]');
-    $res = ai_run('intake',
+    // 4.49.0: never he or she, as every report (ai_run_neutral(), the document rule, which keeps the [CLIENT] tag).
+    $res = ai_run_neutral('intake',
         ai_system_base() . ' You help a VR assistive-technology evaluator turn intake answers into a structured assessment draft. '
             . 'Return exactly these tagged sections and nothing else: '
             . '[DISABILITY]primary disability and functional limitations[/DISABILITY]'
@@ -131,7 +132,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
             . '[INSTRUMENTS]comma-separated standardized instruments worth administering[/INSTRUMENTS]. '
             . 'Use only the information provided; mark gaps with [bracketed] placeholders. '
             . 'Bracketed tags such as [CLIENT], [GUARDIAN] and [COUNSELOR] stand for names that were withheld: keep them exactly as written and do not invent names.',
-        $prompt, 1500, $client, (int)$user['id']);
+        $prompt, 1500, $client, (int)$user['id'], true);
     audit($user['id'], 'ai.draft', 'client', $cid, 'AI-guided intake');
     if ($res['ok']) {
         $txt = $res['text'];
@@ -161,9 +162,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
             flash('Draft ready below, under "Assessment draft".'
                 . ($missing ? ' These fields were not drafted: ' . implode(', ', $missing) . '. Fill them in before saving.' : '')
                 . ($long ? ' These fields are too long to save: ' . implode(', ', $longNames) . '. Shorten them, then save.' : '')
-                . ($gaps ? ' These fields have a bracketed placeholder for a missing detail: ' . implode(', ', $gapNames) . '. Replace it, then save.' : ''), 'error');
+                . ($gaps ? ' These fields have a bracketed placeholder for a missing detail: ' . implode(', ', $gapNames) . '. Replace it, then save.' : '')
+                . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''), 'error');
         }
-        else flash('Draft ready below, under "Assessment draft" — review each field and save.');
+        else flash('Draft ready below, under "Assessment draft" — review each field and save.' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
     } else { flash($res['error'], 'error'); }
 }
 

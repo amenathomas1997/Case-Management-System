@@ -38,6 +38,8 @@ private struct ScheduleListResponse: Decodable {
 /// A screen the Schedule opens (4.44.0).
 enum ScheduleRoute: Hashable {
     case client(Int)
+    /// 4.49.0: the closed sessions (completed, no-show, cancelled), with their filters.
+    case closed
 }
 
 struct ScheduleView: View {
@@ -53,6 +55,10 @@ struct ScheduleView: View {
     @State private var upcomingLimit: Int?
     @State private var error: String?
     @State private var confirmation: String?
+    /// 4.49.0: the server's name for "record several ended sessions at once", while it offers
+    /// the form (close_sessions_choices: more than one can be chosen); nil hides the row.
+    @State private var bulkTitle: String?
+    @State private var showingBulkClose = false
     @State private var showingNewSession = false
     @State private var showingLogHours = false
     @State private var signingSession: Session?
@@ -162,6 +168,17 @@ struct ScheduleView: View {
                     // Sessions that have ended but are still Scheduled come first (the server sends
                     // every one of them): each needs an outcome, so its hours are logged or it is closed.
                     Toggle("My sessions only", isOn: $mineOnly)
+                    // 4.49.0: the closed sessions with their filters, and several ended sessions
+                    // recorded as no-show or cancelled at once (the row carries the server's words).
+                    if api.serverAtLeast(4, 49) {
+                        OpenButton(value: ScheduleRoute.closed) {
+                            Label(CaseworkWords.closedTitle, systemImage: "clock.arrow.circlepath")
+                        }
+                        if let bulkTitle {
+                            Button { showingBulkClose = true } label: { Label(bulkTitle, systemImage: "checklist") }
+                                .disabled(offlineSince != nil)
+                        }
+                    }
                     // 4.31.0: completed sessions whose case note is not written yet.
                     let unwritten = notesShown
                     if !unwritten.isEmpty {
@@ -223,6 +240,7 @@ struct ScheduleView: View {
             .routeDestination(for: ScheduleRoute.self) { route in
                 switch route {
                 case .client(let id): ClientDetailView(clientId: id)
+                case .closed: ClosedSessionsView()
                 }
             }
             #if !os(macOS)
@@ -288,6 +306,15 @@ struct ScheduleView: View {
             }
             .sheet(isPresented: $showingLogHours) {
                 LogHoursView()
+            }
+            // 4.49.0: its result (the server's sentence and who was left out) is shown here and
+            // said once the sheet has gone.
+            .sheet(isPresented: $showingBulkClose, onDismiss: announceSheetResult) {
+                CloseSessionsSheet { message in
+                    confirmation = message
+                    sheetResult = message
+                    Task { await load() }
+                }
             }
             .sheet(isPresented: $showingGroupSession, onDismiss: announceSheetResult) {
                 GroupSessionSheet { message in
@@ -588,6 +615,9 @@ struct ScheduleView: View {
     /// Check in is offered for today's sessions that have started, or start within 30 minutes,
     /// and are not checked in yet; not for one that has ended (it needs an outcome instead).
     private func canCheckIn(_ session: Session, at now: Date) -> Bool {
+        // 4.49.0: nor for a session whose completion is kept on this device waiting to be sent
+        // (as the Android app): it is already completed, as far as this device knows.
+        guard !completedOffline.contains(session.id) else { return false }
         guard session.overdue != true, checkedInText(session) == nil,
               let start = APIDate.parseDateTimeCentral(session.startAt),
               Calendar.current.isDate(start, inSameDayAs: now) else { return false }
@@ -1089,10 +1119,21 @@ struct ScheduleView: View {
                 for session in sessions where session.checkedInAt != nil { checkedInLocal[session.id] = nil }
                 writeTodaySnapshot()
             }
+            // 4.49.0: last, so nothing above waits for it.
+            await probeBulkClose(live: savedAt == nil)
         } catch {
             if reportsFailure { showFormError(error.localizedDescription, in: &self.error) }
             else { self.error = error.localizedDescription }
         }
+    }
+
+    /// 4.49.0: whether the server offers the bulk form now, asked with each live load of the
+    /// list (it is offered while more than one ended one-to-one session awaits an outcome). Not
+    /// offered from the copy kept on this device, or when it cannot be read.
+    private func probeBulkClose(live: Bool) async {
+        guard live, api.serverAtLeast(4, 49) else { bulkTitle = nil; return }
+        guard let choices: CloseSessionsChoices = try? await api.call("close_sessions_choices") else { return }
+        bulkTitle = choices.offered ? choices.title : nil
     }
 
     /// 4.45.0: what is said when a completion is kept on this phone, naming the client.
@@ -1861,26 +1902,29 @@ struct CompleteSessionSheet: View {
 
     /// The scheduled length in quarter hours, as the server would log it.
     private var scheduledHours: Double {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        guard let a = f.date(from: session.startAt), let b = f.date(from: session.endAt), b > a else { return 0 }
+        // 4.49.0: read in the site's zone, as every other session time is (APIDate): in the
+        // device's own zone a session across that zone's clock change came out an hour off.
+        guard let a = APIDate.parseDateTimeCentral(session.startAt), let b = APIDate.parseDateTimeCentral(session.endAt), b > a else { return 0 }
         return (b.timeIntervalSince(a) / 3600 * 4).rounded() / 4
     }
 
+    /// 4.49.0: a period is the decimal mark; a comma only a thousands separator (TypedNumber).
     private static func number(_ raw: String) -> Double? {
-        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        guard let t = TypedNumber.plain(raw) else { return nil }
         guard t.range(of: "^[0-9]{0,4}(\\.[0-9]{1,2})?$", options: .regularExpression) != nil, !t.isEmpty else { return nil }
         return Double(t)
     }
 
     /// The entry checked as the server checks it, or the message saying what to fix.
     private func checked() -> CompletionDetails? {
+        // 4.49.0: a comma that is not a thousands separator is said in the one sentence for it.
         guard let hours = Self.number(hoursText), hours <= 24 else {
-            showFormError("Hours: enter a number from 0 to 24, such as 1.5.", in: &error); return nil
+            showFormError(TypedNumber.commaProblem(hoursText, field: "Hours") ?? "Hours: enter a number from 0 to 24, such as 1.5.", in: &error); return nil
         }
         let milesRaw = milesText.trimmingCharacters(in: .whitespacesAndNewlines)
         let miles = milesRaw.isEmpty ? 0 : (Self.number(milesRaw) ?? -1)
         guard miles >= 0, miles <= 1000 else {
-            showFormError("Miles: enter the miles driven, from 0 to 1000, like 12.5.", in: &error); return nil
+            showFormError(TypedNumber.commaProblem(milesRaw, field: "Miles") ?? "Miles: enter the miles driven, from 0 to 1000, like 12.5.", in: &error); return nil
         }
         guard miles == 0 || hours > 0 else {
             showFormError("Hours: miles are logged with hours, so enter the hours worked, or clear the miles.", in: &error); return nil
@@ -2086,9 +2130,11 @@ struct MoveSessionSheet: View {
     init(session: Session, onMoved: @escaping (String) -> Void) {
         self.session = session
         self.onMoved = onMoved
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; f.locale = Locale(identifier: "en_US_POSIX")
-        let s = f.date(from: session.startAt) ?? Date()
-        let e = f.date(from: session.endAt) ?? s.addingTimeInterval(3600)
+        // 4.49.0: the session's time is the site's (APIDate.central), read as Schedule a session
+        // and the schedule itself read it, so the boxes show the same device time as the list. It
+        // was read as the device's own clock, and on a device in another zone the move landed off.
+        let s = APIDate.parseDateTimeCentral(session.startAt) ?? Date()
+        let e = APIDate.parseDateTimeCentral(session.endAt) ?? s.addingTimeInterval(3600)
         _start = State(initialValue: s)
         _hours = State(initialValue: max(0.25, (e.timeIntervalSince(s) / 3600 * 4).rounded() / 4))
     }
@@ -2123,9 +2169,9 @@ struct MoveSessionSheet: View {
         if typed.refuses(&error) { return }
         busy = true; error = nil
         defer { busy = false }
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"; f.locale = Locale(identifier: "en_US_POSIX")
         do {
-            var body: [String: Any] = ["session_id": session.id, "start_at": f.string(from: start),
+            // 4.49.0: sent in the site's zone, exactly as Schedule a session sends its date and time.
+            var body: [String: Any] = ["session_id": session.id, "start_at": APIDate.dayCentral(start) + " " + APIDate.timeCentral(start),
                                        "duration": hours, "confirm": confirm]
             if confirm, let warningsHash { body["confirm_hash"] = warningsHash }
             var refusedFields: [String: String] = [:]
@@ -2490,9 +2536,9 @@ struct GroupSessionSheet: View {
         guard let staffId else {
             showFormError("Instructor: choose who leads the group session.", in: &error, field: "Instructor"); return
         }
-        let durationRaw = durationText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard let duration = Double(durationRaw), duration >= 0.25, duration <= 12 else {
-            showFormError("Duration: enter a duration between 0.25 and 12 hours.", in: &error, field: "Duration"); return
+        // 4.49.0: a period is the decimal mark; a comma only a thousands separator (TypedNumber).
+        guard let durationRaw = TypedNumber.plain(durationText), let duration = Double(durationRaw), duration >= 0.25, duration <= 12 else {
+            showFormError(TypedNumber.commaProblem(durationText, field: "Duration") ?? "Duration: enter a duration between 0.25 and 12 hours.", in: &error, field: "Duration"); return
         }
         let link = meetingUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !link.isEmpty && !isRemote {
@@ -2579,7 +2625,7 @@ struct GroupAttendanceSheet: View {
     /// The website's confirmation sentence (schedule.php's group card).
     static func groupConfirmText(attended: Int, total: Int, billable: Int, hours: String) -> String {
         let hv = hours.trimmingCharacters(in: .whitespaces)
-        let none = !hv.isEmpty && !((Double(hv.replacingOccurrences(of: ",", with: ".")) ?? 0) > 0)
+        let none = !hv.isEmpty && !((Double(TypedNumber.plain(hv) ?? "") ?? 0) > 0)
         return "Record attendance for this group session? \(attended) of \(total) clients attended and will be marked Completed"
             + (none ? ", with no hours logged. "
                     : ", and \(billable) of them will have \(hv.isEmpty ? "hours" : hv + " hours") logged to their training track and billed. ")
@@ -2669,7 +2715,11 @@ struct GroupAttendanceSheet: View {
     /// "" (each client's own scheduled length) or 0 to 24 with up to two decimals; nil after
     /// saying what to fix.
     private func checkedHours() -> String? {
-        let t = hoursText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        // 4.49.0: a period is the decimal mark; a comma only a thousands separator (TypedNumber).
+        guard let t = TypedNumber.plain(hoursText) else {
+            showFormError(TypedNumber.commaProblem(hoursText, field: "Hours") ?? "", in: &error, field: "Hours")
+            return nil
+        }
         if t.isEmpty { return "" }
         // As the server reads it (session_group_hours_input: any number from 0 to 24, ".5" and
         // "3.125" too, rounded to two decimals there).

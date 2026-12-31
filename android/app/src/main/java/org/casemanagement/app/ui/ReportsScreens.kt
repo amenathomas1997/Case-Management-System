@@ -278,14 +278,20 @@ fun IncidentsScreen(api: Api, nav: NavHostController) {
         if (api.can("clients")) PrimaryButton("Report a privacy incident") { nav.navigate("privacyIncident") }
         Tick("Show closed incidents", showAll) { showAll = it }
         Show(state, "incidents") { r ->
-            val list = r.optJSONArray("incidents").objects()
+            // 4.49.0: the list is read a page at a time ("Show more incidents").
+            val more = remember(r) { r.optJSONArray("incidents").objects().let { MoreRows(it, pagedOn(api, org.casemanagement.app.Paging.info(r, it.size))) { i -> i.optInt("id") } } }
+            val rowAt = newRowModifier(more)
+            val list = more.rows
             Heading("Incidents (${list.size})")
             if (list.isEmpty()) Text(if (showAll) "No incidents." else "No open incidents.")
-            list.forEach { i ->
+            list.forEachIndexed { at, i ->
                 // 4.45.0: where it happened and what was done about it are on the row, as on the iPhone.
                 ListRow(listOfNotNull(i.optString("type") + ", " + i.optString("severity") + ": " + dayText(i.str("incident_date")), i.optString("status") + (i.str("client_name")?.let { ", $it" } ?: "") +
                     (i.str("location")?.let { ", $it" } ?: "") + (i.str("reporter")?.let { ", reported by $it" } ?: ""), i.optString("description"), i.str("action_taken")?.let { "Action: $it" }),
-                    action = "change its status", onClick = if (i.optBoolean("can_edit")) ({ chosen = i }) else null)
+                    action = "change its status", modifier = rowAt(at, clickable = i.optBoolean("can_edit")), onClick = if (i.optBoolean("can_edit")) ({ chosen = i }) else null)
+            }
+            ShowMore(more, org.casemanagement.app.CaseworkWords.NOUN_INCIDENTS) { shown ->
+                api.call("incidents", org.casemanagement.app.Paging.next(if (showAll) mapOf("all" to "1") else emptyMap(), shown)).let { page -> page.optJSONArray("incidents").objects().let { it to org.casemanagement.app.Paging.info(page, shown + it.size) } }
             }
         }
     }

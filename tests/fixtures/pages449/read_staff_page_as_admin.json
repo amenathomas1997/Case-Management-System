@@ -1,0 +1,183 @@
+{
+    "status": 200,
+    "answer": {
+        "ok": true,
+        "section": "credentials",
+        "query": {
+            "user": "4320"
+        },
+        "title": "Credentials: V449P Staff Synthetic",
+        "messages": [],
+        "blocks": [
+            {
+                "type": "text",
+                "text": "Certifications and checks to keep current, with their expiry dates. From 60 days before one expires, it shows on your Home page and an administrator is reminded. Everyone's credentials."
+            },
+            {
+                "type": "link",
+                "label": "Everyone's credentials",
+                "section": "credentials",
+                "query": {
+                    "all": "1"
+                }
+            },
+            {
+                "type": "text",
+                "text": "None recorded yet."
+            },
+            {
+                "type": "heading",
+                "level": 2,
+                "text": "Add a credential",
+                "anchor": "add-h"
+            },
+            {
+                "type": "form",
+                "id": "f1",
+                "section": "credentials",
+                "method": "post",
+                "query": {},
+                "hidden": {
+                    "credential_id": "0",
+                    "user_id": "4320"
+                },
+                "fields": [
+                    {
+                        "type": "choice",
+                        "id": "type",
+                        "name": "type",
+                        "label": "Credential",
+                        "help": "",
+                        "required": false,
+                        "multiple": false,
+                        "options": [
+                            {
+                                "value": "",
+                                "label": ""
+                            },
+                            {
+                                "value": "CPR / First Aid",
+                                "label": "CPR / First Aid"
+                            },
+                            {
+                                "value": "Assistive Technology Professional (ATP)",
+                                "label": "Assistive Technology Professional (ATP)"
+                            },
+                            {
+                                "value": "Certified Rehabilitation Counselor (CRC)",
+                                "label": "Certified Rehabilitation Counselor (CRC)"
+                            },
+                            {
+                                "value": "Certified Vision Rehabilitation Therapist (CVRT)",
+                                "label": "Certified Vision Rehabilitation Therapist (CVRT)"
+                            },
+                            {
+                                "value": "Driver's license",
+                                "label": "Driver's license"
+                            },
+                            {
+                                "value": "Vehicle insurance",
+                                "label": "Vehicle insurance"
+                            },
+                            {
+                                "value": "Background check",
+                                "label": "Background check"
+                            },
+                            {
+                                "value": "Other",
+                                "label": "Other"
+                            }
+                        ],
+                        "value": ""
+                    },
+                    {
+                        "type": "text",
+                        "id": "other_name",
+                        "name": "other_name",
+                        "label": "Its name, when Other is chosen",
+                        "help": "",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 120
+                        }
+                    },
+                    {
+                        "type": "text",
+                        "id": "number",
+                        "name": "number",
+                        "label": "Number",
+                        "help": "optional",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 80
+                        }
+                    },
+                    {
+                        "type": "text",
+                        "id": "issuer",
+                        "name": "issuer",
+                        "label": "Issued by",
+                        "help": "optional",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 120
+                        }
+                    },
+                    {
+                        "type": "date",
+                        "id": "issued_on",
+                        "name": "issued_on",
+                        "label": "Date issued",
+                        "help": "optional",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "date",
+                        "id": "expires_on",
+                        "name": "expires_on",
+                        "label": "Expires on",
+                        "help": "empty if it does not expire",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "text",
+                        "id": "notes",
+                        "name": "notes",
+                        "label": "Notes",
+                        "help": "optional",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 255
+                        }
+                    }
+                ],
+                "actions": [
+                    {
+                        "label": "Save the credential",
+                        "name": "save_credential",
+                        "value": "1",
+                        "style": "primary",
+                        "proof": true
+                    }
+                ]
+            }
+        ],
+        "as_admin": true,
+        "admin_parts": false,
+        "proof": {
+            "proved": true,
+            "seconds_left": 600,
+            "lasts_minutes": 10,
+            "code_kind": "email",
+            "code_waiting": false,
+            "code_seconds_left": 0,
+            "microsoft": false
+        }
+    }
+}

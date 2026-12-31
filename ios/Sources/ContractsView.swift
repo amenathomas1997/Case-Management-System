@@ -492,7 +492,8 @@ struct ContractSpendSheet: View {
         if typed.refuses(&error) { return }
         // 4.38.0: the website's money rule and sentence ("$1,250.00" accepted; 10 digits).
         guard let amountText = contractMoneyText(amount), !amountText.isEmpty, (Double(amountText) ?? 0) > 0 else {
-            showFormError(contractSpendHint, in: &error); return
+            // 4.49.0: a comma that is not a thousands separator, in the one sentence for it (TypedNumber).
+            showFormError(TypedNumber.commaProblem(moneyInput(amount), field: "Amount") ?? contractSpendHint, in: &error); return
         }
         busy = true; error = nil
         var b: [String: Any] = ["contract_id": contractId, "op": "add_spend", "amount": amountText, "spent_on": APIDate.day(date), "memo": memo]
@@ -550,7 +551,9 @@ struct ContractBudgetSheet: View {
         }
     }
     private func submit() async {
-        guard let amountText = contractMoneyText(amount), !amountText.isEmpty else { showFormError(contractBudgetHint, in: &error); return }
+        guard let amountText = contractMoneyText(amount), !amountText.isEmpty else {
+            showFormError(TypedNumber.commaProblem(moneyInput(amount), field: "Budget") ?? contractBudgetHint, in: &error); return
+        }
         busy = true; error = nil
         var b: [String: Any] = ["contract_id": contractId, "op": "set_budget", "amount": amountText]
         b["idem_key"] = idem.key(for: b)
@@ -616,7 +619,9 @@ struct ContractNewSheet: View {
     private func submit() async {
         if typed.refuses(&error) { return }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { showFormError("Name is required.", in: &error); return }
-        guard let amountText = contractMoneyText(amount) else { showFormError(contractBudgetHint, in: &error); return }
+        guard let amountText = contractMoneyText(amount) else {
+            showFormError(TypedNumber.commaProblem(moneyInput(amount), field: "Budget") ?? contractBudgetHint, in: &error); return
+        }
         guard notes.count <= 2000 else { showFormError("Notes: Notes must be 2,000 characters or fewer.", in: &error); return }
         busy = true; error = nil
         var b: [String: Any] = ["name": name, "funder": funder, "contract_number": number, "amount": amountText]

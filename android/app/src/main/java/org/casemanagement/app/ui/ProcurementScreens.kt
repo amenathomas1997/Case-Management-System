@@ -32,16 +32,24 @@ private val CLOSED_REQUEST = setOf("Trained", "Denied", "Cancelled")
 
 @Composable
 fun ProcurementScreen(api: Api, nav: NavHostController) {
-    val state = rememberLoaded(api.userId) { api.call("device_requests").optJSONArray("requests").objects() }
+    val state = rememberLoaded(api.userId) { api.call("device_requests") }
     var adding by rememberSaveable { mutableStateOf(false) }
     Page {
         PrimaryButton("Request a device") { adding = true }
-        Show(state, "device requests") { list ->
+        Show(state, "device requests") { reply ->
+            // 4.49.0: the list is read a page at a time ("Show more device requests").
+            val more = remember(reply) { reply.optJSONArray("requests").objects().let { MoreRows(it, pagedOn(api, org.casemanagement.app.Paging.info(reply, it.size))) { r -> r.optInt("id") } } }
+            val rowAt = newRowModifier(more)
+            val list = more.rows.toList()
+            val place = list.withIndex().associate { it.value.optInt("id") to it.index }
             val open = list.filter { it.optString("status") !in CLOSED_REQUEST }
             val closed = list - open.toSet()
             listOf("Open" to open, "Closed" to closed).forEach { (title, l) ->
                 Heading("$title (${l.size})")
-                l.forEach { r -> ListRow(listOf(r.optString("device_name") + " for " + r.optString("client_name"), r.optString("status") + (if (r.isNull("authorized_amount")) "" else ", authorized " + money(r.optDouble("authorized_amount", 0.0)))), action = "open it", onClick = { nav.navigate("deviceRequest/${r.optInt("id")}") }) }
+                l.forEach { r -> ListRow(listOf(r.optString("device_name") + " for " + r.optString("client_name"), r.optString("status") + (if (r.isNull("authorized_amount")) "" else ", authorized " + money(r.optDouble("authorized_amount", 0.0)))), action = "open it", modifier = rowAt(place[r.optInt("id")] ?: -2, clickable = true), onClick = { nav.navigate("deviceRequest/${r.optInt("id")}") }) }
+            }
+            ShowMore(more, org.casemanagement.app.CaseworkWords.NOUN_DEVICE_REQUESTS) { shown ->
+                api.call("device_requests", org.casemanagement.app.Paging.next(emptyMap(), shown)).let { page -> page.optJSONArray("requests").objects().let { it to org.casemanagement.app.Paging.info(page, shown + it.size) } }
             }
         }
     }
@@ -227,7 +235,7 @@ private fun StepDialog(api: Api, step: String, q: JSONObject, send: suspend (JSO
         for ((k, v) in map) {
             if (k.endsWith("amount")) {
                 if (v.isBlank() && k == "amount") { problems[k] = "Enter the amount in dollars."; continue }
-                if (v.isNotBlank()) { val m = moneyText(v); if (m == null) problems[k] = "Enter the amount in dollars, such as 1299.00." else b.put(k, m) } else b.put(k, "")
+                if (v.isNotBlank()) { val m = moneyText(v); if (m == null) problems[k] = commaProblem(moneyInput(v), f.firstOrNull { it.first == k }?.second ?: "Amount in dollars") ?: "Enter the amount in dollars, such as 1299.00." else b.put(k, m) } else b.put(k, "")
             } else {
                 if (k.endsWith("_at") || k == "warranty_until") {
                     if (v.isNotBlank() && !day.matches(v.trim())) problems[k] = "${f.firstOrNull { it.first == k }?.second ?: "Date"}: enter a date such as ${showDate(today())}."

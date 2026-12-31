@@ -74,7 +74,8 @@ if ($saving) {
     $total = 0; $n = count($itemRows); $max = $n * $sMax; $scores = [];
     $saErrs = [];
     $onRaw = trim(is_string($_POST['assessed_on'] ?? null) ? $_POST['assessed_on'] : '');
-    $on = valid_date($onRaw, 2000, (int)date('Y'));
+    // 4.49.0: next year passes the date check, so a date after today gets the "in the future" message below (on December 31 it got the format message).
+    $on = valid_date($onRaw, 2000, (int)date('Y') + 1);
     if ($onRaw === '') $saErrs['assessed_on'] = 'Assessment date is required.';
     elseif (!$on) $saErrs['assessed_on'] = 'Enter the assessment date as a valid date (YYYY-MM-DD) from the year 2000 onwards.';
     // Scored results cannot be edited later, and the newest is read as current.

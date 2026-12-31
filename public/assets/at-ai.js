@@ -55,9 +55,11 @@
         let mark = panel.querySelector('[data-ai-incomplete]');
         if (!mark && label) { mark = document.createElement('span'); mark.dataset.aiIncomplete = ''; mark.textContent = ' (incomplete)'; label.appendChild(mark); }
         if (mark) mark.hidden = !cut;
-        status.textContent = cut
+        // 4.49.0: a draft that still uses he or she says so here too (the server's sentence).
+        status.textContent = (cut
           ? 'Draft for ' + targetName + ' ready, but it is incomplete: the AI stopped before finishing. Check the end, or ask for a shorter draft.'
-          : 'Draft for ' + targetName + ' ready. Review it, then apply it if you want to use it.';
+          : 'Draft for ' + targetName + ' ready. Review it, then apply it if you want to use it.')
+          + (typeof result.warning === 'string' && result.warning !== '' ? ' ' + result.warning : '');
         apply.disabled = false;
         // Take the user to the draft only if they are still waiting on the button;
         // if they moved on, the status message above tells them it is ready.

@@ -530,6 +530,11 @@ case 'portal_requests': {
             // 4.35.0: whether times can be offered (an open appointment or reschedule request, as the
             // page offers its form) and the times still on offer (offer_times in inc/api_435.php).
             'can_offer' => in_array($r['type'], OFFER_REQUEST_TYPES, true) && !in_array($r['status'], ['Done', 'Declined'], true),
+            // 4.49.0 (inc/api_449.php), as the page offers them: a copy of the record can be published to the portal for
+            // an open "Copy of records" request (portal_request_publish), and an open request that is not a records
+            // request can be closed with several others at once (portal_requests_close).
+            'can_publish' => portal_request_can_publish($r),
+            'can_bulk_close' => portal_request_can_bulk_close($r),
             'offered' => in_array($r['type'], OFFER_REQUEST_TYPES, true) ? array_map(fn($o) => ['start_at' => (string)$o['start_at']], request_offers((int)$r['id'])) : []];
     }
     out(['ok' => true, 'requests' => $items, 'statuses' => PARITY_PREQ_STATUSES, 'new_count' => (int)$nc->fetchColumn(),

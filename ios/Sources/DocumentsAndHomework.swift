@@ -446,6 +446,18 @@ struct HomeworkSection: View {
                         .accessibilityLabel("\(editText): \(item.title)")
                         .accessibilityInputLabels([editText, "Edit", "Edit \(item.title)"])
                     }
+                    // 4.49.0: what the client reported practising on this assignment, and the
+                    // feedback staff gave (the website's Homework support).
+                    if offersPractice {
+                        CaseworkLink(route: .practice(clientId: clientId, homeworkId: item.id, title: item.title)) {
+                            Text(CaseworkWords.practiceTitle).font(.callout)
+                                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("\(CaseworkWords.practiceTitle): \(item.title)")
+                        .accessibilityInputLabels([CaseworkWords.practiceTitle, "\(CaseworkWords.practiceTitle): \(item.title)"])
+                    }
                     if queuedHomework.contains(item.id) {
                         Text("Completed, waiting to send").font(.callout).foregroundStyle(Color.secondaryText)
                     } else if item.status == "Assigned" {
@@ -468,6 +480,12 @@ struct HomeworkSection: View {
                 }
                 .padding(.vertical, 2)
             }
+            // 4.49.0: every practice update the client sent, with staff feedback.
+            if offersPractice {
+                CaseworkLink(route: .practice(clientId: clientId, homeworkId: nil, title: nil)) {
+                    Label(CaseworkWords.practiceRow, systemImage: "text.bubble")
+                }
+            }
             if !tracks.filter({ $0.status == "Active" }).isEmpty && api.can("clients") {
                 Button {
                     assign()
@@ -483,6 +501,9 @@ struct HomeworkSection: View {
                                tracks: tracks.filter { $0.status == "Active" }.map { QuizTrackChoice(id: $0.id, title: $0.title) },
                                clientName: clientName, reloadToken: reloadToken)
     }
+
+    /// 4.49.0: practice updates are read with client access, on a server that has them.
+    private var offersPractice: Bool { api.can("clients") && api.serverAtLeast(4, 49) }
 
     /// The item as VoiceOver reads it: title, status, the client's report, instructions, track and due date.
     private func homeworkSpoken(_ item: HomeworkItem) -> String {
@@ -569,6 +590,9 @@ struct AssignHomeworkSheet: View {
     var item: HomeworkItem? = nil
     /// The client the edited item belongs to, so the latest version can be fetched again.
     var clientId: Int = 0
+    /// 4.49.0: a draft from a track note ("Draft homework from this note"): the title, the
+    /// instructions and the due date start from it, for staff to change. Nothing is saved until Assign.
+    var draft: HomeworkDraft? = nil
     /// The result to tell the person, said by the section once the sheet has gone.
     let onDone: (String) -> Void
 
@@ -604,6 +628,17 @@ struct AssignHomeworkSheet: View {
                 // After the "This assignment changed" refusal, the current version can be loaded
                 // here instead of only by leaving the client screen. Only then: it replaces what
                 // was typed, so it is not offered after other errors, where it looked like a retry.
+                // 4.49.0: the server's words about the draft, and its warning when it has one.
+                if let draft {
+                    Section {
+                        Text(draft.message).font(.callout)
+                        if let warning = draft.warning {
+                            Label(warning, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
+                        }
+                    } header: {
+                        Text(CaseworkWords.aiDraftHeading).macSectionHeading().accessibilityAddTraits(.isHeader)
+                    }
+                }
                 if item != nil && clientId > 0 && error?.hasPrefix(Self.changedRefusal) == true {
                     Button("Reload the latest version") { Task { await reloadItem() } }
                         .disabled(busy)
@@ -661,6 +696,20 @@ struct AssignHomeworkSheet: View {
                     clientReport = item.clientReportText
                 } else if tracks.count == 1 { selectedTrack = tracks.first?.id }
                 opened = values
+                // 4.49.0: filled from the AI draft after `opened` is taken, so leaving asks
+                // before the draft is thrown away. Its sentences are said once, when the form
+                // has taken VoiceOver.
+                if item == nil, let draft {
+                    title = draft.title
+                    instructions = draft.instructions
+                    hasDue = draft.dueDate != nil
+                    if let date = draft.dueDate.flatMap(APIDate.parseDay) { dueDate = date }
+                    let said = draft.said
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 900_000_000)
+                        A11y.announce(said, queued: true)
+                    }
+                }
             }
         }
     }

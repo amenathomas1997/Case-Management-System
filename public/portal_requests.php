@@ -69,25 +69,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['set_status'])) {
 /* Several requests closed at once (4.0.0), not records requests (each needs its own outcome). */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_close'])) {
     $to = ($_POST['bulk_to'] ?? '') === 'Declined' ? 'Declined' : 'Done';
-    $n = 0;
-    $bulkIds = array_slice(array_values(array_unique(array_filter(array_map('intval', (array)($_POST['bulk_ids'] ?? []))))), 0, 200);
+    // 4.49.0: the ids, the closing and its sentence come from inc/request_offers.php, shared with the apps.
+    $bulkIds = portal_requests_bulk_ids((array)($_POST['bulk_ids'] ?? []));
     // 4.30.0: nothing ticked is tied to the boxes (not a flash), and the choice of Done or Declined is kept.
     if (!$bulkIds) { keep_input(); keep_field_errors(['bulk_ids' => 'Tick at least one open request.']); redirect('portal_requests.php#bulk-h'); }
-    foreach ($bulkIds as $bid) {
-        $bq = db()->prepare("SELECT pr.id, pr.client_id, pr.type, pr.status, c.assigned_to FROM portal_requests pr JOIN clients c ON c.id = pr.client_id WHERE pr.id = ? AND pr.status IN ('New','In Progress')");
-        $bq->execute([$bid]);
-        $br = $bq->fetch();
-        if (!$br || isset(RECORDS_REQUEST_TYPES[$br['type']]) || (caseload_scoped() && (int)$br['assigned_to'] !== (int)$user['id'])) continue;
-        $u = db()->prepare("UPDATE portal_requests SET status = ?, handled_by = ? WHERE id = ? AND status IN ('New','In Progress')");
-        $u->execute([$to, $user['id'], $bid]);
-        if ($u->rowCount() !== 1) continue;
-        complete_task_by_key('preq-' . $bid, (int)$user['id']);
-        db()->prepare("UPDATE portal_request_offers SET status = 'Withdrawn' WHERE request_id = ? AND status = 'Offered'")->execute([$bid]);
-        audit($user['id'], 'portal_request.status', 'client', (int)$br['client_id'], 'request #' . $bid . ': ' . $br['status'] . ' → ' . $to . ' (several at once)');
-        request_closed_notice($bid);
-        $n++;
-    }
-    flash($n ? $n . ' request' . ($n === 1 ? '' : 's') . ' set to ' . $to . '.' : 'Nothing was changed: the chosen requests are no longer open.', $n ? 'success' : 'error');
+    $n = portal_requests_bulk_close($bulkIds, $to, (int)$user['id']);
+    flash(portal_requests_bulk_message($n, $to), $n ? 'success' : 'error');
     redirect('portal_requests.php');
 }
 /* Times offered for an appointment or reschedule request (3.0.52): the client confirms one in the portal. */
@@ -138,13 +125,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['offer_times'])) {
 
 /* A copy of the record, published to the client's portal for a records request (3.0.38). */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['publish_copy'])) {
-    $id = (int)($_POST['id'] ?? 0);
-    $r = db()->prepare("SELECT pr.client_id, c.name AS client_name, c.assigned_to FROM portal_requests pr JOIN clients c ON c.id = pr.client_id WHERE pr.id = ? AND pr.type = 'records'");
-    $r->execute([$id]);
-    $row = $r->fetch();
-    if (!$row || (caseload_scoped() && (int)$row['assigned_to'] !== (int)$user['id'])) { flash('That records request was not found on your caseload.', 'error'); redirect('portal_requests.php'); }
-    $docId = client_records_copy_publish((int)$row['client_id'], (int)$user['id']);
-    flash($docId ? 'A copy of ' . $row['client_name'] . '\'s records is now under Resources in their portal. Set the request to Done with how it was delivered.' : 'The copy could not be saved. Try again.', $docId ? 'success' : 'error');
+    // 4.49.0: the check, the copy and its sentence come from inc/request_offers.php, shared with the apps.
+    $pub = portal_request_publish_copy((int)($_POST['id'] ?? 0), (int)$user['id']);
+    flash($pub['message'], $pub['ok'] ? 'success' : 'error');
     redirect('portal_requests.php');
 }
 
@@ -249,7 +232,7 @@ page_header('Client portal requests', $user, 'portal_requests');
           </form>
         </details>
         <?php endif; ?>
-        <?php if ($r['type'] === 'records' && !in_array($r['status'], ['Done', 'Declined'], true)): ?>
+        <?php if (portal_request_can_publish($r)): ?>
         <form method="post" action="portal_requests.php" class="inline-form"><?= csrf_field() ?>
           <input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
           <button type="submit" name="publish_copy" value="1" class="btn btn-secondary btn-sm">Publish a copy to the portal<span class="visually-hidden"> for <?= $which ?></span></button>
@@ -261,7 +244,7 @@ page_header('Client portal requests', $user, 'portal_requests');
   </tbody>
 </table>
 </div>
-<?php $bulkReq = array_values(array_filter($rows, fn($r) => in_array($r['status'], ['New', 'In Progress'], true) && !isset(RECORDS_REQUEST_TYPES[$r['type']]))); if (count($bulkReq) > 1): ?>
+<?php $bulkReq = array_values(array_filter($rows, 'portal_request_can_bulk_close')); if (count($bulkReq) > 1): // 4.49.0: the rule the apps are told too (inc/request_offers.php) ?>
 <?php $bulkKept = old_in_list('bulk_ids'); ?>
 <?php // The heading stands before the disclosure, not inside its summary: a summary is a button, and a heading
 // inside one is not reliably listed as a heading by screen readers (4.45.0). ?>

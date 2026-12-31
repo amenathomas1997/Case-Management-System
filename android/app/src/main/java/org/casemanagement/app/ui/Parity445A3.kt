@@ -100,9 +100,9 @@ fun atEntryHint(type: String): String? = when (type) {
     else -> null
 }
 
-/** A money amount AT services takes (one more whole digit than the rest of the site), as "12.50"; a comma may be the decimal mark. Null when it is not one. */
+/** A money amount AT services takes (one more whole digit than the rest of the site), as "12.50". Null when it is not one. 4.49.0: a comma only groups thousands. */
 fun atMoney(raw: String): String? {
-    val t = raw.trim().replace(',', '.')
+    val t = plainNumber(raw) ?: return null
     if (!Regex("^\\d{1,8}(\\.\\d{1,2})?$").matches(t)) return null
     return java.math.BigDecimal(t).setScale(2).toPlainString()
 }
@@ -121,7 +121,7 @@ fun atValidation(fields: List<JSONObject>, values: Map<String, String>, todayIs:
         }
         when (f.optString("type")) {
             "date" -> if (strictDay(v) == null) return key to "$label: enter a date such as ${showDate(todayIs)}."
-            "money" -> if (atMoney(v) == null) return key to "$label: enter an amount in digits, like 12.50 (at most 8 digits before the period and 2 after)."
+            "money" -> if (atMoney(v) == null) return key to (commaProblem(v, label) ?: "$label: enter an amount in digits, like 12.50 (at most 8 digits before the period and 2 after).")
             "integer" -> if (!v.all { it in '0'..'9' } || (v.toIntOrNull() ?: 0) !in 1..100_000) return key to "$label: enter a whole number from 1 to 100000."
             "score" -> if (v !in listOf("1", "2", "3", "4", "5")) return key to "$label: choose 1 through 5."
         }

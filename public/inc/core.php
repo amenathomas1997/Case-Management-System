@@ -27,7 +27,7 @@ foreach ($configPaths as $p) {
 }
 if (!$CONFIG) { http_response_code(500); exit('Configuration missing.'); }
 
-const APP_VERSION = '4.48.2';
+const APP_VERSION = '4.49.0';
 
 date_default_timezone_set(($CONFIG['app']['timezone'] ?? null) ?: 'America/Chicago'); // db() sets each SQL session to this offset
 
@@ -2052,6 +2052,8 @@ require_once __DIR__ . '/api_438.php'; // the apps' 4.38.0 actions (billing and 
 // Practice quizzes delivered in the client portal (4.45.0), and the apps' actions for them.
 require_once __DIR__ . '/client_quizzes.php';
 require_once __DIR__ . '/api_445.php';
+// The apps' 4.49.0 actions (the audit of 2026-12-31: daily casework only the website could do).
+require_once __DIR__ . '/api_449.php';
 // Session recordings made in the iPhone app and turned into case notes (4.40.0).
 require_once __DIR__ . '/recordings.php';
 // What a session also changes, drafted with its note: goal progress, follow-up tasks, hours (4.46.0).

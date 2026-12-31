@@ -245,6 +245,8 @@ fun AtEditScreen(api: Api, nav: NavHostController, kind: String, id: Int, parent
         var draft by remember { mutableStateOf("") }
         // 4.45.0: the AI stopped before finishing (at_ai_draft's truncated), said and shown with the draft.
         var draftIncomplete by remember { mutableStateOf(false) }
+        // 4.49.0: the server's warning with a draft that still uses he or she: shown with it, said once with the result.
+        var draftWarning by remember { mutableStateOf<String?>(null) }
         val edits = LocalFormEdits.current
         val view = LocalView.current
         var before by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -298,13 +300,15 @@ fun AtEditScreen(api: Api, nav: NavHostController, kind: String, id: Int, parent
                                 val res = api.call("at_ai_draft", body = JSONObject().put("kind", kind).put("field", key).put("values", vals).put("instruction", instruction).put("id", id))
                                 draft = res.optString("text")
                                 draftIncomplete = flag(res, "truncated")
-                                announce(view, if (draftIncomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY)
+                                draftWarning = org.casemanagement.app.Casework.warning(res)
+                                announce(view, org.casemanagement.app.Casework.withWarning(if (draftIncomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY, res))
                             } catch (e: ApiException) { error = e.message } finally { busy = false; drafting = false }
                         }
                     }
                     if (draft.isNotEmpty()) {
                         // In words, not colour alone, as on the website.
                         if (draftIncomplete) Text(AT_DRAFT_INCOMPLETE, modifier = androidx.compose.ui.Modifier.clearAndSetSemantics { })
+                        draftWarning?.let { Text(it) }
                         Field(if (draftIncomplete) "AI draft (incomplete; review before using)" else "AI draft (review before using)", draft, { draft = it }, singleLine = false, minLines = 4)
                         SecondaryButton("Use this draft for ${f.optString("label").lowercase()}") { before = key to v; edits?.dirty = true; set(draft); draftFor = null; draft = ""; draftIncomplete = false }
                     }
@@ -319,7 +323,7 @@ fun AtEditScreen(api: Api, nav: NavHostController, kind: String, id: Int, parent
                 scope.launchSave({ busy = it }, { error = it }) {
                     fieldErrors = emptyMap()
                     val vals = JSONObject()
-                    map.forEach { (k, x) -> vals.put(k, if (fields.firstOrNull { it.optString("key") == k }?.optString("type") == "money") (atMoney(x) ?: x.replace(',', '.').trim()) else x.trim()) }
+                    map.forEach { (k, x) -> vals.put(k, if (fields.firstOrNull { it.optString("key") == k }?.optString("type") == "money") (atMoney(x) ?: x.trim()) else x.trim()) }
                     val b = JSONObject().put("kind", kind).put("id", id).put("version", rec.optInt("version")).put("title", title.trim()).put("status", status).put("values", vals)
                     try {
                         if (id == 0) api.callOnce("at_save", b, newKey, { newKey = it }, "the record") else api.call("at_save", body = b)

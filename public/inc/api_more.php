@@ -29,6 +29,8 @@ function api_more(string $action, array $input, int $userId): ?array {
             $offices = offices_on() ? array_map(fn($o) => ['id' => (int)$o['id'], 'name' => (string)$o['name']], offices_all(true)) : [];
             // The administrator's time limits the forms start from (4.34.0): a loan's return date.
             return ['ok' => true, 'lists' => $lists, 'custom_fields' => $cf, 'offices' => $offices,
+                // 4.49.0: a client's time zone, as client_edit.php offers it ('' is none picked).
+                'time_zones' => api_449_time_zones(),
                 'numbers' => ['loan_due_days' => (int)cms_number('loan_due_days')],
                 // 4.38.0: what each booking service type is called on screen ("CART (real-time captioning)").
                 'booking_type_labels' => (object)array_combine($bt = array_values(array_unique(array_merge(cms_list_items('booking_types'), array_keys(BOOKING_TYPE_LABELS), ['Other']))), array_map('booking_type_label', $bt))];

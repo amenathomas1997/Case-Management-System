@@ -763,6 +763,15 @@ struct AccountView: View {
                  : "This iPhone has no passcode, so the app cannot lock. Set a passcode in the iPhone's Settings to protect client records.")
                 .font(.callout)
             #endif
+            // 4.49.0 (WCAG 2.2.6): how long a sign-in lasts, as the server says it (me.session_limits),
+            // in the Android app's row and words. One stop: the name, then the sentences.
+            if let limits = api.sessionLimits {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Staying signed in")
+                    Text(limits.words(admin: api.showsAdministration)).font(.callout).foregroundStyle(Color.secondaryText)
+                }
+                .accessibilityElement(children: .combine)
+            }
             #if os(macOS)
             // 4.45.0 (MC7, MC13): the Mac's own Text size (Mac/MacTextSize.swift). It applies at
             // the next launch; "Quit and reopen" is offered only while nothing typed here could

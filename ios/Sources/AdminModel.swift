@@ -156,6 +156,12 @@ struct AdminLink: Equatable {
     let anchor: String?
     let url: String?
     let external: Bool
+    /// 4.49.0, on a website page (PageRules): `section` is an administration section
+    /// (`family: "admin"`), opened with admin_section.
+    var toAdmin = false
+    /// 4.49.0: the app's own screen for a record ("client" or "track") and the record's id.
+    var native: String? = nil
+    var nativeId: Int? = nil
 }
 
 struct AdminOption: Equatable {
@@ -281,6 +287,13 @@ struct AdminForm {
     let websiteOnly: Bool
     let url: String?
     let hasFile: Bool
+    /// 4.49.0, on a website page: the form belongs to an administration section
+    /// (`family: "admin"`): it is sent with admin_save.
+    var toAdmin = false
+    /// 4.49.0: the page this form is on was drawn with an administrator's powers (`as_admin`).
+    /// The form says so when it is sent (page_save), however long ago it was drawn, so the
+    /// server refuses it rather than run it without those powers.
+    var drawnAsAdmin = false
 
     /// Every input field, in reading order.
     var fields: [AdminField] {
@@ -307,6 +320,10 @@ struct AdminPage {
     let messages: [AdminMessage]
     let blocks: [AdminBlock]
     let proof: AdminProof?
+    /// 4.49.0, a website page read by an administrator: whether it was drawn with their powers
+    /// (`as_admin`), and whether it has more to show once they confirm it is them (`admin_parts`).
+    var asAdmin = false
+    var adminParts = false
 
     private static func forms(in blocks: [AdminBlock]) -> [AdminForm] {
         blocks.flatMap { block -> [AdminForm] in
@@ -335,8 +352,15 @@ func parseAdminLink(_ o: [String: Any]) -> AdminLink? {
     let section = AdminJSON.str(o, "section")
     let url = AdminJSON.str(o, "url")
     if section == nil && url == nil { return nil }
-    return AdminLink(label: label, section: section, query: AdminJSON.stringMap(o["query"]), anchor: AdminJSON.str(o, "anchor"),
-                     url: url, external: AdminJSON.bool(o, "external") || section == nil)
+    var link = AdminLink(label: label, section: section, query: AdminJSON.stringMap(o["query"]), anchor: AdminJSON.str(o, "anchor"),
+                         url: url, external: AdminJSON.bool(o, "external") || section == nil)
+    // 4.49.0: where a link on a website page leads (PageRules.target).
+    link.toAdmin = AdminJSON.str(o, "family") == "admin"
+    if let native = AdminJSON.str(o, "native"), let id = AdminJSON.int(o, "id"), id > 0 {
+        link.native = native
+        link.nativeId = id
+    }
+    return link
 }
 
 func parseAdminMessages(_ value: Any?) -> [AdminMessage] {
@@ -360,9 +384,12 @@ struct AdminParser {
     static let displayTypes: Set<String> = ["heading", "note", "link", "table", "form"]
 
     private var shared: Set<String> = []
+    /// 4.49.0: the page was drawn with an administrator's powers; each of its forms carries it.
+    private var asAdmin = false
 
     /// `blocks`: the page's blocks as the server sent them.
-    init(blocks: Any?) {
+    init(blocks: Any?, asAdmin: Bool = false) {
+        self.asAdmin = asAdmin
         var counts: [String: Int] = [:]
         AdminParser.countFieldIds(AdminJSON.objects(blocks), inForm: false, into: &counts)
         shared = Set(counts.filter { $0.value > 1 }.keys)
@@ -436,7 +463,8 @@ struct AdminParser {
                          query: AdminJSON.stringMap(o["query"]), hidden: AdminJSON.object(o["hidden"]) ?? [:],
                          items: items(o["fields"], inForm: true, path: id, formId: id),
                          actions: AdminJSON.objects(o["actions"]).compactMap(parseAdminAction),
-                         websiteOnly: AdminJSON.bool(o, "website_only"), url: AdminJSON.str(o, "url"), hasFile: AdminJSON.bool(o, "has_file"))
+                         websiteOnly: AdminJSON.bool(o, "website_only"), url: AdminJSON.str(o, "url"), hasFile: AdminJSON.bool(o, "has_file"),
+                         toAdmin: AdminJSON.str(o, "family") == "admin", drawnAsAdmin: asAdmin)
     }
 
     func table(_ o: [String: Any], path: String) -> AdminTable {
@@ -489,11 +517,13 @@ struct AdminParser {
 /// The answer to admin_section, or the page a save drew in its own answer (`fallbackSection`
 /// and `fallbackQuery`: where it was asked).
 func parseAdminPage(_ reply: [String: Any], fallbackSection: String = "", fallbackQuery: [String: String] = [:]) -> AdminPage {
-    let parser = AdminParser(blocks: reply["blocks"])
+    let asAdmin = AdminJSON.bool(reply, "as_admin")
+    let parser = AdminParser(blocks: reply["blocks"], asAdmin: asAdmin)
     return AdminPage(section: AdminJSON.str(reply, "section") ?? fallbackSection,
                      query: reply["query"] != nil ? AdminJSON.stringMap(reply["query"]) : fallbackQuery,
                      title: AdminJSON.str(reply, "title") ?? "", messages: parseAdminMessages(reply["messages"]),
-                     blocks: parser.items(reply["blocks"], inForm: false, path: ""), proof: parseAdminProof(reply["proof"]))
+                     blocks: parser.items(reply["blocks"], inForm: false, path: ""), proof: parseAdminProof(reply["proof"]),
+                     asAdmin: asAdmin, adminParts: AdminJSON.bool(reply, "admin_parts"))
 }
 
 // MARK: - What is sent
@@ -517,11 +547,21 @@ struct AdminNext: Equatable {
     let section: String
     let query: [String: String]
     let anchor: String?
+    /// 4.49.0, after a website page's save: the page went to an administration section.
+    var toAdmin = false
 }
 
 func parseAdminNext(_ value: Any?) -> AdminNext? {
     guard let o = AdminJSON.object(value), let section = AdminJSON.str(o, "section") else { return nil }
-    return AdminNext(section: section, query: AdminJSON.stringMap(o["query"]), anchor: AdminJSON.str(o, "anchor"))
+    return AdminNext(section: section, query: AdminJSON.stringMap(o["query"]), anchor: AdminJSON.str(o, "anchor"),
+                     toAdmin: AdminJSON.str(o, "family") == "admin")
+}
+
+/// 4.49.0: a file a website page answered with (a spreadsheet, a ZIP, a PDF, a page to print):
+/// its name, as the server's Content-Disposition gave it, and where it is while it is offered.
+struct AdminFileAnswer: Equatable {
+    let name: String
+    let url: URL
 }
 
 /// One administration request's answer. `status` 0 with `network`: no answer came.
@@ -531,6 +571,11 @@ struct AdminAnswer {
     var network = false
     /// The sentence to show for a refusal: the server's `error`, or why no answer came.
     var message = ""
+    /// 4.49.0: the answer was a file (a website page's download), kept where it is offered from.
+    var file: AdminFileAnswer? = nil
+    /// 4.49.0: the answer was a file that could not be kept on this device (`message` says
+    /// why). What the page did to send it is done; there is nothing to open.
+    var fileLost = false
 
     var ok: Bool { (200...299).contains(status) && AdminJSON.bool(reply, "ok") }
     var proof: AdminProof? { parseAdminProof(reply["proof"]) }
@@ -758,12 +803,26 @@ enum AdminRules {
     static func filterQuery(_ form: AdminForm, action: AdminAction?, entered: [String: AdminEntry]) -> [String: String] {
         var q = form.query
         for (k, v) in form.hidden { if let s = v as? String { q[k] = s } }
-        for f in form.fields where f.sent && !f.isSecret && !f.isFile && !f.multiple {
+        for f in form.fields where f.sent && !f.isSecret && !f.isFile {
+            if f.multiple {
+                // 4.49.0: a group of ticked boxes (a custom report's columns) is one text in the
+                // query: each item followed by `listSeparator` (so one item alone still reads as
+                // a list: "city" + separator); the server splits it for the page and sends it
+                // back the same way, so reading the page again keeps the choice. With nothing
+                // ticked the name is left out (also when the query read before held one).
+                let chosen = (f.readOnly ? f.values : picked(f, entered)).filter { !$0.isEmpty }
+                if chosen.isEmpty { q.removeValue(forKey: f.name) } else { q[f.name] = chosen.map { $0 + listSeparator }.joined() }
+                continue
+            }
             if f.type == "toggle" { if ticked(f, entered) { q[f.name] = f.onValue } } else { q[f.name] = text(f, entered) }
         }
         if let name = action?.name { q[name] = action?.value ?? "" }
         return q
     }
+
+    /// 4.49.0: what ends each item of a list in a page's query: U+001F, the unit separator
+    /// (no value a person can choose holds it).
+    static let listSeparator = "\u{1F}"
 
     /// `entered` without anything typed in `fields`' secret and file fields (after a save returns: never kept).
     static func withoutSecrets(_ fields: [AdminField], _ entered: [String: AdminEntry]) -> [String: AdminEntry] {
@@ -925,7 +984,10 @@ enum AdminRules {
         if answer.ok {
             let next = parseAdminNext(r["next"])
             let page = next == nil && r["blocks"] != nil ? parseAdminPage(r, fallbackSection: section, fallbackQuery: query) : nil
-            return .saved(message: AdminJSON.str(r, "message") ?? "Done.", next: next, page: page, proof: proof)
+            // 4.49.0: a website page may answer with an EMPTY message: then the app says nothing
+            // of its own (the page it drew, or the page it went to, is what happened).
+            let said = (r["message"] as? String) == "" ? "" : (AdminJSON.str(r, "message") ?? "Done.")
+            return .saved(message: said, next: next, page: page, proof: proof)
         }
         if answer.status == 401 { return .signedOut(message: answer.message + signedOutNote) }
         if answer.proofRequired { return .needsProof(message: answer.message, proof: proof) }
@@ -1582,5 +1644,224 @@ struct AdminLockedResults: Equatable {
         case .notice(let text), .failure(let text):
             return .failure(text + " " + AdminUpdateRules.notReadAgain + " " + readFailure)
         }
+    }
+}
+
+// MARK: - Website pages in the apps (4.49.0)
+
+/// 4.49.0: the two families of pages the server describes and the one screen draws: the
+/// administration sections (admin_section / admin_save, keyed by `section`) and the rest of the
+/// website's pages (page_read / page_save, keyed by `page`).
+enum AdminFamily: String, Hashable {
+    case admin, page
+
+    /// The administration screens' own sentences say "section"; on a website page the same
+    /// sentence says "page", as the server's own messages do.
+    func said(_ sentence: String) -> String {
+        self == .admin ? sentence : sentence.replacingOccurrences(of: "section", with: "page")
+    }
+}
+
+/// One page of the list `pages` answers with.
+struct WebsitePageEntry: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let summary: String
+    let group: String
+    /// An administrator page: reading it needs no proof, every save does.
+    let admin: Bool
+}
+
+struct WebsitePageGroup: Identifiable, Equatable {
+    let title: String
+    let pages: [WebsitePageEntry]
+    var id: String { title }
+}
+
+/// 4.49.0: website pages in the apps (inc/api_pages.php): what is asked, what is sent, where a
+/// link leads, what a file answer is called, and the words the screens use. Foundation only, as
+/// the rest of this file; the Android app's rules are the same.
+enum PageRules {
+    /// The three actions, sent as the administration actions are: once, never queued, never
+    /// kept, with the proof id in its header when one is held.
+    static let actions: Set<String> = ["pages", "page_read", "page_save"]
+
+    static let menuTitle = "Reports, billing and more"
+    static let menuHint = "Website pages in the app"
+    static let noPages = "No more pages are available to your account."
+    /// The groups in the order the list shows them; a group a later server adds follows them.
+    static let groupOrder = ["Billing", "Reports", "Libraries", "Equipment", "Scheduling", "People", "Administration"]
+
+    /// A report, an export or an AI draft can take a while to start answering (seconds).
+    static let wait: TimeInterval = 180
+
+    static func parsePages(_ reply: [String: Any]) -> [WebsitePageEntry] {
+        var seen = Set<String>()
+        return AdminJSON.objects(reply["pages"]).compactMap { p in
+            guard let id = AdminJSON.str(p, "id"), seen.insert(id).inserted else { return nil }
+            return WebsitePageEntry(id: id, title: AdminJSON.str(p, "title") ?? id, summary: AdminJSON.str(p, "summary") ?? "",
+                                    group: AdminJSON.str(p, "group") ?? "", admin: AdminJSON.bool(p, "admin"))
+        }
+    }
+
+    /// The pages under their group headings: the groups in `groupOrder`, the pages of a group in
+    /// the server's order.
+    static func groups(_ pages: [WebsitePageEntry]) -> [WebsitePageGroup] {
+        var order = groupOrder
+        for p in pages where !order.contains(p.group) { order.append(p.group) }
+        return order.compactMap { g in
+            let own = pages.filter { $0.group == g }
+            return own.isEmpty ? nil : WebsitePageGroup(title: g, pages: own)
+        }
+    }
+
+    /// The page_read request: the page, its own query, and the one part asked for (a heading's anchor).
+    static func readBody(page: String, query: [String: String], part: String? = nil) -> [String: Any] {
+        var body: [String: Any] = ["page": page]
+        if !query.isEmpty { body["query"] = query }
+        if let part, !part.isEmpty { body["part"] = part }
+        return body
+    }
+
+    /// The page_save request, from the form as admin_save would send it (AdminRules.saveBody):
+    /// `page` in place of `section`, and `as_admin` when the form was drawn with an
+    /// administrator's powers.
+    static func saveBody(_ adminBody: [String: Any], asAdmin: Bool) -> [String: Any] {
+        var body = adminBody
+        body["page"] = body.removeValue(forKey: "section")
+        if asAdmin { body["as_admin"] = true }
+        return body
+    }
+
+    /// Whether an answer is a file: it says so in its Content-Disposition header and is not
+    /// JSON. Decided before anything is read as JSON.
+    static func isFile(status: Int, disposition: String?, contentType: String?) -> Bool {
+        guard (200...299).contains(status), let disposition, !disposition.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        return !(contentType ?? "").lowercased().contains("json")
+    }
+
+    /// The file's name from the Content-Disposition header (`filename*=UTF-8''…` first, then
+    /// `filename="…"`), as a plain name: no folder, never empty.
+    static func fileName(disposition: String?) -> String {
+        var found = ""
+        for part in (disposition ?? "").split(separator: ";").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            let lower = part.lowercased()
+            if lower.hasPrefix("filename*=") {
+                let value = String(part.dropFirst(10))
+                if let mark = value.range(of: "''"), let decoded = String(value[mark.upperBound...]).removingPercentEncoding, !decoded.isEmpty {
+                    found = decoded
+                    break
+                }
+            } else if lower.hasPrefix("filename="), found.isEmpty {
+                found = String(part.dropFirst(9)).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+            }
+        }
+        return plainName(found)
+    }
+
+    /// A name that is only a name: what follows the last slash, without control characters, at
+    /// most 120 characters; "download" when nothing is left.
+    static func plainName(_ raw: String) -> String {
+        let last = raw.split(whereSeparator: { $0 == "/" || $0 == "\\" || $0 == ":" }).last.map(String.init) ?? ""
+        let clean = String(String.UnicodeScalarView(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
+            .trimmingCharacters(in: .whitespaces)
+        if clean.isEmpty || clean == "." || clean == ".." { return "download" }
+        return String(clean.prefix(120))
+    }
+
+    /// Said once when a file has arrived.
+    static func downloaded(_ name: String) -> String { "Downloaded \(name)." }
+    static let fileNotKept = "The server sent a file, but it could not be saved on this device to open. Free some space, then ask for it again."
+    static let fileCutShort = "The connection was lost while the file was arriving, so it was not kept. Ask for it again."
+    static let lockedMeanwhile = "The app locked before the page arrived, so it was not opened. Choose it again."
+    static let fileOnlyAgain = "Download it again"
+
+    /// Only the part of a page under the heading with `anchor`, to the next heading of the same
+    /// or a higher level (as the server's `part`): a save's answer draws the whole page, and a
+    /// screen opened for one part keeps showing that part. A part the page does not have: all of it.
+    static func part(_ page: AdminPage, anchor: String?) -> AdminPage {
+        guard let anchor, !anchor.isEmpty else { return page }
+        var out: [AdminBlock] = []
+        var level: Int?
+        for block in page.blocks {
+            var headingLevel: Int?
+            var headingAnchor: String?
+            if case .heading(let l, _, let a) = block.item { headingLevel = l; headingAnchor = a }
+            if let within = level {
+                if let l = headingLevel, l <= within { break }
+                out.append(block)
+            } else if headingLevel != nil, headingAnchor == anchor {
+                level = headingLevel
+                out.append(block)
+            }
+        }
+        if out.isEmpty { return page }
+        return AdminPage(section: page.section, query: page.query, title: page.title, messages: page.messages, blocks: out,
+                         proof: page.proof, asAdmin: page.asAdmin, adminParts: page.adminParts)
+    }
+
+    /// An administrator who has not just confirmed it is them sees a page as other staff do.
+    static let confirmParts = "Confirm it is you to see the administrator parts of this page"
+    static let partsShown = "Confirmed. The administrator parts of this page are shown now."
+    static let partsNotShown = "The server did not show the administrator parts of this page. Try confirming again, or use the website."
+    static func partsWhy(proof: AdminProof?, device: String) -> String {
+        let code = proof?.codeKind == "email" ? "the 6-digit code that is emailed to you" : "the 6-digit code from your authenticator app"
+        return "Parts of this page are shown only to an administrator who has just confirmed who they are. Enter your account password, then \(code). It lasts \(proof?.lastsMinutes ?? 10) minutes, on this \(device) only. Confirming changes nothing by itself."
+    }
+
+    /// Where a link on a website page leads.
+    enum Target: Equatable {
+        /// Another website page: read with page_read (a file it answers with is offered in place).
+        case page(id: String, query: [String: String], anchor: String?)
+        /// An administration section: the administration screens (admin_section / admin_save).
+        case admin(section: String, query: [String: String], anchor: String?)
+        /// The app's own client or track screen.
+        case client(Int)
+        case track(Int)
+        /// A track for someone who may not open the app's track screen: the website's page.
+        case trackWebsite(Int)
+        /// A website address: opened as the administration screens open one.
+        case url(String)
+    }
+
+    /// `mayOpenRecords`: the person may open the app's own client and track screens (the
+    /// clients permission). Without it a client opens as the website's page, a track on the website.
+    static func target(_ link: AdminLink, mayOpenRecords: Bool) -> Target? {
+        if let native = link.native, let id = link.nativeId, id > 0 {
+            if native == "client" { return mayOpenRecords ? .client(id) : .page(id: "client", query: ["id": String(id)], anchor: nil) }
+            if native == "track" { return mayOpenRecords ? .track(id) : .trackWebsite(id) }
+        }
+        if let section = link.section {
+            return link.toAdmin ? .admin(section: section, query: link.query, anchor: link.anchor)
+                : .page(id: section, query: link.query, anchor: link.anchor)
+        }
+        return link.url.map { .url($0) }
+    }
+
+    /// The website's page for a track (its address under the site's own address).
+    static func trackPath(_ id: Int) -> String { "track.php?id=\(id)" }
+
+    // The label scanner (iPhone and Android).
+    static let scanButton = "Scan an equipment label"
+    static let scanTitle = "Scan an equipment label"
+    static let scanHelp = "Point the camera at the QR code on the item's label. The item opens as soon as the label is read."
+    static let scanRead = "Label read: opening the item."
+    static let scanNotALabel = "That code is not one of this system's equipment labels. Point the camera at the QR code printed on the item's label."
+    static let scanNoCamera = "The app may not use the camera, so it cannot read a label. Allow the camera for this app in Settings, or open the Equipment page and choose the item there."
+    static let scanNotSupported = "This device cannot read a label with its camera. Open the Equipment page and choose the item there."
+    static let equipmentPageInstead = "Open the Equipment page instead"
+
+    /// The item an equipment label names: the label's code is the address of the website's
+    /// equipment page with `scan=<number>`. Only that number is taken from the code: the
+    /// address is never opened and nothing else of it is used (labels are printed by the
+    /// organisation's own site, whatever its address was then).
+    static func scanId(_ code: String) -> Int? {
+        guard let parts = URLComponents(string: code.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              parts.path.hasSuffix("/equipment.php") else { return nil }
+        let values = (parts.queryItems ?? []).filter { $0.name == "scan" }.compactMap(\.value)
+        guard values.count == 1, let value = values.first, !value.isEmpty, value.utf8.count <= 9,
+              value.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let id = Int(value), id > 0 else { return nil }
+        return id
     }
 }

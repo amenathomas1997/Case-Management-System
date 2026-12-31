@@ -83,11 +83,12 @@ if ($asking) {
     $safeQuestion = $san($question);
     // Snapshot dates are YYYY-MM-DD (redaction leaves that shape alone), and the
     // model needs today's date to answer "in the last month" questions.
-    $res = ai_run('ask',
+    // 4.49.0: never he or she (ai_run_neutral(), the document rule; its "the client" is the token here).
+    $res = ai_run_neutral('ask',
         ai_system_base() . ' You answer questions about a caseload from the data snapshot provided. Refer to clients only by their token '
             . '(e.g. C12) exactly as given — never invent names. Answer only from the snapshot; if the data does not contain the answer, say so. '
-            . 'When listing clients, use their tokens, one client per line. Be concise.' . ai_plain_text_rule(),
-        "Today's date: " . date('Y-m-d') . "\nQuestion: {$safeQuestion}\n\nCaseload snapshot:\n{$ctx}", 1200, null, (int)$user['id']);
+            . 'When listing clients, use their tokens, one client per line. Be concise.' . ai_plain_text_rule() . ' Where the next rule says to call a person "the client", use that client\'s token.',
+        "Today's date: " . date('Y-m-d') . "\nQuestion: {$safeQuestion}\n\nCaseload snapshot:\n{$ctx}", 1200, null, (int)$user['id'], true);
     audit($user['id'], 'ai.ask', 'user', (int)$user['id'], 'caseload question (client names tokenized)');
     if ($res['ok']) {
         // Substitute tokens back to real names for display (provider never saw them).
@@ -95,7 +96,7 @@ if ($asking) {
         // Stopped at the length limit: a list may end part-way, with clients missing.
         $cutOff = !empty($res['truncated']);
         if ($cutOff) flash('The answer below is incomplete: the AI stopped before finishing it, so anything after the last line is missing. Narrow the question (for example to one goal or status) and ask again.', 'error');
-        else flash('The answer is ready below, under the heading "Answer".');
+        else flash('The answer is ready below, under the heading "Answer".' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
     } else { flash($res['error'], 'error'); }
 }
 

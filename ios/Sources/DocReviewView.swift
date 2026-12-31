@@ -10,7 +10,10 @@ struct DocReviewItem: Decodable, Identifiable {
     let subject: String
     let flaggedFor: String
     let createdAt: String
-    private enum CodingKeys: String, CodingKey { case clientId, clientName, noteId, subject, flaggedFor, createdAt }
+    /// 4.49.0: the note's text as it stood when the list was read, sent back with a review so a
+    /// note edited meanwhile is not reviewed unread; "" from an older server, which offers no review.
+    let fingerprint: String
+    private enum CodingKeys: String, CodingKey { case clientId, clientName, noteId, subject, flaggedFor, createdAt, fingerprint }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         noteId = try c.decode(Int.self, forKey: .noteId)
@@ -19,6 +22,7 @@ struct DocReviewItem: Decodable, Identifiable {
         subject = (try? c.decode(String.self, forKey: .subject)) ?? ""
         flaggedFor = (try? c.decode(String.self, forKey: .flaggedFor)) ?? ""
         createdAt = (try? c.decode(String.self, forKey: .createdAt)) ?? ""
+        fingerprint = (try? c.decode(String.self, forKey: .fingerprint)) ?? ""
     }
 }
 
@@ -40,16 +44,45 @@ struct DocReviewView: View {
     @State private var error: String?
     /// The note being opened: its client's record, with VoiceOver put on the note.
     @State private var opening: DocReviewItem?
+    /// 4.49.0: the note whose review is being recorded ("Record why this note is acceptable"),
+    /// the server's sentence once it is, and where the note was in the list.
+    @State private var acking: DocReviewItem?
+    @State private var ackResult: String?
+    @State private var ackGone: String?
+    @State private var ackIndex = 0
+    @State private var confirmation: String?
+    /// After a review takes its note off the list, VoiceOver is put on the note that took its
+    /// place (-1: the empty text).
+    @AccessibilityFocusState private var focused: Int?
+
+    /// 4.49.0: a review can be recorded with client access, on a server that sends the fingerprint.
+    private func canAck(_ item: DocReviewItem) -> Bool {
+        api.can("clients") && api.serverAtLeast(4, 49) && !item.fingerprint.isEmpty
+    }
 
     var body: some View {
         // 4.44.0: on the Mac a note opens on Return or VO-Space, not when arrowed onto, and on
         // the section's path, so Go › Back (Command-[) comes back here.
         OpeningList(DocReviewRoute.self) {
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
+            if let confirmation {
+                Text(confirmation).font(.callout.weight(.medium)).foregroundStyle(Color.brandTeal)
+            }
             if loaded {
-                if items.isEmpty { Text("No notes are flagged for review.").foregroundStyle(Color.secondaryText) }
+                if items.isEmpty {
+                    Text("No notes are flagged for review.").foregroundStyle(Color.secondaryText)
+                        .accessibilityFocused($focused, equals: -1)
+                }
                 Section {
-                    ScopedForEach("note", items) { item in row(item) }
+                    ScopedForEach("note", items) { item in
+                        row(item).accessibilityFocused($focused, equals: item.noteId)
+                        // 4.49.0: the website's "Record review", a button after the note's own item.
+                        if canAck(item) {
+                            CaseworkRowButton(visible: CaseworkWords.ackButton,
+                                              name: "\(CaseworkWords.ackButton): \(item.clientName), \(item.subject)",
+                                              systemImage: "checkmark.seal") { acking = item }
+                        }
+                    }
                 } header: {
                     Text("Flagged notes (\(items.count))").font(.headline).foregroundStyle(.primary).textCase(nil)
                         .accessibilityAddTraits(.isHeader)
@@ -72,8 +105,44 @@ struct DocReviewView: View {
             }
         }
         #endif
+        .sheet(item: $acking, onDismiss: afterAck) { item in
+            DocReviewAckSheet(item: item, reload: { await reloaded(item.noteId) },
+                              onDone: { message in
+                                  ackIndex = items.firstIndex { $0.noteId == item.noteId } ?? 0
+                                  ackResult = message
+                              },
+                              onGone: { message in ackGone = message })
+        }
         .screenRefreshable { await load() }
         .task { await load() }
+    }
+
+    /// 4.49.0: the list read again for the review form after the server said the note was edited
+    /// (409, stale): the note as it now is, or nil when it is no longer flagged.
+    private func reloaded(_ noteId: Int) async -> DocReviewItem? {
+        await load()
+        return items.first { $0.noteId == noteId && !$0.fingerprint.isEmpty }
+    }
+
+    /// 4.49.0: the review form closed. Recorded: the list is read again, VoiceOver is put on the
+    /// note that took the reviewed one's place, and the server's sentence is said once, after it.
+    /// The note left the list while the form was open: the server's sentence is the error summary.
+    private func afterAck() {
+        if let gone = ackGone {
+            ackGone = nil
+            showFormError(gone, in: &error)
+            return
+        }
+        guard let message = ackResult else { return }
+        ackResult = nil
+        let index = ackIndex
+        Task { @MainActor in
+            await load()
+            confirmation = message
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            focused = items.isEmpty ? -1 : items[min(index, items.count - 1)].noteId
+            A11y.announce(message, queued: true)
+        }
     }
 
     #if os(macOS)

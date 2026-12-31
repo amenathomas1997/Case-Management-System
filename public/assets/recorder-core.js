@@ -217,6 +217,30 @@
   const PAUSED_TOO_LONG_WORDS = 'The recording was paused for 30 minutes, so it was stopped. What was recorded is kept in this browser.';
   const NOTICE_MISSED_WORDS = 'The notice was not spoken. Say it yourself.';
 
+  /**
+   * 4.49.0: the call's sound watch, the Mac app's rule: once sound has come from the call, none for
+   * 60 seconds of recording time is said once. Sound clears it, and after that it can be said again.
+   * watch: {heard, quietMs, warned} from the last check; heardNow: sound in this look; ms: the
+   * recording time this check stands for (5 seconds at most, as the microphone watch).
+   * Returns {watch, warn: say it now, back: it was said and sound has come again}. Before any sound
+   * has come the page's own first-minute message applies, and this says nothing.
+   */
+  const CALL_SILENT_MS = 60000;
+  function callWatch(watch, heardNow, ms) {
+    const was = watch || { heard: false, quietMs: 0, warned: false };
+    if (heardNow) return { watch: { heard: true, quietMs: 0, warned: false }, warn: false, back: was.warned };
+    if (!was.heard) return { watch: was, warn: false, back: false };
+    const quietMs = was.quietMs + Math.max(0, Math.min(5000, ms));
+    const warn = !was.warned && quietMs >= CALL_SILENT_MS;
+    return { watch: { heard: true, quietMs: quietMs, warned: was.warned || warn }, warn: warn, back: false };
+  }
+  // The Mac app's sentences; its button is Try again, this page's is Choose the call's sound again.
+  const CALL_STOPPED_WORDS = 'Call sound stopped being recorded: nothing has come from the call for a minute. If the call is still going, choose Choose the call\'s sound again.';
+  const CALL_BACK_WORDS = 'Call sound is being recorded again.';
+  // 4.49.0: a recorder that ended by itself (the apps' sentence for a recording that stopped by itself).
+  const STOPPED_ITSELF_WORDS = 'The recording stopped because of a problem with the microphone. What was recorded is kept.';
+  const CALL_STOPPED_ITSELF_WORDS = 'The call\'s sound is no longer being recorded, because its recording stopped by itself. Your microphone is still being recorded. To record the call again, choose Choose the call\'s sound again.';
+
   /** The names of the locks a tab holds while it records, or turns into text, one recording. */
   function recordLock(id) { return 'cms-recording:' + id; }
   function textLock(id) { return 'cms-recording-text:' + id; }
@@ -247,6 +271,6 @@
   }
 
   return { browserAllowed, tickTime, SLEEP_GAP_MS, PAUSE_LIMIT_MS, peak, micWatch, MIC_SILENT_PEAK, MIC_SILENT_MS, MIC_SILENT_WORDS, MIC_MUTED_WORDS, SLEPT_WORDS,
-    PAUSED_TOO_LONG_WORDS, NOTICE_MISSED_WORDS, recordLock, textLock, isRunning, ALIVE_MS, roomSeconds, ROOM_WARN_SECONDS, microphones,
+    PAUSED_TOO_LONG_WORDS, NOTICE_MISSED_WORDS, callWatch, CALL_SILENT_MS, CALL_STOPPED_WORDS, CALL_BACK_WORDS, STOPPED_ITSELF_WORDS, CALL_STOPPED_ITSELF_WORDS, recordLock, textLock, isRunning, ALIVE_MS, roomSeconds, ROOM_WARN_SECONDS, microphones,
      durationWords, expired, expiresAtMs, hasSound, mixDown, cleanPieces, transcript, splitParts, setupProblems, startLabel, textProgress, itemName, keptSeconds, unreadableWords, STRETCH_SECONDS };
 });

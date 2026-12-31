@@ -57,6 +57,11 @@ import org.casemanagement.app.Api
 import org.casemanagement.app.ApiException
 import org.casemanagement.app.BuildConfig
 import org.casemanagement.app.MicrosoftSignIn
+import org.casemanagement.app.PageAnswer
+import org.casemanagement.app.PageFamily
+import org.casemanagement.app.PageFile
+import org.casemanagement.app.PageRules
+import org.casemanagement.app.PageTarget
 import org.casemanagement.app.PendingSave
 import org.casemanagement.app.SaveOutcome
 import org.casemanagement.app.parseAdminPage
@@ -76,6 +81,11 @@ import java.time.LocalDate
  * unlocks; what was typed stays in memory meanwhile. A secret field starts empty, is sent only when
  * something is typed in it, and is emptied when its save returns. The proof's password is typed
  * each time and is gone when its request is sent.
+ *
+ * 4.49.0: the same screen draws a website page in the app (PageModel.kt): it is told the family of
+ * what it shows (an administration section, or a website page) and asks the family's own actions.
+ * Nothing here is copied for the second family. A website page may answer with a file: that never
+ * replaces the page; it is offered to another app as a client's downloaded document is.
  */
 
 /** Where a link to a section leads, handed to the next screen in memory (never in the route, which the system may keep). */
@@ -90,26 +100,48 @@ object AdminNav {
 
     /** Where this run's numbers start: from the clock's seconds, in steps of 100 (more links than one run opens in a second), within a whole number. */
     fun base(nowMs: Long): Int = ((nowMs / 1000) % 20_000_000L).toInt() * 100
-    private val waiting = LinkedHashMap<Int, Pair<Map<String, String>, String?>>()
 
-    @Synchronized fun put(query: Map<String, String>, anchor: String?): Int {
-        if (query.isEmpty() && anchor == null) return 0
+    /**
+     * What the next screen is handed: its query, the heading to move to and, 4.49.0, the one part of
+     * a website page to show ([part]) and the page itself when it was already read where its link was
+     * pressed ([page]).
+     */
+    class Handoff(val query: Map<String, String> = emptyMap(), val anchor: String? = null, val part: String? = null, val page: AdminPage? = null)
+
+    private val waiting = LinkedHashMap<Int, Handoff>()
+
+    @Synchronized fun put(h: Handoff): Int {
+        if (h.query.isEmpty() && h.anchor == null && h.part == null && h.page == null) return 0
         next++
-        waiting[next] = query to anchor
+        waiting[next] = h
         while (waiting.size > 40) waiting.remove(waiting.keys.first())
         return next
     }
 
-    @Synchronized fun get(key: Int): Pair<Map<String, String>, String?> = waiting[key] ?: (emptyMap<String, String>() to null)
+    /** What screen [key] was handed. A page read ahead is given once, then let go (it is the screen's from then on). */
+    @Synchronized fun take(key: Int): Handoff {
+        val h = waiting[key] ?: return Handoff()
+        if (h.page != null) waiting[key] = Handoff(h.query, h.anchor, h.part)
+        return h
+    }
 
-    /** The route of a section's screen; Software update has a screen of its own. */
-    fun route(section: String, query: Map<String, String> = emptyMap(), anchor: String? = null): String =
-        if (section == "update") "adminUpdate" else "adminSection/" + android.net.Uri.encode(section) + "?k=" + put(query, anchor)
+    /**
+     * The route of a section's screen; Software update has a screen of its own. 4.49.0: [family]
+     * PAGE is a website page's screen (the same screen, told its family by its route).
+     */
+    fun route(section: String, query: Map<String, String> = emptyMap(), anchor: String? = null,
+              family: PageFamily = PageFamily.ADMIN, part: String? = null, page: AdminPage? = null): String = when {
+        family == PageFamily.PAGE -> "page/" + android.net.Uri.encode(section) + "?k=" + put(Handoff(query, anchor, part, page))
+        section == "update" -> "adminUpdate"
+        else -> "adminSection/" + android.net.Uri.encode(section) + "?k=" + put(Handoff(query, anchor))
+    }
 }
 
 const val ADMIN_FORM_WHAT = "what you typed in this administration section"
 const val ADMIN_WAIT = "Please wait…"
 const val ADMIN_LOADING = "Loading this section…"
+/** 4.49.0: [ADMIN_LOADING] in the family's own word. */
+fun adminLoading(family: PageFamily): String = if (family == PageFamily.ADMIN) ADMIN_LOADING else "Loading this ${family.noun}…"
 const val SECRETS_CLEARED = "Secret fields were emptied: type them again before saving."
 
 /* ---------- The proof of identity ---------- */
@@ -421,8 +453,24 @@ fun openAdminUrl(api: Api, context: android.content.Context, url: String): Strin
 /** One section's screen, in memory only (see the note at the top of this file). */
 class AdminSectionModel : ViewModel() {
     var started = false
+    /** 4.49.0: what kind of page this screen shows now: an administration section, or a website page. */
+    var family by mutableStateOf(PageFamily.ADMIN)
     var section by mutableStateOf("")
     var query by mutableStateOf<Map<String, String>>(emptyMap())
+    /** 4.49.0: the one part of a website page this screen shows (a heading's anchor), or null for all of it. */
+    var part: String? = null
+    /** 4.49.0: a file a page answered with: the screen offers it to another app, once. It never replaces the page. */
+    var downloaded by mutableStateOf<PageFile?>(null)
+    /** 4.49.0: a file came where no page is shown (a page opened by itself answered with a file): nothing more is loading. */
+    var onlyFile by mutableStateOf<String?>(null)
+    /** 4.49.0: the read now under way follows "Confirm it is you to see the administrator parts of this page". */
+    private var partsAsked = false
+    /** 4.49.0: the link being read from this screen (its answer may be a file). */
+    var fetching by mutableStateOf<AdminLink?>(null)
+    /** 4.49.0: a page a link led to, read here: the screen opens it as a new screen (with the heading to move to). */
+    var arrived by mutableStateOf<Triple<PageTarget, String?, AdminPage>?>(null)
+    /** 4.49.0: a save went to a record the app has its own screen for: the screen opens it. */
+    var opens by mutableStateOf<AdminLink?>(null)
     var page by mutableStateOf<AdminPage?>(null)
     var loading by mutableStateOf(false)
     var loadError by mutableStateOf<String?>(null)
@@ -466,35 +514,128 @@ class AdminSectionModel : ViewModel() {
 
     fun busyKey(form: AdminForm, action: AdminAction): String = form.id + "/" + action.label
 
-    /** Reads the section. [keepNotice]: a save's confirmation stays; [anchor]: the heading to move to. */
-    fun load(api: Api, keepNotice: Boolean = false, anchor: String? = null) {
+    /**
+     * 4.49.0: one read or save, by family: an administration section's action ([Api.admin]), or a
+     * website page's ([Api.page]), whose answer may be a file.
+     */
+    private suspend fun ask(api: Api, f: PageFamily, action: String, body: JSONObject, waitMs: Int): PageAnswer =
+        if (f == PageFamily.ADMIN) PageAnswer(api.admin(action, body = body, waitMs = waitMs)) else api.page(action, body, waitMs)
+
+    /**
+     * Reads the section. [keepNotice]: a save's confirmation stays; [anchor]: the heading to move to.
+     * 4.49.0: [to]: where to read instead (a filter's values, where a save went). It becomes this
+     * screen's place only once its page has come: a file answer, or none, leaves this page as it is.
+     */
+    fun load(api: Api, keepNotice: Boolean = false, anchor: String? = null, to: PageTarget? = null) {
         if (loading) return
         loading = true; loadError = null
         pendingAnchor = anchor
-        val s = section
-        val q = query
+        val t = to ?: PageTarget(family, section, query, part)
         // 4.45.0: "Finished loading" follows only a first read (nothing was shown), never a read again after a save.
         val first = page == null
         val began = android.os.SystemClock.uptimeMillis()
         api.scope.launch {
             try {
-                val body = JSONObject().put("section", s)
-                if (q.isNotEmpty()) body.put("query", JSONObject().also { o -> q.forEach { (k, v) -> o.put(k, v) } })
-                val p = parseAdminPage(api.admin("admin_section", body = body), s, q)
-                page = p
-                noteProof(p.proof)
-                focusAnchor = anchor?.takeIf { it in p.anchors }
-                if (!keepNotice) notice = p.messages.filter { it.type != "error" }.joinToString(" ") { it.text }.ifEmpty { null }
-                arrival = p.messages.filter { it.type == "error" }.joinToString(" ") { it.text }.ifEmpty { null }
-                loads++
-                if (LoadWords.saysFinished(first, android.os.SystemClock.uptimeMillis() - began >= SLOW_LOAD_MS, ok = true)) slowLoads++
+                val answer = ask(api, t.family, t.family.read, AdminRules.readBody(t), AdminRules.WAIT_MS)
+                val file = answer.file
+                if (file != null) {
+                    // 4.49.0: the page read again after the proof for its administrator parts IS a file (the client's ZIP):
+                    // the sentence that asked for the proof goes, and the screen is the one of a page that was only a file
+                    // ("Downloaded NAME." said once, and "Download it again: NAME").
+                    if (PageRules.fileReplacesPage(partsAsked, page)) page = null
+                    fileCame(file)
+                } else {
+                    show(t, parseAdminPage(answer.reply, t.section, t.query, t.family), keepNotice, anchor)
+                    // 4.49.0: read again after the proof for the administrator parts: said once whether they are shown now.
+                    if (partsAsked) { if (page?.asAdmin == true) notice = PageRules.PARTS_SHOWN else fail(null, PageRules.PARTS_NOT_SHOWN) }
+                    if (LoadWords.saysFinished(first, android.os.SystemClock.uptimeMillis() - began >= SLOW_LOAD_MS, ok = true)) slowLoads++
+                }
             } catch (e: ApiException) {
-                loadError = e.message
+                readFailed(api, e)
                 // The permission may have been taken away: `me` is read again, so the entry goes if it was.
                 if (e.status == 403) launch { api.refreshMe() }
-            } finally { loading = false; pendingAnchor = null }
+            } finally { loading = false; pendingAnchor = null; partsAsked = false }
         }
     }
+
+    /** Shows [p], read from [t]: this screen is now at [t]. */
+    fun show(t: PageTarget, p: AdminPage, keepNotice: Boolean, anchor: String?) {
+        family = t.family; section = t.section; query = t.query; part = t.part
+        // 4.49.0: a screen opened for one part of a page shows only that part.
+        page = if (t.family == PageFamily.PAGE) p.onlyPart(t.part) else p
+        onlyFile = null
+        noteProof(p.proof)
+        focusAnchor = anchor?.takeIf { it in p.anchors }
+        if (!keepNotice) notice = p.messages.filter { it.type != "error" }.joinToString(" ") { it.text }.ifEmpty { null }
+        arrival = p.messages.filter { it.type == "error" }.joinToString(" ") { it.text }.ifEmpty { null }
+        loads++
+    }
+
+    /**
+     * 4.49.0: a page answered with a file. The page on screen stays as it is, with what was typed in
+     * it; the screen offers the file to another app, and "Downloaded NAME." is said once (the notice
+     * at the top, which is read as it appears).
+     */
+    private fun fileCame(f: PageFile) {
+        error = null; errorForm = null; errors = emptyMap()
+        focusAnchor = null
+        notice = PageRules.downloaded(f.name)
+        if (page == null) onlyFile = f.name
+        downloaded = f
+    }
+
+    /**
+     * A read did not work. With nothing shown yet the screen says so with "Try again"; with a page
+     * shown (a filter, a link, the read after a save) it is said at the top, and the page stays.
+     * 4.49.0: a step only the website can do offers its page there.
+     */
+    private fun readFailed(api: Api, e: ApiException) {
+        val site = e.reply?.takeIf { it.optBoolean("website_only") }
+        if (site != null) website = Triple(PageRules.WEBSITE_TITLE, e.message ?: AdminRules.WEBSITE_STEP, site.optString("url").ifEmpty { null })
+        if (page == null) loadError = e.message ?: PageRules.READ_FAILED
+        // (An error already at the top stays: "it is not known whether this was done" is not replaced by "No connection".)
+        else if (site == null && error == null) fail(null, e.message ?: PageRules.READ_FAILED)
+    }
+
+    /**
+     * 4.49.0: a link to a website page is read from the screen it is on, because its answer may be a
+     * file: a download then stays here, and a page opens as a new screen that is handed what was read
+     * (it is never read twice).
+     */
+    fun follow(api: Api, link: AdminLink) {
+        val to = link.section ?: return
+        if (busy != null || loading || fetching != null) return
+        error = null; errorForm = null; errors = emptyMap(); offerReload = false; notice = null
+        fetching = link
+        val t = PageTarget(link.family, to, link.query)
+        api.scope.launch {
+            try {
+                val answer = ask(api, t.family, t.family.read, AdminRules.readBody(t), AdminRules.DOWNLOAD_WAIT_MS)
+                val file = answer.file
+                if (file != null) fileCame(file) else arrived = Triple(t, link.anchor, parseAdminPage(answer.reply, t.section, t.query, t.family))
+            } catch (e: ApiException) {
+                readFailed(api, e)
+                if (e.status == 403) launch { api.refreshMe() }
+            } finally { fetching = null }
+        }
+    }
+
+    /**
+     * 4.49.0: "Confirm it is you to see the administrator parts of this page": the proof of
+     * identity, then the page is read again (now drawn with an administrator's powers). Nothing is
+     * sent or changed by it, and what was typed stays.
+     */
+    fun confirmAdminParts(api: Api) {
+        if (busy != null || loading || fetching != null) return
+        error = null; errorForm = null; errors = emptyMap(); notice = null
+        proofUi.ask(api, PageRules.adminPartsWhy(proof), proof,
+            proved = { np -> noteProof(np); if (!loading) { partsAsked = true; load(api) } },
+            cancelled = { notice = AdminRules.PROOF_CANCELLED },
+            refused = { message -> fail(null, message) })
+    }
+
+    /** A problem the screen found (a link no app can open): said at the top, where it takes focus. */
+    fun problem(message: String) = fail(null, message)
 
     /** The app locked: the server's answer is dropped (read again on unlock). What was typed stays in memory. */
     fun lock() {
@@ -517,7 +658,7 @@ class AdminSectionModel : ViewModel() {
 
     /** A button was pressed. [blocked]: a date or time box of its form holds text it could not read. */
     fun press(api: Api, form: AdminForm, action: AdminAction, blocked: String?) {
-        if (busy != null || loading || action.disabled) return
+        if (busy != null || loading || fetching != null || action.disabled) return
         error = null; errorForm = null; errors = emptyMap(); offerReload = false
         if (action.websiteOnly || form.websiteOnly) {
             website = Triple(action.label, action.reason ?: AdminRules.WEBSITE_STEP, action.url ?: form.url)
@@ -525,11 +666,11 @@ class AdminSectionModel : ViewModel() {
         }
         if (blocked != null) { fail(form, blocked); return }
         if (form.isFilter) {
-            // A filter: the section is read again with the form's values as its query.
-            if (form.section.isNotEmpty()) section = form.section
-            query = AdminRules.filterQuery(form, action, entered.toMap())
+            // A filter: the section is read again with the form's values as its query. 4.49.0: by the form's own
+            // family; and its answer may be a file (a report's download), which leaves this page and its filter as they are.
+            val to = form.section.ifEmpty { section }
             notice = null
-            load(api)
+            load(api, to = PageTarget(form.family, to, AdminRules.filterQuery(form, action, entered.toMap()), part.takeIf { to == section && form.family == family }))
             return
         }
         // A destructive step always asks first, in the server's words when it sent them.
@@ -540,7 +681,8 @@ class AdminSectionModel : ViewModel() {
     /** Builds the request from what is typed now, and sends it (after the proof of identity when the step needs one). */
     fun begin(api: Api, form: AdminForm, action: AdminAction) {
         if (busy != null) return
-        val p = PendingSave(form, action, AdminRules.saveBody(form, action, entered.toMap()))
+        // 4.49.0: a form of a website page drawn with an administrator's powers says so when it is sent back.
+        val p = PendingSave(form, action, AdminRules.saveBody(form, action, entered.toMap(), asAdmin = page?.asAdmin == true))
         if (AdminRules.askProofFirst(action, proof, proofAt, android.os.SystemClock.elapsedRealtime())) askProof(api, p, null)
         else send(api, p, p.body)
     }
@@ -562,13 +704,26 @@ class AdminSectionModel : ViewModel() {
     private fun send(api: Api, p: PendingSave, body: JSONObject) {
         val form = p.form
         busy = p.action?.let { busyKey(form, it) } ?: form.id
+        // 4.49.0: the last result leaves the top as this step starts, so its own result is read when it comes (the same words too).
+        notice = null
         api.scope.launch {
+            var file: PageFile? = null
             val out = try {
-                AdminRules.outcome(api.admin("admin_save", body = body, waitMs = AdminRules.saveWaitMs(form.section)), 200, false, "", section, query)
+                // The one place a save is sent from, by the form's family (admin_save, or page_save).
+                val answer = ask(api, form.family, form.family.save, body, AdminRules.saveWaitMs(form.section))
+                file = answer.file
+                AdminRules.outcome(answer.reply, 200, false, "", section, query, form.family)
             } catch (e: ApiException) {
-                AdminRules.outcome(e.reply, e.status, e.network, e.message ?: "The server did not accept it. Nothing was saved.", section, query)
+                AdminRules.outcome(e.reply, e.status, e.network, e.message ?: "The server did not accept it. Nothing was saved.", section, query, form.family)
             }
             busy = null
+            val came = file
+            if (came != null) {
+                // 4.49.0: the step answered with a file (a report as a PDF): the page and what is typed in it stay.
+                pending = null
+                fileCame(came)
+                return@launch
+            }
             when (out) {
                 is SaveOutcome.Saved -> {
                     pending = null
@@ -576,15 +731,23 @@ class AdminSectionModel : ViewModel() {
                     // The saved form shows the server's values again; a secret typed in it is gone with the rest.
                     AdminRules.withoutForm(form, entered.toMap()).let { kept -> entered.keys.toList().filter { it !in kept }.forEach { entered.remove(it) } }
                     error = null; errorForm = null; errors = emptyMap()
-                    notice = out.message
+                    // 4.49.0: a website page may answer with no message: then nothing is said here, and the page it drew or went to says its own.
+                    notice = out.message.ifEmpty { null }
                     val shown = out.page
                     val next = out.next
                     if (shown != null) {
                         // The page answered by drawing itself (what a database upgrade did, a connection test's results).
-                        page = shown; focusAnchor = null; arrival = null; loads++
+                        if (form.family != family) { family = form.family; section = form.section; query = form.query; part = null }
+                        // (A screen opened for one part of a page keeps showing only that part.)
+                        page = if (family == PageFamily.PAGE) shown.onlyPart(part) else shown; focusAnchor = null; arrival = null; loads++
+                    } else if (next?.native != null) {
+                        // 4.49.0: the website went to a record the app has its own screen for: that screen opens, and this page is read again behind it.
+                        opens = AdminLink("", next.section, next.query, null, null, false, next.family, next.native, next.nativeId)
+                        load(api, keepNotice = out.message.isNotEmpty())
                     } else {
-                        if (next != null) { section = next.section; query = next.query }
-                        load(api, keepNotice = true, anchor = next?.anchor)
+                        // Where the website went: taken up once its page has come (of the family it is marked with).
+                        val to = next?.let { PageTarget(it.family, it.section, it.query, part.takeIf { _ -> it.family == family && it.section == section }) }
+                        load(api, keepNotice = out.message.isNotEmpty(), anchor = next?.anchor, to = to)
                     }
                 }
                 is SaveOutcome.Refused -> {
@@ -607,7 +770,7 @@ class AdminSectionModel : ViewModel() {
                     val typed = entered.keys.any { id -> entered[id] is String || entered[id] is List<*> }
                     if (!typed) {
                         entered.clear()
-                        fail(null, "No answer came from the server, so it is not known whether this was done. It was not sent again. The section below was read again: check it before trying again.")
+                        fail(null, AdminRules.rereadAfterUnknown(family))
                         load(api, keepNotice = true)
                     } else {
                         offerReload = true
@@ -628,8 +791,9 @@ class AdminSectionModel : ViewModel() {
 /** What the renderer needs to act: the screen's state, and how to open a link. */
 private class AdminCtx(val api: Api, val m: AdminSectionModel, val open: (AdminLink) -> Unit)
 
+/** 4.49.0: [family]: what the route opened (an administration section, or a website page in the app). */
 @Composable
-fun AdminSectionScreen(api: Api, nav: NavHostController, section: String, navKey: Int) {
+fun AdminSectionScreen(api: Api, nav: NavHostController, section: String, navKey: Int, family: PageFamily = PageFamily.ADMIN) {
     val m: AdminSectionModel = viewModel()
     val context = LocalContext.current
     val view = LocalView.current
@@ -637,9 +801,12 @@ fun AdminSectionScreen(api: Api, nav: NavHostController, section: String, navKey
     LaunchedEffect(Unit) {
         if (!m.started) {
             m.started = true
-            val (query, anchor) = AdminNav.get(navKey)
-            m.section = section; m.query = query
-            m.load(api, anchor = anchor)
+            val h = AdminNav.take(navKey)
+            m.family = family; m.section = section; m.query = h.query; m.part = h.part
+            // 4.49.0: a page a link led to was read where the link was pressed (its answer could have been a file): it is shown, not read twice.
+            val read = h.page
+            if (read != null) m.show(PageTarget(family, section, h.query, h.part), read, keepNotice = false, anchor = h.anchor)
+            else m.load(api, anchor = h.anchor)
         }
     }
     // Dropped while locked, read again on unlock: an administration screen is never shown from an old copy.
@@ -653,30 +820,79 @@ fun AdminSectionScreen(api: Api, nav: NavHostController, section: String, navKey
     SideEffect { if (m.busy == null) edits?.dirty = m.entered.isNotEmpty() }
     HoldBackWhileSaving(m.busy != null)
     // 4.45.0 (W2-4): a wait is on the status line for as long as it lasts, and leaves it when it is over.
-    LaunchedEffect(m.busy) {
-        if (m.busy == null) return@LaunchedEffect
+    // 4.49.0: so is the wait for a link that is read from here (a download, or the next page).
+    val working = m.busy != null || m.fetching != null
+    LaunchedEffect(working) {
+        if (!working) return@LaunchedEffect
         delay(BUSY_ANNOUNCE_AFTER_MS); announce(view, ADMIN_WAIT, wait = true)
         try { kotlinx.coroutines.awaitCancellation() } finally { Spoken.over(ADMIN_WAIT) }
     }
     // 4.45.0: a first read that takes a while is said as it goes on, and then that it finished: once each.
     val waiting = m.loading && m.page == null
+    val loadingWords = adminLoading(m.family)
     LaunchedEffect(waiting) {
         if (!waiting) return@LaunchedEffect
-        delay(SLOW_LOAD_MS); announce(view, ADMIN_LOADING, wait = true)
-        try { kotlinx.coroutines.awaitCancellation() } finally { Spoken.over(ADMIN_LOADING) }
+        delay(SLOW_LOAD_MS); announce(view, loadingWords, wait = true)
+        try { kotlinx.coroutines.awaitCancellation() } finally { Spoken.over(loadingWords) }
     }
     Announce(if (m.slowLoads > 0) "Finished loading." else null, key = m.slowLoads)
     val leave = m.leave
     LaunchedEffect(leave) {
-        if (leave != null) { m.leave = null; edits?.dirty = false; Flash.pending = leave; if (!nav.popBackStack("more", false)) nav.popBackStack() }
+        // 4.49.0: a website page goes back to where it was opened from (a record's screen, the list of pages).
+        if (leave != null) { m.leave = null; edits?.dirty = false; Flash.pending = leave; if (m.family == PageFamily.PAGE || !nav.popBackStack("more", false)) nav.popBackStack() }
+    }
+    // 4.49.0: a link to a track: its client is looked for among the person's active tracks ("Loading track…"), and
+    // the app's own track screen opens; a track that is not among them is offered on the website.
+    var trackAsked by remember { mutableIntStateOf(0) }
+    var trackNotHere by remember { mutableIntStateOf(0) }
+    LaunchedEffect(trackAsked) {
+        val id = trackAsked
+        if (id == 0) return@LaunchedEffect
+        try {
+            val owner = trackOwner(api, id)
+            if (owner > 0) nav.navigate("track/$owner/$id") else trackNotHere = id
+        } catch (e: ApiException) { m.problem(e.message ?: PageRules.TRACK_NOT_HERE) } finally { trackAsked = 0 }
+    }
+    Announce(if (trackAsked != 0) PageRules.TRACK_LOADING else null)
+    if (trackNotHere != 0) {
+        val id = trackNotHere
+        Confirm(PageRules.TRACK_TITLE, PageRules.TRACK_NOT_HERE, PageRules.TRACK_ON_WEBSITE,
+            { if (!openSitePage(api, context, PageRules.trackPath(id))) m.problem("No browser on this phone can open the website.") }, { trackNotHere = 0 })
     }
     val ctx = remember(m) {
         AdminCtx(api, m) { link ->
             val to = link.section
             val url = link.url
-            if (to != null) nav.navigate(AdminNav.route(to, link.query, link.anchor))
-            else if (url != null) openAdminUrl(api, context, url)?.let { m.error = it; m.errorForm = null; m.errorPresses++ }
+            when (PageRules.opens(link)) {
+                // 4.49.0: a client's or a track's record opens in the app's own screen for it.
+                PageRules.Opens.RECORD -> if (link.native == "track") { if (trackAsked == 0 && link.nativeId > 0) trackAsked = link.nativeId } else openClientRecord(api, nav, link.nativeId)
+                // 4.49.0: a website page is read from here (its answer may be a file); see [AdminSectionModel.follow].
+                PageRules.Opens.PAGE -> m.follow(api, link)
+                PageRules.Opens.SECTION -> if (to != null) nav.navigate(AdminNav.route(to, link.query, link.anchor))
+                PageRules.Opens.ADDRESS -> if (url != null) openAdminUrl(api, context, url)?.let { m.error = it; m.errorForm = null; m.errorPresses++ }
+                PageRules.Opens.NOTHING -> { }
+            }
         }
+    }
+    // 4.49.0: a file a page answered with is offered to another app, as a client's downloaded document is ("Open with").
+    // It waits for the app's own lock to be opened: nothing is offered from behind it.
+    val file = m.downloaded
+    LaunchedEffect(file, locked) {
+        if (file != null && !locked) { m.downloaded = null; openDownloaded(context, file.file)?.let { m.problem(it) } }
+    }
+    // 4.49.0: the page a link led to opens as a new screen, with what was read; a record the website went to, in the app's own screen.
+    val arrived = m.arrived
+    LaunchedEffect(arrived) {
+        if (arrived != null) {
+            m.arrived = null
+            // Nothing a page answered is opened or held under the app's lock: it is said, and chosen again.
+            if (locked) m.problem(PageRules.LOCKED_MEANWHILE)
+            else nav.navigate(AdminNav.route(arrived.first.section, arrived.first.query, arrived.second, arrived.first.family, page = arrived.third))
+        }
+    }
+    val opens = m.opens
+    LaunchedEffect(opens) {
+        if (opens != null) { m.opens = null; ctx.open(opens) }
     }
     Page {
         val p = m.page
@@ -684,10 +900,19 @@ fun AdminSectionScreen(api: Api, nav: NavHostController, section: String, navKey
         if (m.focusAnchor == null && m.pendingAnchor == null) NoticeText(m.notice)
         ErrorText(m.arrival, takeFocus = false)
         if (m.errorForm == null) ErrorText(m.error, focusKey = m.errorPresses)
-        if (m.offerReload) SecondaryButton("Read this section again from the server") { if (m.entered.isEmpty()) m.readAgain(api) else m.askReload = true }
+        if (m.offerReload) SecondaryButton("Read this ${m.family.noun} again from the server") { if (m.entered.isEmpty()) m.readAgain(api) else m.askReload = true }
+        // 4.49.0: the one button for an administrator who has not just proved who they are, when the page has more for one.
+        if (p != null && p.adminParts) SecondaryButton(PageRules.ADMIN_PARTS, enabled = m.busy == null && !m.loading && m.fetching == null) { m.confirmAdminParts(api) }
         when {
             p != null -> AdminItems(p.blocks, ctx, null)
-            m.loading || (m.loadError == null) -> Loading("this section")
+            m.loading -> Loading("this ${m.family.noun}")
+            // 4.49.0: the page opened by itself answered with a file: it was offered, and there is no page to show,
+            // only the way to ask for it again (the button names the file).
+            m.onlyFile != null -> {
+                ErrorText(m.loadError, takeFocus = false)
+                SecondaryButton("${PageRules.FILE_ONLY_AGAIN}: ${m.onlyFile}") { m.load(api) }
+            }
+            m.loadError == null -> Loading("this ${m.family.noun}")
             else -> {
                 ErrorText(m.loadError, takeFocus = false)
                 SecondaryButton("Try again") { m.load(api) }
@@ -703,7 +928,7 @@ fun AdminSectionScreen(api: Api, nav: NavHostController, section: String, navKey
         if (url == null) Confirm(title, text, "OK", { }, { m.website = null }, no = "Close")
         else Confirm(title, text, AdminRules.OPEN_WEBSITE, { openAdminUrl(api, context, url)?.let { m.error = it; m.errorForm = null; m.errorPresses++ } }, { m.website = null })
     }
-    if (m.askReload) Confirm("Read the section again?", "What you typed in this section is replaced by what the server has now.", "Read it again",
+    if (m.askReload) Confirm("Read the ${m.family.noun} again?", "What you typed ${if (m.family == PageFamily.ADMIN) "in this section" else "on this page"} is replaced by what the server has now.", "Read it again",
         { m.readAgain(api) }, { m.askReload = false }, no = "Keep what I typed")
     AdminProofDialog(api, m.proofUi)
 }
@@ -715,7 +940,8 @@ private fun AdminItems(items: List<AdminItem>, c: AdminCtx, form: AdminForm?) {
         when (item) {
             is AdminItem.Heading -> AdminHeading(item, c)
             is AdminItem.Text -> Text(item.text, modifier = Modifier.padding(vertical = 4.dp))
-            is AdminItem.Link -> ListRow(listOf(item.link.label), action = if (item.link.section != null) "open it" else OPEN_SITE_ACTION, onClick = { c.open(item.link) })
+            // 4.49.0: a link that is being read from here says so (as a button being sent does).
+            is AdminItem.Link -> ListRow(listOf(if (c.m.fetching === item.link) ADMIN_WAIT else item.link.label), action = if (item.link.section != null) "open it" else OPEN_SITE_ACTION, onClick = { c.open(item.link) })
             is AdminItem.Table -> AdminTable(item, c)
             is AdminItem.Form -> AdminFormView(item.form, c)
             is AdminItem.Input -> if (form != null) AdminFieldView(item.field, c.m)
@@ -757,16 +983,34 @@ private fun AdminHeading(h: AdminItem.Heading, c: AdminCtx) {
     )
 }
 
-/** A table as a list: each row's text is one stop, and its links and buttons are the next stops (each already names the row). */
+/**
+ * A table as a list: each row's text is one stop, and its links and buttons are the next stops (each already names the row).
+ * 4.49.0: a report's table can run to thousands of rows, so rows are built a hundred at a time: the
+ * first hundred with the page, the next when "Show the next 100 rows" is pressed, which then moves
+ * to the first of them. (The page itself stays one built column, as every screen of the app is, so
+ * moving by headings and the focus a save hands to a heading reach all of it.)
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AdminTable(t: AdminItem.Table, c: AdminCtx) {
     if (t.caption.isNotBlank()) Heading("${t.caption} (${t.rows.size})")
     if (t.rows.isEmpty()) Text("Nothing is listed here.")
-    t.rows.forEach { row ->
-        if (row.lines.isNotEmpty()) ListRow(row.lines)
-        row.links.forEach { l -> SecondaryButton(l.label) { c.open(l) } }
+    var built by remember(t) { mutableIntStateOf(PageRules.TABLE_ROWS) }
+    // The first row of the hundred just built: it takes focus, so it is read next.
+    var moveTo by remember(t) { mutableIntStateOf(-1) }
+    val focus = remember { FocusRequester() }
+    val bring = remember { BringIntoViewRequester() }
+    LaunchedEffect(moveTo) {
+        if (moveTo < 0) return@LaunchedEffect
+        delay(300)
+        try { bring.bringIntoView(); focus.requestFocus(); ScreenFocus.claim() } catch (e: IllegalStateException) { /* not placed yet */ }
+    }
+    t.rows.take(built).forEachIndexed { i, row ->
+        if (row.lines.isNotEmpty()) ListRow(row.lines, modifier = if (i == moveTo) Modifier.bringIntoViewRequester(bring).focusRequester(focus).focusRing().focusable() else Modifier)
+        row.links.forEach { l -> SecondaryButton(if (c.m.fetching === l) ADMIN_WAIT else l.label) { c.open(l) } }
         row.forms.forEach { f -> AdminFormView(f, c) }
     }
+    if (t.rows.size > built) SecondaryButton(PageRules.moreRows(t.rows.size - built)) { moveTo = built; built += PageRules.TABLE_ROWS }
 }
 
 /** One form: its error summary (the one that takes focus), its fields and notes in order, then its buttons. */
@@ -782,7 +1026,7 @@ private fun AdminFormView(form: AdminForm, c: AdminCtx) {
             val website = a.websiteOnly || form.websiteOnly
             val sending = m.busy == m.busyKey(form, a)
             AdminButton(if (sending) ADMIN_WAIT else if (website) AdminRules.websiteLabel(a.label) else a.label, a.style,
-                enabled = !a.disabled && m.busy == null && !m.loading) {
+                enabled = !a.disabled && m.busy == null && !m.loading && m.fetching == null) {
                 val blocked = if (website) null else entries.blocking()
                 if (blocked != null) entries.showAll()
                 m.press(c.api, form, a, blocked)
@@ -881,7 +1125,11 @@ private fun AdminFieldView(f: AdminField, m: AdminSectionModel) {
     }
 }
 
-/** A file field: one button that says what is chosen. The file is read into memory and sent once with its form. */
+/**
+ * A file field: one button that says what is chosen. The file is read into memory and sent once with its form.
+ * 4.49.0: chosen in the system's document picker, which shows the types the field accepts (a
+ * spreadsheet file for the import pages, a picture for the icon); see [PageRules.pickerTypes].
+ */
 @Composable
 private fun AdminFileField(f: AdminField, m: AdminSectionModel, error: String?, hint: String?) {
     val context = LocalContext.current
@@ -890,7 +1138,7 @@ private fun AdminFileField(f: AdminField, m: AdminSectionModel, error: String?, 
     var reading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val chosen = m.entered[f.id] as? AdminFile
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         // 4.45.0: read off the main thread (up to 5 MB), so the screen and TalkBack do not stall meanwhile.
         reading = true
@@ -923,7 +1171,7 @@ private fun AdminFileField(f: AdminField, m: AdminSectionModel, error: String?, 
     val state = if (reading) "reading the file" else chosen?.let { "${it.name} chosen" } ?: "none chosen"
     val shownError = problem ?: error
     SecondaryButton(fieldLabelText("Choose a file for: ${f.label}", hint, f.required) + ": $state" + (shownError?.let { ". Error: $it" } ?: ""), modifier = Modifier.fillMaxWidth()) {
-        picker.launch(f.accept.firstOrNull { it.contains('/') }?.takeIf { f.accept.size == 1 } ?: if (f.accept.isNotEmpty() && f.accept.all { it.startsWith("image/") }) "image/*" else "*/*")
+        picker.launch(PageRules.pickerTypes(f.accept).toTypedArray())
     }
     if (chosen != null) SecondaryButton("Remove the file chosen for: ${f.label}") { m.entered.remove(f.id) }
 }

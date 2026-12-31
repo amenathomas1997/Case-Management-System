@@ -175,6 +175,10 @@ struct MacCommands: Commands {
                 .keyboardShortcut("5", modifiers: .command).disabled(!canSwitch || !api.can("equipment"))
             Button("Alerts") { MacActions.shared.request(.section(.alerts)) }.disabled(!canSwitch)
             Button("Account settings") { MacActions.shared.request(.section(.account)) }.disabled(!canSwitch)
+            // 4.49.0: the website's other pages, for everyone, on a server that has them.
+            if api.serverAtLeast(4, 49) {
+                Button(PageRules.menuTitle) { MacActions.shared.request(.section(.websitePages)) }.disabled(!canSwitch)
+            }
             if api.showsAdministration {
                 Button("Administration") { MacActions.shared.request(.section(.administration)) }.disabled(!canSwitch)
             }
@@ -482,6 +486,8 @@ enum MacSection: Hashable {
     case credentials, glossary, aiTools, search, account
     /// 4.45.0: everything the website's administration pages change (AdminHomeView).
     case administration
+    /// 4.49.0: "Reports, billing and more": the website's other pages, drawn in the app (WebsitePagesView).
+    case websitePages
     /// Website pages, shown inside the app (4.45.0, MacWebPageView).
     case userGuide, privacyPolicy
 
@@ -540,6 +546,8 @@ extension MacSection {
         case .aiTools: return api.aiEnabled
         // Only once `me` has said the account holds the Administration permission.
         case .administration: return api.showsAdministration
+        // 4.49.0: for everyone, on a server that has the pages.
+        case .websitePages: return api.serverAtLeast(4, 49)
         }
     }
 }
@@ -739,6 +747,7 @@ struct MacMainView: View {
         case .search: SearchView()
         case .account: AccountView()
         case .administration: AdminHomeView()
+        case .websitePages: WebsitePagesView()
         case .userGuide: MacWebPageView(page: .userGuide, title: "User guide")
         case .privacyPolicy: MacWebPageView(page: .privacyPolicy, title: "Privacy policy")
         case .dashboard, .clients, .referrals, .schedule, .equipment: EmptyView()
@@ -790,7 +799,7 @@ extension MacSection {
                                  .documentationAudit, .invoices, .atServices, .compliance, .documentationReview,
                                  .deviceFollowups, .messages, .incidents, .utilization, .procurement, .programs,
                                  .accommodations, .bookings, .contracts, .knowledge, .agreements, .training,
-                                 .credentials, .glossary, .aiTools, .search, .account, .administration]
+                                 .credentials, .glossary, .aiTools, .websitePages, .search, .account, .administration]
         guard let found = all.first(where: { $0.storageKey == stored }) else { return nil }
         self = found
     }
@@ -864,6 +873,8 @@ struct MacSidebar: View {
                 if MacWebPage.userGuide.url != nil { webRow("User guide", "book.closed", .userGuide) }
                 if MacWebPage.privacyPolicy.url != nil { webRow("Privacy policy", "hand.raised", .privacyPolicy) }
                 if api.aiEnabled { row("AI tools", "sparkles", .aiTools) }
+                // 4.49.0: the website's other pages, for everyone (the hint is part of the row's name).
+                if api.serverAtLeast(4, 49) { sectionRow(PageRules.menuTitle, "doc.richtext", .websitePages, hint: PageRules.menuHint) }
             }
             Section("You") {
                 if api.can("clients") { row("Search", "magnifyingglass", .search) }
@@ -896,18 +907,33 @@ struct MacSidebar: View {
 
     /// One row: a click shows its section at once; to VoiceOver it is a button, whose press
     /// shows the section, and the row of the section shown says "showing".
-    private func sectionRow(_ title: String, _ systemImage: String, _ section: MacSection) -> some View {
+    /// A row's name, and (4.49.0) under it a line that says what the row is: the two are read
+    /// as one item, the row's name (the row combines them), so the line is no extra stop.
+    private func sectionName(_ title: String, hint: String?, showing: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(MacTextSize.sidebarRow)
+                .fontWeight(showing ? .semibold : .regular)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+            if let hint {
+                Text(hint)
+                    .font(MacTextSize.sidebarRow)
+                    .foregroundStyle(Color.secondaryText)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func sectionRow(_ title: String, _ systemImage: String, _ section: MacSection, hint: String? = nil) -> some View {
         // 4.45.0 (MR3): at the Text size chosen. A sidebar draws a row's name and icon at its
         // own size unless the font is on the words and the icon themselves (a font round the
         // whole row is not used, and the least row height of other lists is not either:
         // measured, the rows stayed 32 points tall with 13 point words at every step).
         // W9: a long name wraps onto more lines; it is never cut short.
         Label {
-            Text(title)
-                .font(MacTextSize.sidebarRow)
-                .fontWeight(shown == section ? .semibold : .regular)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
+            sectionName(title, hint: hint, showing: shown == section)
         } icon: {
             Image(systemName: systemImage).font(MacTextSize.sidebarRow)
         }

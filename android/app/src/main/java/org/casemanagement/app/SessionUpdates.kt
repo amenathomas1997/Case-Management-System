@@ -26,9 +26,9 @@ object SessionUpdateRules {
         return t.toInt().takeIf { it in 0..100 }
     }
 
-    /** Typed hours: more than 0 and at most 24, to two decimals ("1,5" is read as 1.5), or null. */
+    /** Typed hours: more than 0 and at most 24, to two decimals, or null. 4.49.0: a comma is never the decimal mark ([TypedNumber]). */
     fun hours(text: String): Double? {
-        val t = text.trim().replace(',', '.')
+        val t = TypedNumber.plain(text) ?: return null
         if (t.isEmpty() || !t.all { it in '0'..'9' || it == '.' }) return null
         val h = t.toDoubleOrNull() ?: return null
         val rounded = Math.round(h * 100) / 100.0
@@ -53,6 +53,9 @@ object SessionUpdateRules {
     }
 
     /** The hours the reply suggests (ticked), or null when it suggests none. */
+    /** 4.48.3: the hours for a track chosen after the draft could not be asked for. */
+    const val HOURS_NOT_SUGGESTED = "The session's hours could not be suggested for this track. Log them on the track after saving."
+
     fun hoursRow(reply: JSONObject): JSONObject? {
         val h = reply.optJSONObject("hours") ?: return null
         val n = h.optDouble("hours", 0.0)
@@ -95,7 +98,7 @@ object SessionUpdateRules {
                 out[goalPctKey(i)] = "Goal ${i + 1} percent complete: enter a whole number from 0 to 100, or untick this goal."
         }
         if (hours != null && hours.optBoolean("include")) {
-            if (hours(hours.optString("hours")) == null) out[HOURS] = "Hours worked: enter a number more than 0 and no more than 24, such as 1.5, or untick the hours."
+            if (hours(hours.optString("hours")) == null) out[HOURS] = TypedNumber.commaProblem(hours.optString("hours"), "Hours worked") ?: "Hours worked: enter a number more than 0 and no more than 24, such as 1.5, or untick the hours."
             else if (!hasTrack) out[HOURS] = "Hours worked: " + HOURS_TRACK.replaceFirstChar { it.lowercase() }
             if (hours.optString("description").isBlank()) out[HOURS_DESCRIPTION] = "Hours description: describe the activity, for the hours on the invoice."
         }
@@ -154,7 +157,8 @@ object SessionUpdateRules {
         if (goals > 0) s += " Progress drafted for $goals ${if (goals == 1) "goal" else "goals"}."
         if (tasks > 0) s += " $tasks follow-up ${if (tasks == 1) "task" else "tasks"} drafted."
         if (hours != null) s += " ${hours.optString("hours")} ${if (hours.optString("hours") == "1") "hour" else "hours"} suggested."
-        else if (!hoursNote.isNullOrBlank()) s += " " + hoursNote.trim()
+        // 4.49.0: a note can come with suggested hours (hours are already logged that day), and is said with them.
+        if (!hoursNote.isNullOrBlank()) s += " " + hoursNote.trim()
         return s
     }
 

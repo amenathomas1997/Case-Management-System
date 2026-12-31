@@ -1,0 +1,27 @@
+{
+    "status": 200,
+    "answer": {
+        "ok": true,
+        "section": "risk",
+        "query": {},
+        "title": "Outcome risk flags",
+        "messages": [],
+        "blocks": [
+            {
+                "type": "text",
+                "text": "This AI tool is turned off. An administrator can enable it under AI assistant settings."
+            }
+        ],
+        "as_admin": false,
+        "admin_parts": false,
+        "proof": {
+            "proved": false,
+            "seconds_left": 0,
+            "lasts_minutes": 10,
+            "code_kind": "email",
+            "code_waiting": false,
+            "code_seconds_left": 0,
+            "microsoft": false
+        }
+    }
+}

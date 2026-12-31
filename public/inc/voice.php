@@ -53,13 +53,13 @@ const VOICE_NO_RATE = 'This track has no hourly rate. Ask an administrator to se
 const VOICE_AUTH_ON_WEBSITE = 'The voice assistant cannot record an approval for this booking. Book it on the website, with the Schedule a session form on the Schedule page, where you can review the funding and approve the exception.';
 /** Said when completing a session could log its day's hours a second time (voice_hours_logged_that_day()). */
 const VOICE_ALREADY_LOGGED = 'Hours are already logged on that track for that day. Record this session on the website and choose Completed, hours already logged. If it was a separate visit, choose Completed, log hours as well.';
-/** Unbilled hours already logged on the session's track for the session's day that no
+/** Hours already logged (4.49.0: invoiced or not) on the session's track for the session's day that no
  * session is linked to (the website's schedule_logged_candidates()). Voice, the app and
  * the track page log hours without closing a session, so these may be this session's
  * hours: completing it by voice would log them twice. */
 function voice_hours_logged_that_day(array $sess): bool {
     if (empty($sess['track_id'])) return false;
-    $q = db()->prepare('SELECT 1 FROM work_logs w WHERE w.track_id = ? AND w.work_date = ? AND w.is_billed = 0
+    $q = db()->prepare('SELECT 1 FROM work_logs w WHERE w.track_id = ? AND w.work_date = ?
         AND NOT EXISTS (SELECT 1 FROM scheduled_sessions s2 WHERE s2.work_log_id = w.id) LIMIT 1');
     $q->execute([(int)$sess['track_id'], date('Y-m-d', strtotime((string)$sess['start_at']))]);
     return (bool)$q->fetchColumn();
@@ -451,21 +451,8 @@ function voice_execute(string $do, array $in, array $user): array {
             $reason = trim((string)($in['reason'] ?? ''));
             // The reason is stored as it was read back in the confirmation, never cut short.
             if (mb_strlen($reason) > 255) return ['ok' => false, 'error' => 'That referral reason is too long. Say a shorter reason. Nothing was saved.'];
-            // A staff member's referral, not a counselor's: the "referred by" columns
-            // (NOT NULL, no default) name the staff member who made it, and it is a new
-            // referral with the service still to be decided, as the referral form records one.
-            $by = db()->prepare('SELECT name, email FROM users WHERE id = ?'); $by->execute([$uid]); $staff = $by->fetch() ?: [];
-            db()->prepare("INSERT INTO referrals (client_name, reason, subject, body, status, referral_source, referral_purpose, requested_service, counselor_name, counselor_agency, counselor_email, counselor_phone) VALUES (?,?,?,?, 'New', 'other', 'New referral', 'Not sure', ?, 'Staff (voice)', ?, '')")
-                ->execute([$name, $reason !== '' ? $reason : 'Voice referral',
-                    mb_substr('Voice referral: ' . $name, 0, 255), $reason !== '' ? $reason : 'Voice referral',
-                    mb_substr((string)($staff['name'] ?? 'Staff member'), 0, 120), mb_substr((string)($staff['email'] ?? ''), 0, 190)]);
-            $rid = (int)db()->lastInsertId();
-            // The same contact task the referral form creates, so assignment and conversion handle it alike.
-            $tasked = add_task('Contact new referral: ' . $name,
-                'Reach out to the referral within 3 business days of receipt.',
-                null, $rid, business_days_from(3), null, null, 'ref-contact-' . $rid);
-            notify_admin_users('New referral (voice): ' . $name, 'referrals.php?view=' . $rid);
-            audit($uid, 'referral.add', 'referral', $rid, 'voice');
+            // 4.49.0: saved by the function the apps' add_referral uses too (inc/referral_request.php).
+            [$rid, $tasked] = referral_staff_add($name, $reason, $uid, 'voice');
             // The referral is saved either way; a contact task that did not save is said, so the follow-up is not lost.
             return ['ok' => true, 'speak' => 'Referral created for ' . $name . '.' . ($tasked ? '' : ' Its task to contact them within 3 business days could not be created, so add that task on screen.'),
                 'url' => 'referrals.php?view=' . $rid, 'url_label' => 'Go to the referral for ' . $name];

@@ -279,7 +279,7 @@ function api_admin_target(?string $to): ?array {
     $q = [];
     if (is_array($p) && isset($p['query'])) parse_str((string)$p['query'], $q);
     return ['section' => isset(API_ADMIN_SECTIONS[$page]) ? $page : null, 'page' => $page,
-        'query' => (object)array_map('strval', array_filter($q, 'is_scalar')), 'anchor' => is_array($p) && isset($p['fragment']) ? (string)$p['fragment'] : null];
+        'query' => (object)headless_query_text($q), 'anchor' => is_array($p) && isset($p['fragment']) ? (string)$p['fragment'] : null];
 }
 
 /** The user as require_login() gives a page. */
@@ -505,6 +505,12 @@ function api_admin_update_status(): array {
    The actions
    ==================================================================================== */
 
+// 4.49.0: inc/api_pages.php (website pages in the apps) uses the functions above and runs none of these actions.
+/** Whether this PHP can describe a page from its HTML (the DOM extension; inc/api_pages.php asks too). */
+function api_admin_has_dom(): bool { return class_exists('DOMDocument'); }
+
+if (!str_starts_with($action, 'admin_')) return;
+
 $adminUser = api_admin_proof_user($userId);
 $adminTokenId = (int)$tok['id'];
 // The limits here are counted for this app session (this phone or Mac), not for the account:
@@ -518,7 +524,7 @@ $adminWrites = ['admin_save', 'admin_proof', 'admin_update'];
 if (in_array($action, $adminWrites, true) && $_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST for changes.', 405);
 
 // A page is described from its HTML, which needs PHP's DOM extension (part of nearly every PHP).
-if (in_array($action, ['admin_section', 'admin_save'], true) && !class_exists('DOMDocument')) {
+if (in_array($action, ['admin_section', 'admin_save'], true) && !api_admin_has_dom()) {
     fail('Administration in the app needs PHP\'s DOM extension, which this server does not have. Ask your host to turn it on, or use the website. Nothing was changed.', 501);
 }
 

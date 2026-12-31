@@ -182,4 +182,37 @@ assert.equal(Core.isRunning({ id: 'a', state: 'recording', aliveAt: 1e12 - Core.
 assert.ok(signout.includes('ALIVE = ' + Core.ALIVE_MS + ';') && signout.includes("'" + Core.recordLock('') + "'") && signout.includes("'" + Core.textLock('') + "'"), 'the sign-out script looks for the locks the recorder holds');
 assert.deepEqual(Core.microphones([{ kind: 'audioinput', deviceId: 'default', label: 'Default - One' }, { kind: 'audioinput', deviceId: 'communications', label: 'Communications - One' }, { kind: 'audioinput', deviceId: 'x', label: 'One' }, { kind: 'audioinput', deviceId: '', label: '' }, { kind: 'audiooutput', deviceId: 'y', label: 'Speakers' }]), [{ id: 'x', label: 'One' }]);
 pass('4.48.0: the microphone is never processed, the assistant\'s microphone stays off while recording, and which tab is recording is known with locks and without');
+// 4.49.0: the audit of 2026-12-31 (how the page behaves is in recorder_page.test.cjs).
+{
+  // 13: the call's sound, once heard, then none for a minute of recording: said once; sound clears it.
+  let w = null, warned = 0, r;
+  for (let s = 1; s <= 120; s++) { r = Core.callWatch(w, false, 1000); w = r.watch; assert.equal(r.warn, false); }   // nothing heard yet: the first-minute message is the page's
+  r = Core.callWatch(w, true, 1000); w = r.watch; assert.deepEqual(r, { watch: { heard: true, quietMs: 0, warned: false }, warn: false, back: false });
+  for (let s = 1; s <= 200; s++) { r = Core.callWatch(w, false, 1000); w = r.watch; if (r.warn) { warned++; assert.equal(s, 60); } }
+  assert.equal(warned, 1);
+  r = Core.callWatch(w, true, 1000); assert.deepEqual(r, { watch: { heard: true, quietMs: 0, warned: false }, warn: false, back: true });
+  assert.equal(Core.callWatch({ heard: true, quietMs: 0, warned: false }, false, 60000).warn, false);   // one look after a minute is not a minute of silence
+  assert.equal(Core.callWatch({ heard: true, quietMs: 0, warned: false }, false, -5).watch.quietMs, 0);
+  assert.equal(Core.CALL_SILENT_MS, 60000);
+  assert.equal(Core.CALL_STOPPED_WORDS, 'Call sound stopped being recorded: nothing has come from the call for a minute. If the call is still going, choose Choose the call\'s sound again.');
+  assert.equal(Core.CALL_BACK_WORDS, 'Call sound is being recorded again.');
+  // The Mac app's own sentences (its button is Try again), so the two cannot drift apart unnoticed.
+  const swift = fs.readFileSync(path.join(__dirname, '..', 'ios', 'Sources', 'SessionRecording.swift'), 'utf8');
+  assert.ok(swift.includes('static let callSoundStoppedMessage = "' + Core.CALL_STOPPED_WORDS.replace('choose Choose the call\'s sound again.', 'choose Try again.') + '"'));
+  assert.ok(swift.includes('static let callSoundBackMessage = "' + Core.CALL_BACK_WORDS + '"'));
+  assert.match(recorder, /if \(live\.analyser && live\.streams\.call\) checkCall\(live\.counted\);/);
+  assert.ok(!/&& !live\.callHeard\) \{\n\s+const data = new Float32Array/.test(recorder), 'the call\'s sound is still looked at after it was first heard');
+  assert.match(recorder, /if \(!ctx \|\| ctx\.state !== 'running' \|\| ctx\.currentTime === live\.callTime\) return;/);
+  // 14: a recorder that ends by itself is noticed from its own events and by the clock, and what was asked for is told apart.
+  assert.match(recorder, /rec\.addEventListener\('stop', \(\) => recorderEnded\(session, track, rec\)\);\n\s+rec\.addEventListener\('error', \(\) => recorderEnded\(session, track, rec\)\);/);
+  assert.match(recorder, /if \(live !== session \|\| session\.stopping \|\| session\.recorders\[track\] !== rec\) return;/);
+  assert.match(recorder, /if \(rec && rec\.state === 'inactive'\) recorderEnded\(live, track, rec\);/);
+  assert.equal(Core.STOPPED_ITSELF_WORDS, 'The recording stopped because of a problem with the microphone. What was recorded is kept.');
+  assert.ok(fs.readFileSync(path.join(__dirname, '..', 'ios', 'Sources', 'ClientsView.swift'), 'utf8').includes('"' + Core.STOPPED_ITSELF_WORDS + '"'), 'the iPhone and Mac apps\' sentence for a recording that stopped by itself');
+  assert.equal(Core.CALL_STOPPED_ITSELF_WORDS, 'The call\'s sound is no longer being recorded, because its recording stopped by itself. Your microphone is still being recorded. To record the call again, choose Choose the call\'s sound again.');
+  // 16: the note form the recorder sends carries what the hours suggestion is worked out from, and nothing new is asked of the website.
+  for (const name of ['track_id', 'session_id', 'rec_at', 'rec_seconds']) assert.ok(recorder.includes("set('" + name + "'"));
+  assert.deepEqual((recorder.match(/post\('([a-z]+)'/g) || []).sort(), ["post('alive'", "post('condense'", "post('consent'"]);
+}
+pass('4.49.0: call sound that stops after it was heard is said after a minute and said again when it is back, in the Mac app\'s words; a recorder that ends by itself is noticed at once; the note form carries the recording\'s length, time and track for the hours suggestion');
 console.log('recorder.test.cjs: ' + passed + ' groups passed');

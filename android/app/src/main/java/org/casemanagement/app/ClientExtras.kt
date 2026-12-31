@@ -78,6 +78,21 @@ fun signatureBlocks(body: String): List<BodyBlock> =
         }
     }
 
+/** 4.49.0: the time zones a client can be in, with the website's names for them (inc/agencies.php, US_TIME_ZONES), in its order. */
+val CLIENT_TIME_ZONES = listOf(
+    "America/New_York" to "Eastern", "America/Chicago" to "Central", "America/Denver" to "Mountain",
+    "America/Phoenix" to "Arizona (Mountain, no daylight saving)", "America/Los_Angeles" to "Pacific", "America/Anchorage" to "Alaska",
+    "Pacific/Honolulu" to "Hawaii", "America/Puerto_Rico" to "Atlantic (Puerto Rico, Virgin Islands)",
+    "Pacific/Guam" to "Chamorro (Guam, Northern Mariana Islands)", "Pacific/Pago_Pago" to "Samoa",
+)
+/** The website's label for the choice, and its words for no zone of the client's own. */
+const val CLIENT_ZONE_LABEL = "Time zone for the client's emails and portal"
+const val CLIENT_ZONE_USUAL = "The state's usual zone, or the office's"
+
+/** The choices of the client form's time zone: the usual one first, then the website's list; a stored zone not in it stays choosable, by its id. */
+fun clientZoneChoices(stored: String?): List<Pair<String, String>> =
+    listOf("" to CLIENT_ZONE_USUAL) + CLIENT_TIME_ZONES + listOfNotNull(stored?.takeIf { it.isNotBlank() && CLIENT_TIME_ZONES.none { z -> z.first == it } }?.let { it to it })
+
 /** A time zone as people say it: America/Chicago is "Central Time". Unknown ids are shown as sent. */
 fun zoneWords(id: String?): String? {
     if (id.isNullOrBlank()) return null
@@ -195,7 +210,13 @@ fun retryKeyId(saved: String): String = saved.substringBefore('|')
  * in between (a proxy's 502, 503 or 504) while the server itself may have saved it. The retry key is
  * kept then, so the same content sent again is still saved once.
  */
-fun outcomeUnknown(e: ApiException): Boolean = e.network || e.status in 502..504
+fun outcomeUnknown(e: ApiException): Boolean = e.network || e.status in 502..504 || unreadableSuccess(e)
+
+/**
+ * 4.49.0: a success status whose body was not JSON (Api.UNEXPECTED_REPLY): something in between answered, and the
+ * server itself may have saved it, so the retry key stays and "Try again" with nothing changed is still saved once.
+ */
+fun unreadableSuccess(e: ApiException): Boolean = e.status in 200..299 && e.message == Api.UNEXPECTED_REPLY
 
 /**
  * Said when a create or send got no reply (4.28.0): it may have been saved. Trying again with
@@ -294,7 +315,7 @@ fun customProblemsByField(fields: List<CustomField>, values: Map<Int, String>, r
 fun <T> mergeReloaded(current: T, was: T, now: T): T = if (current == was) now else current
 
 /** The client fields the app's form edits, and when the record was read (save_client's loaded_at, 4.28.0). */
-val CLIENT_FORM_KEYS = listOf("name", "status", "client_type", "dob", "phone", "email", "address", "state", "assigned_to", "office_id",
+val CLIENT_FORM_KEYS = listOf("name", "status", "client_type", "dob", "phone", "email", "address", "state", "time_zone", "assigned_to", "office_id",
     "counselor_name", "counselor_agency", "counselor_email", "counselor_phone", "a11y_format", "a11y_contact", "a11y_primary_tech",
     "a11y_notes", "a11y_screen_reader", "guardian_name", "guardian_phone", "guardian_email", "school", "vr_case_number", "ipe_goal",
     // 4.35.0: language and vision, as the website's client form.

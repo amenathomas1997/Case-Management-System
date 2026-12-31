@@ -81,14 +81,18 @@ struct MacRecordChoiceView: View {
     }
 }
 
-/// Before and while recording, only when the Mac's microphone is a Bluetooth headset's own: what
+/// Before and while recording, only when the microphone used is a Bluetooth headset's own: what
 /// that does to everything heard in it, and where to choose another. Nothing is here otherwise
-/// (the microphone's name is in the consent question).
+/// (the microphone's name is in the consent question). A call is recorded from the Mac's own
+/// microphone instead when it has one (4.48.3), so only a room recording, or a Mac with no
+/// microphone of its own, is warned.
 struct MacMicrophoneNotice: View {
+    /// A call (else this room).
+    let call: Bool
     @ObservedObject private var microphone = MacMicrophone.shared
 
     var body: some View {
-        if microphone.bluetooth, let name = microphone.name {
+        if call ? microphone.callBluetooth : microphone.bluetooth, let name = microphone.name {
             Text(RecordingRules.bluetoothWarning(name))
             Button("Open Sound Settings") { MacPrivacySettings.openSound() }
         }

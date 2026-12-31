@@ -59,15 +59,15 @@ function case_summary_ai(array $client, string $ctx, int $uid): array {
 }
 
 /** 3 to 5 SMART goals suggested from one tech assessment (its disability, technology, hardware,
- *  software and summary). Returns ai_run()'s result. */
+ *  software and summary). Returns ai_run_neutral()'s result (4.49.0: never he or she; 'gender_warning'). */
 function assessment_goals_ai(array $a, array $client, int $uid): array {
     $actx = "Client disability: " . ($a['primary_disability'] ?: '[not recorded]') . "\n"
         . "Primary technology: " . ($a['primary_tech'] ?: '[not recorded]') . "\n"
         . ($a['hardware_details'] ? "Hardware: {$a['hardware_details']}\n" : '')
         . ($a['software_version'] ? "Software: {$a['software_version']}\n" : '')
         . "Assessment summary: " . ($a['summary'] ?: '[none]');
-    return ai_run('draft', ai_system_base() . ' Suggest 3 to 5 SMART training goals for this client. For each, give the specific objective and a measurable criterion on its own line, numbered. Keep them realistic and tied to the technology and disability described.',
-        "Suggest SMART goals based on this assessment:\n\n" . $actx, 1200, $client, $uid);
+    return ai_run_neutral('draft', ai_system_base() . ' Suggest 3 to 5 SMART training goals for this client. For each, give the specific objective and a measurable criterion on its own line, numbered. Keep them realistic and tied to the technology and disability described.',
+        "Suggest SMART goals based on this assessment:\n\n" . $actx, 1200, $client, $uid, true);
 }
 
 /**

@@ -39,12 +39,14 @@ private const val AI_WORKING = "Working… $AI_WAIT"
  * language's voice (4.30.0).
  */
 @Composable
-fun AiResult(title: String, text: String?, footer: String? = null, lang: String? = null) {
+fun AiResult(title: String, text: String?, footer: String? = null, lang: String? = null, warning: String? = null) {
     if (text.isNullOrBlank()) return
     val context = LocalContext.current
     var copied by remember(text) { mutableStateOf(false) }
     Heading(title)
-    Announce("Result ready.", key = text)
+    // 4.49.0: the server's warning with a draft (it still uses he or she): one sentence, shown with the draft and said once with the result.
+    Announce(listOfNotNull("Result ready.", warning).joinToString(" "), key = text)
+    warning?.let { Text(it) }
     MarkdownBlocks(text, lang)
     footer?.let { Text(it) }
     SecondaryButton("Copy the result") { copyText(context, text); copied = true }
@@ -130,7 +132,11 @@ fun aiReviewWords(redaction: Boolean?): String = when (redaction) {
 
 /** The general AI tools: plain language, translation, curriculum, ask about the caseload or knowledge base, risk review. */
 @Composable
-fun AiToolsScreen(api: Api, initialTool: String = "") {
+fun AiToolsScreen(api: Api, initialTool: String = "", nav: NavHostController? = null) {
+    // 4.49.0: "AI quality", at the end of the screen: the person's AI requests, each with a rating to give.
+    val quality: @Composable () -> Unit = {
+        if (nav != null && caseworkOffered(api)) ListRow(listOf(org.casemanagement.app.CaseworkWords.AI_QUALITY, org.casemanagement.app.CaseworkWords.AI_QUALITY_HINT), action = "open it", onClick = { nav.navigate("aiQuality") })
+    }
     val tools = buildList {
         if (api.aiHas("remediate")) add("remediate" to "Plain language, simplify, summarize or alt text")
         if (api.aiHas("translate")) add("translate" to "Translate")
@@ -158,7 +164,7 @@ fun AiToolsScreen(api: Api, initialTool: String = "") {
     val scope = rememberCoroutineScope()
     Page {
         if (!api.aiEnabled) { Text("The AI assistant is not configured. An administrator can set it up on the website."); return@Page }
-        if (tools.isEmpty()) { Text("No general AI tools are switched on for your account."); return@Page }
+        if (tools.isEmpty()) { Text("No general AI tools are switched on for your account."); quality(); return@Page }
         Choice("Tool", tool, tools) { tool = it; resultText = null; error = null }
         when (tool) {
             "remediate" -> {
@@ -221,11 +227,12 @@ fun AiToolsScreen(api: Api, initialTool: String = "") {
             // 4.34.0: the notices are part of the result text (no extra stop), before it.
             val notices = aiNotices(tool, r)
             // A translation is read in the language it was put into (owner rule 5); its notices are in English, so they go in the footer.
-            if (tool == "translate") AiResult("Result", r.optString("text"), listOfNotNull(notices.joinToString(" ").ifEmpty { null }, footer).joinToString(" ").ifEmpty { null }, lang = if (lang == TRANSLATE_OTHER) null else lang)
-            else if (tool == "kb") AiResult(kbCaption(flag(r, "general")), (notices + r.optString("text")).filter { it.isNotBlank() }.joinToString("\n\n"), footer)
-            else AiResult("Result", (notices + r.optString("text")).filter { it.isNotBlank() }.joinToString("\n\n"), footer)
+            if (tool == "translate") AiResult("Result", r.optString("text"), listOfNotNull(notices.joinToString(" ").ifEmpty { null }, footer).joinToString(" ").ifEmpty { null }, lang = if (lang == TRANSLATE_OTHER) null else lang, warning = org.casemanagement.app.Casework.warning(r))
+            else if (tool == "kb") AiResult(kbCaption(flag(r, "general")), (notices + r.optString("text")).filter { it.isNotBlank() }.joinToString("\n\n"), footer, warning = org.casemanagement.app.Casework.warning(r))
+            else AiResult("Result", (notices + r.optString("text")).filter { it.isNotBlank() }.joinToString("\n\n"), footer, warning = org.casemanagement.app.Casework.warning(r))
             Text(aiReviewWords(api.aiRedaction))
         }
+        quality()
     }
 }
 
@@ -323,14 +330,14 @@ fun ClientAiScreen(api: Api, nav: NavHostController, clientId: Int) {
         when (tool) {
             "recommend" -> {
                 // 4.37.0 (S6): the website's notice and footer, and a request started from here.
-                AiResult("Recommendations", (listOfNotNull(if (flag(r, "truncated")) AI_INCOMPLETE else null) + r.optString("text")).joinToString("\n\n"), recommendFooter(api.can("procurement")))
+                AiResult("Recommendations", (listOfNotNull(if (flag(r, "truncated")) AI_INCOMPLETE else null) + r.optString("text")).joinToString("\n\n"), recommendFooter(api.can("procurement")), warning = org.casemanagement.app.Casework.warning(r))
                 if (api.can("procurement")) SecondaryButton(startRequestLabel(clientName ?: "this client")) { startingRequest = true }
             }
-            "remediate" -> AiResult("Result", (listOfNotNull(remediateTarget(r.str("format"))) + aiNotices("remediate", r) + r.optString("text")).filter { it.isNotBlank() }.joinToString("\n\n"))
+            "remediate" -> AiResult("Result", (listOfNotNull(remediateTarget(r.str("format"))) + aiNotices("remediate", r) + r.optString("text")).filter { it.isNotBlank() }.joinToString("\n\n"), warning = org.casemanagement.app.Casework.warning(r))
             "progress" -> {
                 // 4.37.0 (S10): the website's incomplete notice, and each goal's progress recorded from here.
                 AiResult("Progress summary", (listOfNotNull(if (flag(r, "truncated")) progressNotice() else null) + r.optString("text")).filter { it.isNotBlank() }.joinToString("\n\n"),
-                    if (r.has("goals")) PROGRESS_CAPTION else null)
+                    if (r.has("goals")) PROGRESS_CAPTION else null, warning = org.casemanagement.app.Casework.warning(r))
                 parseReviewGoals(r)?.let { goals ->
                     NoticeText(progressNoticeText)
                     ReviewGoalRows(goals) { g -> progressNoticeText = null; progressGoalId = g.id }
@@ -345,7 +352,8 @@ fun ClientAiScreen(api: Api, nav: NavHostController, clientId: Int) {
             "intake" -> {
                 if (fields["summary"].isNullOrBlank()) { ErrorText("The assistant's reply could not be read. Try again, or add the assessment yourself."); return@Page }
                 Heading("Draft assessment: review each field, then save")
-                Announce("Result ready.", key = resultText)
+                Announce(org.casemanagement.app.Casework.withWarning("Result ready.", r), key = resultText)
+                org.casemanagement.app.Casework.warning(r)?.let { Text(it) }
                 val techs = api.formList("tech_types", listOf("Screen Reader", "Magnification", "Braille Display", "Speech-to-Text", "Independent Living Skills", "Braille Literacy", "Low Vision Devices", "Rehabilitation Technology", "Other"))
                 Field("Primary disability", fields["primary_disability"] ?: "", { fields = fields + ("primary_disability" to it) })
                 Choice("Primary technology", fields["primary_tech"] ?: "Other", techs.map { it to it }) { fields = fields + ("primary_tech" to it) }

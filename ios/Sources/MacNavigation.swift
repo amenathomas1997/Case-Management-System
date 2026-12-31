@@ -162,7 +162,21 @@ struct RoutedStack<Content: View>: View {
 
     var body: some View {
         #if os(macOS)
-        NavigationStack(path: $router.path) { content }
+        // 4.49.0: every stack can open a website page, and the screens a page links to
+        // (WebsiteRoute, WebsitePages.swift): registered here once, at the stack's root, so a
+        // page opens from any screen and Go › Back knows of it.
+        NavigationStack(path: $router.path) {
+            content.navigationDestination(for: WebsiteRoute.self) { value in
+                AdminRouteScreen(route: value.route)
+                    .environment(\.adminViaPages, true)
+                    .environment(\.stackRouter, router)
+            }
+            // 4.49.0: and a casework screen (a note's earlier versions, practice updates, a new
+            // invoice: CaseworkRoute, CaseworkViews.swift), opened by a button inside a row.
+            .navigationDestination(for: CaseworkRoute.self) { route in
+                CaseworkRouteScreen(route: route).environment(\.stackRouter, router)
+            }
+        }
             .environment(\.stackRouter, router)
             .modifier(MacBackTarget(router: router))
         #else

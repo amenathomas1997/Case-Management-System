@@ -53,8 +53,16 @@ fun parseAdminSections(r: JSONObject): AdminHome = AdminHome(
 
 /* ---------- One section: its blocks ---------- */
 
-/** A link: to another section ([section], with [query]), or to a website page ([url]). */
-data class AdminLink(val label: String, val section: String?, val query: Map<String, String>, val anchor: String?, val url: String?, val external: Boolean)
+/**
+ * A link: to another section ([section], with [query]), or to a website page ([url]).
+ * 4.49.0: [family] says which kind of page [section] is (an administration section, or a website
+ * page in the app); [native] ("client" or "track", with [nativeId]) marks a record the app has a
+ * screen of its own for.
+ */
+data class AdminLink(
+    val label: String, val section: String?, val query: Map<String, String>, val anchor: String?, val url: String?, val external: Boolean,
+    val family: PageFamily = PageFamily.ADMIN, val native: String? = null, val nativeId: Int = 0,
+)
 
 data class AdminOption(val value: String, val label: String, val group: String?, val help: String?, val disabled: Boolean) {
     /** The option as the list names it: plain, with its group in front when the menu has groups. */
@@ -114,6 +122,8 @@ data class AdminRow(val title: String, val values: List<Pair<String, String>>, v
 class AdminForm(
     val id: String, val section: String, val method: String, val query: Map<String, String>, val hidden: JSONObject,
     val items: List<AdminItem>, val actions: List<AdminAction>, val websiteOnly: Boolean, val url: String?, val hasFile: Boolean,
+    /** 4.49.0: the family its [section] belongs to: which action reads or saves it. */
+    val family: PageFamily = PageFamily.ADMIN,
 ) {
     /** Every input field, tables inside the form included, in reading order. */
     val fields: List<AdminField> get() = items.flatMap { fieldsOf(it) }
@@ -128,9 +138,31 @@ class AdminForm(
 data class AdminMessage(val text: String, val type: String)
 
 /** One section as read: its title, the notices to say on arrival, and its blocks top to bottom. */
-class AdminPage(val section: String, val query: Map<String, String>, val title: String, val messages: List<AdminMessage>, val blocks: List<AdminItem>, val proof: AdminProof?) {
+class AdminPage(
+    val section: String, val query: Map<String, String>, val title: String, val messages: List<AdminMessage>, val blocks: List<AdminItem>, val proof: AdminProof?,
+    val family: PageFamily = PageFamily.ADMIN,
+    /** 4.49.0: a website page drawn with an administrator's powers: its forms are sent back saying so. */
+    val asAdmin: Boolean = false,
+    /** 4.49.0: a website page that has more for an administrator once they have proved who they are. */
+    val adminParts: Boolean = false,
+) {
     /** Every form on the page, forms inside table rows included. */
     val forms: List<AdminForm> get() = blocks.flatMap { formsOf(it) }
+
+    /**
+     * 4.49.0: only the part under the heading with [anchor], to the next heading of its level or
+     * above (a screen opened for one part of a page keeps showing that part, also after a save
+     * drew the page whole). The page as it is when it has no such heading.
+     */
+    fun onlyPart(anchor: String?): AdminPage {
+        if (anchor.isNullOrEmpty()) return this
+        val start = blocks.indexOfFirst { it is AdminItem.Heading && it.anchor == anchor }
+        if (start < 0) return this
+        val level = (blocks[start] as AdminItem.Heading).level
+        val rest = blocks.drop(start + 1)
+        val end = rest.indexOfFirst { it is AdminItem.Heading && it.level <= level }
+        return AdminPage(section, query, title, messages, listOf(blocks[start]) + (if (end < 0) rest else rest.take(end)), proof, family, asAdmin, adminParts)
+    }
 
     private fun formsOf(i: AdminItem): List<AdminForm> = when (i) {
         is AdminItem.Form -> listOf(i.form) + i.form.items.flatMap { formsOf(it) }
@@ -139,17 +171,31 @@ class AdminPage(val section: String, val query: Map<String, String>, val title: 
     }
 
     val anchors: Set<String> get() = blocks.mapNotNull { (it as? AdminItem.Heading)?.anchor }.toSet()
+
+    /** 4.49.0: every link on the page, in reading order: its own, a table row's, and those inside a form. */
+    val links: List<AdminLink> get() = blocks.flatMap { linksOf(it) }
+
+    private fun linksOf(i: AdminItem): List<AdminLink> = when (i) {
+        is AdminItem.Link -> listOf(i.link)
+        is AdminItem.Table -> i.rows.flatMap { r -> r.links + r.forms.flatMap { f -> f.items.flatMap { linksOf(it) } } }
+        is AdminItem.Form -> i.form.items.flatMap { linksOf(it) }
+        else -> emptyList()
+    }
 }
 
 private fun stringMap(o: JSONObject?): Map<String, String> =
     if (o == null) emptyMap() else o.keys().asSequence().filter { !o.isNull(it) }.associateWith { o.optString(it) }
 
-fun parseAdminLink(o: JSONObject): AdminLink? {
+/** [family]: the family of the page the link came in (4.49.0); the link is of that family unless it is marked with another. */
+fun parseAdminLink(o: JSONObject, family: PageFamily = PageFamily.ADMIN): AdminLink? {
     val label = o.str("label") ?: return null
     val section = o.str("section")
     val url = o.str("url")
     if (section == null && url == null) return null
-    return AdminLink(label, section, stringMap(o.optJSONObject("query")), o.str("anchor"), url, o.optBoolean("external") || section == null)
+    // 4.49.0: a record the app has its own screen for: only "client" and "track", and only with the record's number.
+    val native = o.str("native")?.takeIf { it in PageRules.NATIVE && section != null && o.optInt("id") > 0 }
+    return AdminLink(label, section, stringMap(o.optJSONObject("query")), o.str("anchor"), url, o.optBoolean("external") || section == null,
+        PageFamily.of(o.str("family"), family), native, if (native != null) o.optInt("id") else 0)
 }
 
 fun parseAdminMessages(a: JSONArray?): List<AdminMessage> =
@@ -192,53 +238,69 @@ fun parseAdminAction(o: JSONObject): AdminAction? {
         o.str("confirm"), o.optBoolean("proof"), o.optBoolean("disabled"), o.optBoolean("website_only"), o.str("reason"), o.str("url"))
 }
 
-fun parseAdminForm(o: JSONObject): AdminForm = AdminForm(
+fun parseAdminForm(o: JSONObject, family: PageFamily = PageFamily.ADMIN): AdminForm = AdminForm(
     id = o.str("id") ?: "f", section = o.optString("section"), method = if (o.optString("method") == "get") "get" else "post",
     query = stringMap(o.optJSONObject("query")), hidden = o.optJSONObject("hidden") ?: JSONObject(),
-    items = parseAdminItems(o.optJSONArray("fields"), inForm = true),
+    items = parseAdminItems(o.optJSONArray("fields"), inForm = true, family = family),
     actions = o.optJSONArray("actions").objects().mapNotNull { parseAdminAction(it) },
     websiteOnly = o.optBoolean("website_only"), url = o.str("url"), hasFile = o.optBoolean("has_file"),
+    family = PageFamily.of(o.str("family"), family),
 )
 
 /** The blocks of a page, or the items of a form ([inForm]: fields are read too), in order. What is not understood is left out. */
-fun parseAdminItems(a: JSONArray?, inForm: Boolean = false): List<AdminItem> = a.objects().mapNotNull { o ->
+fun parseAdminItems(a: JSONArray?, inForm: Boolean = false, family: PageFamily = PageFamily.ADMIN): List<AdminItem> = a.objects().mapNotNull { o ->
     // In a form, "text" is a text field (it has a name); a paragraph there is a "note".
     if (inForm && o.has("name") && o.optString("type") !in setOf("heading", "note", "link", "table", "form")) return@mapNotNull parseAdminField(o)?.let { AdminItem.Input(it) }
     when (o.optString("type")) {
         "heading" -> o.str("text")?.let { AdminItem.Heading(o.optInt("level", if (inForm) 3 else 2).coerceIn(2, 4), it, o.str("anchor")) }
         "text", "note" -> o.str("text")?.let { AdminItem.Text(it) }
-        "link" -> parseAdminLink(o)?.let { AdminItem.Link(it) }
+        "link" -> parseAdminLink(o, family)?.let { AdminItem.Link(it) }
         "table" -> AdminItem.Table(o.str("caption") ?: "", o.optJSONArray("columns").strings(), o.optJSONArray("rows").objects().map { r ->
             AdminRow(r.str("title") ?: "",
                 r.optJSONArray("values").objects().mapNotNull { v -> v.str("text")?.let { (v.str("label") ?: "") to it } },
-                r.optJSONArray("links").objects().mapNotNull { parseAdminLink(it) },
-                r.optJSONArray("forms").objects().map { parseAdminForm(it) })
+                r.optJSONArray("links").objects().mapNotNull { parseAdminLink(it, family) },
+                r.optJSONArray("forms").objects().map { parseAdminForm(it, family) })
         })
-        "form" -> AdminItem.Form(parseAdminForm(o))
+        "form" -> AdminItem.Form(parseAdminForm(o, family))
         else -> if (inForm && o.has("name")) parseAdminField(o)?.let { AdminItem.Input(it) } else o.str("text")?.let { AdminItem.Text(it) }
     }
 }
 
-/** The answer to admin_section, or the page a save drew in its own answer ([fallbackSection] and [fallbackQuery]: where it was asked). */
-fun parseAdminPage(r: JSONObject, fallbackSection: String = "", fallbackQuery: Map<String, String> = emptyMap()): AdminPage = AdminPage(
-    r.str("section") ?: fallbackSection, if (r.has("query")) stringMap(r.optJSONObject("query")) else fallbackQuery,
-    r.str("title") ?: "", parseAdminMessages(r.optJSONArray("messages")), parseAdminItems(r.optJSONArray("blocks")), parseAdminProof(r.optJSONObject("proof")),
-)
+/**
+ * The answer to admin_section, or the page a save drew in its own answer ([fallbackSection] and [fallbackQuery]: where it was asked).
+ * 4.49.0: and the answer to page_read or page_save ([family] PAGE), which also says whether the page was drawn with an
+ * administrator's powers (as_admin) and whether it has more for one who proves who they are (admin_parts).
+ */
+fun parseAdminPage(r: JSONObject, fallbackSection: String = "", fallbackQuery: Map<String, String> = emptyMap(), family: PageFamily = PageFamily.ADMIN): AdminPage {
+    val asAdmin = family == PageFamily.PAGE && r.optBoolean("as_admin")
+    return AdminPage(
+        r.str("section") ?: fallbackSection, if (r.has("query")) stringMap(r.optJSONObject("query")) else fallbackQuery,
+        r.str("title") ?: "", parseAdminMessages(r.optJSONArray("messages")), parseAdminItems(r.optJSONArray("blocks"), family = family), parseAdminProof(r.optJSONObject("proof")),
+        family, asAdmin, family == PageFamily.PAGE && !asAdmin && r.optBoolean("admin_parts"),
+    )
+}
 
 /* ---------- What is sent ---------- */
 
 /** A file chosen for a file field: memory only, sent once with its form. */
 class AdminFile(val name: String, val bytes: ByteArray)
 
-/** Where the website would go after a save. */
-data class AdminNext(val section: String, val query: Map<String, String>, val anchor: String?)
+/** Where the website would go after a save. 4.49.0: [family], [native] and [nativeId] as an [AdminLink]'s. */
+data class AdminNext(
+    val section: String, val query: Map<String, String>, val anchor: String?,
+    val family: PageFamily = PageFamily.ADMIN, val native: String? = null, val nativeId: Int = 0,
+)
 
 /** What a save's answer means for the screen. */
 sealed class SaveOutcome {
     /** Saved: say [message], then read [next] (or show [page], the page as the server drew it in its answer). */
     data class Saved(val message: String, val next: AdminNext?, val page: AdminPage?, val proof: AdminProof?) : SaveOutcome()
-    /** Refused: nothing was saved and what was typed stays. [errors] are by field id. */
-    data class Refused(val summary: String, val errors: Map<String, String>, val proof: AdminProof?) : SaveOutcome()
+    /**
+     * Refused: nothing was saved and what was typed stays. [errors] are by field id. 4.49.0: [next] is where the
+     * website would show the refusal (the form's own part of the page); the screen stays where it is, with the
+     * errors on their fields, so what was typed is not lost.
+     */
+    data class Refused(val summary: String, val errors: Map<String, String>, val proof: AdminProof?, val next: AdminNext? = null) : SaveOutcome()
     /** Identity must be confirmed first; then the same request is sent once more. */
     data class NeedsProof(val message: String, val proof: AdminProof?) : SaveOutcome()
     /** The step is done on the website. */
@@ -327,26 +389,53 @@ object AdminRules {
         return out.takeIf { it.length() > 0 }
     }
 
-    /** The whole admin_save request for [form] with [action] pressed. */
-    fun saveBody(form: AdminForm, action: AdminAction?, entered: Map<String, Any>): JSONObject {
+    /**
+     * The whole admin_save request for [form] with [action] pressed. 4.49.0: or the whole page_save
+     * request, for a form of a website page (its id goes under "page"); [asAdmin]: the page it is on
+     * was drawn with an administrator's powers, which a page's form says when it is sent back.
+     */
+    fun saveBody(form: AdminForm, action: AdminAction?, entered: Map<String, Any>, asAdmin: Boolean = false): JSONObject {
         val q = JSONObject()
         form.query.forEach { (k, v) -> q.put(k, v) }
-        val body = JSONObject().put("section", form.section).put("query", q).put("post", post(form, action, entered))
+        val body = JSONObject().put(form.family.key, form.section).put("query", q).put("post", post(form, action, entered))
         files(form, entered)?.let { body.put("files", it) }
+        if (asAdmin && form.family == PageFamily.PAGE) body.put("as_admin", true)
         return body
     }
 
-    /** A filter form (method get): the section's query to read it again with. */
+    /** 4.49.0: the request that reads a page of either family: its id under the family's key, its query, and the one part to show. */
+    fun readBody(t: PageTarget): JSONObject {
+        val body = JSONObject().put(t.family.key, t.section)
+        if (t.query.isNotEmpty()) body.put("query", JSONObject().also { o -> t.query.forEach { (k, v) -> o.put(k, v) } })
+        if (t.family == PageFamily.PAGE && !t.part.isNullOrEmpty()) body.put("part", t.part)
+        return body
+    }
+
+    /**
+     * A filter form (method get): the section's query to read it again with. 4.49.0: a query is text by name, so a
+     * group of ticked boxes (Custom reports' columns) travels as ONE text: its chosen values, EACH followed by
+     * [LIST_SEPARATOR] ("city\u001F", "name\u001Fstatus\u001F"), so one ticked box is still told from plain text.
+     * The server splits it for the page and sends it back the same way, so reading again keeps the choice. With
+     * nothing chosen the name is left out (also when the query the form came with had it).
+     */
     fun filterQuery(form: AdminForm, action: AdminAction?, entered: Map<String, Any>): Map<String, String> {
         val q = LinkedHashMap(form.query)
         form.hidden.keys().forEach { k -> (form.hidden.opt(k) as? String)?.let { q[k] = it } }
         for (f in form.fields) {
-            if (!f.sent || f.isSecret || f.isFile || f.multiple) continue
+            if (!f.sent || f.isSecret || f.isFile) continue
+            if (f.multiple) {
+                val chosen = (if (f.readOnly) f.values else picked(f, entered)).filter { it.isNotEmpty() }
+                if (chosen.isEmpty()) q.remove(f.name) else q[f.name] = chosen.joinToString("") { it + LIST_SEPARATOR }
+                continue
+            }
             if (f.type == "toggle") { if (ticked(f, entered)) q[f.name] = f.onValue } else q[f.name] = text(f, entered)
         }
         if (action?.name != null) q[action.name] = action.value
         return q
     }
+
+    /** 4.49.0: what follows each item of a list in a page's query: U+001F, the unit separator (no value a person can choose holds it). */
+    const val LIST_SEPARATOR = "\u001F"
 
     /** [entered] without anything typed in [fields]' secret and file fields (after a save returns: never kept). */
     fun withoutSecrets(fields: List<AdminField>, entered: Map<String, Any>): Map<String, Any> {
@@ -397,27 +486,42 @@ object AdminRules {
     const val PROOF_CANCELLED = "Nothing was changed. What you typed is still here."
 
     /** What a save's answer means. [status] 0 with [network]: no answer came. */
-    fun outcome(reply: JSONObject?, status: Int, network: Boolean, message: String, section: String, query: Map<String, String>): SaveOutcome {
+    fun outcome(reply: JSONObject?, status: Int, network: Boolean, message: String, section: String, query: Map<String, String>, family: PageFamily = PageFamily.ADMIN): SaveOutcome {
         val r = reply ?: JSONObject()
         val proof = parseAdminProof(r.optJSONObject("proof"))
-        if (network) return SaveOutcome.Unknown(UNKNOWN_RESULT)
+        if (network) return SaveOutcome.Unknown(unknownResult(family))
+        val n = r.optJSONObject("next")?.let { o ->
+            o.str("section")?.let {
+                val native = o.str("native")?.takeIf { k -> k in PageRules.NATIVE && o.optInt("id") > 0 }
+                AdminNext(it, stringMap(o.optJSONObject("query")), o.str("anchor"), PageFamily.of(o.str("family"), family), native, if (native != null) o.optInt("id") else 0)
+            }
+        }
         if (status in 200..299 && r.optBoolean("ok")) {
-            val n = r.optJSONObject("next")?.let { o -> o.str("section")?.let { AdminNext(it, stringMap(o.optJSONObject("query")), o.str("anchor")) } }
-            val page = if (n == null && r.has("blocks")) parseAdminPage(r, section, query) else null
-            return SaveOutcome.Saved(r.str("message") ?: "Done.", n, page, proof)
+            val page = if (n == null && r.has("blocks")) parseAdminPage(r, section, query, family) else null
+            // 4.49.0: a website page may answer with an empty message: then the app says nothing of its own
+            // (the page it drew, or the page it went to, says what there is to say).
+            val said = r.str("message") ?: if (family == PageFamily.PAGE && r.has("message")) "" else "Done."
+            return SaveOutcome.Saved(said, n, page, proof)
         }
         if (status == 403 && r.optBoolean("proof_required")) return SaveOutcome.NeedsProof(message, proof)
         if (r.optBoolean("website_only")) return SaveOutcome.Website(message, r.str("url"))
         if (status == 403) return SaveOutcome.Leave(message)
         // A server error that is not the server's own answer (the web server's page when PHP ended
         // without answering, a gateway that gave up waiting): it may have been saved. Never "Nothing was saved".
-        if (status >= 500 && !r.has("ok")) return SaveOutcome.Unknown(UNKNOWN_RESULT)
+        if (status >= 500 && !r.has("ok")) return SaveOutcome.Unknown(unknownResult(family))
         val errors = stringMap(r.optJSONObject("errors"))
-        return SaveOutcome.Refused(message, errors, proof)
+        return SaveOutcome.Refused(message, errors, proof, n)
     }
 
     const val UNKNOWN_RESULT = "No answer came from the server, so it is not known whether this was saved. It was not sent again. " +
         "What you typed is still here. Read the section again to see what the server has now, then save again only if it is needed."
+
+    /** 4.49.0: [UNKNOWN_RESULT] in the family's own word ("section", or "page"). */
+    fun unknownResult(family: PageFamily): String = UNKNOWN_RESULT.replace("Read the section again", "Read the ${family.noun} again")
+
+    /** 4.49.0: said when the app read the page again by itself after a save that got no answer. */
+    fun rereadAfterUnknown(family: PageFamily): String = "No answer came from the server, so it is not known whether this was done. It was not sent again. " +
+        "The ${family.noun} below was read again: check it before trying again."
 
     /** The errors that belong to a field of [form] (by field id); the rest are in the summary only. */
     fun fieldErrors(form: AdminForm, errors: Map<String, String>): Map<String, String> {

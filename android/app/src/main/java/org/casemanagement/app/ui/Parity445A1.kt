@@ -187,6 +187,62 @@ fun noteDraftFields(subject: String, autoSubject: String, body: String, sections
 /** Whether a kept note draft holds typed text (one that only names a recording restores no text). */
 fun noteDraftTyped(draft: Map<String, String>): Boolean = listOf("subject", "body", "sec1", "sec2", "sec3", "sec4").any { !draft[it].isNullOrBlank() }
 
+/*
+ * 4.49.0: what the session also changes (SessionUpdates.kt: progress on goals, follow-up tasks, a recording's
+ * suggested hours), as reviewed in the note form, is kept with the note's draft: in the same entry, so it has the
+ * draft's own protection and 14 days, comes back with it, and goes with it (saved, discarded, signed out). Before,
+ * a note restored after the app closed came back without them and nothing was said.
+ */
+const val DRAFT_GOALS = "goal_updates"
+const val DRAFT_TASKS = "tasks"
+const val DRAFT_HOURS = "session_hours"
+const val DRAFT_HOURS_NOTE = "hours_note"
+/** The track the note was on (the hours are for it), whether a recording's note was drafted, and the track its hours were asked for. */
+const val DRAFT_TRACK = "updates_track"
+const val DRAFT_DRAFTED_RECORDING = "drafted_recording"
+const val DRAFT_HOURS_TRACK_ASKED = "hours_track_asked"
+
+/**
+ * [fields] (a note draft's, [noteDraftFields]) with the rows that go with the note. They travel only with typed
+ * text, as the type and format do, and only when there is something of them to keep.
+ */
+fun noteDraftWithUpdates(fields: Map<String, String>, goals: List<JSONObject>, tasks: List<JSONObject>, hours: List<JSONObject>, hoursNote: String?,
+                         track: Int, draftedRecording: Boolean, hoursTrackAsked: Int): Map<String, String> {
+    if (!noteDraftTyped(fields)) return fields
+    if (goals.isEmpty() && tasks.isEmpty() && hours.isEmpty() && hoursNote.isNullOrBlank() && !draftedRecording) return fields
+    val f = fields.toMutableMap()
+    if (goals.isNotEmpty()) f[DRAFT_GOALS] = org.casemanagement.app.SessionUpdateRules.toText(goals)
+    if (tasks.isNotEmpty()) f[DRAFT_TASKS] = org.casemanagement.app.SessionUpdateRules.toText(tasks)
+    if (hours.isNotEmpty()) f[DRAFT_HOURS] = org.casemanagement.app.SessionUpdateRules.toText(hours)
+    if (!hoursNote.isNullOrBlank()) f[DRAFT_HOURS_NOTE] = hoursNote
+    if (track > 0) f[DRAFT_TRACK] = track.toString()
+    if (draftedRecording) { f[DRAFT_DRAFTED_RECORDING] = "1"; f[DRAFT_HOURS_TRACK_ASKED] = hoursTrackAsked.toString() }
+    return f
+}
+
+/** 4.49.0: the client form's sentence for a missing state (also when only the time zone was changed: the server stores the zone with the state), the website's and the iPhone app's words. */
+const val CLIENT_STATE_NEEDED = "State: choose the state the client lives in. It sets their time zone for reminders and texts."
+
+/** Whether the track kept with a draft is put back: only one the client's tracks still offer ([offered]: their ids). */
+fun noteDraftTrackUsable(track: Int, offered: List<Int>): Boolean = track > 0 && track in offered
+
+/** The rows kept under [key] of a restored note draft ([kept]: empty when no text was restored). */
+fun noteDraftRows(kept: Map<String, String>, key: String): List<JSONObject> = kept[key]?.let { org.casemanagement.app.SessionUpdateRules.fromText(it) } ?: emptyList()
+
+/**
+ * Whether the hours kept with a draft are put back: they belong to the recording the draft names, so only when the
+ * form is not open for another one ([openFor]: the recording the form was opened for, if any).
+ */
+fun noteDraftHoursApply(kept: Map<String, String>, openFor: String?): Boolean =
+    kept["recording_id"].orEmpty().let { it.isNotEmpty() && (openFor == null || openFor == it) }
+
+/** Said after [NOTE_RESTORED] when rows came back with the note ("Also restored: goal progress, follow-up tasks and suggested hours.", the iPhone app's words); null when none did. */
+fun noteUpdatesRestored(goals: Int, tasks: Int, hours: Boolean): String? {
+    val parts = listOfNotNull(if (goals > 0) "goal progress" else null, if (tasks > 0) "follow-up tasks" else null, if (hours) "suggested hours" else null)
+    if (parts.isEmpty()) return null
+    return "Also restored: " + (if (parts.size == 1) parts[0] else parts.dropLast(1).joinToString(", ") + " and " + parts.last()) + "."
+}
+
 /* ---------- Tracks ---------- */
 
 /** "Rate: $85.00 per hour", as the iPhone app's track header. */
@@ -213,11 +269,10 @@ val GOAL_STATUSES = listOf("Not Started", "In Progress", "Achieved")
 const val NEW_RATE_HELP = "A new hourly or mileage rate also applies to work on this track not yet invoiced, and re-prices its Draft invoices; submitted and paid invoices keep what they billed."
 const val BUNDLE_NOT_OFFERED = "This bundle is no longer offered; it stays on this track until you choose another."
 
-/** A number as typed in digits, one comma taken as the decimal point: the text to send, "" when empty, null when it is not one. */
+/** A number as typed in digits: the text to send (thousands separators taken out), "" when empty, null when it is not one. 4.49.0: a comma is never the decimal point. */
 fun numberText(raw: String, whole: Int, decimals: Int): String? {
-    var t = raw.trim()
+    val t = plainNumber(raw) ?: return null
     if (t.isEmpty()) return ""
-    if (!t.contains('.') && t.count { it == ',' } == 1) t = t.replace(',', '.')
     return if (Regex("^[0-9]{1,$whole}(\\.[0-9]{1,$decimals})?$").matches(t)) t else null
 }
 
@@ -227,8 +282,9 @@ fun moneyInput(raw: String): String {
     return if (Regex("^[0-9]{1,3}(,[0-9]{3})+(\\.[0-9]{1,2})?$").matches(t)) t.replace(",", "") else t
 }
 
-fun amountFormatMessage(field: String, maxWholeDigits: Int): String =
-    "$field: enter the amount in digits only, up to $maxWholeDigits before the decimal point and at most 2 after it (the cents), like 12.50. Use a period or comma for the cents; no thousands separators, signs or currency symbols."
+/** 4.49.0: [typed]: what was typed; a comma in it that is not a thousands separator gets the one sentence every number box uses. */
+fun amountFormatMessage(field: String, maxWholeDigits: Int, typed: String = ""): String =
+    commaProblem(typed, field) ?: "$field: enter the amount in digits, up to $maxWholeDigits before the decimal point and at most 2 after it (the cents), like 12.50. Use a period for the cents; no signs or currency symbols."
 
 /**
  * The track form's numbers checked before they are sent (the iPhone app's limits): the text to
@@ -238,10 +294,10 @@ fun amountFormatMessage(field: String, maxWholeDigits: Int): String =
 fun trackNumbers(hours: String, rate: String, amount: String, mileage: String): Pair<Map<String, String>, Map<String, String>> {
     val ok = mutableMapOf<String, String>()
     val bad = mutableMapOf<String, String>()
-    numberText(hours, 5, 2)?.let { ok["authorized_hours"] = it } ?: run { bad["authorized_hours"] = "Authorized hours: enter a number such as 40 or 12.5." }
-    numberText(moneyInput(rate), 6, 2)?.let { ok["hourly_rate"] = it } ?: run { bad["hourly_rate"] = amountFormatMessage("Hourly billing rate", 6) }
-    numberText(moneyInput(amount), 8, 2)?.let { ok["authorized_amount"] = it } ?: run { bad["authorized_amount"] = amountFormatMessage("Authorized dollar amount", 8) }
-    numberText(mileage, 3, 3)?.let { ok["mileage_rate"] = it } ?: run { bad["mileage_rate"] = "Mileage rate: enter dollars per mile with up to 3 decimals, such as 0.655, or 0." }
+    numberText(hours, 5, 2)?.let { ok["authorized_hours"] = it } ?: run { bad["authorized_hours"] = commaProblem(hours, "Authorized hours") ?: "Authorized hours: enter a number such as 40 or 12.5." }
+    numberText(moneyInput(rate), 6, 2)?.let { ok["hourly_rate"] = it } ?: run { bad["hourly_rate"] = amountFormatMessage("Hourly billing rate", 6, moneyInput(rate)) }
+    numberText(moneyInput(amount), 8, 2)?.let { ok["authorized_amount"] = it } ?: run { bad["authorized_amount"] = amountFormatMessage("Authorized dollar amount", 8, moneyInput(amount)) }
+    numberText(mileage, 3, 3)?.let { ok["mileage_rate"] = it } ?: run { bad["mileage_rate"] = commaProblem(mileage, "Mileage rate") ?: "Mileage rate: enter dollars per mile with up to 3 decimals, such as 0.655, or 0." }
     return ok to bad
 }
 
@@ -251,8 +307,8 @@ fun correctLogCheck(hours: String, miles: String): Triple<Double?, Double?, Map<
     val mt = numberText(miles, 4, 1)
     val m = when { mt == null -> null; mt.isEmpty() -> 0.0; else -> mt.toDoubleOrNull()?.takeIf { it <= 1000 } }
     val bad = mutableMapOf<String, String>()
-    if (h == null) bad["hours"] = "Hours: enter 0 to 24 hours in digits, like 1.5 or 2.75. Use a period or comma for the decimal point."
-    if (m == null) bad["miles"] = "Miles: enter the miles driven, from 0 to 1000, in digits with at most one decimal place, like 12.5. Use a period or comma for the decimal point; no thousands separators or units."
+    if (h == null) bad["hours"] = commaProblem(hours, "Hours") ?: "Hours: enter 0 to 24 hours in digits, like 1.5 or 2.75. Use a period for the decimal point."
+    if (m == null) bad["miles"] = commaProblem(miles, "Miles") ?: "Miles: enter the miles driven, from 0 to 1000, in digits with at most one decimal place, like 12.5. Use a period for the decimal point; no units."
     return Triple(h, m, bad)
 }
 

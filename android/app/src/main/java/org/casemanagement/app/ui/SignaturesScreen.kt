@@ -185,7 +185,8 @@ private fun SignaturesScreenForm(api: Api, clientId: Int) {
                     api.call(action, body = b.put("idem_key", retryKeyId(k))).also { keep("") }
                 } catch (e: ApiException) {
                     // 4.29.0: "still being processed" keeps the key too.
-                    if (!e.network && !stillProcessing(e)) keep("")
+                    // 4.49.0: and a success status whose body could not be read (it may have been saved).
+                    if (!e.network && !stillProcessing(e) && !org.casemanagement.app.unreadableSuccess(e)) keep("")
                     throw e
                 }
             }
@@ -504,7 +505,9 @@ fun InPersonSigningHost(api: Api) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp)) {
                 if (noLock) {
                     Heading("Hand the phone back to staff", large = true)
-                    NoticeText("Staff: this phone has no screen lock, so the app cannot check it is you. Sign out to leave the signing screen; then sign in again.")
+                    // 4.49.0: signing out deletes this phone's session recordings, so that is said before the only button.
+                    NoticeText(listOfNotNull("Staff: this phone has no screen lock, so the app cannot check it is you. Sign out to leave the signing screen; then sign in again.",
+                        recordingsSignOutWarning(api)).joinToString(" "))
                     PrimaryButton("Sign out of the app") {
                         // Withdrawn first while the session still works, then signed out (which also ends the signing view).
                         val now = api.inPersonSigning
@@ -649,7 +652,7 @@ private fun ReleaseRequestScreenForm(api: Api, nav: NavHostController, clientId:
                 requestKey = retryKey(requestKey, b.toString())
                 b.put("idem_key", retryKeyId(requestKey))
                 val r = try { api.call("request_release", body = b).also { requestKey = "" } } catch (e: ApiException) {
-                    if (!e.network && !stillProcessing(e)) requestKey = ""
+                    if (!e.network && !stillProcessing(e) && !org.casemanagement.app.unreadableSuccess(e)) requestKey = ""
                     // The server's field errors (signed_on for a paper release) go on their fields.
                     replyErrors(e.reply).takeIf { it.isNotEmpty() }?.let { m -> fieldErrors = m.mapKeys { (k, _) -> releaseFieldFor(k) }; throw ApiException(errorSummary(fieldErrors.values) ?: e.message ?: "", e.status, reply = e.reply) }
                     throw e

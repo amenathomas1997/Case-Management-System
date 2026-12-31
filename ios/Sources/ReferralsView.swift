@@ -50,12 +50,17 @@ struct ReferralsResponse: Decodable {
     let total: Int?
     /// 4.37.0 (S19): referrals.php's heading for the status shown ("Open referrals" and so on).
     let heading: String?
-    private enum CodingKeys: String, CodingKey { case referrals, total, heading }
+    /// 4.49.0: where this page starts and whether more remain ("Show more referrals").
+    let offset: Int?
+    let more: Bool?
+    private enum CodingKeys: String, CodingKey { case referrals, total, heading, offset, more }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         referrals = try c.decode([ReferralRow].self, forKey: .referrals)
         total = try? c.decodeIfPresent(Int.self, forKey: .total)
         heading = try? c.decodeIfPresent(String.self, forKey: .heading)
+        offset = try? c.decodeIfPresent(Int.self, forKey: .offset)
+        more = try? c.decodeIfPresent(Bool.self, forKey: .more)
     }
 }
 
@@ -224,6 +229,13 @@ struct ReferralsView: View {
     @State private var statusFilter = "open"
     @State private var whoFilter = "all"
     @State private var heading: String?
+    /// 4.49.0: "Show more referrals", and the referral VoiceOver is put on when more arrive.
+    @State private var paging = ShowMore()
+    @AccessibilityFocusState private var focusedReferral: Int?
+    /// 4.49.0: "Add a referral" (a name and a reason, entered by staff) and its result.
+    @State private var showingAdd = false
+    @State private var sheetResult: String?
+    @State private var confirmation: String?
 
     var body: some View {
         // 4.44.0: on the Mac a referral is selected by arrowing (or VoiceOver) and opened only
@@ -231,6 +243,9 @@ struct ReferralsView: View {
         RoutedStack {
             OpeningList(Int.self) {
                 if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
+                if let confirmation {
+                    Text(confirmation).font(.callout.weight(.medium)).foregroundStyle(Color.brandTeal)
+                }
                 Section {
                     Picker("Status", selection: $statusFilter) {
                         ForEach(referralStatusFilters, id: \.value) { Text($0.label).tag($0.value) }
@@ -251,7 +266,7 @@ struct ReferralsView: View {
                 }
                 // The server sends the newest 100 (open ones first): said, so the list is not
                 // taken for all of them.
-                if loaded, let total, let cut = referralsCutText(shown: referrals.count, total: total) {
+                if loaded, !paging.more, let total, let cut = referralsCutText(shown: referrals.count, total: total) {
                     Text(cut).font(.callout).foregroundStyle(Color.secondaryText)
                 }
                 ScopedForEach("referral", referrals) { referral in
@@ -288,10 +303,18 @@ struct ReferralsView: View {
                         // One stop per referral, read in order with pauses between the parts.
                         .accessibilityElement(children: .combine)
                     }
+                    .accessibilityFocused($focusedReferral, equals: referral.id)
                 }
+                // 4.49.0: the next 100, on a server that pages them.
+                ShowMoreRow(noun: "referrals", paging: paging) { Task { await loadMore() } }
             }
             .navigationTitle("Referrals")
             .toolbar {
+                // 4.49.0: a referral entered by staff (the server's add_referral).
+                if api.can("referrals") && api.serverAtLeast(4, 49) {
+                    Button { showingAdd = true } label: { Label(CaseworkWords.addReferral, systemImage: "plus") }
+                        .macHelp(CaseworkWords.addReferral)
+                }
                 OpenButton(value: ReferralsRoute.waitlist) {
                     Label("Waitlist", systemImage: "list.bullet.clipboard")
                 }
@@ -315,6 +338,16 @@ struct ReferralsView: View {
                 // not reload it, and a referral handed to a colleague must leave it.
                 ReferralDetailView(referralId: id) { Task { await load() } }
             }
+            .sheet(isPresented: $showingAdd, onDismiss: {
+                if let message = sheetResult { announceAfterDismiss(message) }
+                sheetResult = nil
+            }) {
+                AddReferralSheet { message in
+                    confirmation = message
+                    sheetResult = message
+                    Task { await load() }
+                }
+            }
             .screenRefreshable { await load() }
             .task { await load() }
             .onValueChange(of: statusFilter) { _ in Task { await load(announcing: true) } }
@@ -331,10 +364,31 @@ struct ReferralsView: View {
             referrals = response.referrals
             total = response.total
             heading = response.heading
+            paging = ShowMore(more: response.more, count: response.referrals.count, offset: response.offset)
             loaded = true
             if announcing { announce(referralsCountSentence(statusFilter, count: response.total ?? response.referrals.count)) }
         } catch {
             showFormError(error.localizedDescription, in: &self.error)
+        }
+    }
+
+    /// 4.49.0: the next page for the filters shown (referrals with offset).
+    private func loadMore() async {
+        guard paging.begin() else { return }
+        let token = paging.token
+        do {
+            var query = referralsQuery(status: statusFilter, who: whoFilter)
+            query["offset"] = String(paging.next)
+            let r: ReferralsResponse = try await api.call("referrals", query: query)
+            guard paging.token == token else { return }
+            let fresh = ShowMore.fresh(r.referrals, known: referrals)
+            referrals += fresh
+            total = r.total ?? total
+            paging.ended(more: r.more, count: r.referrals.count, offset: r.offset)
+            showedMore(fresh.count) { focusedReferral = fresh.first?.id }
+        } catch {
+            guard paging.token == token else { return }
+            showMoreFailed(&paging, error)
         }
     }
 }

@@ -476,3 +476,48 @@ function invoice_bulk_message(int $n, array $refused, array $skipped): string {
         . ($refused ? ' Not changed, because the date is before they were created: ' . implode(', ', $refused) . '.' : '')
         . ($skipped ? ' Not changed, because ' . (count($skipped) === 1 ? 'it is' : 'they are') . ' no longer a draft: ' . implode(', ', $skipped) . '.' : '');
 }
+
+/**
+ * 4.49.0: what the track page says about invoicing a track's unbilled work, and whether it offers
+ * Generate invoice, moved from track.php so the apps show the same (invoice_preview in
+ * inc/api_449.php). $track needs title, client_name and billing_mode; $r is track_rollup()'s
+ * result. Generate invoice bills the unbilled entries and expenses dated today or earlier (as
+ * generate_invoice()); expenses or mileage alone are billable too, so any billable item offers it.
+ */
+function track_invoice_offer(array $track, array $r): array {
+    $unbilledTotal = round($r['unbilled_amount'] + $r['unbilled_expenses'], 2);
+    $billableTotal = round($r['billable_amount'] + $r['billable_expenses'], 2);
+    return [
+        'unbilled_total' => $unbilledTotal, 'billable_total' => $billableTotal,
+        'summary' => 'On invoices so far, including drafts: ' . fmt_money($r['invoiced_amount']) . ' (' . fmt_money($r['submitted_amount']) . ' submitted to the funder or paid). Not yet on an invoice: ' . fmt_money($unbilledTotal)
+            . ($r['unbilled_expenses'] > 0 ? ' (including ' . fmt_money($r['unbilled_expenses']) . ' of expenses)' : '') . '.'
+            . ($billableTotal < $unbilledTotal ? ' ' . fmt_money(round($unbilledTotal - $billableTotal, 2)) . ' of that is dated after today and is invoiced once its date has come.' : ''),
+        'billable' => ($r['billable_hours'] > 0 || $r['billable_mileage'] > 0 || $r['billable_expenses'] > 0) && track_mode($track) !== 'none',
+        'button' => 'Generate invoice for ' . fmt_money($billableTotal) . ' unbilled (' . fmt_hours($r['billable_hours']) . ($r['billable_expenses'] > 0 ? ' and ' . fmt_money($r['billable_expenses']) . ' of expenses' : '') . ')',
+        'confirm' => 'Create an invoice from all unbilled entries and expenses dated today or earlier on the track ' . $track['title'] . ' for ' . $track['client_name'] . '?',
+    ];
+}
+
+/** What is said when a track has nothing to invoice (track.php and the apps' generate_invoice). */
+const TRACK_INVOICE_NOTHING = 'No unbilled entries dated today or earlier to invoice.';
+
+/**
+ * 4.49.0: Generate invoice on the track page, moved from track.php so the apps' generate_invoice
+ * does the same: a Draft invoice from the track's unbilled work (generate_invoice()), its audit
+ * entry and the sentence that names the new draft. $via: what the apps add to the audit line.
+ * Null when there is nothing to bill (TRACK_INVOICE_NOTHING). The caller has checked the billing
+ * permission and the track's client.
+ */
+function track_invoice_generate(array $track, int $userId, string $via = ''): ?array {
+    $id = (int)$track['id'];
+    $invId = generate_invoice($id, $userId);
+    if (!$invId) return null;
+    audit($userId, 'invoice.create', 'invoice', $invId, 'from track #' . $id . $via);
+    // Name the new draft.
+    $ni = db()->prepare('SELECT invoice_number, total_amount FROM invoices WHERE id = ?');
+    $ni->execute([$invId]);
+    $newInv = $ni->fetch() ?: ['invoice_number' => '', 'total_amount' => 0];
+    return ['id' => (int)$invId, 'invoice_number' => (string)$newInv['invoice_number'], 'total_amount' => (float)$newInv['total_amount'],
+        'message' => 'Draft invoice ' . $newInv['invoice_number'] . ' for ' . $track['client_name'] . ', ' . fmt_money((float)$newInv['total_amount'])
+            . ', created. Review it below, then mark it submitted when it goes to the funder.'];
+}

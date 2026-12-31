@@ -333,6 +333,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['purge_client'])) {
         // tells that client's instructor.
         foreach (array_keys($freedEquipment) as $eqId) promote_equipment_waitlist((int)$eqId, (int)$user['id']);
         $pdo->commit();
+    } catch (HeadlessRedirect $went) {
+        throw $went;   // the app API's signal that the page went to another page (inc/headless.php): not a failure
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         error_log('Client purge failed: ' . get_class($e) . ' (code ' . $e->getCode() . ')');
@@ -511,6 +513,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
         $noteErrs['track_id'] = 'Choose one of this client\'s training tracks, or none for a general note.';
     }
     $noteTrack = $noteTrack > 0 ? $noteTrack : null;
+    // 4.49.0: the session's hours suggested from the recording (inc/session_updates.php), logged
+    // after the note is saved: only with a new note that carries its recording. When the track was
+    // changed after they were suggested and that track already has hours that day, the save is
+    // refused once, so staff are told before the hours are added (the form then shows it too).
+    $hoursVal = ($noteId > 0 || $recVal === null) ? null : ($upValues['hours'] ?? null);
+    if ($hoursVal !== null && $noteTrack !== null && $noteTrack !== (int)$hoursVal['track_id'] && !isset($noteErrs['track_id'])
+        && ($hoursThere = session_update_added_note($noteTrack, date('Y-m-d', min((int)strtotime($recVal['recorded_at']), time())))) !== null) {
+        $noteErrs['sh_include'] = 'Session hours: the training track was changed after these hours were suggested. ' . $hoursThere . ' Check the hours, then save again.';
+    }
     if ($noteErrs) {
         keep_input();
         // Generated homework rows are arrays, which keep_input() leaves out: hold
@@ -584,6 +595,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
                 $added = save_note_homework($id, (int)($_POST['hw_track'] ?? 0), $_POST, (int)$user['id']);
                 $upDone = session_update_save($id, $upValues, (int)$user['id']);
                 $pdo->commit();
+            } catch (HeadlessRedirect $went) {
+                throw $went;   // the app API's signal that the page went to another page (inc/headless.php): not a failure
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) $pdo->rollBack();
                 $noteSaveFailed($e, $noteId);
@@ -642,9 +655,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_note'])) {
             }
             $noteSaveFailed($e, 0);
         }
+        // 4.49.0: the reviewed hours are logged now that the note and its recording are saved; hours
+        // that cannot be logged never undo the note, and the message says why (as in the apps).
+        $hoursLogged = null; $hoursWhy = null;
+        if ($hoursVal !== null && $addendumTo === null) {
+            try { [$hoursLogged, $hoursWhy] = session_update_note_hours($newNoteId, $hoursVal, (int)$user['id'], $idem, 'website'); }
+            catch (Throwable $e) {
+                error_log('note hours failed: ' . get_class($e) . ' code=' . (string)$e->getCode() . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
+                $hoursWhy = 'The hours could not be logged. Log them on the track.';
+            }
+        }
         audit($user['id'], $addendumTo !== null ? 'note.addendum' : 'note.add', 'client', $id, $subject . ($addendumTo !== null ? ' (addendum to note #' . $addendumTo . ')' : '')
             . ($noteSess !== null ? ' (session #' . (int)$noteSess['id'] . ')' : ''));
-        $hwMsg = ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : '') . session_update_words($upDone);
+        $hwMsg = ($added ? ' ' . $added . ' homework item' . ($added === 1 ? '' : 's') . ' added to the client portal.' : '') . session_update_words($upDone, $hoursLogged)
+            . ($hoursWhy !== null ? ' ' . $hoursWhy : '');
         if ($noteSess !== null) {
             // Session mode: a group goes on to the next client who attended still without a
             // note; otherwise back to where the note was opened from (the Schedule or the dashboard).
@@ -799,8 +823,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_document'])) {
     $dir = cfg('upload_dir');
     if (!is_dir($dir)) mkdir($dir, 0750, true);
     $stored = bin2hex(random_bytes(16)) . '.' . $ext;
-    $movedDoc = is_uploaded_file((string)$docFile['tmp_name']) ? move_uploaded_file($docFile['tmp_name'], $dir . '/' . $stored)
-        : (PHP_SAPI === 'cli' && getenv('CMS_TEST_FILES') !== false && copy((string)$docFile['tmp_name'], $dir . '/' . $stored)); // the test harness's files
+    // 4.49.0: a file the app API received and wrote itself (inc/api_pages.php) is moved as it is.
+    $movedDoc = !empty($docFile['own_temp']) && defined('CMS_HEADLESS') ? rename((string)$docFile['tmp_name'], $dir . '/' . $stored)
+        : (is_uploaded_file((string)$docFile['tmp_name']) ? move_uploaded_file($docFile['tmp_name'], $dir . '/' . $stored)
+        : (PHP_SAPI === 'cli' && getenv('CMS_TEST_FILES') !== false && copy((string)$docFile['tmp_name'], $dir . '/' . $stored))); // the test harness's files
     if (!$movedDoc) {
         keep_input();
         keep_field_errors(['document' => 'The file could not be saved. Choose it again and resend the form.']);
@@ -919,6 +945,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['request_consent'])) {
         $pdo->prepare('INSERT INTO consent_forms (client_id, guardian_name, guardian_email, token) VALUES (?,?,?,?)')
             ->execute([$id, $gName, $gEmail, $token]);
         $newFormId = (int)$pdo->lastInsertId();
+    } catch (HeadlessRedirect $went) {
+        throw $went;   // the app API's signal that the page went to another page (inc/headless.php): not a failure
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         error_log('Consent request failed: ' . get_class($e) . ' (code ' . $e->getCode() . ')');
@@ -1217,12 +1245,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
         else {
             // 4.46.0: the same reply drafts progress on the client's open goals (the note's track first) and follow-up tasks.
             $genTrack = is_string($_POST['track_id'] ?? null) && ctype_digit($_POST['track_id']) ? (int)$_POST['track_id'] : 0;
+            // 4.49.0: a recording made on the website is offered the session's hours, as one made in an
+            // app is (bug 16 of the 2026-12-31 audit): with a track, for a new note that is not for a
+            // session on the schedule. The same reply drafts the description for the invoice.
+            $genHours = $genRec !== null && $genTrack > 0 && !(is_string($_POST['session_id'] ?? null) && (int)$_POST['session_id'] > 0)
+                && !isset($_POST['note_id']) && !(is_string($_POST['addendum_to'] ?? null) && $_POST['addendum_to'] !== '');
             $g = ai_generate_case_note($raw, $fmt, $client, (int)$user['id'], $genRec !== null && $genRec['mode'] === 'call' ? recording_call_prompt_rule() : '',
-                ['goals' => session_update_goals($id, $genTrack ?: null), 'hours' => false]);
+                ['goals' => session_update_goals($id, $genTrack ?: null), 'hours' => $genHours]);
             if ($g['ok']) {
                 $aiSectionFormat = $fmt; $aiSections = $g['sections']; $aiQuestions = $g['questions'];
                 $aiHomework = array_map(fn($hw) => $hw + ['include' => true], $g['homework']);
+                // Hours already in the form (Generate pressed again on a note drafted from a recording) stay as they were typed.
+                $genHoursRow = $aiUpdates['hours'] ?? null; $genHoursWords = '';
                 $aiUpdates = session_update_rows($g);
+                if ($genHours) {
+                    $genSug = session_update_hours_suggest($id, $genTrack, false, (int)$genRecVal['duration_seconds'], date('Y-m-d', min((int)strtotime($genRecVal['recorded_at']), time())),
+                        ($g['hours_description'] ?? '') !== '' ? $g['hours_description'] : 'Training session');
+                    if ($genSug['hours'] !== null) {
+                        $genHoursRow = session_update_hours_row($genSug['hours'], $genTrack);
+                        // The apps' words, and what is already logged that day, said once here.
+                        $genHoursWords = ' ' . fmt_hours((float)$genSug['hours']['hours']) . ' suggested for this track, under the note. Review before saving.' . ($genSug['note'] !== null ? ' ' . $genSug['note'] : '');
+                    } elseif ($genSug['note'] !== null) $genHoursWords = ' ' . $genSug['note'];
+                }
+                if ($genHoursRow !== null) $aiUpdates = ($aiUpdates ?? ['goals' => [], 'tasks' => []]) + ['hours' => $genHoursRow];
                 // A section the AI left empty keeps whatever was typed in it.
                 for ($i = 0; $i < 4; $i++) if (($aiSections[$i] ?? '') === '') $aiSections[$i] = trim($noteIn('sec' . ($i + 1)));
                 flash('Generated a ' . $fmt . ' note from your notes — review the sections'
@@ -1233,7 +1278,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
                         ? ' The text of the recording is not saved in the note; it stays with the recording in this browser.'
                           . (($_POST['rec_shortened'] ?? '') === '1' ? ' ' . RECORDING_SHORTENED_MSG : '')
                         : (recording_web_posted($_POST) !== null && trim($noteIn('body')) === '' ? '' : ' Your pasted notes are still in the narrative box and are saved after the sections under "Narrative" — clear that box if the sections already cover them.'))
-                    . (!empty($g['updates_note']) ? ' ' . $g['updates_note'] : ''));
+                    . (!empty($g['updates_note']) ? ' ' . $g['updates_note'] : '') . $genHoursWords);
                 $genRecDrafted = $genRec !== null;
             } else flash($g['error'] . ($genRec !== null ? ' The recording and its text are still in this browser: open Recordings in this browser to try again.' : ''), 'error');
             audit($user['id'], 'ai.draft', 'client', $id, 'case-note generate (' . $fmt . ')' . ($genRec !== null ? ' from a ' . ($genRec['mode'] === 'call' ? 'recording of a call' : 'session recording') . ' made on the website, ' . number_format(mb_strlen($raw)) . ' characters' : ''));
@@ -1282,7 +1327,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ai_enabled() && isset($_POST['ai_do
         else {
             // The prompt the apps' goal suggestions share (inc/client_ai.php, 4.37.0).
             $res = assessment_goals_ai($as, $client, (int)$user['id']);
-            if ($res['ok']) { $aiGoalsDraft = $res['text']; $aiGoalsFor = $aid; flash('Goal suggestions drafted — copy any you want into a training track.'); }
+            if ($res['ok']) { $aiGoalsDraft = $res['text']; $aiGoalsFor = $aid; flash('Goal suggestions drafted — copy any you want into a training track.' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : '')); }
             else flash($res['error'], 'error');
             audit($user['id'], 'ai.draft', 'client', $id, 'goal suggestions');
         }
@@ -1889,6 +1934,11 @@ $notesShown = $showAllNotes ? $notes : array_slice($notes, 0, 20);
     </fieldset>
     <?php endif; ?>
     <?php // 4.46.0: goal progress and follow-up tasks drafted with the note, reviewed here and saved with it.
+    // 4.49.0: the session's hours are shown only while the form carries the recording they are for,
+    // for the track the form now shows (what is already logged that day is looked up for it).
+    if (isset($aiUpdates['hours'])) {
+        if ($noteRec === null) unset($aiUpdates['hours']); else $aiUpdates['hours']['track_id'] = $noteTrackSel;
+    }
     if ($aiUpdates !== null) echo session_update_fields_html($aiUpdates); ?>
     <button type="submit" name="add_note" value="1" class="btn btn-primary"><?= $editNote ? 'Save changes' : ($addendumParent ? 'Save addendum' : 'Save note') ?></button>
     <?php if ($sessNote !== null && $sessPos !== null): // A group: move on without writing this one (it stays on Notes to write). ?>

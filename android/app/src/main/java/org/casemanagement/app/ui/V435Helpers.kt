@@ -91,7 +91,7 @@ fun groupAttendLabel(name: String, trackTitle: String?, onTrack: Boolean): Strin
 /** The website's question before a group's attendance is recorded (schedule.php's Record attendance and complete). */
 fun groupConfirmText(attended: Int, total: Int, billable: Int, hours: String): String {
     val hv = hours.trim()
-    val none = hv.isNotEmpty() && !((hv.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0)
+    val none = hv.isNotEmpty() && !((number(hv) ?: 0.0) > 0)
     val middle = if (none) ", with no hours logged. "
         else ", and $billable of them will have " + (if (hv.isNotEmpty()) "$hv hours" else "hours") + " logged to their training track and billed. "
     return "Record attendance for this group session? $attended of $total clients attended and will be marked Completed" + middle +
@@ -102,14 +102,16 @@ fun groupConfirmText(attended: Int, total: Int, billable: Int, hours: String): S
 fun groupHoursRule(hours: String): String? {
     val t = hours.trim()
     if (t.isEmpty()) return null
-    val h = t.replace(',', '.').toDoubleOrNull()
+    // 4.49.0: a comma is never the decimal mark.
+    commaProblem(t, "Hours for each client who attended")?.let { return it }
+    val h = number(t)
     return if (h == null || !h.isFinite() || h < 0 || h > 24) "Hours for each client who attended: enter a number from 0 to 24, or leave it blank to log each client's own scheduled length." else null
 }
 
 /** complete_group's body: every member listed on the form, the ones ticked as attended, and the hours ("" or a number). */
 fun groupCompleteBody(groupUid: String, listed: List<Int>, attended: Collection<Int>, hours: String): JSONObject =
     JSONObject().put("group_uid", groupUid).put("listed", JSONArray(listed)).put("attended", JSONArray(listed.filter { it in attended }))
-        .put("hours", hours.trim().replace(',', '.'))
+        .put("hours", plainNumber(hours) ?: hours.trim())
 
 /* ---------------- Q3: goal and service when completing ---------------- */
 
@@ -121,15 +123,20 @@ fun visitChoicesShown(openGoals: Int, categories: Int): Pair<Boolean, Boolean> =
 /** Log hours' hours rule with blank hours: blank with a session note saves only the note (the server's texts). */
 fun hoursRule(hoursText: String, miles: Double?, note: String): String? {
     if (hoursText.isBlank()) return if (note.isBlank()) "Enter the hours worked, or write a session note to save the note on its own." else null
-    return hoursRule(number(hoursText), miles)
+    // 4.49.0: a comma is never the decimal mark.
+    return commaProblem(hoursText, "Hours") ?: hoursRule(number(hoursText), miles)
 }
 
 /** What Log hours says when it is saved, as the iPhone app. */
 fun logHoursMessage(hours: Double, withNote: Boolean, noteOnly: Boolean): String = when {
     noteOnly -> "Session note saved. No hours were logged."
     hours == 0.0 -> if (withNote) "Travel logged with no hours, and the session note saved." else "Travel logged with no hours."
-    else -> "${hoursText(hours)} hours logged" + if (withNote) " and the session note saved." else "."
+    // 4.48.3: and where the entry is (the client's page lists tracks, not entries).
+    else -> "${hoursText(hours)} hours logged" + (if (withNote) " and the session note saved." else ".") + " " + HOURS_ENTRY_PLACE
 }
+
+/** Said after hours are logged: where the entry can be seen, corrected or deleted. */
+const val HOURS_ENTRY_PLACE = "The entry is on the track's page, under Hours logged."
 
 /** log_hours' body: hours "" when only the session note is saved; no goal_id for None. */
 fun logHoursPayload(trackId: Int, hoursText: String, date: String, miles: Double, description: String, serviceType: String,
@@ -167,14 +174,17 @@ fun requestRowLines(q: JSONObject): List<String> {
     )
 }
 
-/** A time typed as "2026-11-20 14:30" (or "2026-11-20 2:30 PM") as the server's "Y-m-d H:i", or null. */
-fun offerTimeText(raw: String): String? {
+/**
+ * A time typed as "2026-11-20 14:30" (or "2026-11-20 2:30 PM") as the server's "Y-m-d H:i", or null.
+ * 4.49.0: what is typed is this phone's date and time; the server's is the site's (siteDateTime).
+ */
+fun offerTimeText(raw: String, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): String? {
     val t = raw.trim().replace('T', ' ')
     val day = t.substringBefore(' ')
     if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(day)) return null
     try { java.time.LocalDate.parse(day) } catch (e: Exception) { return null }
     val time = time24(t.substringAfter(' ', "")) ?: return null
-    return "$day $time"
+    return siteDateTime(day, time, phoneZone, siteZone)?.let { "${it.first} ${it.second}" }
 }
 
 /** The time fields that hold text (0, 1, 2), in order: the server numbers the times it is sent from 1. */
@@ -412,3 +422,26 @@ fun offerParts(value: String): Pair<String, String> {
 
 /** An offered time from its date and time; "" when both are empty. */
 fun offerJoin(date: String, time: String): String = if (date.isBlank() && time.isBlank()) "" else "${date.trim()} ${time.trim()}"
+
+/** 4.49.0: said on a session completed with no signal until the completion has been sent (the iPhone app's words). */
+const val COMPLETED_OFFLINE = "Completed offline — will sync when connected"
+/** And once the server has refused that completion (hours already logged that day, a closed track). */
+const val COMPLETION_REFUSED = "The completion saved on this phone was not accepted by the server. Open Offline entries to read why. Discard it there to complete the session again."
+
+/**
+ * 4.49.0: the sessions whose completion is kept on this phone to send later, by session id, with what to say of
+ * each. The schedule marks them and offers no second outcome until it is sent or discarded, as the iPhone app.
+ * Only complete_session is kept with no signal (a no-show or a cancellation is refused then, never queued).
+ */
+fun queuedSessionOutcomes(queue: List<JSONObject>): Map<Int, String> {
+    val found = LinkedHashMap<Int, String>()
+    for (item in queue) {
+        if (item.optString("action") != "complete_session") continue
+        val id = try { JSONObject(item.optString("body")).optInt("session_id") } catch (e: Exception) { continue }
+        if (id > 0) found[id] = if (item.has("lastError")) COMPLETION_REFUSED else COMPLETED_OFFLINE
+    }
+    return found
+}
+
+/** What a session with a kept completion is no longer offered. */
+val QUEUED_OUTCOME_HIDES = setOf("complete", "no_show", "cancel", "cancel_series", "cancel_group", "move", "check_in", "group")

@@ -115,7 +115,21 @@ enum RecordingRules {
     /// The app's own fixed phrases, taken out of a transcript if the microphone heard them (I-f).
     /// "This session is being recorded for case notes." stays: it documents the notice.
     static let ownPhrases = ["Recording paused. Choose Resume to go on.", "Recording paused. Choose Resume to go on",
-                             "Recording started.", "Recording started", noMicrophoneSound]
+                             "Recording started.", "Recording started", noMicrophoneSound,
+                             // 4.49.0: what is said about the microphone while recording, apart from the device's name.
+                             microphoneBack,
+                             "While its microphone is used, everything you hear in it, including the call and VoiceOver, drops to phone-call quality.",
+                             "To avoid that, choose another microphone in System Settings, Sound, Input."]
+    /// 4.49.0: the app's own sentences that carry a microphone's name ("Now recording from
+    /// <name>.", the Mac's "The microphone is <name>, a Bluetooth device." and "The Mac's own
+    /// microphone could not be used. Recording from <name>."). They are found by their fixed
+    /// words at the start of a sentence and taken out to the end of that sentence: at most 60
+    /// characters of a name, and nothing when no sentence end follows within them, so what a
+    /// person said ("the client is now recording from memory") is never cut away by guess.
+    private static let sentenceStart = "(?:^|(?<=[.!?]\\s{1,3})|(?<=\\n))"
+    static let ownPatterns = [sentenceStart + "The Mac['’]s own microphone could not be used[.!?]? Recording from [^.!?\\n]{1,60}[.!?]",
+                              sentenceStart + "Now recording from [^.!?\\n]{1,60}[.!?]",
+                              sentenceStart + "The microphone is [^.!?\\n]{1,60},? a Bluetooth device[.!?]"]
 
     // MARK: After 4.47.1 (the recording audit)
 
@@ -161,6 +175,22 @@ enum RecordingRules {
     }
     static func bluetoothWarning(_ name: String) -> String {
         "The microphone is \(name), a Bluetooth device. While its microphone is used, everything you hear in it, including the call and VoiceOver, drops to phone-call quality. To avoid that, choose another microphone in System Settings, Sound, Input."
+    }
+    /// 4.48.3: a call on the Mac whose default microphone is a Bluetooth headset's is recorded from
+    /// the Mac's own microphone, in the consent question.
+    static func macMicrophoneInsteadLine(_ builtIn: String, headset: String) -> String {
+        "Microphone: \(builtIn). The Mac's own microphone is used so the sound in \(headset) stays at full quality."
+    }
+    #if os(iOS)
+    /// 4.49.0: the iPhone records a session from its own microphone while a Bluetooth headset
+    /// plays the sound (it never opens the headset's hands-free microphone), in the consent question.
+    static func phoneMicrophoneInsteadLine(_ own: String, headset: String) -> String {
+        "Microphone: \(own). The iPhone's own microphone is used so the sound in \(headset) stays at full quality."
+    }
+    #endif
+    /// 4.48.3: said when the Mac's own microphone could not be used for a call after all.
+    static func macOwnMicrophoneRefused(_ name: String) -> String {
+        "The Mac's own microphone could not be used. Recording from \(name). " + bluetoothWarning(name)
     }
     /// Said when the microphone changed while recording.
     static func microphoneChangedMessage(_ name: String, bluetooth: Bool) -> String {
@@ -302,6 +332,9 @@ enum RecordingRules {
     /// A transcript without the app's own phrases the microphone may have picked up.
     static func removingOwnPhrases(_ text: String) -> String {
         var t = text
+        // 4.49.0: the sentences with a microphone's name first (the fixed halves of the same
+        // announcements are among the phrases below).
+        for pattern in ownPatterns { t = t.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive]) }
         for phrase in ownPhrases { t = t.replacingOccurrences(of: phrase, with: "", options: .caseInsensitive) }
         t = t.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1107,6 +1140,56 @@ extension AVAudioRecorder: SessionAudioSource {
     }
 }
 
+#if os(iOS)
+/// 4.49.0: the iPhone's microphone for a session recording. A connected Bluetooth headset's own
+/// (hands-free) microphone was chosen by the system, which put the headset into phone-call
+/// quality for everything heard in it, VoiceOver included, as on the Mac before 4.48.3. The
+/// recording now never allows the hands-free route: it is made with the iPhone's own microphone
+/// (or a wired or USB one that is plugged in) while sound still plays to the headset at full
+/// quality (A2DP). The microphone is named in the consent question, and a change while recording
+/// is said once (SessionRecorder.routeChanged).
+enum PhoneMicrophone {
+    /// The recording's sound options: Bluetooth for listening only (A2DP), never hands-free; the
+    /// speaker, not the earpiece, when nothing else is connected. Nothing is ducked.
+    static let options: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker]
+
+    /// The microphone the recording uses (the route's input): its name as iOS gives it, its
+    /// identity, and whether it is the iPhone's own.
+    struct Input: Equatable {
+        let name: String
+        let uid: String
+        let own: Bool
+    }
+
+    static func input(_ session: AVAudioSession = .sharedInstance()) -> Input? {
+        guard let port = session.currentRoute.inputs.first else { return nil }
+        return Input(name: port.portName, uid: port.uid, own: port.portType == .builtInMic)
+    }
+
+    /// The Bluetooth headset the sound plays to, by name, or nil.
+    static func headset(_ session: AVAudioSession = .sharedInstance()) -> String? {
+        session.currentRoute.outputs.first { [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP].contains($0.portType) }?.portName
+    }
+
+    /// The end of the consent question: which microphone a recording started now would use
+    /// ("" when iOS does not say). The recording's own sound settings are put on for the moment
+    /// it takes to read that, and what was set before is put back: nothing is switched on.
+    static func consentLine() -> String {
+        let session = AVAudioSession.sharedInstance()
+        let before = (session.category, session.mode, session.categoryOptions)
+        guard (try? session.setCategory(.playAndRecord, mode: .default, options: options)) != nil else { return "" }
+        defer { try? session.setCategory(before.0, mode: before.1, options: before.2) }
+        // Not yet in the route while nothing is switched on: from the list, a wired or USB
+        // microphone that is plugged in (iOS records from it), else the iPhone's own.
+        let listed = session.availableInputs ?? []
+        let likely = listed.first { $0.portType == .headsetMic || $0.portType == .usbAudio } ?? listed.first { $0.portType == .builtInMic }
+        guard let mic = input(session) ?? likely.map({ Input(name: $0.portName, uid: $0.uid, own: $0.portType == .builtInMic) }) else { return "" }
+        if mic.own, let headset = headset(session) { return RecordingRules.phoneMicrophoneInsteadLine(mic.name, headset: headset) }
+        return RecordingRules.microphoneLine(mic.name)
+    }
+}
+#endif
+
 /// Records one session to 16 kHz mono 16-bit audio in a CAF file with AVAudioRecorder (converted
 /// to AAC once stopped). Pauses (never resumes by
 /// itself) on an interruption, stops at 6 hours or when space runs out, and keeps going with the
@@ -1136,6 +1219,10 @@ extension AVAudioRecorder: SessionAudioSource {
     private var pausedByInterruption = false
     /// "Recording paused…" already said for this interruption (F9: once each).
     private var pausedSaid = false
+    #if os(iOS)
+    /// 4.49.0: the microphone in use (its identity), to say once when it changes while recording.
+    private var microphoneUID: String?
+    #endif
     /// The last whole minute whose length was saved (F8).
     private var lastSavedMinute = 0
     /// The 10-minute warning has been said for this recording (4.45.0, IP11).
@@ -1220,10 +1307,13 @@ extension AVAudioRecorder: SessionAudioSource {
         let session = AVAudioSession.sharedInstance()
         // The ordinary mode (F6): voice processing could quieten the client's own voice. The app's
         // own phrases are kept out by waiting for them and taking them out of the text; with
-        // VoiceOver, headphones keep its speech out (the Record session label says so). A headset's
-        // microphone works (Bluetooth hands-free).
-        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
+        // VoiceOver, headphones keep its speech out (the Record session label says so).
+        // 4.49.0: never a Bluetooth headset's hands-free microphone (PhoneMicrophone.options): the
+        // iPhone's own records while the headset keeps playing at full quality.
+        try session.setCategory(.playAndRecord, mode: .default, options: PhoneMicrophone.options)
         try session.setActive(true)
+        // The microphone the recording starts with: a change from it is said (routeChanged).
+        microphoneUID = PhoneMicrophone.input(session)?.uid
         #endif
         meta = newMeta
         #if os(macOS)
@@ -1677,6 +1767,10 @@ extension AVAudioRecorder: SessionAudioSource {
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sayPaused() }
             },
+            // 4.49.0: a microphone plugged in or taken away while recording is said, once.
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.routeChanged() }
+            },
         ]
         #endif
     }
@@ -1703,6 +1797,18 @@ extension AVAudioRecorder: SessionAudioSource {
     #endif
 
     #if os(iOS)
+    /// 4.49.0: the sound route changed while a recording is being made. When the microphone is
+    /// another one now (a wired headset plugged in, or taken out), its name is said once, after
+    /// whatever VoiceOver is saying; headphones connected only for listening change nothing here.
+    private func routeChanged() {
+        guard isActive, let now = PhoneMicrophone.input() else { return }
+        guard now.uid != microphoneUID else { return }
+        let first = microphoneUID == nil
+        microphoneUID = now.uid
+        // Not known when the recording began: nothing changed that could be said.
+        if !first { announceQueued(RecordingRules.microphoneChangedMessage(now.name, bluetooth: false)) }
+    }
+
     /// A call or Siri: the recording pauses and stays paused until Resume is chosen.
     private func interruption(_ type: AVAudioSession.InterruptionType?) {
         switch type {

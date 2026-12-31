@@ -331,7 +331,8 @@ fun RecordingSection(api: Api, clientId: Int, trackId: Int, sessionId: Int, reco
         permission.launch(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS) else arrayOf(Manifest.permission.RECORD_AUDIO))
     }, { explaining = false })
     // Consent, confirmed every time, before anything is recorded.
-    if (asking) Confirm(RecordingRules.consentTitle(clientName), RecordingRules.consentText(api.recordingKeepDays), RecordingRules.CONSENT_YES, {
+    // 4.49.0: the question ends with the microphone a recording started now would use, read as the question opens.
+    if (asking) Confirm(RecordingRules.consentTitle(clientName), RecordingRules.consentText(api.recordingKeepDays, remember { RecordingService.consentMicrophone(context) }), RecordingRules.CONSENT_YES, {
         if (!starting) RecordingStarts.begin(context, api, form, clientId, clientName, trackId, sessionId)
     }, { asking = false })
 }
@@ -500,6 +501,13 @@ fun parseClientDetailName(r: JSONObject): String? = r.optJSONObject("client")?.o
 fun RecordingsScreen(api: Api, nav: NavHostController) {
     var version by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<RecordingMeta?>(null) }
+    // 4.49.0: the recording a second note is asked about (one was saved from it already).
+    var another by remember { mutableStateOf<RecordingMeta?>(null) }
+    fun writeNote(m: RecordingMeta) {
+        RecordingPlayer.stop()
+        RecordingHandoff.give(m.id)
+        nav.navigate(recordingNoteRoute(m))
+    }
     var notice by remember { mutableStateOf<String?>(null) }
     // The recording that could not be played: said once, without moving the person (it can come long after Play was chosen), by its Play button.
     var notPlayed by remember { mutableStateOf<String?>(null) }
@@ -544,15 +552,15 @@ fun RecordingsScreen(api: Api, nav: NavHostController) {
                 if (playing) RecordingPlayer.stop() else RecordingPlayer.play(api.recordings, m)
             }
             if (notPlayed == m.id) ErrorText(playFailed(m.clientName.ifBlank { "client ${m.clientId}" }, whenWords), takeFocus = false)
-            if (!m.noteSaved && api.recordingAllowed) SecondaryButton("Write the note: $which") {
-                RecordingPlayer.stop()
-                RecordingHandoff.give(m.id)
-                nav.navigate(recordingNoteRoute(m))
+            // 4.49.0: offered after a note was saved from it too, asked about first ("Write another"), as the iPhone app.
+            if (api.recordingAllowed) SecondaryButton("Write the note: $which") {
+                if (m.noteSaved) another = m else writeNote(m)
             }
             if (turning == m.id) Text(RecordingRules.TURNING)
             SecondaryButton("Delete: $which") { deleting = m }
         }
     }
+    another?.let { m -> Confirm(RecordingRules.WRITE_ANOTHER_TITLE, "", RecordingRules.WRITE_ANOTHER_YES, { writeNote(m) }, { another = null }) }
     deleting?.let { m ->
         Confirm(RecordingRules.deleteTitle(m, whenText(m.recordedAt)), RecordingRules.DELETE_TEXT, "Delete the recording", {
             if (Transcriptions.runningId == m.id) Transcriptions.cancel()

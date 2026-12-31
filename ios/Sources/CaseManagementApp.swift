@@ -1060,6 +1060,11 @@ enum APIDate {
     static func parseDateTimeCentral(_ raw: String) -> Date? {
         formatter("yyyy-MM-dd HH:mm:ss", zone: central).date(from: raw)
     }
+
+    /// 4.49.0: today in the site's time zone, as that calendar day on this device (noon): what a
+    /// date box that the server checks against its own today starts on (Log hours). East of the
+    /// site, just after midnight, the device's own day is the site's tomorrow, which is refused.
+    static var todayCentral: Date { parseDay(dayCentral(Date())) ?? Date() }
 }
 
 func formatDateTime(_ raw: String) -> String {
@@ -1079,28 +1084,53 @@ func formatDate(_ raw: String?) -> String {
     return output.string(from: date)
 }
 
-/// Money / number entry in the one shape the server accepts (api.php api_money): plain digits
-/// with an optional one- or two-digit fraction ("12", "12.5", "12.50") — no thousands
-/// separators, signs or exponents. A decimal pad set to a comma region (Germany, France…)
-/// offers only a comma, so one comma with no period is read as the decimal mark ("12,50");
-/// any other comma ("1,250") is refused. Returns the text to send, with a period ("" when the
-/// field was left blank), or nil when what was typed is not in that shape — never a silent 0.
-func checkedAmount(_ raw: String, maxWholeDigits: Int = 7) -> String? {
-    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if text.isEmpty { return "" }
-    if !text.contains("."), text.filter({ $0 == "," }).count == 1 {
-        text = text.replacingOccurrences(of: ",", with: ".")
+/// 4.49.0: one rule for a comma in the hours, miles and money typed in the apps (the iPhone, the
+/// Mac and Android read them differently: "1,000" miles was 1 on Android and refused here, and
+/// "12,50" dollars saved here and was refused there). A comma is a thousands separator only,
+/// between groups of exactly three digits ("1,000", "1,000.50"); a period is the decimal mark.
+/// Any other comma ("12,50", "1,00", "1,2,3") is refused with `commaSentence` on its field.
+enum TypedNumber {
+    /// What the field's error says when a comma is not a thousands separator (the same words on Android).
+    static let commaSentence = "Use a period for decimals, for example 12.50."
+
+    /// The typed text without its thousands separators ("1,000.50" is "1000.50"; text with no
+    /// comma is only trimmed), or nil when a comma is anything else.
+    static func plain(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.contains(",") else { return text }
+        guard text.range(of: "^[0-9]{1,3}(,[0-9]{3})+(\\.[0-9]*)?$", options: .regularExpression) != nil else { return nil }
+        return text.replacingOccurrences(of: ",", with: "")
     }
+
+    /// The field's error for a comma that is not a thousands separator ("Hours: Use a period for
+    /// decimals, for example 12.50."), or nil when the text has no such comma.
+    static func commaProblem(_ raw: String, field: String) -> String? {
+        plain(raw) == nil ? "\(field): \(commaSentence)" : nil
+    }
+}
+
+/// Money / number entry in the one shape the server accepts (api.php api_money): plain digits
+/// with an optional one- or two-digit fraction ("12", "12.5", "12.50") — no signs or exponents.
+/// 4.49.0: a comma is a thousands separator only (TypedNumber: "1,250.50" is 1250.50) and a
+/// period the decimal mark; "12,50" is refused, where it used to be read as 12.50. Returns the
+/// text to send, without separators ("" when the field was left blank), or nil when what was
+/// typed is not in that shape — never a silent 0.
+func checkedAmount(_ raw: String, maxWholeDigits: Int = 7) -> String? {
+    guard let text = TypedNumber.plain(raw) else { return nil }
+    if text.isEmpty { return "" }
     let pattern = "^[0-9]{1,\(maxWholeDigits)}(\\.[0-9]{1,2})?$"
     return text.range(of: pattern, options: .regularExpression) != nil ? text : nil
 }
 
 /// The message for a value `checkedAmount` refused, naming the field and its limits. `money`:
 /// a currency amount (cents); otherwise a plain number such as mileage.
-func amountFormatMessage(_ field: String, money: Bool = true, maxWholeDigits: Int = 7) -> String {
-    money
-        ? "\(field): enter the amount in digits only, up to \(maxWholeDigits) before the decimal point and at most 2 after it (the cents), like 12.50. Use a period or comma for the cents; no thousands separators, signs or currency symbols."
-        : "\(field): enter a number in digits only, up to \(maxWholeDigits) before the decimal point and at most 2 after it, like 12.5. Use a period or comma for the decimal point; no thousands separators, units or signs."
+/// 4.49.0: `typed` is what was typed: when its comma is not a thousands separator, the message
+/// is the one sentence every number box uses for that (TypedNumber.commaSentence).
+func amountFormatMessage(_ field: String, money: Bool = true, maxWholeDigits: Int = 7, typed: String = "") -> String {
+    if let comma = TypedNumber.commaProblem(typed, field: field) { return comma }
+    return money
+        ? "\(field): enter the amount in digits, up to \(maxWholeDigits) before the decimal point and at most 2 after it (the cents), like 12.50. Use a period for the cents; no signs or currency symbols."
+        : "\(field): enter a number in digits, up to \(maxWholeDigits) before the decimal point and at most 2 after it, like 12.5. Use a period for the decimal point; no units or signs."
 }
 
 /// The label colour for a .borderedProminent button on the brand tint: on the dark
@@ -1300,17 +1330,23 @@ struct AuthProgressBar: View {
     let hoursRemaining: Double
     let pctUsed: Double
 
+    /// 4.48.3: "Hours logged" in words, as the track's own list is headed, so the place the hours
+    /// are is found by that name; a track with no authorization says so (no 0% bar, as the website).
+    static func words(hoursWorked: Double, authorizedHours: Double, hoursRemaining: Double) -> String {
+        authorizedHours > 0
+            ? String(format: "Hours logged: %.2f of %.2f authorized, %.2f remaining.", hoursWorked, authorizedHours, hoursRemaining)
+            : String(format: "Hours logged: %.2f. No authorization entered.", hoursWorked)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ProgressView(value: min(pctUsed, 100), total: 100)
-            Text(String(format: "%.2f of %.2f hours used · %.2f remaining",
-                        hoursWorked, authorizedHours, hoursRemaining))
+            if authorizedHours > 0 { ProgressView(value: min(pctUsed, 100), total: 100) }
+            Text(Self.words(hoursWorked: hoursWorked, authorizedHours: authorizedHours, hoursRemaining: hoursRemaining))
                 .font(.caption)
                 .foregroundStyle(Color.secondaryText)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Authorization usage")
-        .accessibilityValue(String(format: "%.0f percent used. %.2f of %.2f hours used, %.2f remaining.",
-                                   pctUsed, hoursWorked, authorizedHours, hoursRemaining))
+        .accessibilityLabel(Self.words(hoursWorked: hoursWorked, authorizedHours: authorizedHours, hoursRemaining: hoursRemaining)
+                            + (authorizedHours > 0 ? String(format: " %.0f percent used.", pctUsed) : ""))
     }
 }

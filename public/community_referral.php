@@ -190,7 +190,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Bad dates or over-length names would otherwise crash the insert and lose the referral.
     // Same bounds as a staff edit: a mistyped year would reach RSA-911 as an age.
     $dobIn = trim($_POST['client_dob'] ?? '');
-    if ($dobIn !== '' && !valid_date($dobIn, 1900, (int)date('Y'))) {
+    // 4.49.0: next year passes the date check, so a date after today gets the "in the future" message below (on December 31 it got the format message).
+    if ($dobIn !== '' && !valid_date($dobIn, 1900, (int)date('Y') + 1)) {
         $errors['client_dob'] = 'Enter the date of birth as a valid date, from the year 1900 onwards.';
     } elseif ($dobIn !== '' && $dobIn > date('Y-m-d')) {
         $errors['client_dob'] = 'The date of birth cannot be in the future. Please check the year.';

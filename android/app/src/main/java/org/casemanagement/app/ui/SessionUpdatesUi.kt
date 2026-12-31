@@ -84,6 +84,8 @@ fun SessionUpdateRows(
             Field("Hours description", hours.optString("description"), { onHours(copy(hours, "description", it)); if (SessionUpdateRules.HOURS_DESCRIPTION in errors) onErrors(errors - SessionUpdateRules.HOURS_DESCRIPTION) },
                 hint = "for the hours on the invoice", error = errors[SessionUpdateRules.HOURS_DESCRIPTION], singleLine = false, minLines = 2)
         }
+        // 4.49.0: hours suggested with a note (hours are already logged that day): the note directly under them.
+        if (!hoursNote.isNullOrBlank()) Text(hoursNote)
     } else if (!hoursNote.isNullOrBlank()) {
         Heading("Session hours")
         Text(hoursNote)

@@ -36,7 +36,8 @@ function report_share_to_portal(int $clientId, string $title, string $text, int 
 }
 
 /** Record staff feedback on a practice update. Returns an error, or null. */
-function practice_feedback_save(int $practiceId, string $feedback, int $actor): ?string {
+/** $via (4.49.0): what the apps add to the audit line (api_via_suffix()); '' from the website. */
+function practice_feedback_save(int $practiceId, string $feedback, int $actor, string $via = ''): ?string {
     $feedback = trim($feedback);
     if ($feedback === '') return 'Write the feedback first.';
     if (mb_strlen($feedback) > 2000) return 'Keep the feedback to 2,000 characters or fewer.';
@@ -47,8 +48,27 @@ function practice_feedback_save(int $practiceId, string $feedback, int $actor): 
     if (caseload_scoped() && (int)$c['assigned_to'] !== $actor) return 'That client is not on your caseload.';
     db()->prepare('UPDATE homework_practice SET staff_feedback = ?, feedback_by = ?, feedback_at = NOW() WHERE id = ?')->execute([$feedback, $actor, $practiceId]);
     complete_task_by_key('practice:' . $practiceId, $actor);
-    audit($actor, 'homework.feedback', 'client', (int)$c['id'], 'practice update #' . $practiceId);
+    audit($actor, 'homework.feedback', 'client', (int)$c['id'], 'practice update #' . $practiceId . $via);
     return null;
+}
+
+/**
+ * 4.49.0: a client's practice updates from the portal, newest first, with the homework each is
+ * about and any staff feedback: workflows.php's Homework support list (its newest 100), moved
+ * here so the apps read the same rows (homework_practice in inc/api_449.php). $homeworkId
+ * narrows it to one assignment (the apps only).
+ */
+function homework_practice_updates(int $clientId, int $limit = 100, int $offset = 0, int $homeworkId = 0): array {
+    $q = db()->prepare('SELECT p.*,h.title,h.id AS homework_id,fu.name AS feedback_by_name FROM homework_practice p JOIN homework h ON h.id=p.homework_id JOIN training_tracks t ON t.id=h.track_id LEFT JOIN users fu ON fu.id=p.feedback_by WHERE t.client_id=?'
+        . ($homeworkId > 0 ? ' AND h.id=?' : '') . ' ORDER BY p.created_at DESC,p.id DESC LIMIT ' . max(1, $limit) . ($offset > 0 ? ' OFFSET ' . $offset : ''));
+    $q->execute($homeworkId > 0 ? [$clientId, $homeworkId] : [$clientId]);
+    return $q->fetchAll();
+}
+/** How many practice updates the client (or one assignment) has in all. */
+function homework_practice_total(int $clientId, int $homeworkId = 0): int {
+    $q = db()->prepare('SELECT COUNT(*) FROM homework_practice p JOIN homework h ON h.id=p.homework_id JOIN training_tracks t ON t.id=h.track_id WHERE t.client_id=?' . ($homeworkId > 0 ? ' AND h.id=?' : ''));
+    $q->execute($homeworkId > 0 ? [$clientId, $homeworkId] : [$clientId]);
+    return (int)$q->fetchColumn();
 }
 
 /** The client's recent practice updates, with any feedback, newest first. */

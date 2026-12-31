@@ -232,6 +232,9 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
     var usState by rememberSaveable { mutableStateOf(c.str("state") ?: "") }
     // Required for a new client and for one whose state is known (as the website); an older record with none can still be saved.
     val stateRequired = id == 0 || !c.str("state").isNullOrEmpty()
+    // 4.49.0: the client's own time zone, as the website's client form ("" is the state's usual one). It is sent only
+    // when changed here, and the server stores it with the state, so a change needs the state chosen.
+    var zone by rememberSaveable { mutableStateOf(c.str("time_zone") ?: "") }
     var assigned by rememberSaveable { mutableStateOf(if (c.isNull("assigned_to") || !c.has("assigned_to")) (if (id == 0) api.userId else 0) else c.optInt("assigned_to")) }
     var counselorName by rememberSaveable { mutableStateOf(c.str("counselor_name") ?: "") }
     var counselorAgency by rememberSaveable { mutableStateOf(c.str("counselor_agency") ?: "") }
@@ -314,6 +317,7 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
         fun idOf(o: JSONObject, key: String, none: Int) = if (o.isNull(key) || !o.has(key)) none else o.optInt(key)
         name = m(name, "name"); status = m(status, "status", "Pending Assessment"); type = m(type, "client_type", types.first())
         dob = m(dob, "dob"); phone = m(phone, "phone"); email = m(email, "email"); address = m(address, "address"); usState = m(usState, "state")
+        zone = m(zone, "time_zone")
         val noOne = if (id == 0) api.userId else 0
         assigned = mergeReloaded(assigned, idOf(base, "assigned_to", noOne), idOf(c, "assigned_to", noOne))
         office = mergeReloaded(office, idOf(base, "office_id", -1).let { if (it < 0) "" else it.toString() }, idOf(c, "office_id", -1).let { if (it < 0) "" else it.toString() })
@@ -358,8 +362,8 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
                 Field("Employer", employer, { employer = it })
                 Field("Job title", jobTitle, { jobTitle = it })
                 DateField("Job start date", jobStart, { jobStart = it }, extra = EMPTY_FOR_NONE)
-                Field("Hours a week", jobHours, { jobHours = it }, hint = "optional", keyboard = KeyboardType.Decimal)
-                Field("Hourly wage in dollars", wage, { wage = it }, hint = "optional", keyboard = KeyboardType.Decimal)
+                Field("Hours a week", jobHours, { jobHours = it }, hint = "optional", keyboard = KeyboardType.Decimal, error = fieldErrors["closure_hours"])
+                Field("Hourly wage in dollars", wage, { wage = it }, hint = "optional", keyboard = KeyboardType.Decimal, error = fieldErrors["closure_wage"])
             }
             Field("Independence outcome", independence, { independence = it }, hint = "optional, for a goal without a job, such as reading mail on their own", singleLine = false)
             Field("Devices recommended", atRecommended, { atRecommended = it }, hint = "optional, 0 to 99", keyboard = KeyboardType.Number)
@@ -385,6 +389,8 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
         Field("Address", address, { address = it }, singleLine = false)
         // Required (4.19.0): it sets the client's time zone for reminders and texts.
         Choice(if (stateRequired) "State" else "State, not recorded yet", usState, listOf("" to "Choose a state") + US_STATES, fieldErrors["state"], required = stateRequired) { usState = it }
+        // 4.49.0: the website's choice and words; plain options, nothing said while moving through them.
+        Choice(org.casemanagement.app.CLIENT_ZONE_LABEL, zone, org.casemanagement.app.clientZoneChoices(c.str("time_zone"))) { zone = it }
         if (offices.isNotEmpty()) Choice("Office", office, listOf("" to if (id == 0) "Your own office" else "No office") + offices.map { it.id.toString() to it.name }) { office = it }
         if (api.scoped) Text("Assigned instructor: you. Your account works only its own caseload, so clients you add or edit stay assigned to you.")
         else {
@@ -432,20 +438,25 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
             presses++
             if (busy) return@PrimaryButton
             notice = null
+            val zoneChanged = zone != (base.str("time_zone") ?: "")
             fieldErrors = listOfNotNull(
                 if (name.isBlank()) "name" to "Enter the client's full name." else null,
                 if (closing && reason.isEmpty()) "reason" to "Choose why the case is closed." else null,
-                if (usState.isEmpty() && stateRequired) "state" to "Choose the state the client lives in. It sets their time zone for reminders and texts." else null,
+                if (usState.isEmpty() && (stateRequired || zoneChanged)) "state" to CLIENT_STATE_NEEDED else null,
                 if (statusChanged && status == "On Hold" && statusNote.isBlank()) "status_note" to "Say why the client is going On Hold (for example, waiting for the authorization)." else null,
                 if (!pastOrToday(dob)) "dob" to "Date of birth: must be today or earlier." else null,
                 if (!pastOrToday(ipeDate)) "ipe_date" to "IPE date: must be today or earlier." else null,
                 if (!pastOrToday(ipeAmended)) "ipe_amended_on" to "IPE amended on: must be today or earlier." else null,
                 if (holdDateShown(status) && holdChanged) holdDateRule(holdUntil)?.let { "on_hold_until" to it } else null,
                 if (has435) onsetAgeRule(onsetAge)?.let { "vision_onset_age" to it } else null,
+                // 4.49.0: hours and money are typed one way in every app (TypedNumber): a comma only groups thousands.
+                // (The server takes every comma out, so "12,5" was 125.)
+                if (closing && employed == "yes") commaProblem(moneyInput(jobHours), "Hours a week")?.let { "closure_hours" to it } else null,
+                if (closing && employed == "yes") commaProblem(moneyInput(wage), "Hourly wage in dollars")?.let { "closure_wage" to it } else null,
             ).toMap()
             customErrors = customProblemsByField(customFields, custom, requireAnswers = id == 0)
             // 4.30.0: the summary lists every problem, in the form's order.
-            val all = errorSummary(listOf("name", "status_note", "on_hold_until", "reason", "dob", "state", "ipe_date", "ipe_amended_on", "vision_status", "vision_onset_age").map { fieldErrors[it] } + customErrors.values)
+            val all = errorSummary(listOf("name", "status_note", "on_hold_until", "reason", "closure_hours", "closure_wage", "dob", "state", "ipe_date", "ipe_amended_on", "vision_status", "vision_onset_age").map { fieldErrors[it] } + customErrors.values)
             if (all != null) { error = all; return@PrimaryButton }
             scope.launchSave({ busy = it }, { error = it }) {
                 val b = JSONObject().put("id", id).put("name", name.trim()).put("status", status).put("client_type", type)
@@ -467,6 +478,8 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
                 if (!api.scoped) b.put("assigned_to", assigned)
                 // Sent only when chosen: a server before 4.19.0 ignores it, and an empty one is refused.
                 if (usState.isNotEmpty()) b.put("state", usState)
+                // 4.49.0: the time zone only when changed here ("" puts back the state's usual one); the server keeps the stored one otherwise.
+                if (zoneChanged && usState.isNotEmpty()) b.put("time_zone", zone)
                 // 4.28.0: the texting agreement goes only when it was set here (a new client, or changed on this form),
                 // so saving never records or withdraws it under this person on someone else's behalf.
                 val smsChanged = id == 0 || smsConsent != base.optBoolean("_sms_agreed") || (smsConsent && smsSource != base.optString("_sms_source"))
@@ -510,6 +523,8 @@ private fun ClientForm(api: Api, nav: NavHostController, id: Int, c: JSONObject,
                     when { r.isNull("survey_sent") || !r.has("survey_sent") -> null; r.optBoolean("survey_sent") -> "An outcome survey was emailed to the client."; else -> "No outcome survey was emailed." },
                     r.str("duplicate_warning"),
                     r.str("advisory"),
+                    // 4.49.0: the phone number changed, so texts are off until the client agrees again (as the website says).
+                    r.str("sms_note"),
                 ).joinToString(" ")
                 if (id == 0) { nav.popBackStack(); nav.navigate("client/${r.optInt("client_id")}") } else nav.popBackStack()
             }

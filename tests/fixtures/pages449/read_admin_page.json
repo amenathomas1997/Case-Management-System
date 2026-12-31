@@ -1,0 +1,516 @@
+{
+    "status": 200,
+    "answer": {
+        "ok": true,
+        "section": "vendors",
+        "query": {},
+        "title": "Vendor agreements",
+        "messages": [],
+        "blocks": [
+            {
+                "type": "text",
+                "text": "The outside services that handle client information, and whether a business associate agreement (BAA) is signed with each. This page is a record: nothing in the system is turned on or off by it."
+            },
+            {
+                "type": "text",
+                "text": "Session recordings in the iPhone and Mac apps (turned off in AI assistant settings), including calls recorded on a Mac, are made and kept only on the staff member's phone or Mac for 30 days and turned into text there; the recording never goes to Apple, the AI provider or this website. Only the text goes to the AI provider, and only when staff choose Generate."
+            },
+            {
+                "type": "text",
+                "text": "3 of 4 vendors have no signed agreement."
+            },
+            {
+                "type": "heading",
+                "level": 2,
+                "text": "AI provider: Not signed",
+                "anchor": "vendor-3"
+            },
+            {
+                "type": "text",
+                "text": "AI note drafting, read-aloud, translation and assistant features. Client information: Note text and client details sent to AI features (redacted where the system can)."
+            },
+            {
+                "type": "form",
+                "id": "f1",
+                "section": "vendors",
+                "method": "post",
+                "query": {},
+                "hidden": {
+                    "vendor_id": "3"
+                },
+                "fields": [
+                    {
+                        "type": "choice",
+                        "id": "agreement_status_3",
+                        "name": "agreement_status",
+                        "label": "Agreement status: AI provider",
+                        "help": "",
+                        "required": false,
+                        "multiple": false,
+                        "options": [
+                            {
+                                "value": "Not signed",
+                                "label": "Not signed"
+                            },
+                            {
+                                "value": "Requested",
+                                "label": "Requested"
+                            },
+                            {
+                                "value": "Signed",
+                                "label": "Signed"
+                            },
+                            {
+                                "value": "Not needed",
+                                "label": "Not needed"
+                            }
+                        ],
+                        "value": "Not signed"
+                    },
+                    {
+                        "type": "date",
+                        "id": "signed_on_3",
+                        "name": "signed_on",
+                        "label": "Date signed",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "date",
+                        "id": "renews_on_3",
+                        "name": "renews_on",
+                        "label": "Renewal or review date",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "text",
+                        "id": "notes_3",
+                        "name": "notes",
+                        "label": "Notes",
+                        "help": "",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 500
+                        }
+                    }
+                ],
+                "actions": [
+                    {
+                        "label": "Save AI provider",
+                        "name": "save_vendor",
+                        "value": "1",
+                        "style": "secondary",
+                        "proof": true
+                    }
+                ]
+            },
+            {
+                "type": "heading",
+                "level": 2,
+                "text": "Backup mailbox: Not signed",
+                "anchor": "vendor-4"
+            },
+            {
+                "type": "text",
+                "text": "Off-site copies of the database and documents. Client information: All client records."
+            },
+            {
+                "type": "form",
+                "id": "f2",
+                "section": "vendors",
+                "method": "post",
+                "query": {},
+                "hidden": {
+                    "vendor_id": "4"
+                },
+                "fields": [
+                    {
+                        "type": "choice",
+                        "id": "agreement_status_4",
+                        "name": "agreement_status",
+                        "label": "Agreement status: Backup mailbox",
+                        "help": "",
+                        "required": false,
+                        "multiple": false,
+                        "options": [
+                            {
+                                "value": "Not signed",
+                                "label": "Not signed"
+                            },
+                            {
+                                "value": "Requested",
+                                "label": "Requested"
+                            },
+                            {
+                                "value": "Signed",
+                                "label": "Signed"
+                            },
+                            {
+                                "value": "Not needed",
+                                "label": "Not needed"
+                            }
+                        ],
+                        "value": "Not signed"
+                    },
+                    {
+                        "type": "date",
+                        "id": "signed_on_4",
+                        "name": "signed_on",
+                        "label": "Date signed",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "date",
+                        "id": "renews_on_4",
+                        "name": "renews_on",
+                        "label": "Renewal or review date",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "text",
+                        "id": "notes_4",
+                        "name": "notes",
+                        "label": "Notes",
+                        "help": "",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 500
+                        }
+                    }
+                ],
+                "actions": [
+                    {
+                        "label": "Save Backup mailbox",
+                        "name": "save_vendor",
+                        "value": "1",
+                        "style": "secondary",
+                        "proof": true
+                    }
+                ]
+            },
+            {
+                "type": "heading",
+                "level": 2,
+                "text": "Microsoft 365: Signed",
+                "anchor": "vendor-1"
+            },
+            {
+                "type": "text",
+                "text": "Staff email, sign-in with Microsoft, and all email the system sends (Microsoft Graph). Client information: Client names and details in emails and reports."
+            },
+            {
+                "type": "text",
+                "text": "Last updated Dec 31, 2026 2:47 PM by Test Admin."
+            },
+            {
+                "type": "form",
+                "id": "f3",
+                "section": "vendors",
+                "method": "post",
+                "query": {},
+                "hidden": {
+                    "vendor_id": "1"
+                },
+                "fields": [
+                    {
+                        "type": "choice",
+                        "id": "agreement_status_1",
+                        "name": "agreement_status",
+                        "label": "Agreement status: Microsoft 365",
+                        "help": "",
+                        "required": false,
+                        "multiple": false,
+                        "options": [
+                            {
+                                "value": "Not signed",
+                                "label": "Not signed"
+                            },
+                            {
+                                "value": "Requested",
+                                "label": "Requested"
+                            },
+                            {
+                                "value": "Signed",
+                                "label": "Signed"
+                            },
+                            {
+                                "value": "Not needed",
+                                "label": "Not needed"
+                            }
+                        ],
+                        "value": "Signed"
+                    },
+                    {
+                        "type": "date",
+                        "id": "signed_on_1",
+                        "name": "signed_on",
+                        "label": "Date signed",
+                        "help": "",
+                        "required": false,
+                        "value": "2026-12-31"
+                    },
+                    {
+                        "type": "date",
+                        "id": "renews_on_1",
+                        "name": "renews_on",
+                        "label": "Renewal or review date",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "text",
+                        "id": "notes_1",
+                        "name": "notes",
+                        "label": "Notes",
+                        "help": "",
+                        "required": false,
+                        "value": "Synthetic BAA",
+                        "limits": {
+                            "max_length": 500
+                        }
+                    }
+                ],
+                "actions": [
+                    {
+                        "label": "Save Microsoft 365",
+                        "name": "save_vendor",
+                        "value": "1",
+                        "style": "secondary",
+                        "proof": true
+                    }
+                ]
+            },
+            {
+                "type": "heading",
+                "level": 2,
+                "text": "Web host (Linode): Not signed",
+                "anchor": "vendor-2"
+            },
+            {
+                "type": "text",
+                "text": "The server that runs the website, database and uploaded documents. Client information: All client records."
+            },
+            {
+                "type": "form",
+                "id": "f4",
+                "section": "vendors",
+                "method": "post",
+                "query": {},
+                "hidden": {
+                    "vendor_id": "2"
+                },
+                "fields": [
+                    {
+                        "type": "choice",
+                        "id": "agreement_status_2",
+                        "name": "agreement_status",
+                        "label": "Agreement status: Web host (Linode)",
+                        "help": "",
+                        "required": false,
+                        "multiple": false,
+                        "options": [
+                            {
+                                "value": "Not signed",
+                                "label": "Not signed"
+                            },
+                            {
+                                "value": "Requested",
+                                "label": "Requested"
+                            },
+                            {
+                                "value": "Signed",
+                                "label": "Signed"
+                            },
+                            {
+                                "value": "Not needed",
+                                "label": "Not needed"
+                            }
+                        ],
+                        "value": "Not signed"
+                    },
+                    {
+                        "type": "date",
+                        "id": "signed_on_2",
+                        "name": "signed_on",
+                        "label": "Date signed",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "date",
+                        "id": "renews_on_2",
+                        "name": "renews_on",
+                        "label": "Renewal or review date",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "text",
+                        "id": "notes_2",
+                        "name": "notes",
+                        "label": "Notes",
+                        "help": "",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 500
+                        }
+                    }
+                ],
+                "actions": [
+                    {
+                        "label": "Save Web host (Linode)",
+                        "name": "save_vendor",
+                        "value": "1",
+                        "style": "secondary",
+                        "proof": true
+                    }
+                ]
+            },
+            {
+                "type": "heading",
+                "level": 2,
+                "text": "Add a vendor",
+                "anchor": "add-h"
+            },
+            {
+                "type": "form",
+                "id": "f5",
+                "section": "vendors",
+                "method": "post",
+                "query": {},
+                "hidden": {
+                    "idem_key": "23614C7A-CF7B-1972-D5B5-FBBAB2D7034E"
+                },
+                "fields": [
+                    {
+                        "type": "text",
+                        "id": "vendor",
+                        "name": "vendor",
+                        "label": "Vendor",
+                        "help": "",
+                        "required": true,
+                        "value": "",
+                        "limits": {
+                            "max_length": 120
+                        }
+                    },
+                    {
+                        "type": "text",
+                        "id": "service",
+                        "name": "service",
+                        "label": "What they do for you",
+                        "help": "",
+                        "required": true,
+                        "value": "",
+                        "limits": {
+                            "max_length": 255
+                        }
+                    },
+                    {
+                        "type": "text",
+                        "id": "client_info",
+                        "name": "client_info",
+                        "label": "Client information they handle",
+                        "help": "",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 255
+                        }
+                    },
+                    {
+                        "type": "choice",
+                        "id": "agreement_status",
+                        "name": "agreement_status",
+                        "label": "Agreement status",
+                        "help": "",
+                        "required": false,
+                        "multiple": false,
+                        "options": [
+                            {
+                                "value": "Not signed",
+                                "label": "Not signed"
+                            },
+                            {
+                                "value": "Requested",
+                                "label": "Requested"
+                            },
+                            {
+                                "value": "Signed",
+                                "label": "Signed"
+                            },
+                            {
+                                "value": "Not needed",
+                                "label": "Not needed"
+                            }
+                        ],
+                        "value": "Not signed"
+                    },
+                    {
+                        "type": "date",
+                        "id": "signed_on",
+                        "name": "signed_on",
+                        "label": "Date signed",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "date",
+                        "id": "renews_on",
+                        "name": "renews_on",
+                        "label": "Renewal or review date",
+                        "help": "",
+                        "required": false,
+                        "value": ""
+                    },
+                    {
+                        "type": "text",
+                        "id": "notes",
+                        "name": "notes",
+                        "label": "Notes",
+                        "help": "",
+                        "required": false,
+                        "value": "",
+                        "limits": {
+                            "max_length": 500
+                        }
+                    }
+                ],
+                "actions": [
+                    {
+                        "label": "Add vendor",
+                        "name": "add_vendor",
+                        "value": "1",
+                        "style": "primary",
+                        "proof": true
+                    }
+                ]
+            }
+        ],
+        "as_admin": true,
+        "admin_parts": false,
+        "proof": {
+            "proved": false,
+            "seconds_left": 0,
+            "lasts_minutes": 10,
+            "code_kind": "email",
+            "code_waiting": false,
+            "code_seconds_left": 0,
+            "microsoft": false
+        }
+    }
+}

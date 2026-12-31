@@ -138,6 +138,8 @@ struct TrackDetailView: View {
     /// Hours logged on this track (3.0.46): an unbilled one can be corrected or deleted.
     @State private var workLogs: [WorkLogEntry] = []
     @State private var workLogsLoaded = false
+    /// 4.48.3: the hours could not be loaded: said in their own section, with Try again.
+    @State private var workLogsFailed = false
     @State private var correctingLog: WorkLogEntry?
     /// Hours entries whose whole description is shown (4.30.0).
     @State private var expandedLogs: Set<Int> = []
@@ -178,6 +180,12 @@ struct TrackDetailView: View {
     /// Every entry on the track (4.29.0, the work_logs reply's total); more than are listed
     /// means older entries are on the website only.
     @State private var workLogsTotal: Int?
+    /// 4.49.0: "Show more notes" and "Show more hours" (the server sends 50 notes and 200
+    /// entries at a time), and the row VoiceOver is put on when more arrive.
+    @State private var notesPaging = ShowMore()
+    @State private var hoursPaging = ShowMore()
+    @AccessibilityFocusState private var focusedNote: Int?
+    @AccessibilityFocusState private var focusedLog: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     struct PendingGoalStatus {
@@ -265,6 +273,7 @@ struct TrackDetailView: View {
                                 // items after it (the Mac since 4.44.0, the iPhone since 4.45.0,
                                 // IP1); the rotor keeps them as a shortcut.
                                 .rowSummary(noteSummary(note))
+                                .accessibilityFocused($focusedNote, equals: note.id)
                                 .onPhoneRow {
                                     $0.accessibilityActions {
                                         if note.canEdit {
@@ -303,12 +312,16 @@ struct TrackDetailView: View {
                                     if open { expandedNotes.remove(note.id) } else { expandedNotes.insert(note.id) }
                                 }
                             }
+                            // 4.49.0: "Draft homework from this note" and "Earlier versions (N)".
+                            noteCasework(note)
                         }
                         .padding(.vertical, 2)
                     }
+                    // 4.49.0: the next 50, on a server that pages them.
+                    ShowMoreRow(noun: CaseworkWords.notesNoun, paging: notesPaging) { Task { await loadMoreNotes() } }
                     // The server sends the newest 50 notes on the track: say so rather than imply that
                     // is all of them.
-                    if notesLoaded && notesCapped {
+                    if notesLoaded && notesCapped && !notesPaging.more {
                         Text(trackNotesTotal.map { "Showing the latest \(trackNotes.count) of \($0) notes on this track. The rest are on the website's track page." }
                              ?? "Showing the latest \(trackNotes.count) notes on this track. Older ones are on the website's track page.")
                             .font(.callout).foregroundStyle(Color.secondaryText)
@@ -324,6 +337,14 @@ struct TrackDetailView: View {
                                        tracks: [QuizTrackChoice(id: track.id, title: savedTrack?.title ?? track.title)],
                                        clientName: clientName, reloadToken: quizReload)
                 expensesSection
+                // 4.49.0: what Generate invoice would bill, and the button when the server offers it.
+                TrackInvoiceSection(trackId: track.id, reloadToken: invoiceToken,
+                                    created: { message in
+                                        confirmation = message
+                                        // The entries it billed can no longer be corrected or deleted: read them again.
+                                        Task { await loadWorkLogs(); await loadExpenses() }
+                                    },
+                                    failed: { message in showFormError(message, in: &error) })
                 HeadedSection("Actions") {
                     // Opens with this track chosen (its unsaved entry, if any, comes back with it).
                     if api.can("clients") {
@@ -337,6 +358,11 @@ struct TrackDetailView: View {
                             Label("Email progress report to the vocational rehabilitation (VR) counselor", systemImage: "paperplane")
                         }
                     }
+                    // 4.49.0: the website's progress report page for this track, in the app.
+                    if api.offersPage("reports") {
+                        WebsitePageLink(title: "Training progress report", systemImage: "doc.text", page: "report",
+                                        query: ["track": String(track.id)])
+                    }
                     Button { showingExpense = true } label: {
                         Label("Log billable expense", systemImage: "dollarsign.circle")
                     }
@@ -345,6 +371,10 @@ struct TrackDetailView: View {
                     }
                 }
             }
+            // 4.49.0: the track's website pages and their files open from this screen.
+            .websitePages()
+            // 4.49.0: a note's earlier versions and a new invoice open from this screen.
+            .caseworkScreens()
             .routeDestination(for: TrackRoute.self) { route in
                 switch route {
                 case .amendment(let id): AmendmentView(trackId: id)
@@ -500,6 +530,8 @@ struct TrackDetailView: View {
 
     private var notesHeader: String {
         guard notesLoaded else { return "Case notes for this track" }
+        // 4.49.0: with more to show, how many are listed of how many there are.
+        if notesPaging.more { return CaseworkWords.counted(CaseworkWords.trackNotesHeading, shown: trackNotes.count, total: trackNotesTotal) }
         if notesCapped { return "Case notes for this track (latest \(trackNotes.count)\(trackNotesTotal.map { " of \($0)" } ?? ""))" }
         return "Case notes for this track (\(trackNotes.count))"
     }
@@ -507,6 +539,56 @@ struct TrackDetailView: View {
     private func sheetDone(_ message: String) {
         confirmation = message
         sheetResult = message
+    }
+
+    /// 4.49.0: a note's casework buttons (its own function, to keep the body quick to type-check).
+    private func noteCasework(_ note: Note) -> some View {
+        NoteCaseworkButtons(note: note, track: track,
+                            failed: { message in showFormError(message, in: &error) },
+                            assigned: { message in sheetDone(message) },
+                            closed: { announceSheetResult() })
+    }
+
+    /// 4.49.0: changes when the track's hours or expenses do, so the Invoice group reads its figures again.
+    private var invoiceToken: String {
+        "\(workLogsTotal ?? workLogs.count)-\(expenses.count)-\(liveHoursWorked ?? -1)"
+    }
+
+    /// 4.49.0: the next 50 notes of the track (track_notes with notes_offset).
+    private func loadMoreNotes() async {
+        guard notesPaging.begin() else { return }
+        let token = notesPaging.token
+        do {
+            let r: TrackNotesResponse = try await api.call("track_notes", query: ["track_id": String(track.id), "notes_offset": String(notesPaging.next)])
+            guard notesPaging.token == token else { return }
+            let fresh = ShowMore.fresh(r.notes, known: trackNotes)
+            trackNotes += fresh
+            trackNotesTotal = r.notesTotal ?? trackNotesTotal
+            let listed = (r.notesOffset ?? notesPaging.next) + r.notes.count
+            notesPaging.ended(more: (trackNotesTotal ?? 0) > listed, count: r.notes.count, offset: r.notesOffset)
+            showedMore(fresh.count) { focusedNote = fresh.first?.id }
+        } catch {
+            guard notesPaging.token == token else { return }
+            showMoreFailed(&notesPaging, error)
+        }
+    }
+
+    /// 4.49.0: the next page of the hours logged (work_logs with offset).
+    private func loadMoreHours() async {
+        guard hoursPaging.begin() else { return }
+        let token = hoursPaging.token
+        do {
+            let r: WorkLogsResponse = try await api.call("work_logs", query: ["track_id": String(track.id), "offset": String(hoursPaging.next)])
+            guard hoursPaging.token == token else { return }
+            let fresh = ShowMore.fresh(r.logs, known: workLogs)
+            workLogs += fresh
+            workLogsTotal = r.total ?? workLogsTotal
+            hoursPaging.ended(more: r.more, count: r.logs.count, offset: r.offset)
+            showedMore(fresh.count) { focusedLog = fresh.first?.id }
+        } catch {
+            guard hoursPaging.token == token else { return }
+            showMoreFailed(&hoursPaging, error)
+        }
     }
 
     private func announceSheetResult() {
@@ -599,6 +681,9 @@ struct TrackDetailView: View {
             trackNotesTotal = r.notesTotal
             trackClientId = r.clientId
             notesLoaded = true
+            // 4.49.0: more can be shown where the server pages the track's notes.
+            notesPaging = ShowMore(more: api.serverAtLeast(4, 49) && (r.notesTotal ?? 0) > r.notes.count,
+                                   count: r.notes.count, offset: r.notesOffset)
         } catch {
             // The same failure as the goals' (no connection, say) is not said twice.
             if self.error != error.localizedDescription { showFormError(error.localizedDescription, in: &self.error) }
@@ -744,12 +829,18 @@ struct TrackDetailView: View {
     /// own property: inside the screen's body it made the expression too slow to type-check.
     @ViewBuilder private var hoursSection: some View {
         HeadedSection(!workLogsLoaded ? "Hours logged"
+                : hoursPaging.more ? CaseworkWords.counted("Hours logged", shown: workLogs.count, total: workLogsTotal)
                 : (workLogsTotal ?? 0) > workLogs.count ? "Hours logged (latest \(workLogs.count) of \(workLogsTotal ?? 0))"
                 : "Hours logged (\(workLogs.count))") {
             if workLogsLoaded && workLogs.isEmpty {
                 Text("No hours logged on this track.").foregroundStyle(Color.secondaryText)
             }
-            if workLogsLoaded, let total = workLogsTotal, total > workLogs.count {
+            if !workLogsLoaded && workLogsFailed {
+                Text("The hours logged could not be loaded.")
+                Button("Try again") { Task { await loadWorkLogs() } }
+                    .accessibilityLabel("Try again: load the hours logged")
+            }
+            if workLogsLoaded, !hoursPaging.more, let total = workLogsTotal, total > workLogs.count {
                 Text("Older entries are on the track's page on the website.").font(.callout).foregroundStyle(Color.secondaryText)
             }
             ScopedForEach("hours", workLogs) { log in
@@ -766,6 +857,7 @@ struct TrackDetailView: View {
                     // On the Mac (4.44.0) the entry is one item (its whole description), its
                     // buttons items beside it.
                     .rowSummary(log.summary + ". " + log.description)
+                    .accessibilityFocused($focusedLog, equals: log.id)
                     .onPhoneRow {
                         $0.accessibilityActions {
                             if !log.isBilled {
@@ -814,6 +906,10 @@ struct TrackDetailView: View {
                         .controlSize(.largeTarget)
                         .padding(.top, 4)
                     }
+                    // 4.49.0: the client's signature on a signed entry, asked for each time.
+                    if log.hasSignature && api.serverAtLeast(4, 49) {
+                        WorkLogSignatureButton(logId: log.id, entry: log.summary)
+                    }
                 }
                 .padding(.vertical, 2)
                 // The entry's words are one stop (its whole description) and Correct and Delete
@@ -829,6 +925,8 @@ struct TrackDetailView: View {
                         }
                 }
             }
+            // 4.49.0: the next page of entries.
+            ShowMoreRow(noun: "hours", paging: hoursPaging) { Task { await loadMoreHours() } }
         }
     }
 
@@ -837,7 +935,9 @@ struct TrackDetailView: View {
             let r: WorkLogsResponse = try await api.call("work_logs", query: ["track_id": String(track.id)])
             workLogs = r.logs
             workLogsTotal = r.total
+            hoursPaging = ShowMore(more: r.more, count: r.logs.count, offset: r.offset)
             workLogsLoaded = true
+            workLogsFailed = false
             // The track's hours logged (4.29.0): the sum of its entries when all are listed (as
             // the server's own total is), else the track as the client record reports it now.
             let complete = r.total.map { $0 <= r.logs.count } ?? (r.logs.count < (r.limit ?? 200))
@@ -849,6 +949,7 @@ struct TrackDetailView: View {
                 liveHoursWorked = now.hoursWorked
             }
         } catch {
+            workLogsFailed = true
             if self.error == nil { showFormError(error.localizedDescription, in: &self.error) }
         }
     }
@@ -909,6 +1010,8 @@ struct TrackNotesResponse: Decodable {
     let notes: [Note]
     /// All of the track's notes (`notes` holds the newest 50); nil from a server that does not report it.
     var notesTotal: Int?
+    /// 4.49.0: where this page starts (track_notes with notes_offset); nil from an older server.
+    var notesOffset: Int?
 }
 
 /// Authorization burn-down with a counselor amendment letter (web v2.52 parity).
@@ -1172,10 +1275,18 @@ struct AmendmentView: View {
         if Calendar.current.startOfDay(for: sentOn) > Calendar.current.startOfDay(for: Date()) {
             showFormError("Enter the date the request was sent (today or earlier).", in: &error, field: "Date sent"); return
         }
+        // 4.49.0: hours and money are typed one way in every app (TypedNumber): a comma only as a
+        // thousands separator, taken out before it is sent. (The server takes every comma out of
+        // the dollars, so "12,50" was 1250.)
+        for (value, what) in [(extraHours, "Additional hours requested"), (moneyInput(extraDollars), "Additional dollars requested")] {
+            if let comma = TypedNumber.commaProblem(value, field: what) {
+                showFormError(comma, in: &error, field: what); return
+            }
+        }
         recording = true; error = nil; recordNote = nil
         defer { recording = false }
-        var body = amendmentRecordBody(trackId: trackId, requestedOn: APIDate.day(sentOn), sentTo: sentTo, hours: extraHours,
-                                       amount: extraDollars, newEnd: asksNewEnd ? APIDate.day(newEnd) : "", letter: letter)
+        var body = amendmentRecordBody(trackId: trackId, requestedOn: APIDate.day(sentOn), sentTo: sentTo, hours: TypedNumber.plain(extraHours) ?? extraHours,
+                                       amount: TypedNumber.plain(moneyInput(extraDollars)) ?? extraDollars, newEnd: asksNewEnd ? APIDate.day(newEnd) : "", letter: letter)
         body["idem_key"] = recordIdem.key(for: body)
         var refused: [String: String] = [:]
         do {
@@ -1408,6 +1519,9 @@ struct GoalHistoryView: View {
     @State private var total: Int?
     @State private var loaded = false
     @State private var error: String?
+    /// 4.49.0: "Show more history", and the entry VoiceOver is put on when more arrive (by position).
+    @State private var paging = ShowMore()
+    @AccessibilityFocusState private var focusedEntry: Int?
 
     var body: some View {
         List {
@@ -1416,21 +1530,30 @@ struct GoalHistoryView: View {
                 .accessibilityLabel("Goal: \(goalText)")
                 .accessibilityAddTraits(.isHeader)
             if let error { ErrorBanner(message: error).listRowSeparator(.hidden) }
-            if loaded, let cut = ClientParity.historyCutLine(shown: history.count, total: total) {
+            if loaded, !paging.more, let cut = ClientParity.historyCutLine(shown: history.count, total: total) {
                 Text(cut).font(.callout)
+            }
+            // 4.49.0: with more to show, how many are listed of how many there are.
+            if loaded, paging.more {
+                Text(CaseworkWords.counted("Progress history", shown: history.count, total: total))
+                    .font(.headline).accessibilityAddTraits(.isHeader)
             }
             if !loaded && error == nil {
                 ProgressView("Loading history…")
             } else if loaded && history.isEmpty {
                 Text("No progress recorded yet.").foregroundStyle(Color.secondaryText)
             }
-            ForEach(Array(history.enumerated()), id: \.offset) { _, h in
+            ForEach(Array(history.enumerated()), id: \.offset) { index, h in
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(h.progressPct)% · \(h.status)").font(.body.weight(.semibold))
                     Text("\(formatDateTime(h.createdAt))\(h.byName != nil ? " · \(h.byName!)" : "")").font(.caption).foregroundStyle(Color.secondaryText)
                     if let n = h.note, !n.isEmpty { Text(n).font(.callout) }
                 }.padding(.vertical, 2)
+                // 4.49.0: one item per entry, so VoiceOver can be put on the first of a new page.
+                .accessibilityElement(children: .combine)
+                .accessibilityFocused($focusedEntry, equals: index)
             }
+            ShowMoreRow(noun: "history", paging: paging) { Task { await loadMore() } }
         }
         .navigationTitle("Progress history")
         .navigationBarTitleDisplayMode(.inline)
@@ -1439,10 +1562,30 @@ struct GoalHistoryView: View {
                 error = nil
                 let r: GoalHistoryReply = try await api.call("goal_progress", query: ["goal": String(goalId)])
                 history = r.history; total = r.total; loaded = true
+                paging = ShowMore(more: r.more, count: r.history.count, offset: r.offset)
                 // Said once: how many are listed, and of how many when the list is cut.
                 if !r.history.isEmpty { announceAfterDismiss(ClientParity.historyAnnouncement(shown: r.history.count, total: r.total)) }
             }
             catch { showFormError(error.localizedDescription, in: &self.error) }
+        }
+    }
+
+    /// 4.49.0: the next page of entries (goal_progress with offset). The entries carry no ids:
+    /// the page is added as the server sent it, in its order.
+    private func loadMore() async {
+        guard paging.begin() else { return }
+        let token = paging.token
+        do {
+            let r: GoalHistoryReply = try await api.call("goal_progress", query: ["goal": String(goalId), "offset": String(paging.next)])
+            guard paging.token == token else { return }
+            let first = history.count
+            history += r.history
+            total = r.total ?? total
+            paging.ended(more: r.more, count: r.history.count, offset: r.offset)
+            showedMore(r.history.count) { focusedEntry = first }
+        } catch {
+            guard paging.token == token else { return }
+            showMoreFailed(&paging, error)
         }
     }
 }
@@ -1790,7 +1933,7 @@ struct ExpenseSheet: View {
         }
         // A billable amount: anything that isn't a plain number is reported, never sent as 0.
         guard let amountText = checkedAmount(amount), let value = Double(amountText) else {
-            showFormError(amountFormatMessage("Amount"), in: &error)
+            showFormError(amountFormatMessage("Amount", typed: amount), in: &error)
             return
         }
         // The server refuses $0.00 with a message about required fields; said here instead.
@@ -2271,12 +2414,11 @@ struct TrackSaveResult: Decodable {
     let track: TrackFormValues?
 }
 
-/// A number with up to `decimals` places, typed with a period or (one) comma; "" when blank,
-/// nil when it is not in that shape.
+/// A number with up to `decimals` places, typed with a period ("" when blank), nil when it is
+/// not in that shape. 4.49.0: a comma only as a thousands separator (TypedNumber).
 private func trackNumberText(_ raw: String, whole: Int, decimals: Int) -> String? {
-    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let text = TypedNumber.plain(raw) else { return nil }
     if text.isEmpty { return "" }
-    if !text.contains("."), text.filter({ $0 == "," }).count == 1 { text = text.replacingOccurrences(of: ",", with: ".") }
     return text.range(of: "^[0-9]{1,\(whole)}(\\.[0-9]{1,\(decimals)})?$", options: .regularExpression) != nil ? text : nil
 }
 
@@ -2655,17 +2797,18 @@ struct TrackEditSheet: View {
 
     private func save() async {
         if typed.refuses(&error) { return }
+        // 4.49.0: each number's comma that is not a thousands separator is said in the one sentence for it.
         guard let hoursText = trackNumberText(hours, whole: 5, decimals: 2) else {
-            showFormError("Authorized hours: enter a number such as 40 or 12.5.", in: &error); return
+            showFormError(TypedNumber.commaProblem(hours, field: "Authorized hours") ?? "Authorized hours: enter a number such as 40 or 12.5.", in: &error); return
         }
         guard let rateText = checkedAmount(moneyInput(rate), maxWholeDigits: 6) else {
-            showFormError(amountFormatMessage("Hourly billing rate", maxWholeDigits: 6), in: &error); return
+            showFormError(amountFormatMessage("Hourly billing rate", maxWholeDigits: 6, typed: moneyInput(rate)), in: &error); return
         }
         guard let amountText = checkedAmount(moneyInput(authorizedAmount), maxWholeDigits: 8) else {
-            showFormError(amountFormatMessage("Authorized dollar amount", maxWholeDigits: 8), in: &error); return
+            showFormError(amountFormatMessage("Authorized dollar amount", maxWholeDigits: 8, typed: moneyInput(authorizedAmount)), in: &error); return
         }
         guard let mileageText = trackNumberText(mileage, whole: 3, decimals: 3) else {
-            showFormError("Mileage rate: enter dollars per mile with up to 3 decimals, such as 0.655, or 0.", in: &error); return
+            showFormError(TypedNumber.commaProblem(mileage, field: "Mileage rate") ?? "Mileage rate: enter dollars per mile with up to 3 decimals, such as 0.655, or 0.", in: &error); return
         }
         busy = true; error = nil
         var body: [String: Any] = ["title": title, "service_type": serviceType, "bundle_id": bundleId, "status": status,
@@ -2742,7 +2885,9 @@ struct WorkLogEntry: Decodable, Identifiable {
     let mileage: Double
     let description: String
     let isBilled: Bool
-    private enum CodingKeys: String, CodingKey { case id, workDate, hours, mileage, description, isBilled }
+    /// 4.49.0: the client signed this entry ("View signature"); false from an older server.
+    let hasSignature: Bool
+    private enum CodingKeys: String, CodingKey { case id, workDate, hours, mileage, description, isBilled, hasSignature }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)
@@ -2751,6 +2896,7 @@ struct WorkLogEntry: Decodable, Identifiable {
         mileage = (try? c.decode(Double.self, forKey: .mileage)) ?? 0
         description = (try? c.decode(String.self, forKey: .description)) ?? ""
         isBilled = (try? c.decode(Bool.self, forKey: .isBilled)) ?? false
+        hasSignature = (try? c.decodeIfPresent(Bool.self, forKey: .hasSignature)) ?? false
     }
 }
 extension WorkLogEntry {
@@ -2759,7 +2905,8 @@ extension WorkLogEntry {
     }
 }
 /// `total` (4.29.0): every entry on the track, of which at most `limit` are listed (nil from an older server).
-struct WorkLogsResponse: Decodable { let logs: [WorkLogEntry]; let total: Int?; let limit: Int? }
+/// 4.49.0: `offset` and `more` when the server pages the list ("Show more hours").
+struct WorkLogsResponse: Decodable { let logs: [WorkLogEntry]; let total: Int?; let limit: Int?; let offset: Int?; let more: Bool? }
 
 /// Correct an unbilled entry's hours and miles, with a reason (correct_log, 3.0.46).
 struct CorrectLogSheet: View {
@@ -2811,15 +2958,16 @@ struct CorrectLogSheet: View {
     }
 
     private func save() async {
-        // Read as Log hours reads them (4.29.0): digits with a period or one comma as the decimal
-        // point and no thousands separators, so "1,000" is never taken as 1.
+        // Read as Log hours reads them (4.29.0): digits with a period as the decimal point.
+        // 4.49.0: a comma only as a thousands separator ("1,000" miles is 1000, never 1), and one
+        // that is anything else is said in the one sentence for it (TypedNumber).
         guard let h = Self.parsedHours(hours) else {
-            showFormError("Hours: enter 0 to 24 hours in digits, like 1.5 or 2.75. Use a period or comma for the decimal point.", in: &error); return
+            showFormError(TypedNumber.commaProblem(hours, field: "Hours") ?? "Hours: enter 0 to 24 hours in digits, like 1.5 or 2.75. Use a period for the decimal point.", in: &error); return
         }
         guard let mileageText = checkedAmount(miles, maxWholeDigits: 4),
               mileageText.isEmpty || mileageText.range(of: "^[0-9]+(\\.[0-9]0?)?$", options: .regularExpression) != nil,
               (Double(mileageText) ?? 0) <= 1000 else {
-            showFormError("Miles: enter the miles driven, from 0 to 1000, in digits with at most one decimal place, like 12.5. Use a period or comma for the decimal point; no thousands separators or units.", in: &error)
+            showFormError(TypedNumber.commaProblem(miles, field: "Miles") ?? "Miles: enter the miles driven, from 0 to 1000, in digits with at most one decimal place, like 12.5. Use a period for the decimal point; no units.", in: &error)
             return
         }
         let m = Double(mileageText) ?? 0
@@ -2832,11 +2980,11 @@ struct CorrectLogSheet: View {
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }
 
-    /// Hours from 0 to 24 with up to two decimals, typed with a period or one comma.
+    /// Hours from 0 to 24 with up to two decimals, typed with a period (4.49.0: a comma only as
+    /// a thousands separator, TypedNumber).
     private static func parsedHours(_ raw: String) -> Double? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        guard text.range(of: "^[0-9]{1,2}(\\.[0-9]{1,2})?$|^\\.[0-9]{1,2}$", options: .regularExpression) != nil,
-              raw.filter({ $0 == "," || $0 == "." }).count <= 1,
+        guard let text = TypedNumber.plain(raw),
+              text.range(of: "^[0-9]{1,2}(\\.[0-9]{1,2})?$|^\\.[0-9]{1,2}$", options: .regularExpression) != nil,
               let value = Double(text), (0...24).contains(value) else { return nil }
         return value
     }

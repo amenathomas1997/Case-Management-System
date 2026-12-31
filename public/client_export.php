@@ -262,7 +262,13 @@ try {
     header('Content-Type: application/zip');
     header('Content-Length: ' . filesize($tmp));
     header('Content-Disposition: attachment; filename="client_file_' . $safe . '_' . date('Ymd') . '.zip"');
-    readfile($tmp);
+    // In pieces (4.49.0): the app API passes a page's file on as it is printed (inc/headless.php),
+    // and readfile() would hand it the whole ZIP at once.
+    $zipOut = fopen($tmp, 'rb');
+    if ($zipOut !== false) {
+        while (!feof($zipOut)) { $piece = fread($zipOut, 65536); if ($piece === false) break; echo $piece; }
+        fclose($zipOut);
+    }
 } finally {
     @unlink($tmp);
 }

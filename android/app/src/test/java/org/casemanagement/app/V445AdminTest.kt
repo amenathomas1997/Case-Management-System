@@ -253,7 +253,9 @@ class V445AdminTest {
         // One private field, not saved state and not in the store; told by admin_proof, sent in a header on administration requests only.
         assertTrue(api.contains("@Volatile private var adminProofId: String? = null"))
         assertTrue(api.lines().none { it.contains("adminProofId") && (it.contains("store.") || it.contains("mutableStateOf") || it.contains("Saveable")) })
-        assertTrue(api.contains("if (action.startsWith(\"admin_\")) adminProofId?.let { conn.setRequestProperty(\"X-Admin-Proof\", it) }"))
+        // 4.49.0: and on the requests of a website page in the app (pages, page_read, page_save), whose administrator powers need the same proof.
+        assertTrue(api.contains("if (action.startsWith(\"admin_\") || action in PageRules.ACTIONS) adminProofId?.let { conn.setRequestProperty(\"X-Admin-Proof\", it) }"))
+        assertEquals(1, Regex("setRequestProperty\\(\"X-Admin-Proof\"").findAll(api).count())
         // Only the answer that says "proved" brings it; a password step brings none and ends the one before.
         assertTrue(api.contains("if (action == \"admin_proof\") adminProofId = reply.optString(\"proof_id\").takeIf { reply.optBoolean(\"proved\") && AdminRules.isProofId(it) }"))
         // Dropped on sign-out and with the account, when the session ends, and when the app locks.
@@ -356,7 +358,8 @@ class V445AdminTest {
         val own = out("""{"ok":false,"error":"That step stopped part way with a server error, so it may be half done."}""", 500) as SaveOutcome.Refused
         assertTrue(own.summary.contains("half done"))
         val screen = source("ui/AdminScreens.kt")
-        assertEquals(1, Regex("api\\.admin\\(\"admin_save\"").findAll(screen).count())
+        // 4.49.0: the one place a save is sent from sends it by the form's family: admin_save for an administration section.
+        assertEquals(1, Regex("\\.family\\.save\\b").findAll(screen).count()); assertEquals("admin_save", PageFamily.ADMIN.save)
     }
 
     @Test fun linksOpenOnlyWhereTheyShould() {

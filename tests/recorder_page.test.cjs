@@ -324,5 +324,96 @@ const said = (t, text) => t.doc.said.filter(s => s.includes(text)).length;
   await make([false]); l = await login({ days: '30', signout: 'delete' }); assert.equal(kept(), 0); assert.equal(l.text('signout-recordings'), '');
   pass('3: the sign-in page deletes what is past 30 days; after a session that ended by itself nothing else goes; after Sign out it finishes the deletion, or says what is left');
 
+  /* ---- 4.49.0, the audit of 2026-12-31 ---- */
+  const callMode = async (bb) => { const tab = await open(bb);
+    tab.doc.querySelector('input[name="rec_mode"][value="room"]').checked = false; tab.doc.querySelector('input[name="rec_mode"][value="call"]').checked = true;
+    tab.$('rec-source').value = 'Zoom'; await record(bb, tab); return tab; };
+  // 13: sound came from the call, then none.
+  b = makeBrowser(); t = await callMode(b); await b.pass(30000);
+  assert.equal(t.text('rec-call-state'), null);
+  t.level = 0; await b.pass(58000);
+  assert.equal(t.text('rec-call-state'), null); assert.equal(said(t, 'Call sound stopped'), 0);
+  await b.pass(4000); await b.pass(4000);
+  assert.equal(t.text('rec-call-state'), Core.CALL_STOPPED_WORDS); assert.equal(said(t, Core.CALL_STOPPED_WORDS), 1);
+  assert.equal(t.text('rec-call-retry'), 'Choose the call\'s sound again');
+  await b.pass(5 * minute); assert.equal(said(t, Core.CALL_STOPPED_WORDS), 1, 'said once, however long the silence');
+  t.$('rec-call-retry').focus();
+  t.level = 0.1; await b.pass(2000); await b.pass(4000);
+  assert.equal(t.text('rec-call-state'), null); assert.equal(t.text('rec-call-retry'), null); assert.equal(said(t, Core.CALL_BACK_WORDS), 1);
+  assert.equal(t.doc.activeElement.id, 'rec-pause', 'the keyboard goes from the button that went away to Pause');
+  assert.equal(t.recorders.filter(r => r.state === 'recording').length, 3, 'nothing stops: the microphone, the call and the mix are still recorded');
+  // A pause is not silence; after it, a full minute of recording with no call sound is said again.
+  t.level = 0; await b.pass(30000); t.$('rec-pause').click(); await b.pass(5 * minute); t.$('rec-pause').click(); await b.pass(28000);
+  assert.equal(said(t, Core.CALL_STOPPED_WORDS), 1);
+  await b.pass(4000); await b.pass(4000); assert.equal(said(t, Core.CALL_STOPPED_WORDS), 2);
+  // A sound engine that stands still is not silence either.
+  t.level = 0.1; await b.pass(3000); t.level = 0; t.stuck = true; await b.pass(3 * minute); assert.equal(said(t, Core.CALL_STOPPED_WORDS), 2);
+  pass('4.49.0 (13): call sound that stops after it was heard is shown and said once after a minute of recording, with the button to choose it again; when it is back that is said once and the message goes; pauses and a stalled sound engine are not silence');
+  // None from the start (the message there was before), then sound: the message goes, and that is said.
+  b = makeBrowser(); t = b.tab(page(), FILES); t.level = 0; await b.settle();
+  t.doc.querySelector('input[name="rec_mode"][value="room"]').checked = false; t.doc.querySelector('input[name="rec_mode"][value="call"]').checked = true;
+  t.$('rec-source').value = 'Zoom'; await record(b, t); await b.pass(59000);
+  assert.equal(t.text('rec-call-state'), null);
+  await b.pass(4000); await b.pass(4000);
+  assert.match(t.text('rec-call-state'), /^No sound has come from the call yet\./); assert.equal(said(t, 'No sound has come from the call yet.'), 1);
+  await b.pass(3 * minute); assert.equal(said(t, 'No sound has come from the call yet.'), 1); assert.equal(said(t, 'Call sound stopped'), 0);
+  t.level = 0.1; await b.pass(2000); await b.pass(4000);
+  assert.equal(t.text('rec-call-state'), null); assert.equal(t.text('rec-call-retry'), null); assert.equal(said(t, Core.CALL_BACK_WORDS), 1);
+  pass('4.49.0 (13): the first-minute message, which stayed on the page for the rest of the recording, goes when sound comes, and that is said once');
+
+  // 14: a recorder that ends by itself.
+  const ends = [
+    ['its stop event', (rec) => { rec.state = 'inactive'; rec.dispatchEvent({ type: 'stop' }); }],
+    ['its error event', (rec) => { rec.dispatchEvent({ type: 'error' }); }],
+    ['the clock, with no event', (rec) => { rec.state = 'inactive'; }],
+  ];
+  for (const [how, end] of ends) {
+    // Six minutes in: the first five-minute stretch is stored, and the second one's recorder is running.
+    b = makeBrowser(); t = await open(b); await record(b, t); await b.pass(6 * minute);
+    t.$('rec-list-h').focus();
+    assert.equal(t.recorders.length, 2);
+    end(t.recorders[1]); await b.pass(1500); await b.pass(4000);
+    assert.equal(t.text('rec-live'), null, how);
+    assert.equal(t.text('rec-ended-why'), Core.STOPPED_ITSELF_WORDS, how); assert.equal(said(t, Core.STOPPED_ITSELF_WORDS), 1, how);
+    assert.match(t.doc.title, /^Recording stopped — /); assert.equal(t.cues[t.cues.length - 1], 'error');
+    assert.equal(t.doc.activeElement.id, 'rec-list-h', 'someone reading elsewhere keeps their place');
+    assert.equal(t.track.readyState, 'ended'); assert.equal(t.window.cmsRecording, false); assert.equal(b.held.size, 0);
+    assert.deepEqual([b.rows('meta')[0].state === 'recording', b.rows('meta')[0].seconds >= 360, b.rows('meta')[0].endedWhy], [false, true, Core.STOPPED_ITSELF_WORDS], how);
+    assert.ok(b.rows('chunks').length >= 1, 'what was recorded is kept');
+    assert.ok(t.$('rec-items').all().some(e => e.tag === 'p' && e.textContent === Core.STOPPED_ITSELF_WORDS), 'the reason is on the list row');
+  }
+  pass('4.49.0 (14): a recorder that stops by itself is noticed within a second from its stop event, its error event or the clock; the recording is stopped and kept, and the reason is said once, stays on the page and its row, changes the title and plays a cue');
+  // Stopped on purpose, a new five-minute stretch and a pause are not "by itself".
+  b = makeBrowser(); t = await open(b); await record(b, t); await b.pass(11 * minute); t.$('rec-pause').click(); await b.pass(minute); t.$('rec-pause').click(); await b.pass(minute);
+  assert.equal(said(t, Core.STOPPED_ITSELF_WORDS), 0); assert.notEqual(t.text('rec-live'), null);
+  t.$('rec-stop').click(); await b.pass(5000);
+  assert.equal(said(t, Core.STOPPED_ITSELF_WORDS), 0); assert.equal(t.text('rec-ended-why'), null); assert.equal(b.rows('meta')[0].endedWhy, null);
+  pass('4.49.0 (14): Stop, Pause and the start of each new stretch are never taken for a recorder that stopped by itself');
+  // On a call: the call's recorder ends by itself; the microphone goes on, and the call can be chosen again.
+  b = makeBrowser(); t = await callMode(b); await b.pass(minute);
+  const callRec = t.recorders.find(r => r.stream.getAudioTracks()[0].label === 'call');
+  const firstShare = t.shared;
+  callRec.state = 'inactive'; callRec.dispatchEvent({ type: 'stop' }); await b.pass(1500); await b.pass(4000);
+  assert.equal(t.text('rec-call-state'), Core.CALL_STOPPED_ITSELF_WORDS); assert.equal(said(t, Core.CALL_STOPPED_ITSELF_WORDS), 1);
+  assert.notEqual(t.text('rec-live'), null); assert.equal(t.recorders[0].state, 'recording'); assert.equal(firstShare.tracks[0].readyState, 'ended');
+  await b.pass(3 * minute); assert.equal(said(t, Core.CALL_STOPPED_ITSELF_WORDS), 1); assert.equal(said(t, 'Call sound stopped'), 0);
+  t.$('rec-call-retry').click(); await b.pass(500); await b.pass(4000);
+  assert.equal(t.text('rec-call-state'), null); assert.equal(said(t, 'The call\'s sound is being recorded again.'), 1);
+  assert.equal(t.recorders.filter(r => r.state === 'recording').length, 3);
+  // Sharing stopped by the person keeps its own words, also when the recorder's stop is noticed first.
+  const secondCall = t.recorders.filter(r => r.stream.getAudioTracks()[0].label === 'call').pop();
+  t.shared.tracks[0].readyState = 'ended'; secondCall.state = 'inactive'; secondCall.dispatchEvent({ type: 'stop' }); await b.pass(1500);
+  assert.match(t.text('rec-call-state'), /^The call's sound is no longer being recorded, because sharing was stopped\./);
+  t.$('rec-stop').click(); await b.pass(5000);
+  assert.equal(b.rows('meta')[0].endedWhy, null); assert.equal(b.rows('meta')[0].state !== 'recording', true);
+  pass('4.49.0 (14): on a call, the call\'s recorder ending by itself is said once and the call can be chosen again; the microphone keeps recording; sharing that was stopped keeps its own words');
+
+  // 16: the note form is sent with the track, the recording's length and its time, which the website's hours suggestion uses.
+  b = makeBrowser(); t = await open(b); await record(b, t); await b.pass(20 * minute); t.$('rec-stop').click(); await b.pass(5000); t.submit('rec-note-form'); await b.pass(3000);
+  assert.deepEqual([t.forms[0].fields.track_id, t.forms[0].fields.rec_seconds, t.forms[0].fields.rec_at, t.forms[0].fields.from_recording, t.forms[0].fields.ai_do],
+    ['3', '1200', '2026-12-15 09:00:00', '1', 'generate']);
+  assert.equal(t.forms[0].fields.session_id, undefined, 'a recording that is not for a scheduled session names none');
+  pass('4.49.0 (16): Write the note sends the track, the recording\'s length and the time it was made, so the note form can suggest the session\'s hours');
+
   console.log('recorder_page.test.cjs: ' + passed + ' groups passed');
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -95,11 +95,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
     }
     elseif (!ai_rate_limit((int)$user['id'])) { flash('You have reached the AI usage limit for now. Please wait a few minutes.', 'error'); }
     else {
-        $started = microtime(true);
-        $res = ai_generate(curriculum_ai_system(), curriculum_ai_prompt((string)$tech, $level, (string)$focus), CURRICULUM_AI_TOKENS);
-        // Outcome, provider time and cut-off are logged as ai_run() logs them.
-        ai_log_usage('curriculum', mb_strlen((string)$tech) + mb_strlen((string)$focus), $res['ok'] ? mb_strlen($res['text']) : 0, false, (int)$user['id'],
-            (bool)$res['ok'], (int)round((microtime(true) - $started) * 1000), !empty($res['truncated']));
+        // 4.49.0: drafted, logged and kept free of he and she in one place (inc/curriculum_ai.php).
+        $res = curriculum_ai_draft((string)$tech, $level, (string)$focus, (int)$user['id']);
         if ($res['ok']) {
             $planText = trim($res['text']);
             // The curriculum's skills are the objectives, one per line (each a
@@ -109,7 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
             // Stopped at the token limit: the last lesson may be half-written.
             $truncated = !empty($res['truncated']);
             if ($truncated) flash('The lesson plan below is incomplete: the AI stopped before finishing it, so the last lesson may be cut off. Review it, or draft again with shorter focus notes.', 'error');
-            else flash('Lesson plan drafted — review the lessons and their steps, edit the skills, name the curriculum, and create it.');
+            else flash('Lesson plan drafted — review the lessons and their steps, edit the skills, name the curriculum, and create it.' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
         } else flash($res['error'], 'error');
     }
 }

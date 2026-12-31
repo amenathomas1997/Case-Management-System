@@ -1,0 +1,17 @@
+{
+    "status": 403,
+    "answer": {
+        "ok": false,
+        "error": "Confirm it is you first: this change needs your password and a code again. Nothing was changed.",
+        "proof_required": true,
+        "proof": {
+            "proved": false,
+            "seconds_left": 0,
+            "lasts_minutes": 10,
+            "code_kind": "email",
+            "code_waiting": false,
+            "code_seconds_left": 0,
+            "microsoft": false
+        }
+    }
+}

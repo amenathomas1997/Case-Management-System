@@ -1,0 +1,32 @@
+{
+    "status": 200,
+    "answer": {
+        "ok": true,
+        "message": "Saved V449P Synthetic Certificate.",
+        "messages": [
+            {
+                "text": "Saved V449P Synthetic Certificate.",
+                "type": "success"
+            }
+        ],
+        "next": {
+            "section": "credentials",
+            "page": "credentials",
+            "query": {
+                "user": "4320"
+            },
+            "anchor": null
+        },
+        "as_admin": true,
+        "admin_parts": false,
+        "proof": {
+            "proved": true,
+            "seconds_left": 599,
+            "lasts_minutes": 10,
+            "code_kind": "email",
+            "code_waiting": false,
+            "code_seconds_left": 0,
+            "microsoft": false
+        }
+    }
+}

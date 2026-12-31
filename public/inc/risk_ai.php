@@ -63,7 +63,8 @@ function risk_ai_system(): string {
         . 'open goals remain at low progress; and stalled progress. Prioritize the highest-risk clients first, refer to each by their token '
         . '(e.g. C12), give the specific reason, and suggest one concrete action. Use only the signals provided. This is operational triage, '
         . 'not a clinical or guaranteed prediction. Give a numbered list with one client per number: the token, the reason, then the action.'
-        . ai_plain_text_rule();
+        // 4.49.0: with ai_run_neutral()'s rule after it, which says "the client": here that is the token.
+        . ai_plain_text_rule() . ' Where the next rule says to call a person "the client", use that client\'s token.';
 }
 
 function risk_ai_prompt(string $from, string $to, string $ctx): string {

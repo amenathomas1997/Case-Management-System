@@ -778,8 +778,8 @@ function ai_generate_case_note(string $messy, string $fmt, ?array $client, int $
  * ['ok', 'title', 'instructions', 'minutes', 'due_days', 'error', 'usage_id'];
  * when the labelled lines cannot be parsed, the whole reply is the instructions.
  */
-function homework_draft_from_note(array $note, array $track, int $userId): array {
-    $out = ['ok' => false, 'title' => '', 'instructions' => '', 'minutes' => 0, 'due_days' => 0, 'error' => '', 'usage_id' => 0];
+function homework_draft_from_note(array $note, array $track, int $userId, string $via = ''): array {   // $via (4.49.0): the apps' audit suffix
+    $out = ['ok' => false, 'title' => '', 'instructions' => '', 'minutes' => 0, 'due_days' => 0, 'error' => '', 'usage_id' => 0, 'gender_warning' => null];
     if (!ai_feature_enabled('homework_draft')) { $out['error'] = 'Drafting homework from a note is turned off. An administrator can enable it under AI assistant settings.'; return $out; }
     // The note as the staff member reads it: subject, structured sections, narrative.
     $parts = [];
@@ -809,10 +809,13 @@ function homework_draft_from_note(array $note, array $track, int $userId): array
         . "\nInstructions:\n1. <first step>\n2. <next step> (as many numbered steps as needed, each on its own line)"
         . "\nMinutes: <suggested practice minutes per day, a whole number>"
         . "\nDue in days: <days until it is due, a whole number from 1 to 60>"
-        . ' Never invent goals, devices or outcomes the note does not mention.' . ai_plain_text_rule();
-    $res = ai_run('homework_draft', $sys, 'Training track: ' . trim((string)($track['title'] ?? '')) . "\n\nSession note:\n" . $text, max(900, ai_output_tokens($text, 0.8)), $client, $userId);
+        . ' Never invent goals, devices or outcomes the note does not mention.' . ai_plain_text_rule()
+        // 4.49.0: never he or she (ai_run_neutral(), the document rule); 'gender_warning' says what is left.
+        . ' This is written to the learner, so "you" is right for the learner.';
+    $res = ai_run_neutral('homework_draft', $sys, 'Training track: ' . trim((string)($track['title'] ?? '')) . "\n\nSession note:\n" . $text, max(900, ai_output_tokens($text, 0.8)), $client, $userId, true);
     $out['usage_id'] = (int)($res['usage_id'] ?? 0);
-    audit($userId, 'ai.homework_draft', 'client', (int)($track['client_id'] ?? 0), 'track #' . (int)($track['id'] ?? 0) . ': homework draft from note #' . (int)($note['id'] ?? 0) . ($res['ok'] ? '' : ' (failed)'));
+    $out['gender_warning'] = $res['gender_warning'] ?? null;
+    audit($userId, 'ai.homework_draft', 'client', (int)($track['client_id'] ?? 0), 'track #' . (int)($track['id'] ?? 0) . ': homework draft from note #' . (int)($note['id'] ?? 0) . ($res['ok'] ? '' : ' (failed)') . $via);
     if (!$res['ok']) { $out['error'] = (string)$res['error']; return $out; }
     $reply = trim(str_replace(["\r\n", "\r"], "\n", (string)$res['text']));
     if ($reply === '') { $out['error'] = 'The AI returned no text. Try again.'; return $out; }

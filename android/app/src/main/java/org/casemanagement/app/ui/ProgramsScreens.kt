@@ -161,6 +161,11 @@ fun ProgramsScreen(api: Api, nav: NavHostController) {
 @Composable
 fun CohortScreen(api: Api, id: Int) {
     val state = rememberLoaded(id) { api.call("cohort", mapOf("id" to id.toString())) }
+    // 4.49.0: the sessions are read a page at a time ("Show more sessions"); one that "Show more" added can be deleted too.
+    val paged = caseworkOffered(api)
+    val sessionRows = remember(state.data) {
+        state.data?.let { r -> r.optJSONArray("sessions").objects().let { MoreRows(it, pagedOn(api, org.casemanagement.app.Paging.info(r, it.size, "sessions_total"))) { s -> s.optInt("id") } } }
+    }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var pick by remember { mutableStateOf("") }
@@ -201,20 +206,28 @@ fun CohortScreen(api: Api, id: Int) {
                     run { api.callOnce("cohort_member", JSONObject().put("cohort_id", id).put("client_id", pick.toInt()).put("op", "add"), addKey, { addKey = it }, "the student"); pick = ""; "$who added to the cohort." }
                 }
             }
-            val sessions = r.optJSONArray("sessions").objects()
+            val sessions = sessionRows?.rows ?: r.optJSONArray("sessions").objects()
             // 4.29.0: the server's total, so a cut list says "latest N of M".
             val sessionsTotal = listTotal(r, sessions.size, "sessions_total")
-            Heading(countLabel("Sessions", sessions.size, sessionsTotal))
-            if (sessionsTotal > sessions.size) Text(if (sessions.any { it.has("can_delete") }) SESSIONS_CUT else "The older sessions are on the website's cohort page.")
-            sessions.forEach { s ->
-                ListRow(s.str("text")?.let { listOf(it) } ?: listOf(s.optString("activity") + ", " + dayText(s.str("session_date")), "${s.optInt("duration_min")} minutes, ${s.optInt("present_n")} present" + (s.str("topic")?.let { ", $it" } ?: "")))
+            Heading(if (paged && sessionRows != null) org.casemanagement.app.CaseworkWords.counted("Sessions", sessions.size, sessionRows.total) else countLabel("Sessions", sessions.size, sessionsTotal))
+            if (!paged && sessionsTotal > sessions.size) Text(if (sessions.any { it.has("can_delete") }) SESSIONS_CUT else "The older sessions are on the website's cohort page.")
+            val sessionAt = sessionRows?.let { newRowModifier(it) }
+            sessions.forEachIndexed { at, s ->
+                // 4.49.0: who was present and who was absent, in the row's one stop.
+                ListRow((s.str("text")?.let { listOf(it) } ?: listOf(s.optString("activity") + ", " + dayText(s.str("session_date")), "${s.optInt("duration_min")} minutes, ${s.optInt("present_n")} present" + (s.str("topic")?.let { ", $it" } ?: "")))
+                    + org.casemanagement.app.Casework.attendanceLines(s), modifier = sessionAt?.invoke(at) ?: Modifier)
                 // 4.37.0 (S21): its own visible button, outside the row.
                 if (flag(s, "can_delete")) SecondaryButton(deleteSessionLabel(s.optString("activity"), shortDate(s.str("session_date")))) { deletingSession = s.optInt("id") }
+            }
+            if (sessionRows != null) ShowMore(sessionRows, org.casemanagement.app.CaseworkWords.NOUN_SESSIONS) { shown ->
+                api.call("cohort", org.casemanagement.app.Paging.next(mapOf("id" to id.toString()), shown)).let { page ->
+                    page.optJSONArray("sessions").objects().let { it to org.casemanagement.app.Paging.info(page, shown + it.size, "sessions_total") }
+                }
             }
         }
         if (logging) CohortSessionDialog(api, id, members, onDone = { m -> logging = false; notice = m; state.reload() }, onCancel = { logging = false })
     }
-    state.data?.optJSONArray("sessions")?.objects()?.firstOrNull { deletingSession > 0 && it.optInt("id") == deletingSession }?.let { sx ->
+    (sessionRows?.rows ?: emptyList<JSONObject>()).firstOrNull { deletingSession > 0 && it.optInt("id") == deletingSession }?.let { sx ->
         val act = sx.optString("activity"); val on = shortDate(sx.str("session_date"))
         Confirm(deleteSessionTitle(act, on), DELETE_SESSION_TEXT, "Delete session", {
             run { api.call("delete_cohort_session", body = JSONObject().put("cohort_id", id).put("session_id", sx.optInt("id"))).optString("message").ifEmpty { "Session deleted: $act, $on." } }
@@ -319,7 +332,7 @@ private fun AddContractDialog(api: Api, onDone: (Int) -> Unit, onCancel: () -> U
         if (busy) return@FormDialog
         val a = if (amount.isBlank()) "0" else moneyText(amount, CONTRACT_DIGITS)
         fieldErrors = listOfNotNull(
-            if (a == null) "amount" to CONTRACT_BUDGET_ERROR else null,
+            if (a == null) "amount" to (commaProblem(moneyInput(amount), "Budget") ?: CONTRACT_BUDGET_ERROR) else null,
             if (notes.trim().length > 2000) "notes" to CONTRACT_NOTES_LONG else null,
         ).toMap()
         error = errorSummary(fieldErrors.values)
@@ -435,7 +448,7 @@ fun ContractScreen(api: Api, id: Int) {
                 "spend" -> {
                     val m = moneyText(a, CONTRACT_DIGITS)
                     fieldErrors = listOfNotNull(
-                        if (m == null || m.toDouble() <= 0) "amount" to CONTRACT_SPEND_ERROR else null,
+                        if (m == null || m.toDouble() <= 0) "amount" to (commaProblem(moneyInput(a), "Amount") ?: CONTRACT_SPEND_ERROR) else null,
                         if (!day.matches(b.trim())) "date" to "Date: enter a date such as ${showDate(today())}." else null,
                     ).toMap()
                     if (fieldErrors.isNotEmpty() || m == null) { err = errorSummary(fieldErrors.values); return@FormDialog }
@@ -443,7 +456,7 @@ fun ContractScreen(api: Api, id: Int) {
                 }
                 "budget" -> {
                     val m = moneyText(a, CONTRACT_DIGITS)
-                    fieldErrors = if (m == null) mapOf("amount" to CONTRACT_BUDGET_ERROR) else emptyMap()
+                    fieldErrors = if (m == null) mapOf("amount" to (commaProblem(moneyInput(a), "Budget") ?: CONTRACT_BUDGET_ERROR)) else emptyMap()
                     if (m == null) { err = errorSummary(fieldErrors.values); return@FormDialog }
                     body = contractOpBody("set_budget", id, m); done = "Budget changed to ${money(m.toDouble())}."
                 }
@@ -577,15 +590,17 @@ private fun AddBookingDialog(api: Api, onDone: (String) -> Unit, onCancel: () ->
     FormDialog("Add a booking", "Add", busy, missing = stillNeeded(missingNames("Client" to client.isEmpty())), onSave = {
         if (busy) return@FormDialog
         val t = if (time.isBlank()) null else time24(time)
+        // 4.49.0: the booking's date and time are this phone's, sent as the site's (siteDateTime), as the iPhone app.
+        val site = if (date.isBlank() || (time.isNotBlank() && t == null)) null else siteDateTime(date, t ?: "09:00")
         val m = minutes.trim().toIntOrNull()
         // Up to 8 digits, with "$" and commas, as the website's (booking_cost_in).
         val c = if (cost.isBlank()) "" else moneyText(cost, 8)
         // Each problem on its own field, and all of them in the summary (4.30.0).
         fieldErrors = listOfNotNull(
-            if (date.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "date" to "Booking date: enter a date such as ${showDate(today())}, or leave it empty." else null,
+            if (date.isNotBlank() && (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim()) || (site == null && !(time.isNotBlank() && t == null)))) "date" to "Booking date: enter a date such as ${showDate(today())}, or leave it empty." else null,
             if (time.isNotBlank() && t == null) "time" to "Booking time: enter a time such as 2:30 PM." else null,
             if (m == null || m !in 0..1440) "minutes" to "Enter the length in whole minutes, 0 to 1440." else null,
-            if (c == null) "cost" to BOOKING_COST_ERROR else null,
+            if (c == null) "cost" to (commaProblem(moneyInput(cost), "Estimated cost") ?: BOOKING_COST_ERROR) else null,
         ).toMap()
         error = errorSummary(fieldErrors.values)
         if (error != null) return@FormDialog
@@ -594,7 +609,7 @@ private fun AddBookingDialog(api: Api, onDone: (String) -> Unit, onCancel: () ->
                 val body = JSONObject().put("client_id", client.toInt()).put("service_type", type).put("duration_min", m)
                     .put("provider", provider.trim()).put("location", location.trim()).put("cost", c).put("notes", notes.trim())
                 // 4.43.0: no "Date and time known" switch: an empty date box is a booking with no date.
-                if (date.isNotBlank()) body.put("needed_at", date.trim() + " " + (t ?: "09:00"))
+                if (site != null) body.put("needed_at", site.first + " " + site.second)
                 api.callOnce("add_booking", body, idem, { idem = it }, "the booking")
             } catch (e: ApiException) {
                 replyErrors(e.reply).takeIf { it.isNotEmpty() }?.let { f -> fieldErrors = f.mapKeys { (k, _) -> when (k) { "needed_at" -> "date"; "duration_min" -> "minutes"; "client_id" -> "client"; else -> k } } }

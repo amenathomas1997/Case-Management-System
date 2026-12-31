@@ -45,17 +45,10 @@ function schedule_outcome_back(array $user): string {
 /* Several ended sessions recorded as No Show or Cancelled at once (4.0.0). Completed ones are
    recorded one by one, because each logs hours. */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_outcome'])) {
-    $to = ($_POST['bulk_to'] ?? '') === 'Cancelled' ? 'Cancelled' : 'No Show';
-    $ids = array_values(array_unique(array_filter(array_map('intval', (array)($_POST['bulk_ids'] ?? [])))));
-    $done = 0; $failed = 0;
-    foreach (array_slice($ids, 0, 200) as $sid) {
-        $own = db()->prepare("SELECT c.assigned_to FROM scheduled_sessions s JOIN clients c ON c.id = s.client_id WHERE s.id = ? AND s.end_at < NOW() AND s.group_uid IS NULL");
-        $own->execute([$sid]);
-        $owner = $own->fetchColumn();
-        if ($owner === false || (caseload_scoped() && (int)$owner !== (int)$user['id'])) { $failed++; continue; }
-        if (session_set_outcome($sid, $to, (int)$user['id'], 'website, several at once') === null) $done++; else $failed++;
-    }
-    flash($done ? $done . ' session' . ($done === 1 ? '' : 's') . ' recorded as ' . $to . '.' . ($failed ? ' ' . $failed . ' could not be (already recorded, or not on your caseload).' : '') : 'Nothing was recorded: choose at least one session.', $done ? 'success' : 'error');
+    // 4.49.0: the rule and its sentence come from inc/session_changes.php, shared with the apps' close_sessions.
+    $bulk = sessions_bulk_outcome((array)($_POST['bulk_ids'] ?? []), ($_POST['bulk_to'] ?? '') === 'Cancelled' ? 'Cancelled' : 'No Show', (int)$user['id']);
+    $done = count($bulk['done']);
+    flash(sessions_bulk_message($done, count($bulk['skipped']), $bulk['to']), $done ? 'success' : 'error');
     redirect('schedule.php#overdue-h');
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_group_session'])) {
@@ -448,16 +441,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['set_status'])) {
         db()->beginTransaction();
         try {
             if ($linkLogId) {
-                // The chosen log must still be unbilled, on this track and day, and not
-                // already another session's.
-                $lq = db()->prepare('SELECT id, hours FROM work_logs WHERE id = ? AND track_id = ? AND work_date = ? AND is_billed = 0 FOR UPDATE');
+                // The chosen log must still be there, on this track and day, and not
+                // already another session's (4.49.0: it may be on an invoice by now).
+                $lq = db()->prepare('SELECT id, hours FROM work_logs WHERE id = ? AND track_id = ? AND work_date = ? FOR UPDATE');
                 $lq->execute([$linkLogId, (int)$sess['track_id'], date('Y-m-d', strtotime($sess['start_at']))]);
                 $linked = $lq->fetch();
                 $taken = db()->prepare('SELECT 1 FROM scheduled_sessions WHERE work_log_id = ? LIMIT 1');
                 $taken->execute([$linkLogId]);
                 if (!$linked || $taken->fetchColumn()) {
                     db()->rollBack();
-                    flash('Not completed: the hours chosen for the ' . $which . ' can no longer be linked (they were billed, removed, or linked to another session). Choose the outcome again.', 'error');
+                    flash('Not completed: the hours chosen for the ' . $which . ' can no longer be linked (they were removed, or linked to another session). Choose the outcome again.', 'error');
                     redirect('schedule.php#s-' . $sid);
                 }
                 $claim = db()->prepare('UPDATE scheduled_sessions SET status = "Completed", work_log_id = ? WHERE id = ? AND status = "Scheduled"');
@@ -587,12 +580,8 @@ $oq = db()->prepare("SELECT s.*, c.name AS client_name, c.time_zone AS client_ti
 $oq->execute($scopeParams);
 $overdue = $oq->fetchAll();
 
-$rq = db()->prepare("SELECT s.*, c.name AS client_name, c.time_zone AS client_time_zone, c.state AS client_state, c.office_id AS client_office_id, u.name AS staff_name, t.title AS track_title
-    FROM scheduled_sessions s JOIN clients c ON c.id = s.client_id
-    LEFT JOIN users u ON u.id = s.user_id LEFT JOIN training_tracks t ON t.id = s.track_id
-    WHERE s.status <> 'Scheduled'" . $scopeAnd . " ORDER BY s.start_at DESC LIMIT 30");
-$rq->execute($scopeParams);
-$recent = $rq->fetchAll();
+// 4.49.0: the latest 30 closed sessions, from the function the apps' closed_sessions uses (inc/session_changes.php).
+$recent = schedule_closed_sessions($scoped ? (int)$user['id'] : null);
 // Every completed session still waiting for its case note is listed too (4.31.0), however
 // old, so its "Write it now" link never falls off the end of the latest 30: the user's own
 // sessions and their caseload's, as the dashboard's Notes to write (caseload only when scoped).
@@ -978,7 +967,8 @@ foreach ($groupsPending as $uid => $members): if (count($members) < 2) continue;
   </tbody>
 </table>
 </div>
-<?php $bulkable = array_values(array_filter($overdue, fn($s) => empty($s['group_uid']))); if (count($bulkable) > 1): ?>
+<?php // 4.49.0: the sessions that can be chosen come from the function the apps' close_sessions_choices uses (inc/session_changes.php).
+$bulkable = sessions_bulkable($scoped ? (int)$user['id'] : null); if (count($bulkable) > 1): ?>
 <details><summary>Record several as no-show or cancelled</summary>
   <form method="post" action="schedule.php" class="stacked" onsubmit="return confirm('Record the chosen sessions? Each client\'s counselor is emailed about a no-show.');"><?= csrf_field() ?>
     <fieldset><legend>Sessions</legend>

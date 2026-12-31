@@ -21,12 +21,15 @@ enum ClientParity {
         ("Work date", "Date"),
         ("The signature could not be saved", "Client signature"),
         ("Signed name", "Client's typed name"),
+        // 4.49.0: the note's subject (log_hours session_subject).
+        ("The session note subject", "Session note subject"),
     ]
     /// log_hours' `errors` keys in the form's order, with the form's field for each.
     static let logHoursKeyFields: [(key: String, field: String)] = [
         ("track", "Training track"), ("service_type", "Service this visit"), ("rsa_category", "RSA category this visit"),
         ("goal_id", "Goal this session advanced"), ("date", "Date"), ("hours", "Hours"), ("mileage", "Mileage"),
-        ("description", "Description"), ("session_note", "Session note"), ("signed_name", "Client's typed name"),
+        ("description", "Description"), ("session_subject", "Session note subject"),
+        ("session_note", "Session note"), ("signed_name", "Client's typed name"),
     ]
 
     /// The form field a log_hours refusal is about: the first of its `errors` keys in the form's
@@ -91,6 +94,9 @@ enum ClientParity {
     }
 
     /// A track row's second line on the record: its authorization, status and when it ends.
+    /// 4.48.3: said after hours are logged: where the entry can be seen, corrected or deleted.
+    static let hoursEntryPlace = "The entry is on the track's page, under Hours logged."
+
     static func trackRowLine(authNumber: String, status: String, expiration: String?) -> String {
         var parts: [String] = []
         if !authNumber.isEmpty { parts.append("Authorization \(authNumber)") }
@@ -142,11 +148,16 @@ enum ClientParity {
 struct GoalHistoryReply: Decodable {
     let history: [GoalProgressEntry]
     let total: Int?
-    private enum CodingKeys: String, CodingKey { case history, total }
+    /// 4.49.0: where this page starts and whether older entries remain ("Show more history").
+    let offset: Int?
+    let more: Bool?
+    private enum CodingKeys: String, CodingKey { case history, total, offset, more }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         history = try c.decode([GoalProgressEntry].self, forKey: .history)
         total = SessionNoteTarget.int(c, .total)
+        offset = SessionNoteTarget.int(c, .offset)
+        more = SessionNoteTarget.flag(c, .more)
     }
 }
 
@@ -196,11 +207,15 @@ private struct ClientBriefItem: Decodable {
 private struct ClientBriefReply: Decodable {
     let items: [ClientBriefItem]
     let omitted: Int
-    private enum CodingKeys: String, CodingKey { case items, omitted }
+    /// 4.49.0: the server's sentence when the briefing still says he or she after one more try.
+    let warning: String?
+    private enum CodingKeys: String, CodingKey { case items, omitted, warning }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         items = try c.decode([ClientBriefItem].self, forKey: .items)
         omitted = SessionNoteTarget.int(c, .omitted) ?? 0
+        warning = ((try? c.decodeIfPresent(String.self, forKey: .warning)) ?? nil)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -216,6 +231,8 @@ struct ClientBriefingView: View {
     @State private var error: String?
     @State private var items: [ClientBriefItem]?
     @State private var omitted = 0
+    /// 4.49.0: the server's warning about the briefing's wording, shown above it.
+    @State private var briefWarning: String?
     @State private var webPage: WebPage?
     /// What the last copy said, shown under its button.
     @State private var copied: (what: String, message: String)?
@@ -261,6 +278,10 @@ struct ClientBriefingView: View {
                 Text("\(omitted) older or lower-priority records were left out to fit, so the evidence is incomplete.")
                     .font(.callout.weight(.medium))
             }
+            // 4.49.0: said once with "Briefing ready".
+            if items != nil, let briefWarning {
+                Label(briefWarning, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
+            }
             if let items, items.isEmpty {
                 Text("The briefing came back empty. Generate it again.").foregroundStyle(Color.secondaryText)
             }
@@ -269,7 +290,7 @@ struct ClientBriefingView: View {
         }
         .navigationTitle("AI case briefing")
         .navigationBarTitleDisplayMode(.inline)
-        .onValueChange(of: adapt) { _ in items = nil; copied = nil }
+        .onValueChange(of: adapt) { _ in items = nil; copied = nil; briefWarning = nil }
         .macCommands([MacCommand("Generate Briefing", enabled: !busy) { Task { await generate() } }])
         .sheet(item: $webPage) { page in
             InAppWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
@@ -308,9 +329,10 @@ struct ClientBriefingView: View {
             let r: ClientBriefReply = try await api.call("workflow_briefing", body: ["client_id": clientId, "adapt": adapt])
             items = r.items
             omitted = r.omitted
+            briefWarning = r.warning
             var said = "Briefing ready. Verify its claims against the linked records."
             if r.omitted > 0 { said += " \(r.omitted) older or lower-priority records were left out to fit, so the evidence is incomplete." }
-            announce(said)
+            announce(said + CaseworkNotes.added(r.warning))
         } catch {
             showFormError(error.localizedDescription, in: &self.error)
         }

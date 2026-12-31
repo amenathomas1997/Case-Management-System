@@ -18,7 +18,12 @@ struct PortalRequestItem: Decodable, Identifiable {
     /// starts already offered; false and empty from an older server.
     var canOffer = false
     var offered: [String] = []
-    private enum CodingKeys: String, CodingKey { case id, clientId, clientName, type, typeLabel, details, status, createdAt, sessionStart, dueOn, outcome, canOffer, offered }
+    /// 4.49.0: a copy of the record can be published to the client's portal for this records
+    /// request, and the request can be closed together with others (never a records request);
+    /// both false from an older server.
+    var canPublish = false
+    var canBulkClose = false
+    private enum CodingKeys: String, CodingKey { case id, clientId, clientName, type, typeLabel, details, status, createdAt, sessionStart, dueOn, outcome, canOffer, offered, canPublish, canBulkClose }
     private struct PortalOfferedStart: Decodable {
         let startAt: String?
         private enum CodingKeys: String, CodingKey { case startAt }
@@ -41,6 +46,8 @@ struct PortalRequestItem: Decodable, Identifiable {
         outcome = try? c.decodeIfPresent(String.self, forKey: .outcome)
         canOffer = SessionNoteTarget.flag(c, .canOffer) ?? false
         offered = ((try? c.decodeIfPresent([PortalOfferedStart].self, forKey: .offered)) ?? nil)?.compactMap(\.startAt) ?? []
+        canPublish = SessionNoteTarget.flag(c, .canPublish) ?? false
+        canBulkClose = SessionNoteTarget.flag(c, .canBulkClose) ?? false
     }
     /// A copy-of-records or correction request: closing it needs the outcome the client sees.
     var isRecordsRequest: Bool { type == "records" || type == "correction" }
@@ -82,6 +89,11 @@ struct PortalRequestsView: View {
     /// 4.35.0: the request times are being offered for.
     @State private var offering: PortalRequestItem?
     @State private var sheetResult: String?
+    /// 4.49.0: a records copy being published (its request), the bulk form, and the server's
+    /// sentence after either, kept on screen.
+    @State private var publishing: Set<Int> = []
+    @State private var closingSeveral = false
+    @State private var confirmation: String?
     @AccessibilityFocusState private var focused: Int?
     private let errorRow = "portalRequestsError"
 
@@ -92,11 +104,19 @@ struct PortalRequestsView: View {
                     ErrorBanner(message: error).listRowSeparator(.hidden).id(errorRow)
                         .accessibilityFocused($focused, equals: -2)
                 }
+                if let confirmation {
+                    Text(confirmation).font(.callout.weight(.medium)).foregroundStyle(Color.brandTeal)
+                }
                 if let d = data {
                     Section {
                         Text("\(d.newCount) new. " + (showAll ? "Showing all requests, including done and declined ones." : "Showing open requests (new and in progress)."))
                             .font(.callout)
                         if d.truncated == true { Text("Only the first 300 are listed.").font(.callout) }
+                        // 4.49.0: the website's "Close several requests at once", offered when
+                        // more than one listed request can be closed that way.
+                        if api.can("clients"), RequestClosing.offered(d.requests.filter(\.canBulkClose).count) {
+                            Button { closingSeveral = true } label: { Label(CaseworkWords.closeSeveral, systemImage: "checklist") }
+                        }
                     }
                     if d.requests.isEmpty {
                         Text(showAll ? "No requests." : "No open requests.").foregroundStyle(Color.secondaryText)
@@ -161,6 +181,19 @@ struct PortalRequestsView: View {
             }
         }
         #endif
+        // 4.49.0: several open requests set to Done or Declined at once.
+        .sheet(isPresented: $closingSeveral, onDismiss: {
+            if let message = sheetResult { announceAfterDismiss(message) }
+            sheetResult = nil
+        }) {
+            CloseRequestsSheet(requests: (data?.requests ?? []).filter(\.canBulkClose),
+                               onDone: { message in
+                                   confirmation = message
+                                   sheetResult = message
+                                   Task { await load() }
+                               },
+                               onStale: { Task { await load() } })
+        }
         .sheet(item: $offering, onDismiss: {
             if let message = sheetResult { announceAfterDismiss(message) }
             sheetResult = nil
@@ -253,6 +286,14 @@ struct PortalRequestsView: View {
             .accessibilityInputLabels(["Open client record", "Open the client record for \(r.clientName)"])
         }
         #endif
+            // 4.49.0: the website's "Publish a copy to the portal" on a records request.
+            if r.canPublish && api.can("clients") {
+                CaseworkRowButton(visible: CaseworkWords.publishCopy,
+                                  name: RequestClosing.publishName(client: r.clientName, type: r.typeLabel),
+                                  systemImage: "square.and.arrow.up.on.square", busy: publishing.contains(r.id)) {
+                    Task { await publish(r) }
+                }
+            }
             // 4.35.0: as the website's "Offer times" on an open appointment or reschedule
             // request; outside the row's one VoiceOver stop, so it is reached by swiping too.
             if r.canOffer {
@@ -289,6 +330,24 @@ struct PortalRequestsView: View {
                 else { focused = -1 }
             }
             announceAfterDismiss(result.message ?? "Request set to \(to).")
+        } catch { showFormError(error.localizedDescription, in: &self.error) }
+    }
+
+    /// 4.49.0: a copy of the client's record is put under Resources in their portal
+    /// (portal_request_publish). The server's sentence is shown and said once; VoiceOver stays
+    /// on the request, which is still open until it is set to Done.
+    private func publish(_ r: PortalRequestItem) async {
+        guard !publishing.contains(r.id) else { return }
+        publishing.insert(r.id)
+        defer { publishing.remove(r.id) }
+        error = nil
+        do {
+            let result: CaseworkMessage = try await api.call("portal_request_publish", body: ["id": r.id])
+            let message = result.message ?? "A copy of the record is now in the client's portal."
+            await load()
+            confirmation = message
+            if data?.requests.contains(where: { $0.id == r.id }) == true { focused = r.id }
+            announceAfterDismiss(message)
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }
 

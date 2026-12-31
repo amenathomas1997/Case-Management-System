@@ -101,6 +101,7 @@ fun RootScreen(api: Api, lock: org.casemanagement.app.AppLock? = null) {
                 LoginScreen(api, reauth = true)
             }
         }
+        CutShortNotice(api, waiting = hidden || handedOver || api.reauthRequired)
     }
     if (lock != null) {
         if (hidden) LockScreen(api, lock)
@@ -112,6 +113,26 @@ fun RootScreen(api: Api, lock: org.casemanagement.app.AppLock? = null) {
                 confirmButton = { TextButton(onClick = { lock.noLockWarning = null }) { Text("OK") } })
         }
     }
+}
+
+/**
+ * 4.49.0: recordings the app closed on are told once, in a dialog that is read as it opens, when the app is next
+ * open: never over the app lock, a phone handed over for signing, or Sign in (the iPhone app's rule and words).
+ */
+@Composable
+private fun CutShortNotice(api: Api, waiting: Boolean) {
+    var message by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(api.userId, waiting, api.recordingsRecovered) {
+        if (message != null || waiting || !api.recordingsRecovered || api.userId <= 0) return@LaunchedEffect
+        val owner = api.userId; val server = api.base
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { try { api.recordings.takeCutShort(owner, server) } catch (e: Exception) { emptyList() } }
+        found.firstOrNull()?.let { message = org.casemanagement.app.RecordingRules.cutShortMessage(found.size, it.clientName, it.durationSeconds) }
+    }
+    val said = message ?: return
+    if (waiting) return
+    AlertDialog(onDismissRequest = { message = null },
+        title = { Text(org.casemanagement.app.RecordingRules.CUT_SHORT_TITLE, modifier = Modifier.semantics { heading() }) }, text = { Text(said) },
+        confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } })
 }
 
 /**
@@ -142,7 +163,8 @@ private fun LockScreen(api: Api, lock: org.casemanagement.app.AppLock) {
             }
         }
         // Inside the lock's window, so it shows above it.
-        if (askSignOut) Confirm("Sign out?", listOfNotNull(api.unsentSignaturesWarning,
+        val recordingsGo = recordingsSignOutWarning(api)
+        if (askSignOut) Confirm("Sign out?", listOfNotNull(api.unsentSignaturesWarning, recordingsGo,
             "Open screens close, and you sign in again with your password and a code.").joinToString(" "), "Sign out",
             { lock.signedOut(); api.signOut() }, { askSignOut = false })
     }
@@ -432,7 +454,7 @@ const val TAB_SIDE_PADDING_DP = 6
 
 private val titles = mapOf(
     "home" to "Home", "clients" to "Clients", "client" to "Client", "note" to "Add a case note", "hours" to "Log hours",
-    "schedule" to "Schedule", "tasks" to "Tasks", "more" to "More", "admin" to "Administration", "adminSection" to "Administration", "adminUpdate" to "Software update", "alerts" to "Alerts", "referrals" to "Referrals",
+    "schedule" to "Schedule", "tasks" to "Tasks", "more" to "More", "admin" to "Administration", "adminSection" to "Administration", "adminUpdate" to "Software update", "pages" to org.casemanagement.app.PageRules.MENU_TITLE, "page" to org.casemanagement.app.PageRules.MENU_TITLE, "alerts" to "Alerts", "referrals" to "Referrals",
     "referral" to "Referral", "messages" to "Messages", "thread" to "Conversation", "account" to "My account", "recordings" to RECORDINGS_TITLE, "offline" to "Offline entries",
     "clientEdit" to "Client details", "track" to "Training track", "trackEdit" to "Track details", "report" to "Email the report", "newSession" to "Schedule a session",
     "newGroupSession" to "Schedule a group session", "offerTimes" to "Offer times", "assessments" to "Tech assessments",
@@ -444,6 +466,8 @@ private val titles = mapOf(
     "procurement" to "Device procurement", "deviceRequest" to "Device request", "accommodations" to "Worksite accommodations", "worksite" to "Worksite assessment",
     "training" to "My training", "trainingTake" to "Training", "credentials" to "My credentials", "agreements" to "My agreements", "agreement" to "Agreement", "agreementCopy" to "Signed copy", "kb" to "Knowledge base", "kbEdit" to "Article", "counselors" to "Counselor portal", "portalRequests" to "Client requests", "utilization" to "Utilization", "docReview" to "Documentation review",
     "signatures" to "Documents to sign", "release" to "Release of information", "history" to "Status history",
+    "closedSessions" to org.casemanagement.app.CaseworkWords.CLOSED, "practice" to org.casemanagement.app.CaseworkWords.PRACTICE,
+    "noteVersions" to "Earlier versions", "aiQuality" to org.casemanagement.app.CaseworkWords.AI_QUALITY,
     "trackNote" to "Add a case note", "goal" to "Progress history", "equipmentItem" to "Equipment item", "reservations" to "Reservations",
     "actions" to "Action center", "briefing" to "AI case briefing", "help" to "Help and glossary",
     "evalReport" to "Evaluation report", "deviceLetter" to "Justification letter", "worksiteReport" to "Recommendation report",
@@ -537,6 +561,11 @@ private fun Graph(api: Api, nav: NavHostController) {
         }
         composable("goal/{id}/{text}") { GoalHistoryScreen(api, it.arguments?.getString("id")?.toIntOrNull() ?: 0, it.arguments?.getString("text") ?: "") }
         composable("actions") { ActionCenterScreen(api, nav) }
+        // 4.49.0: the daily casework on the server's new actions (V449Screens.kt).
+        composable("closedSessions") { ClosedSessionsScreen(api, nav) }
+        composable("practice/{clientId}/{homeworkId}") { PracticeScreen(api, n0(it, "clientId"), n0(it, "homeworkId")) }
+        composable("noteVersions/{id}") { NoteVersionsScreen(api, n0(it, "id")) }
+        composable("aiQuality") { AiQualityScreen(api) }
         composable("briefing/{clientId}") { BriefingScreen(api, it.arguments?.getString("clientId")?.toIntOrNull() ?: 0) }
         composable("help") { HelpScreen(api) }
         composable("followups") { FollowupsScreen(api) }
@@ -551,7 +580,7 @@ private fun Graph(api: Api, nav: NavHostController) {
         composable("compliance") { ComplianceScreen(api, nav) }
         // 4.38.0 (T2, T5): one invoice (from search), and the invoice itself.
         composable("invoices?id={id}", arguments = listOf(textArg("id", "0"))) { InvoicesScreen(api, nav, it.arguments?.getString("id")?.toIntOrNull() ?: 0) }
-        composable("invoiceDocument/{id}") { InvoiceDocumentScreen(api, n0(it, "id")) }
+        composable("invoiceDocument/{id}") { InvoiceDocumentScreen(api, n0(it, "id"), nav) }
         // 4.38.0 (T6, T14, T15).
         composable("authorizations") { AuthorizationsScreen(api, nav) }
         composable("authorization/{id}") { AuthorizationReviewScreen(api, nav, n0(it, "id")) }
@@ -565,7 +594,7 @@ private fun Graph(api: Api, nav: NavHostController) {
             VoiceScreen(api, nav, n(it, "clientId"), it.arguments?.getString("name") ?: "", it.arguments?.getString("track")?.toIntOrNull() ?: 0, it.arguments?.getString("title") ?: "")
         }
         composable("clientAi/{clientId}") { ClientAiScreen(api, nav, n(it, "clientId")) }
-        composable("aiTools?tool={tool}", arguments = listOf(textArg("tool", ""))) { AiToolsScreen(api, it.arguments?.getString("tool") ?: "") }
+        composable("aiTools?tool={tool}", arguments = listOf(textArg("tool", ""))) { AiToolsScreen(api, it.arguments?.getString("tool") ?: "", nav) }
         composable("scoredList/{clientId}") { ScoredAssessmentsScreen(api, nav, n(it, "clientId")) }
         composable("scored/{id}") { ScoredAssessmentScreen(api, n(it, "id")) }
         composable("scoredNew/{clientId}") { ScoredNewScreen(api, nav, n(it, "clientId")) }
@@ -611,6 +640,14 @@ private fun Graph(api: Api, nav: NavHostController) {
             FormScreen(ADMIN_FORM_WHAT) { AdminSectionScreen(api, nav, it.arguments?.getString("section").orEmpty(), it.arguments?.getInt("k") ?: 0) }
         }
         composable("adminUpdate") { AdminUpdateScreen(api, nav) }
+        // 4.49.0: website pages in the app. The list, and one page: the administration screen, told that it shows a
+        // website page. A page's query travels in memory (AdminNav), never in the route.
+        composable("pages") { PagesHomeScreen(api, nav) }
+        composable("page/{page}?k={k}", arguments = listOf(androidx.navigation.navArgument("k") { type = androidx.navigation.NavType.IntType; defaultValue = 0 })) {
+            FormScreen(org.casemanagement.app.PageRules.FORM_WHAT) {
+                AdminSectionScreen(api, nav, it.arguments?.getString("page").orEmpty(), it.arguments?.getInt("k") ?: 0, org.casemanagement.app.PageFamily.PAGE)
+            }
+        }
         // 4.45.0: the session recordings kept on this phone.
         composable("recordings") { RecordingsScreen(api, nav) }
         composable("offline") { OfflineScreen(api, nav) }

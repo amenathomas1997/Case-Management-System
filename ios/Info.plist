@@ -29,7 +29,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>The camera scans documents (releases, authorizations) straight to a client's file.</string>
+	<string>The camera scans documents (releases, authorizations) straight to a client's file. The camera reads equipment labels.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID keeps your client records locked to you.</string>
 	<key>NSMicrophoneUsageDescription</key>

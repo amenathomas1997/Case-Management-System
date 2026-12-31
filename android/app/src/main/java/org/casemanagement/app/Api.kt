@@ -359,7 +359,7 @@ class Api(context: Context) {
             when {
                 status == 401 -> { if (json.optBoolean("wipe")) wipeThisPhone() else expireSession(); break }
                 status in 200..299 && json.optBoolean("ok") -> done.add(item.optInt("id"))
-                status >= 500 || status == 429 -> break
+                status >= 500 || status == 429 || json.optBoolean(UNREADABLE) -> break
                 else -> refused[item.optInt("id")] = json.optString("error").ifEmpty { "The server did not accept it." }
             }
         }
@@ -439,14 +439,22 @@ class Api(context: Context) {
             // 4.28.0: opened documents are kept at most two weeks, as the kept lists are.
             val now = System.currentTimeMillis()
             docsFolder.listFiles { f -> f.isFile && docExpired(f.lastModified(), now) }?.forEach { it.delete() }
+            // 4.49.0: a file a website page sent goes by the same two rules (an unfinished one at once, a whole one after two weeks).
+            java.io.File(docsFolder, PageRules.FOLDER).listFiles { f -> f.name.endsWith(".tmp") || docExpired(f.lastModified(), now) }?.forEach { it.delete() }
             // Where 4.26.0 and earlier made them.
             listOf("upload.tmp", "message.tmp").forEach { java.io.File(docsFolder.parentFile, it).delete() }
             // 4.45.0: a recording the app closed on is kept, and recordings past their 30 days are deleted.
             try { recordings.recoverUnfinished(SessionRecorder.meta?.id); recordings.purgeExpired(now, recordingKeepDays, SessionRecorder.meta?.id) } catch (e: Exception) { }
+            // 4.49.0: only now can the recordings the app closed on be told (RootScreen, CutShortNotice).
+            recordingsRecovered = true
         }
         // A session that ended may since have been reported lost: asked about now (4.27.0).
         scope.launch { checkRefusedSession() }
     }
+
+    /** 4.49.0: the start-up look for recordings the app closed on is over (they are marked, to be told once). */
+    var recordingsRecovered by mutableStateOf(false)
+        private set
 
     /** Recordings past the days they are kept are deleted, at each return to the app (as at its start and when their list opens). */
     fun purgeOldRecordings() {
@@ -521,8 +529,8 @@ class Api(context: Context) {
         action.startsWith("ai_") || action == "at_ai_draft" || action == "quiz_ai_draft" || action == "workflow_briefing" || body?.has("ai_draft") == true ||
             (action == "voice_command" && body?.has("do") != true)
 
-    /** One request; returns the status and the decoded reply (an empty object when it is not JSON). */
-    private suspend fun raw(action: String, query: Map<String, String>, body: JSONObject?, sessionToken: String, waitMs: Int? = null): Pair<Int, JSONObject> =
+    /** One request; returns the status and the decoded reply (an object holding only [UNREADABLE] when it is not JSON). */
+    private suspend fun raw(action: String, query: Map<String, String>, body: JSONObject?, sessionToken: String, waitMs: Int? = null, into: PageFileSink? = null): Pair<Int, JSONObject> =
         withContext(Dispatchers.IO) {
             val conn = (URL(url(action, query)).openConnection() as HttpURLConnection)
             // 4.28.0: a redirect is never followed (it would drop the session and the body); see [MOVED].
@@ -535,7 +543,8 @@ class Api(context: Context) {
                 conn.setRequestProperty("Accept", "application/json")
                 if (sessionToken.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $sessionToken")
                 // 4.45.0: the proof of identity's id goes with administration requests only, in a header (never in the address).
-                if (action.startsWith("admin_")) adminProofId?.let { conn.setRequestProperty("X-Admin-Proof", it) }
+                // 4.49.0: and with a website page in the app (an administrator's powers on it need the same proof).
+                if (action.startsWith("admin_") || action in PageRules.ACTIONS) adminProofId?.let { conn.setRequestProperty("X-Admin-Proof", it) }
                 if (body != null) {
                     conn.requestMethod = "POST"
                     conn.doOutput = true
@@ -546,9 +555,17 @@ class Api(context: Context) {
                 }
                 val status = conn.responseCode
                 if (status in 300..399) throw ApiException(MOVED, status, network = true)
+                // 4.49.0: a website page may answer with a file. That is decided from the headers, before anything is
+                // read as JSON, and the file goes straight to disk ([page]); it is never held in memory.
+                if (into != null && status in 200..299 && PageRules.isFile(conn.getHeaderField("Content-Disposition"), conn.contentType)) {
+                    into.receive(conn.getHeaderField("Content-Disposition"), conn.inputStream)
+                    return@withContext status to JSONObject().put("ok", true)
+                }
                 val stream = if (status >= 400) conn.errorStream else conn.inputStream
                 val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                val json = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
+                // 4.49.0: a reply that is not JSON is marked, so a success status with a page of something else
+                // (a proxy's or a maintenance page) is never taken for "saved" ([send]).
+                val json = try { JSONObject(text) } catch (e: Exception) { JSONObject().put(UNREADABLE, true) }
                 status to json
             } catch (e: SocketTimeoutException) {
                 if (waitsOnAI(action, body)) throw ApiException("The AI service took too long to answer. Try again.", 0, network = true)
@@ -595,10 +612,10 @@ class Api(context: Context) {
     }
 
     /** One action sent to the server with the current session (see [call]). */
-    private suspend fun send(action: String, query: Map<String, String> = emptyMap(), body: JSONObject? = null, waitMs: Int? = null): JSONObject {
+    private suspend fun send(action: String, query: Map<String, String> = emptyMap(), body: JSONObject? = null, waitMs: Int? = null, into: PageFileSink? = null): JSONObject {
         val sessionToken = token
         val (status, json) = try {
-            raw(action, query, body, sessionToken, waitMs)
+            raw(action, query, body, sessionToken, waitMs, into)
         } catch (e: ApiException) {
             if (token != sessionToken) throw ApiException("Your account changed. Please reload this screen.")
             throw e
@@ -613,6 +630,8 @@ class Api(context: Context) {
             expireSession()
             throw ApiException("Your session ended, so this was not saved. Sign in again (the form stays as it is), then save again.", 401)
         }
+        // 4.49.0: as the iPhone app: a success status whose body could not be read is not a success.
+        if (status in 200..299 && json.optBoolean(UNREADABLE)) throw ApiException(UNEXPECTED_REPLY, status, reply = JSONObject())
         if (!json.optBoolean("ok", status in 200..299) || status !in 200..299) {
             throw ApiException(json.optString("error").ifEmpty { if (status >= 500) "Something went wrong on the server. Nothing was saved." else "Unexpected response from the server." }, status, reply = json)
         }
@@ -757,6 +776,31 @@ class Api(context: Context) {
             partial?.delete()
             throw ApiException(NO_CONNECTION, 0, network = true)
         } finally { conn.disconnect() }
+    }
+
+    /* ---------- Website pages in the app (4.49.0) ---------- */
+
+    /**
+     * 4.49.0: one request of a website page in the app (pages, page_read, page_save), sent as an
+     * administration action is ([admin]): once, never queued for later, never sent a second time by the
+     * app, and nothing of its JSON answer is written anywhere. The answer is JSON or a file. A file is
+     * streamed into the app's own temporary folder under the rules of [download]: none on a phone with
+     * no screen lock, nothing left after a failure, none kept when the account changed meanwhile, and
+     * it is removed as opened documents are (sign-out, a wipe, two weeks). [expectFile]: the step is a
+     * download, so a phone with no screen lock is told before anything is sent.
+     */
+    suspend fun page(action: String, body: JSONObject? = null, waitMs: Int = AdminRules.WAIT_MS, expectFile: Boolean = false): PageAnswer {
+        require(action in PageRules.ACTIONS) { "not a page action" }
+        if (expectFile && !store.phoneCanKeepClientData) throw ApiException(NO_LOCK_NO_FILE)
+        val into = PageFileSink(java.io.File(docsFolder, PageRules.FOLDER)) { store.phoneCanKeepClientData }
+        val reply = try { send(action, emptyMap(), body, waitMs, into) } catch (e: Exception) {
+            // Signed out, or another account, while it came (or no answer at all): nothing of it stays on the phone.
+            into.discard()
+            (e as? ApiException)?.reply?.let { proofUsedUp(action, it) }
+            throw e
+        }
+        proofUsedUp(action, reply)
+        return PageAnswer(reply, into.file?.let { PageFile(it, it.name) })
     }
 
     /**
@@ -1078,6 +1122,7 @@ class Api(context: Context) {
         val sessionToken = token
         val done = mutableSetOf<String>()
         val refused = mutableMapOf<String, String>()
+        val warned = mutableListOf<String>()
         var transient: String? = null
         // Whether the server answered at all in this pass (even with a refusal): only then is anything removed for its age.
         var reached = false
@@ -1095,7 +1140,16 @@ class Api(context: Context) {
             reached = true
             when {
                 status == 401 -> { if (json.optBoolean("wipe")) wipeThisPhone() else expireSession(); break }
-                status in 200..299 && json.optBoolean("ok") -> done.add(item.optString("id"))
+                status in 200..299 && json.optBoolean("ok") -> {
+                    done.add(item.optString("id"))
+                    // 4.49.0: what the server said about it is kept and said (it was lost before).
+                    QueueRules.replyWarning(json)?.let { warned.add("“${item.optString("label")}” was sent. $it") }
+                }
+                // 4.49.0: a success status with a body that is not JSON: not sent, tried again later.
+                status in 200..299 && json.optBoolean(UNREADABLE) -> {
+                    transient = "“${item.optString("label")}” could not sync yet and is still saved on this phone. $UNEXPECTED_REPLY"
+                    break
+                }
                 // Already checked in (another phone, or an earlier try whose reply was lost).
                 status == 409 && item.optString("action") == "check_in_session" -> done.add(item.optString("id"))
                 // 4.29.0: an earlier try is still being processed: kept, and sent again later with the same key.
@@ -1121,9 +1175,10 @@ class Api(context: Context) {
             left
         }
         val firstRefused = current.firstOrNull { it.optInt("owner") == owner && it.has("lastError") }
-        syncNotice = transient ?: firstRefused?.let {
+        val problem = transient ?: firstRefused?.let {
             "“${it.optString("label")}” was not accepted: ${it.optString("lastError")} It is kept under Offline entries on this phone."
         }
+        syncNotice = (listOfNotNull(problem) + warned).joinToString(" ").ifEmpty { null }
     }
 
     /**
@@ -1149,6 +1204,9 @@ class Api(context: Context) {
         const val PREPARED_KEY = "preparedSignatures"
         const val KEPT_KEY = "keptSignatures"
         const val NO_CONNECTION = "No connection to the server. Check your signal and try again."
+        /** 4.49.0: the only key of a reply that was not JSON ([raw]), and what is said of one that came with a success status. */
+        const val UNREADABLE = "_unreadable"
+        const val UNEXPECTED_REPLY = "Unexpected response from the server. Nothing was saved. Try again."
         const val REFUSED_TOKEN_KEY = "refusedToken"
         const val REFUSED_AT_KEY = "refusedAt"
         const val REFUSED_SERVER_KEY = "refusedServer"

@@ -20,7 +20,10 @@ struct AITextResponse: Decodable {
     /// Risk flags (4.34.0): the period the sessions were counted in ("YYYY-MM-DD").
     let periodFrom: String?
     let periodTo: String?
-    private enum CodingKeys: String, CodingKey { case text, truncated, lang, dir, assessed, totalActive, caseloadCut, periodFrom, periodTo }
+    /// 4.49.0: the server's sentence when a draft still says he or she after one more try
+    /// (which words to change); shown with the result and read once with it.
+    let warning: String?
+    private enum CodingKeys: String, CodingKey { case text, truncated, lang, dir, assessed, totalActive, caseloadCut, periodFrom, periodTo, warning }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         text = try c.decode(String.self, forKey: .text)
@@ -35,6 +38,7 @@ struct AITextResponse: Decodable {
             ?? (try? c.decodeIfPresent(Int.self, forKey: .caseloadCut)).map { $0 != 0 } ?? false
         periodFrom = (try? c.decodeIfPresent(String.self, forKey: .periodFrom)) ?? nil
         periodTo = (try? c.decodeIfPresent(String.self, forKey: .periodTo)) ?? nil
+        warning = (try? c.decodeIfPresent(String.self, forKey: .warning)) ?? nil
     }
 }
 
@@ -286,6 +290,8 @@ struct AIToolsView: View {
     private var anyGeneralTool: Bool {
         showRemediate || showAsk || api.aiHas("kb") || api.aiHas("translate") || showCurriculum || showRisk
     }
+    /// 4.49.0: the AI requests you made, to rate (the website's AI quality page), on a server that has them.
+    private var showQuality: Bool { api.serverAtLeast(4, 49) }
     private var anyClientTool: Bool {
         api.can("clients") && (api.aiHas("recommend") || api.aiHas("intake") || api.aiHas("progress"))
     }
@@ -304,6 +310,15 @@ struct AIToolsView: View {
                     if showRisk { OpenRow(value: AIToolRoute.risk) { Label("Outcome risk flags", systemImage: "exclamationmark.triangle") } }
                     if !anyGeneralTool { Text("No general AI tools are switched on for your account.") }
                 }
+                // 4.49.0: beside the tools; what it is for is inside the row's name.
+                if showQuality {
+                    Section {
+                        OpenRow(value: AIToolRoute.quality) {
+                            Label(CaseworkWords.qualityTitle, systemImage: "star.bubble")
+                                .accessibilityLabel("\(CaseworkWords.qualityTitle), \(CaseworkWords.qualityHint)")
+                        }
+                    }
+                }
                 Section {
                     Text(aiReviewSentence(api.aiRedaction) + (anyClientTool ? " Client-specific tools (assistive technology recommendations, guided intake, progress review) are on each client's screen." : ""))
                         .font(.caption)
@@ -318,6 +333,7 @@ struct AIToolsView: View {
             case .translate: TranslateView()
             case .curriculum: CurriculumGenView()
             case .risk: RiskView()
+            case .quality: AIQualityView()
             }
         }
         .navigationTitle("AI tools")
@@ -326,7 +342,7 @@ struct AIToolsView: View {
 }
 
 /// The general AI tools the hub opens (4.44.0).
-enum AIToolRoute: Hashable { case remediate, ask, knowledgeBase, translate, curriculum, risk }
+enum AIToolRoute: Hashable { case remediate, ask, knowledgeBase, translate, curriculum, risk, quality }
 
 // MARK: - General tools
 
@@ -564,7 +580,7 @@ struct CurriculumGenView: View {
         announceAIWork("Drafting the lesson plan")
         do {
             let r: AITextResponse = try await api.call("ai_curriculum", body: ["tech": tech, "level": level, "focus": focus])
-            notice = r.truncated ? AINotice.curriculumIncomplete : nil
+            notice = CaseworkNotes.notice(r.truncated ? AINotice.curriculumIncomplete : nil, warning: r.warning)
             result = r.text; revealAIResult(&reveal)
         }
         catch { showFormError(error.localizedDescription, in: &self.error) }
@@ -603,7 +619,7 @@ struct AskCaseloadView: View {
         do {
             let r: AITextResponse = try await api.call("ai_ask", body: ["question": question])
             // 4.34.0: said when the answer stopped early or only part of the caseload fit.
-            notice = AINotice.ask(truncated: r.truncated, caseloadCut: r.caseloadCut)
+            notice = CaseworkNotes.notice(AINotice.ask(truncated: r.truncated, caseloadCut: r.caseloadCut), warning: r.warning)
             result = r.text; revealAIResult(&reveal)
         }
         catch { showFormError(error.localizedDescription, in: &self.error) }
@@ -717,7 +733,7 @@ struct RiskView: View {
                 resultCaption = nil
             }
             resultFooter = footer.isEmpty ? nil : footer.joined(separator: " ")
-            riskNotice = r.truncated ? AINotice.riskIncomplete : nil
+            riskNotice = CaseworkNotes.notice(r.truncated ? AINotice.riskIncomplete : nil, warning: r.warning)
             result = r.text; revealAIResult(&reveal)
         }
         catch { showFormError(error.localizedDescription, in: &self.error) }
@@ -739,6 +755,8 @@ struct AIRecommendView: View {
     /// 4.37.0 (S6): "Start a device request for <client>" from the result.
     @State private var startingRequest = false
     @State private var requestCreated = false
+    /// 4.49.0: the server's warning about the draft's wording, read with the result.
+    @State private var warning: String?
 
     var body: some View {
         Form {
@@ -748,7 +766,7 @@ struct AIRecommendView: View {
                 .accessibilityValue(busy ? "In progress" : "").disabled(busy)
             if let result {
                 AIResultCard(text: result, footer: recommendFooter(canProcurement: api.can("procurement")),
-                             notice: incomplete ? aiDraftIncomplete : nil, reveal: $reveal)
+                             notice: CaseworkNotes.notice(incomplete ? aiDraftIncomplete : nil, warning: warning), reveal: $reveal)
                 if api.can("procurement") {
                     Button { startingRequest = true } label: {
                         Label("Start a device request for \(clientName.isEmpty ? "this client" : clientName)", systemImage: "cart.badge.plus")
@@ -770,6 +788,7 @@ struct AIRecommendView: View {
         do {
             let r: AITextResponse = try await api.call("ai_recommend", body: ["client_id": clientId])
             incomplete = r.truncated
+            warning = r.warning
             result = r.text; revealAIResult(&reveal)
         }
         catch { showFormError(error.localizedDescription, in: &self.error) }
@@ -805,7 +824,7 @@ struct ReviewGoal: Decodable, Identifiable {
 }
 
 /// ai_progress's reply with its goals (4.37.0; none from an older server).
-struct ProgressReviewReply: Decodable { let text: String; let truncated: Bool?; let goals: [ReviewGoal]? }
+struct ProgressReviewReply: Decodable { let text: String; let truncated: Bool?; let goals: [ReviewGoal]?; let warning: String? }
 
 /// A goal's row under the review: "<goal>, <track>: <pct>% (<status>)".
 func reviewGoalRowText(_ g: ReviewGoal) -> String {
@@ -860,7 +879,7 @@ struct AIProgressReviewView: View {
         announceAIWork("Reviewing")
         do {
             let r: ProgressReviewReply = try await api.call("ai_progress", body: ["client_id": clientId])
-            notice = r.truncated == true ? AINotice.progressIncomplete : nil
+            notice = CaseworkNotes.notice(r.truncated == true ? AINotice.progressIncomplete : nil, warning: r.warning)
             goals = r.goals ?? []
             result = r.text; revealAIResult(&reveal)
         }
@@ -880,7 +899,7 @@ struct AIProgressReviewView: View {
 struct AIIntakeFields: Decodable {
     let primaryDisability: String; let primaryTech: String; let hardwareDetails: String; let softwareVersion: String; let summary: String
 }
-struct AIIntakeResponse: Decodable { let fields: AIIntakeFields; let instruments: String }
+struct AIIntakeResponse: Decodable { let fields: AIIntakeFields; let instruments: String; let warning: String? }
 
 struct AIIntakeView: View {
     @EnvironmentObject var api: API
@@ -897,6 +916,8 @@ struct AIIntakeView: View {
     @State private var error: String?
     /// The date box's unreadable text, which Save assessment refuses (4.43.0).
     @State private var typed = TypedEntries()
+    /// 4.49.0: the server's warning about the draft's wording, shown first in the draft.
+    @State private var draftWarning: String?
     /// Where VoiceOver goes when the screen changes under it: the button it was on is replaced
     /// by the draft (then by the saved notice), so focus is moved, not left to land anywhere.
     private enum Spot: Hashable { case draft, saved }
@@ -927,6 +948,12 @@ struct AIIntakeView: View {
                 if !hasAnswers { Text("Answer at least one intake question to draft an assessment.").font(.caption) }
             } else {
                 Section {
+                    // 4.49.0: the server's warning about the draft's wording, first under the heading.
+                    // VoiceOver reads it with the heading it is put on (once), so not again here.
+                    if let draftWarning {
+                        Label(draftWarning, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
                     if !instruments.isEmpty { Text("Suggested instruments: \(instruments)").font(.caption) }
                     // Locked once saved: the saved assessment cannot be changed from here, so a later
                     // edit would otherwise be lost while "Assessment saved" is still shown.
@@ -953,6 +980,7 @@ struct AIIntakeView: View {
                     // The heading carries the instruction, and is where VoiceOver is put when the
                     // draft replaces the questions (an announcement would be cut off by that move).
                     Text("Draft assessment: review each field, then save").macSectionHeading()
+                        .accessibilityLabel("Draft assessment: review each field, then save." + CaseworkNotes.added(draftWarning))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($focus, equals: .draft)
                 }
@@ -975,6 +1003,7 @@ struct AIIntakeView: View {
             }
             disability = r.fields.primaryDisability; tech = techTypes.contains(r.fields.primaryTech) ? r.fields.primaryTech : "Other"
             hardware = r.fields.hardwareDetails; software = r.fields.softwareVersion; summary = r.fields.summary; instruments = r.instruments
+            draftWarning = CaseworkNotes.notice(nil, warning: r.warning)
             generated = true
             // The whole form is replaced by the draft, including the button VoiceOver was on:
             // put VoiceOver on the draft's heading once it is on screen.

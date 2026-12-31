@@ -228,15 +228,17 @@ fun LoginScreen(api: Api, reauth: Boolean = false) {
                     SecondaryButton("Privacy policy") { openOnSite("privacy.php") }
                     ErrorText(linkError)
                 }
+                // 4.49.0: another account signing in deletes this phone's session recordings, so that is asked about too.
+                val recordingsGo = if (reauth) recordingsSignOutWarning(api) else null
                 if (reauth) SecondaryButton("Sign in as someone else instead") {
-                    if (api.unsentSignaturesWarning != null && !leaving) leaving = true else api.abandonReauth()
+                    if ((api.unsentSignaturesWarning != null || recordingsGo != null) && !leaving) leaving = true else api.abandonReauth()
                 }
                 askSwitch?.let { (n, drafts) ->
                     val before = ServerAddress.host(ServerAddress.apiUrl(api.storedServer, BuildConfig.DEBUG) ?: api.storedServer)
                     Confirm("Sign in to a different server?", serverChangeWarning(n, drafts, before), serverChangeYes(n + drafts),
                         { agreedServer = server; if (switchForMicrosoft) startMicrosoft() else scope.launch { passwordStep(false) } }, { askSwitch = null })
                 }
-                if (leaving) Confirm("Sign in as someone else?", (api.unsentSignaturesWarning ?: "") + " Documents prepared to sign on this phone are removed.", "Sign in as someone else",
+                if (leaving) Confirm("Sign in as someone else?", listOfNotNull(api.unsentSignaturesWarning, "Documents prepared to sign on this phone are removed.", recordingsGo).joinToString(" "), "Sign in as someone else",
                     { api.abandonReauth() }, { leaving = false })
             } else {
                 NoticeText(notice)

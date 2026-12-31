@@ -391,6 +391,7 @@ const API_ARRAY_INPUT_KEYS = ['scores', 'levels', 'present', 'homework', 'values
     // a number wherever it is read (log_hours, complete_session, the work log correction).
     'goal_updates', 'tasks', 'session_hours',
     'invoice_ids', 'plan_days',
+    'session_ids', 'request_ids',   // 4.49.0: several ended sessions, or several client requests, closed at once (inc/api_449.php)
     // 4.45.0: administration in the apps (inc/api_admin.php): a page's query, its posted form and an
     // uploaded picture; and the record the voice assistant was opened from (voice_command only).
     'query', 'post', 'files', 'context',
@@ -424,7 +425,8 @@ $input = $inputDeferred ? [] : api_decode_input($rawInput);
 if (is_array($input['context'] ?? null) && $action !== 'voice_command') fail('Invalid input.', 400);
 // A page's query, form and files are objects only for administration (inc/api_admin.php).
 $adminOnlyArrays = static function (array $in) use ($action): void {
-    if (str_starts_with($action, 'admin_')) return;
+    // 4.49.0: and for a website page in the apps (inc/api_pages.php).
+    if (str_starts_with($action, 'admin_') || in_array($action, ['page_read', 'page_save'], true)) return;
     foreach (['query', 'post', 'files'] as $k) if (is_array($in[$k] ?? null)) fail('Invalid input.', 400);
 };
 $adminOnlyArrays($input);
@@ -815,6 +817,7 @@ $API_ACTION_PERMS = [
     // Parity additions (v2.44–v2.64):
     'track_notes' => 'clients', 'ai_generate_note' => 'clients',
     'recording_consent' => 'clients', 'ai_condense_transcript' => 'clients',   // 4.40.0: session recording in the app (inc/recordings.php)
+    'session_hours_suggest' => 'clients',   // 4.48.3: a recording's hours when the note's track is chosen after the draft
     'followups' => 'clients', 'save_followup' => 'clients',
     'message_threads' => 'clients', 'message_thread' => 'clients', 'post_message' => 'clients',
     'incidents' => 'clients', 'add_incident' => 'clients', 'incident_update' => 'clients',
@@ -835,7 +838,8 @@ $API_ACTION_PERMS = [
     'admin_update_status' => 'admin', 'admin_update' => 'admin',
 ] + API_437_PERMS   // 4.37.0 (inc/api_437.php), so a retry after losing the permission is refused too
   + API_438_PERMS   // and 4.38.0 (inc/api_438.php)
-  + API_445_PERMS;   // and 4.45.0's practice quizzes (inc/api_445.php)
+  + API_445_PERMS   // and 4.45.0's practice quizzes (inc/api_445.php)
+  + API_449_PERMS;   // and 4.49.0's casework actions (inc/api_449.php)
 /* Account settings (inc/api_account.php) and the 3.0.22 parity actions (inc/api_parity.php)
    live in their own files; each re-checks what it needs. */
 const API_ACCOUNT_ACTIONS = ['account', 'change_password', 'totp_begin', 'totp_confirm', 'totp_disable', 'cal_feed_show', 'cal_feed_regen', 'remove_passkey', 'logout_all',
@@ -964,7 +968,9 @@ const API_IDEM_ACTIONS = ['send_report', 'schedule_session', 'add_incident', 'up
     // 4.45.0 (inc/api_445.php): a practice quiz drafted by AI, a new quiz saved (save_quiz is guarded only
     // when it creates), a quiz assigned and a quiz copied (a repeat rebuilds the quiz, api_445_repeat),
     // and a competency level recorded from a quiz (one history row and one audit row for one decision).
-    'quiz_ai_draft', 'save_quiz', 'assign_quiz', 'copy_quiz', 'quiz_competency'];
+    'quiz_ai_draft', 'save_quiz', 'assign_quiz', 'copy_quiz', 'quiz_competency',
+    // 4.49.0 (inc/api_449.php): a referral entered by a staff member, and a Draft invoice made from a track's unbilled work.
+    'add_referral', 'generate_invoice'];
 // The retry guard (api_idem_begin / api_idem_end) is opened inside inc/api_parity.php
 // before any action runs, the parity actions included (4.29.0: save_task, save_track and
 // request_consent are parity actions, and before this they ran before the guard).
@@ -980,6 +986,10 @@ if (str_starts_with($action, 'admin_')) {
     if (!can('admin')) fail('Your account does not have access to that area. Ask an administrator if you need it.', 403);
     require __DIR__ . '/inc/api_admin.php';
 }
+// 4.49.0: website pages in the apps (invoices, reports, libraries, downloads, the other
+// administrator pages). Each needs only a sign-in here: the page that is run asks for its own
+// permission, exactly as it does in a browser (inc/api_pages.php).
+if (in_array($action, ['pages', 'page_read', 'page_save'], true)) require __DIR__ . '/inc/api_pages.php';
 
 switch ($action) {
     case 'workflow_actions':
@@ -1002,16 +1012,36 @@ switch ($action) {
     case 'work_logs': {
         $tid = (int)($_GET['track_id'] ?? 0);
         api_require_track($tid, $userId);
-        $q = db()->prepare('SELECT w.id, w.work_date, w.hours, w.mileage, w.description, w.is_billed, w.goal_id, w.rsa_category, u.name AS author
-            FROM work_logs w LEFT JOIN users u ON u.id = w.created_by WHERE w.track_id = ? ORDER BY w.work_date DESC, w.id DESC LIMIT 200');
+        // 4.49.0: offset and limit (the latest 200 when absent) reach the older entries; the reply says total, offset and more.
+        [$pgLimit, $pgOffset] = api_449_page(200);
+        $q = db()->prepare('SELECT w.id, w.work_date, w.hours, w.mileage, w.description, w.is_billed, w.goal_id, w.rsa_category, w.signature_path, w.signed_name, u.name AS author
+            FROM work_logs w LEFT JOIN users u ON u.id = w.created_by WHERE w.track_id = ? ORDER BY w.work_date DESC, w.id DESC LIMIT ' . $pgLimit . ' OFFSET ' . $pgOffset);
         $q->execute([$tid]);
         // total (4.29.0): the track's entries past the 200 listed, so the app says "latest 200 of N".
         $lc = db()->prepare('SELECT COUNT(*) FROM work_logs WHERE track_id = ?');
         $lc->execute([$tid]);
         $logs = array_map(fn($l) => ['id' => (int)$l['id'], 'work_date' => $l['work_date'], 'hours' => (float)$l['hours'], 'mileage' => (float)$l['mileage'],
             'description' => (string)$l['description'], 'is_billed' => (bool)$l['is_billed'], 'goal_id' => $l['goal_id'] !== null ? (int)$l['goal_id'] : null,
-            'rsa_category' => $l['rsa_category'], 'author' => $l['author']], $q->fetchAll());
-        out(['ok' => true, 'logs' => $logs, 'total' => (int)$lc->fetchColumn(), 'limit' => 200]);
+            'rsa_category' => $l['rsa_category'], 'author' => $l['author'],
+            // 4.49.0, as the track page's Billed column: has_signature when the client drew one (work_log_signature
+            // returns it), signed_name when a name was typed or goes with the drawing.
+            'has_signature' => !empty($l['signature_path']), 'signed_name' => ($l['signed_name'] ?? '') !== '' ? (string)$l['signed_name'] : null], $q->fetchAll());
+        out(['ok' => true, 'logs' => $logs] + api_449_paged((int)$lc->fetchColumn(), $pgLimit, $pgOffset, count($logs)));
+    }
+    case 'session_hours_suggest': {
+        // 4.48.3: the hours a recording suggests when the note's training track is chosen after the
+        // note was drafted (ai_generate_note suggests them only for a track chosen before). The same
+        // rule: the recording's length to the quarter hour, on the day it was recorded, for an active
+        // track with no hours that day and a note that is not a scheduled session's. Nothing is saved
+        // and no AI is asked. Reply: hours ({hours, date, description} or null) and hours_note (why
+        // none, or null).
+        $tid = (int)($_GET['track_id'] ?? 0);
+        $tcid = api_require_track($tid, $userId);
+        $secs = filter_var($_GET['duration_seconds'] ?? null, FILTER_VALIDATE_INT);
+        $when = recording_time($_GET['recorded_at'] ?? null);
+        if ($secs === false || $secs < 1 || $when === null || $when > time() + 300) fail('Give the recording\'s length (duration_seconds) and when it was recorded (recorded_at, as 2026-12-31 10:07:00).', 422);
+        $sug = session_update_hours_suggest($tcid, $tid, (int)($_GET['session_id'] ?? 0) > 0, $secs, date('Y-m-d', min($when, time())), 'Training session');
+        out(['ok' => true, 'hours' => $sug['hours'], 'hours_note' => $sug['note']]);
     }
     case 'correct_log': {
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') fail('Use POST for changes.', 405);
@@ -1285,6 +1315,8 @@ switch ($action) {
         $client['custom_fields_edit'] = array_map(fn($f) => ['id' => (int)$f['id'], 'label' => (string)$f['label'], 'hint' => (string)($f['hint'] ?? ''), 'type' => (string)$f['type'],
             'options' => $f['type'] === 'yesno' ? ['Yes', 'No'] : custom_field_options($f), 'required' => (int)$f['required'] === 1, 'value' => $cfVals[(int)$f['id']] ?? ''], custom_fields_all(true));
         $client['offices'] = offices_on() ? array_map(fn($o) => ['id' => (int)$o['id'], 'name' => (string)$o['name']], offices_all(true)) : [];
+        // 4.49.0: the time zones client_edit.php offers ('' is none picked: the state's usual zone, or the office's).
+        $client['time_zones'] = api_449_time_zones();
         [$devRec, $devGot] = client_device_counts($id);
         $client['device_counts'] = ['recommended' => $devRec, 'acquired' => $devGot];
         $client['signatures_waiting'] = count(array_filter(client_signatures($id), fn($s) => in_array(signature_status($s), ['Awaiting signature', 'Waiting to be signed here'], true)));
@@ -1779,14 +1811,14 @@ switch ($action) {
             $visitTrack = $vt->fetch() ?: null;
             if ($visitTrack && ($visitProblem = visit_choice_problem($visitTrack, $visitGoal, $visitCat))) fail_field($visitProblem[0], $visitProblem[1]);
         }
-        // As schedule.php: unbilled hours already logged on the track for that day that no
-        // session is linked to (by voice, the app's hour log or the track page) may be this
+        // As schedule.php: hours already logged on the track for that day (4.49.0: invoiced ones
+        // too) that no session is linked to (by voice, the app's hour log or the track page) may be this
         // session's, so they are not logged a second time until the user says which it is.
         // App builds that cannot say (no outcome sent) are sent to the website, which asks.
         $loggedRows = [];
         if ($hours > 0) {
             $cq = db()->prepare('SELECT w.id, w.hours, w.description FROM work_logs w
-                WHERE w.track_id = ? AND w.work_date = ? AND w.is_billed = 0
+                WHERE w.track_id = ? AND w.work_date = ?
                   AND NOT EXISTS (SELECT 1 FROM scheduled_sessions s2 WHERE s2.work_log_id = w.id) ORDER BY w.id LIMIT 5');
             $cq->execute([(int)$sess['track_id'], $sessDate]);
             $loggedRows = $cq->fetchAll();
@@ -1822,16 +1854,16 @@ switch ($action) {
         db()->beginTransaction();
         try {
             if ($linkLogId) {
-                // As schedule.php: the chosen log must still be unbilled, on this track and
-                // day, and not already another session's.
-                $lq = db()->prepare('SELECT id, hours FROM work_logs WHERE id = ? AND track_id = ? AND work_date = ? AND is_billed = 0 FOR UPDATE');
+                // As schedule.php: the chosen log must still be there, on this track and
+                // day, and not already another session's (4.49.0: it may be on an invoice by now).
+                $lq = db()->prepare('SELECT id, hours FROM work_logs WHERE id = ? AND track_id = ? AND work_date = ? FOR UPDATE');
                 $lq->execute([$linkLogId, (int)$sess['track_id'], $sessDate]);
                 $linked = $lq->fetch();
                 $taken = db()->prepare('SELECT 1 FROM scheduled_sessions WHERE work_log_id = ? LIMIT 1');
                 $taken->execute([$linkLogId]);
                 if (!$linked || $taken->fetchColumn()) {
                     db()->rollBack(); api_discard_upload($sigPath);
-                    fail('Not completed: the hours chosen for this session can no longer be linked (they were billed, removed, or linked to another session). Nothing was changed. Choose the outcome again.', 409);
+                    fail('Not completed: the hours chosen for this session can no longer be linked (they were removed, or linked to another session). Nothing was changed. Choose the outcome again.', 409);
                 }
                 $linkedHours = (float)$linked['hours'];
                 $claim = db()->prepare('UPDATE scheduled_sessions SET status = "Completed", work_log_id = ? WHERE id = ? AND status = "Scheduled"');
@@ -2134,8 +2166,10 @@ switch ($action) {
                 fail($choiceLabel . ' is not a valid choice.', 422);
             }
         }
-        $dob = array_key_exists('dob', $input) ? api_date($input, 'dob', 'Date of birth', 1900, (int)date('Y')) : ($old['dob'] ?? null);
-        // As client_edit.php: a date of birth later this year is a mistyped year.
+        // 4.48.3: the year may be next year here, so a date of birth typed with next year's number
+        // (on December 31, say) is told it is in the future, below, not that it is not a date.
+        $dob = array_key_exists('dob', $input) ? api_date($input, 'dob', 'Date of birth', 1900, (int)date('Y') + 1) : ($old['dob'] ?? null);
+        // As client_edit.php: a date of birth later than today is a mistyped year.
         if ($dob !== null && $dob !== ($old['dob'] ?? null) && $dob > date('Y-m-d')) {
             fail_field('dob', 'The date of birth cannot be in the future. Check the year.');
         }
@@ -2590,13 +2624,16 @@ switch ($action) {
         $gtid = (int)$g->fetchColumn();
         if ($gtid === 0) fail('Goal not found.', 404);
         api_require_track($gtid, $userId);
+        // 4.49.0: offset and limit (the latest 100 when absent) reach the older entries.
+        [$pgLimit, $pgOffset] = api_449_page(100);
         $h = db()->prepare('SELECT gp.progress_pct, gp.status, gp.note, gp.created_at, u.name AS by_name
-            FROM goal_progress gp LEFT JOIN users u ON u.id = gp.recorded_by WHERE gp.goal_id = ? ORDER BY gp.created_at DESC, gp.id DESC LIMIT 100');
+            FROM goal_progress gp LEFT JOIN users u ON u.id = gp.recorded_by WHERE gp.goal_id = ? ORDER BY gp.created_at DESC, gp.id DESC LIMIT ' . $pgLimit . ' OFFSET ' . $pgOffset);
         $h->execute([$gid]);
         // total (4.29.0): every entry, past the 100 listed.
         $hc = db()->prepare('SELECT COUNT(*) FROM goal_progress WHERE goal_id = ?');
         $hc->execute([$gid]);
-        out(['ok' => true, 'history' => $h->fetchAll(), 'total' => (int)$hc->fetchColumn(), 'limit' => 100]);
+        $gpRows = $h->fetchAll();
+        out(['ok' => true, 'history' => $gpRows] + api_449_paged((int)$hc->fetchColumn(), $pgLimit, $pgOffset, count($gpRows)));
 
     case 'add_expense':
         $tid = (int)($input['track_id'] ?? 0);
@@ -3449,13 +3486,15 @@ switch ($action) {
         $s = db()->prepare('SELECT COUNT(*)' . $sql);
         $s->execute($params);
         $refTotal = (int)$s->fetchColumn();
+        // 4.49.0: offset and limit (the first 100 when absent) reach the rest.
+        [$pgLimit, $pgOffset] = api_449_page(100);
         $s = db()->prepare("SELECT r.id, r.client_name, r.reason, r.status, r.created_at, r.counselor_name, r.counselor_agency,
                 r.referral_source, r.income_bracket, r.quoted_fee, u.name AS assigned_name, " . referral_contact_due_sql() . " AS contact_due" . $sql
-            . " ORDER BY r.status = 'Converted', r.created_at DESC LIMIT 100");
+            . " ORDER BY r.status = 'Converted', r.created_at DESC, r.id DESC LIMIT " . $pgLimit . ' OFFSET ' . $pgOffset);
         $s->execute($params);
         // The contact deadline (4.37.0), as referrals.php shows it on each row.
         $refRows = array_map(fn($r) => $r + ['contact_overdue' => $r['contact_due'] !== null && $r['contact_due'] < date('Y-m-d'), 'contact_text' => referral_contact_text($r['contact_due'])], $s->fetchAll());
-        out(['ok' => true, 'referrals' => $refRows, 'total' => $refTotal, 'limit' => 100, 'heading' => REFERRAL_LIST_HEADINGS[$refStatus] . ' (' . number_format($refTotal) . ')']);
+        out(['ok' => true, 'referrals' => $refRows] + api_449_paged($refTotal, $pgLimit, $pgOffset, count($refRows)) + ['heading' => REFERRAL_LIST_HEADINGS[$refStatus] . ' (' . number_format($refTotal) . ')']);
 
     case 'referral':
         $id = (int)($_GET['id'] ?? 0);
@@ -3762,7 +3801,7 @@ switch ($action) {
             $res = assessment_goals_ai($as, $goalClient, $userId);
             if (!$res['ok']) fail(api_ai_error($res['error']));
             audit($userId, 'ai.draft', 'client', (int)$as['cid'], 'goal suggestions' . api_via_suffix());
-            out(['ok' => true, 'text' => api_ai_plain($res['text']), 'truncated' => !empty($res['truncated'])]);
+            out(['ok' => true, 'text' => api_ai_plain($res['text']), 'truncated' => !empty($res['truncated']), 'warning' => $res['gender_warning'] ?? null]);   // 4.49.0: warning, he or she left in the draft
         } elseif ($type === 'format') {
             // client.php's "Format with AI" (inc/client_ai.php, 4.37.0): rough notes into BIRP, PAIP or
             // SOAP; a section the reply leaves empty keeps what was typed.
@@ -3815,14 +3854,17 @@ switch ($action) {
         // without the client's name for a scoped user, and the book value (0 once retired).
         $item = api_equipment_item($eid);
         if (!$item) fail('Item not found.', 404);
-        $h = db()->prepare('SELECT m.service_date, m.service_type, m.notes, m.cost, u.name AS by_name FROM equipment_maintenance m LEFT JOIN users u ON u.id = m.performed_by WHERE m.equipment_id = ? ORDER BY m.service_date DESC, m.id DESC LIMIT 50');
+        // 4.49.0: offset and limit (the latest 50 when absent) reach the older service entries.
+        [$pgLimit, $pgOffset] = api_449_page(50);
+        $h = db()->prepare('SELECT m.service_date, m.service_type, m.notes, m.cost, u.name AS by_name FROM equipment_maintenance m LEFT JOIN users u ON u.id = m.performed_by WHERE m.equipment_id = ? ORDER BY m.service_date DESC, m.id DESC LIMIT ' . $pgLimit . ' OFFSET ' . $pgOffset);
         $h->execute([$eid]);
         // maintenance_total (also total, 4.29.0): every service entry, past the 50 listed.
         $hc = db()->prepare('SELECT COUNT(*) FROM equipment_maintenance WHERE equipment_id = ?');
         $hc->execute([$eid]);
         $maintTotal = (int)$hc->fetchColumn();
-        out(['ok' => true, 'item' => $item, 'maintenance' => array_map(fn($r) => api_numeric_fields($r, ['cost']), $h->fetchAll()),
-            'maintenance_total' => $maintTotal, 'total' => $maintTotal, 'limit' => 50]
+        $maintRows = array_map(fn($r) => api_numeric_fields($r, ['cost']), $h->fetchAll());
+        out(['ok' => true, 'item' => $item, 'maintenance' => $maintRows,
+            'maintenance_total' => $maintTotal] + api_449_paged($maintTotal, $pgLimit, $pgOffset, count($maintRows))
             // 4.37.0 (inc/equipment_status.php): on_loan, in_workflow, holds, status_actions (the website row's
             // moves), retire_text and manageable, for the status buttons.
             + equipment_status_facts($eid, $item, $userId));
@@ -4042,7 +4084,7 @@ switch ($action) {
         // As add_assessment: from 2000 to tomorrow at the latest (time-zone slack).
         // A date sent blank is refused, as score_assessment.php (4.34.0); a build that sends none is dated today.
         if (array_key_exists('assessed_on', $input) && (!is_string($input['assessed_on']) || trim($input['assessed_on']) === '')) fail_field('assessed_on', 'Assessment date is required.');
-        $assessedOn = api_date($input, 'assessed_on', 'Assessment date', 2000, (int)date('Y', strtotime('+1 day'))) ?? date('Y-m-d');
+        $assessedOn = api_date($input, 'assessed_on', 'Assessment date', 2000, (int)date('Y') + 1) ?? date('Y-m-d');   // 4.49.0: next year reaches the message below on any day
         if ($assessedOn > date('Y-m-d', strtotime('+1 day'))) fail('Assessment date: ' . fmt_date_words($assessedOn) . ' is in the future. Enter the date the assessment took place.', 422);
         $scoredNotes = api_text($input, 'notes', API_TEXT_BYTES, 'Notes', true);
         $scale = array_keys(instrument_scale($instrument));
@@ -4231,10 +4273,15 @@ switch ($action) {
         if ($scoped) { $where[] = 'c.assigned_to = ?'; $args[] = $userId; }
         if ($statusFilter !== '') { $where[] = 'dr.status = ?'; $args[] = $statusFilter; }
         $sql = 'SELECT dr.id, dr.device_name, dr.category, dr.status, dr.authorized_amount, c.name AS client_name, c.id AS client_id FROM device_requests dr JOIN clients c ON c.id = dr.client_id';
-        if ($where) $sql .= ' WHERE ' . implode(' AND ', $where);
-        $sql .= ' ORDER BY dr.updated_at DESC LIMIT 300';
+        $drFrom = ' FROM device_requests dr JOIN clients c ON c.id = dr.client_id';
+        if ($where) { $sql .= ' WHERE ' . implode(' AND ', $where); $drFrom .= ' WHERE ' . implode(' AND ', $where); }
+        // 4.49.0: a total, and offset and limit (the first 300 when absent) to reach the rest.
+        [$pgLimit, $pgOffset] = api_449_page(300, 300);
+        $sql .= ' ORDER BY dr.updated_at DESC, dr.id DESC LIMIT ' . $pgLimit . ' OFFSET ' . $pgOffset;
         $q = db()->prepare($sql); $q->execute($args);
-        out(['ok' => true, 'requests' => array_map(fn($r) => api_numeric_fields($r, ['authorized_amount']), $q->fetchAll())]);
+        $drRows = array_map(fn($r) => api_numeric_fields($r, ['authorized_amount']), $q->fetchAll());
+        $drc = db()->prepare('SELECT COUNT(*)' . $drFrom); $drc->execute($args);
+        out(['ok' => true, 'requests' => $drRows] + api_449_paged((int)$drc->fetchColumn(), $pgLimit, $pgOffset, count($drRows)));
     }
     case 'device_request': {
         $id = (int)($_GET['id'] ?? 0);
@@ -4281,7 +4328,7 @@ switch ($action) {
         // As procurement.php's dr_date(): a step's date is a real date that has already
         // happened (no later than today); a blank one returns null for the caller's default.
         $stepDate = function (string $key, string $label) use ($input): ?string {
-            $d = api_date($input, $key, $label, 2000, (int)date('Y'));
+            $d = api_date($input, $key, $label, 2000, (int)date('Y') + 1);   // 4.49.0: next year reaches the message below
             if ($d !== null && $d > date('Y-m-d')) fail($label . ' cannot be in the future.', 422);
             return $d;
         };
@@ -4401,7 +4448,9 @@ switch ($action) {
         // Current members only, as on the website: a student who left keeps the
         // attendance already recorded but is no longer listed or marked.
         $mem = db()->prepare('SELECT c.id, c.name FROM cohort_members cm JOIN clients c ON c.id = cm.client_id WHERE cm.cohort_id = ? AND cm.left_at IS NULL' . $studentScope . ' ORDER BY c.name'); $mem->execute([$id]);
-        $sess = db()->prepare('SELECT cohort_sessions.id, session_date, activity, topic, duration_min, u.name AS staff_name, (SELECT COUNT(*) FROM cohort_attendance a JOIN clients c ON c.id = a.client_id WHERE a.session_id = cohort_sessions.id AND a.present=1' . $studentScope . ') AS present_n FROM cohort_sessions LEFT JOIN users u ON u.id = cohort_sessions.staff_id WHERE cohort_id = ? ORDER BY session_date DESC, cohort_sessions.id DESC LIMIT 50'); $sess->execute([$id]);
+        // 4.49.0: offset and limit (the latest 50 when absent) reach the group's older sessions.
+        [$pgLimit, $pgOffset] = api_449_page(50);
+        $sess = db()->prepare('SELECT cohort_sessions.id, session_date, activity, topic, duration_min, u.name AS staff_name, (SELECT COUNT(*) FROM cohort_attendance a JOIN clients c ON c.id = a.client_id WHERE a.session_id = cohort_sessions.id AND a.present=1' . $studentScope . ') AS present_n FROM cohort_sessions LEFT JOIN users u ON u.id = cohort_sessions.staff_id WHERE cohort_id = ? ORDER BY session_date DESC, cohort_sessions.id DESC LIMIT ' . $pgLimit . ' OFFSET ' . $pgOffset); $sess->execute([$id]);
         // Each session's line, who ran it and who was there (4.37.0); every session can be deleted, as on programs.php.
         $sessRows = $sess->fetchAll();
         $names = [];
@@ -4419,7 +4468,7 @@ switch ($action) {
         $sc = db()->prepare('SELECT COUNT(*) FROM cohort_sessions WHERE cohort_id = ?'); $sc->execute([$id]);
         $sessTotal = (int)$sc->fetchColumn();
         out(['ok' => true, 'cohort' => $co, 'members' => $mem->fetchAll(), 'sessions' => $sessRows, 'available' => $avail->fetchAll(),
-            'sessions_total' => $sessTotal, 'total' => $sessTotal, 'limit' => 50,
+            'sessions_total' => $sessTotal] + api_449_paged($sessTotal, $pgLimit, $pgOffset, count($sessRows)) + [
             'coordinator_name' => $coordName, 'notes' => $co['notes'] !== null ? (string)$co['notes'] : null, 'active' => (int)$co['active'] === 1]);
     }
     case 'add_cohort': {
@@ -4733,7 +4782,7 @@ switch ($action) {
         $res = recommend_ai($client, $ctx, $userId);
         audit($userId, 'ai.draft', 'client', $cid, 'AT recommendations' . api_via_suffix());
         if (!$res['ok']) fail(api_ai_error((string)$res['error']));
-        out(['ok' => true, 'text' => api_ai_plain($res['text']), 'context' => $ctx, 'truncated' => $res['truncated']]);
+        out(['ok' => true, 'text' => api_ai_plain($res['text']), 'context' => $ctx, 'truncated' => $res['truncated'], 'warning' => $res['gender_warning'] ?? null]);   // 4.49.0: warning
     }
     case 'ai_intake': {
         if (!ai_feature_enabled('intake')) fail('That AI feature is turned off.');
@@ -4750,11 +4799,11 @@ switch ($action) {
             . "\nFunctional limitations: " . $intake['limitations']
             . "\nTechnology tried/used: " . $intake['tried']
             . "\nWork/education context: " . $intake['context'];
-        $res = ai_run('intake',
+        $res = ai_run_neutral('intake',   // 4.49.0: never he or she (the document rule)
             ai_system_base() . ' Turn the intake answers into a structured assessment draft. Return exactly these tagged sections and nothing else: '
                 . '[DISABILITY]...[/DISABILITY][TECH]one of: Screen Reader, Magnification, Braille Display, Speech-to-Text, Independent Living Skills, Braille Literacy, Low Vision Devices, Rehabilitation Technology, Other[/TECH]'
                 . '[HARDWARE]...[/HARDWARE][SOFTWARE]...[/SOFTWARE][SUMMARY]...[/SUMMARY][INSTRUMENTS]comma-separated[/INSTRUMENTS]. Use only what is provided; mark gaps with [brackets].',
-            $prompt, 1500, $client, $userId);
+            $prompt, 1500, $client, $userId, true);
         audit($userId, 'ai.draft', 'client', $cid, 'AI-guided intake' . api_via_suffix());
         if (!$res['ok']) fail(api_ai_error($res['error']));
         $txt = $res['text']; $f = [];
@@ -4763,7 +4812,7 @@ switch ($action) {
         }
         if (!in_array($f['primary_tech'], cms_list_items('tech_types'), true)) $f['primary_tech'] = tech_type_match((string)$f['primary_tech']) ?? 'Other';
         $instruments = preg_match('/\[INSTRUMENTS\](.*?)\[\/INSTRUMENTS\]/s', $txt, $m) ? trim($m[1]) : '';
-        out(['ok' => true, 'fields' => $f, 'instruments' => $instruments]);
+        out(['ok' => true, 'fields' => $f, 'instruments' => $instruments, 'warning' => $res['gender_warning'] ?? null]);
     }
     case 'ai_progress': {
         if (!ai_feature_enabled('progress')) fail('That AI feature is turned off.');
@@ -4775,7 +4824,7 @@ switch ($action) {
         require_once __DIR__ . '/inc/progress_ai.php';
         $goals = review_goals($cid);
         if (!$goals) fail('No active goals to review.', 422);
-        $res = ai_run('progress', progress_ai_system(), progress_ai_context($cid, $goals), 1400, $client, $userId);
+        $res = ai_run_neutral('progress', progress_ai_system(), progress_ai_context($cid, $goals), 1400, $client, $userId, true);   // 4.49.0: never he or she
         audit($userId, 'ai.draft', 'client', $cid, 'progress review' . api_via_suffix());
         if (!$res['ok']) fail(api_ai_error($res['error']));
         // goals (4.37.0): the goals reviewed, so the app records progress on each from the review,
@@ -4783,7 +4832,7 @@ switch ($action) {
         $gt = db()->prepare('SELECT id, track_id FROM smart_goals WHERE id IN (' . implode(',', array_map(fn($g) => (int)$g['id'], $goals)) . ')');
         $gt->execute();
         $goalTracks = $gt->fetchAll(PDO::FETCH_KEY_PAIR);
-        out(['ok' => true, 'text' => api_ai_plain($res['text']), 'truncated' => !empty($res['truncated']),
+        out(['ok' => true, 'text' => api_ai_plain($res['text']), 'truncated' => !empty($res['truncated']), 'warning' => $res['gender_warning'] ?? null,
             'goals' => array_map(fn($g) => ['id' => (int)$g['id'], 'text' => (string)$g['specific_goal'], 'track_id' => (int)($goalTracks[(int)$g['id']] ?? 0),
                 'track' => (string)$g['track'], 'status' => (string)$g['status'], 'pct' => (int)$g['progress_pct']], $goals)]);
     }
@@ -4860,14 +4909,11 @@ switch ($action) {
         $curFocus = is_string($input['focus'] ?? null) ? $input['focus'] : '';
         if (mb_strlen($tech) + mb_strlen($curFocus) > CURRICULUM_AI_MAX_CHARS) fail_field('focus', 'The technology and focus notes together can be up to 20,000 characters. Shorten them.');
         if (!ai_rate_limit($userId)) fail('AI usage limit reached. Please wait a few minutes.', 429);
-        $aiStarted = microtime(true);
-        $res = ai_generate(curriculum_ai_system(), curriculum_ai_prompt($tech, $curLevel, $curFocus), CURRICULUM_AI_TOKENS);
-        ai_log_usage('curriculum', mb_strlen($tech) + mb_strlen($curFocus), $res['ok'] ? mb_strlen($res['text']) : 0, false, $userId,
-            (bool)$res['ok'], (int)round((microtime(true) - $aiStarted) * 1000), !empty($res['truncated']));
+        $res = curriculum_ai_draft($tech, $curLevel, $curFocus, $userId);   // 4.49.0: drafted, logged and kept free of he and she in inc/curriculum_ai.php
         if (!$res['ok']) fail(api_ai_error($res['error']));
         $planText = trim($res['text']);
         out(['ok' => true, 'text' => $planText, 'lessons' => curriculum_parse_plan($planText), 'skills' => curriculum_skills_text($planText),
-            'truncated' => !empty($res['truncated'])]);
+            'truncated' => !empty($res['truncated']), 'warning' => $res['gender_warning'] ?? null]);
     }
     case 'ai_kb': {
         if (!ai_feature_enabled('kb')) fail('That AI feature is turned off.');
@@ -4946,15 +4992,15 @@ switch ($action) {
         }
         $safeQuestion = $san($q);
         // The model needs today's date to answer "in the last month" questions. ask.php's prompt (4.34.0).
-        $res = ai_run('ask', ai_system_base() . ' You answer questions about a caseload from the data snapshot provided. Refer to clients only by their token '
+        $res = ai_run_neutral('ask', ai_system_base() . ' You answer questions about a caseload from the data snapshot provided. Refer to clients only by their token '
                 . '(e.g. C12) exactly as given — never invent names. Answer only from the snapshot; if the data does not contain the answer, say so. '
-                . 'When listing clients, use their tokens, one client per line. Be concise.' . ai_plain_text_rule(),
-            "Today's date: " . date('Y-m-d') . "\nQuestion: {$safeQuestion}\n\nCaseload snapshot:\n{$ctx}", 1200, null, $userId);
+                . 'When listing clients, use their tokens, one client per line. Be concise.' . ai_plain_text_rule() . ' Where the next rule says to call a person "the client", use that client\'s token.',
+            "Today's date: " . date('Y-m-d') . "\nQuestion: {$safeQuestion}\n\nCaseload snapshot:\n{$ctx}", 1200, null, $userId, true);   // 4.49.0: never he or she, as ask.php
         audit($userId, 'ai.ask', 'user', $userId, 'caseload question (client names tokenized, ' . api_via_word() . ')');
         if (!$res['ok']) fail(api_ai_error($res['error']));
         $answer = preg_replace_callback('/\bC(\d+)\b/', fn($m) => $names[(int)$m[1]] ?? $m[0], api_ai_plain($res['text']));
         // truncated: the provider stopped at its length limit, so clients after the last line are missing.
-        out(['ok' => true, 'text' => $answer, 'truncated' => !empty($res['truncated']), 'caseload_cut' => $caseloadCut]);
+        out(['ok' => true, 'text' => $answer, 'truncated' => !empty($res['truncated']), 'caseload_cut' => $caseloadCut, 'warning' => $res['gender_warning'] ?? null]);
     }
     case 'ai_risk': {
         if (!ai_feature_enabled('risk')) fail('That AI feature is turned off.');
@@ -4969,12 +5015,12 @@ switch ($action) {
         if (!$rows) fail('No active clients to assess.');
         $names = []; $ctx = '';
         foreach ($rows as $r) { $names[(int)$r['id']] = $r['name']; $ctx .= risk_ai_line($r); }
-        $res = ai_run('risk', risk_ai_system(), risk_ai_prompt($periodFrom, $periodTo, $ctx), 1500, null, $userId);
+        $res = ai_run_neutral('risk', risk_ai_system(), risk_ai_prompt($periodFrom, $periodTo, $ctx), 1500, null, $userId, true);   // 4.49.0: never he or she
         audit($userId, 'ai.risk', 'user', $userId, count($rows) . ' active clients assessed (client names tokenized, ' . api_via_word() . ')');
         if (!$res['ok']) fail(api_ai_error($res['error']));
         $flags = preg_replace_callback('/\bC(\d+)\b/', fn($m) => $names[(int)$m[1]] ?? $m[0], api_ai_plain($res['text']));
         out(['ok' => true, 'text' => $flags, 'assessed' => count($rows), 'total_active' => $totalActive,
-            'truncated' => !empty($res['truncated']), 'period_from' => $periodFrom, 'period_to' => $periodTo]);
+            'truncated' => !empty($res['truncated']), 'period_from' => $periodFrom, 'period_to' => $periodTo, 'warning' => $res['gender_warning'] ?? null]);
     }
 
     /* ---------- Case-note generator (v2.64 parity) ---------- */
@@ -5411,13 +5457,16 @@ switch ($action) {
             $args = [$userId, $userId];
         }
         if (!$showClosed) $where .= " AND i.status <> 'Closed'";
+        // 4.49.0: a total, and offset and limit (the first 300 when absent) to reach the rest.
+        [$pgLimit, $pgOffset] = api_449_page(300, 300);
         $sql = "SELECT i.id, i.client_id, i.incident_date, i.location, i.type, i.severity, i.description, i.action_taken, i.status, i.created_at,
                 c.name AS client_name, u.name AS reporter, i.reported_by
             FROM incidents i LEFT JOIN clients c ON c.id = i.client_id LEFT JOIN users u ON u.id = i.reported_by
-            WHERE $where ORDER BY FIELD(i.severity,'Critical','High','Medium','Low'), i.incident_date DESC LIMIT 300";
+            WHERE $where ORDER BY FIELD(i.severity,'Critical','High','Medium','Low'), i.incident_date DESC, i.id DESC LIMIT " . $pgLimit . ' OFFSET ' . $pgOffset;
         $st = db()->prepare($sql); $st->execute($args); $rows = $st->fetchAll();
+        $ic = db()->prepare("SELECT COUNT(*) FROM incidents i WHERE $where"); $ic->execute($args);
         foreach ($rows as &$r) { $r['can_edit'] = can('admin') || (int)$r['reported_by'] === $userId; } unset($r);
-        out(['ok' => true, 'incidents' => $rows, 'statuses' => $incStatus,
+        out(['ok' => true, 'incidents' => $rows] + api_449_paged((int)$ic->fetchColumn(), $pgLimit, $pgOffset, count($rows)) + ['statuses' => $incStatus,
              // The agency's own list (Administration > Lists), as incidents.php offers it (4.34.0).
              'types' => cms_list_items('incident_types'),
              'severities' => ['Low', 'Medium', 'High', 'Critical']]);
@@ -5680,7 +5729,8 @@ switch ($action) {
             ?? api_436($action, $input, $userId)   // and the 4.36.0 ones (inc/api_436.php)
             ?? api_437($action, $input, $userId)   // and the 4.37.0 ones (inc/api_437.php)
             ?? api_438($action, $input, $userId)   // and the 4.38.0 ones (inc/api_438.php)
-            ?? api_445($action, $input, $userId);   // and 4.45.0's practice quizzes (inc/api_445.php)
+            ?? api_445($action, $input, $userId)   // and 4.45.0's practice quizzes (inc/api_445.php)
+            ?? api_449($action, $input, $userId);   // and 4.49.0's casework actions (inc/api_449.php)
         if ($more === null) fail('Unknown action.', 404);
         // A refusal keeps its other fields (4.27.0: fields, signed), without the status.
         if (empty($more['ok'])) { $st = (int)($more['status'] ?? 400); unset($more['status']); out(['ok' => false, 'error' => (string)$more['error']] + $more, $st); }

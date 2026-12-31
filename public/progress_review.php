@@ -118,7 +118,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
     if (!ai_feature_enabled('progress')) { flash('Progress review is turned off.', 'error'); }
     elseif (!$goals) { flash('No active goals to review.', 'error'); }
     else {
-        $res = ai_run('progress', progress_ai_system(), progress_ai_context($cid, $goals), 1400, $client, (int)$user['id']);
+        // 4.49.0: never he or she, as every report (ai_run_neutral(), the document rule).
+        $res = ai_run_neutral('progress', progress_ai_system(), progress_ai_context($cid, $goals), 1400, $client, (int)$user['id'], true);
         audit($user['id'], 'ai.draft', 'client', $cid, 'progress review');
         if ($res['ok']) {
             $review = $res['text']; $reviewAt = time();
@@ -126,9 +127,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
             // after the last one it mentions were not reviewed.
             $reviewCut = !empty($res['truncated']);
             $_SESSION['progress_review'] = ['cid' => $cid, 'text' => $review, 'at' => $reviewAt, 'truncated' => $reviewCut];
-            flash($reviewCut
+            flash(($reviewCut
                 ? 'Review drafted, but it is incomplete: the AI stopped before the end, so goals after the last one it mentions were not reviewed. Apply any progress updates below.'
-                : 'Review drafted — apply any progress updates below.');
+                : 'Review drafted — apply any progress updates below.') . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
         }
         else flash($res['error'], 'error');
     }

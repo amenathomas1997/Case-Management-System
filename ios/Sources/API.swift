@@ -440,7 +440,10 @@ struct Note: Decodable, Identifiable {
     var noteVersion: String?
     /// The session recording it was drafted from (4.40.0); nil for any other note or server.
     var recording: NoteRecording?
-    private enum CodingKeys: String, CodingKey { case id, noteType, subject, body, createdAt, updatedAt, author, editor, canEdit, noteFormat, trackId, trackTitle, sections, locked, addendumTo, noteVersion, recording }
+    /// 4.49.0: how many earlier versions the note has (it was edited that many times); 0 from an
+    /// older server. Above 0, the note offers "Earlier versions (N)".
+    var versions = 0
+    private enum CodingKeys: String, CodingKey { case id, noteType, subject, body, createdAt, updatedAt, author, editor, canEdit, noteFormat, trackId, trackTitle, sections, locked, addendumTo, noteVersion, versions, recording }
     // Tolerant decode: a single note with a null field must not fail the whole client
     // record and blank the detail screen for a VoiceOver user. Only id is required.
     init(from d: Decoder) throws {
@@ -462,6 +465,7 @@ struct Note: Decodable, Identifiable {
         addendumTo = try? c.decodeIfPresent(Int.self, forKey: .addendumTo)
         noteVersion = try? c.decodeIfPresent(String.self, forKey: .noteVersion)
         recording = try? c.decodeIfPresent(NoteRecording.self, forKey: .recording)
+        versions = (try? c.decodeIfPresent(Int.self, forKey: .versions)) ?? 0
     }
     /// The website's one line about the recording, when there is one.
     var recordingSummary: String? {
@@ -1218,6 +1222,59 @@ struct MeResponse: Decodable {
     /// Whether this person is offered practice quizzes (4.45.0 round 1); nil from a server that
     /// does not say, where the app asks by permission and version as before.
     var quizzesEnabled: Bool?
+    /// 4.49.0: how long a sign-in lasts (me.session_limits, sent since 4.45.0); nil from an older server.
+    var sessionLimits: SessionLimits?
+}
+
+/// 4.49.0 (WCAG 2.2.6): how long a sign-in lasts, as the server says it (me.session_limits), in
+/// minutes, and the sentences My account shows for it under "Staying signed in": the Android
+/// app's own words (sessionLimitsWords in Parsing.kt). A number the server leaves out is 0 and
+/// its sentence is left out.
+struct SessionLimits: Decodable, Equatable {
+    let appIdleMinutes: Int
+    let appMaxMinutes: Int
+    let websiteIdleMinutes: Int
+    let signInCodeMinutes: Int
+    let adminProofMinutes: Int
+
+    private enum CodingKeys: String, CodingKey { case appIdleMinutes, appMaxMinutes, websiteIdleMinutes, signInCodeMinutes, adminProofMinutes }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func minutes(_ key: CodingKeys) -> Int { max(0, ((try? c.decodeIfPresent(Int.self, forKey: key)) ?? nil) ?? 0) }
+        appIdleMinutes = minutes(.appIdleMinutes)
+        appMaxMinutes = minutes(.appMaxMinutes)
+        websiteIdleMinutes = minutes(.websiteIdleMinutes)
+        signInCodeMinutes = minutes(.signInCodeMinutes)
+        adminProofMinutes = minutes(.adminProofMinutes)
+    }
+
+    /// The server said how long the app stays signed in (the row is shown only then, as on Android).
+    var known: Bool { appIdleMinutes > 0 || appMaxMinutes > 0 }
+
+    /// "30 days", "12 hours", "45 minutes", "1 day": a number of minutes as people say it.
+    static func minutesWords(_ minutes: Int) -> String {
+        if minutes >= 1440, minutes % 1440 == 0 { return minutes == 1440 ? "1 day" : "\(minutes / 1440) days" }
+        if minutes >= 60, minutes % 60 == 0 { return minutes == 60 ? "1 hour" : "\(minutes / 60) hours" }
+        return minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+
+    /// How long a sign-in lasts, in sentences. `admin` adds how long a confirmation of identity
+    /// for administration lasts.
+    func words(admin: Bool) -> String {
+        var parts: [String] = []
+        if appIdleMinutes > 0 && appMaxMinutes > 0 {
+            parts.append("This app stays signed in until it has not been used for \(Self.minutesWords(appIdleMinutes)), and for \(Self.minutesWords(appMaxMinutes)) at most.")
+        } else if appIdleMinutes > 0 {
+            parts.append("This app stays signed in until it has not been used for \(Self.minutesWords(appIdleMinutes)).")
+        } else if appMaxMinutes > 0 {
+            parts.append("This app stays signed in for \(Self.minutesWords(appMaxMinutes)) at most.")
+        }
+        parts.append("After that you sign in again; your open screens, what you typed and anything waiting to send are kept.")
+        if websiteIdleMinutes > 0 { parts.append("The website signs you out after \(Self.minutesWords(websiteIdleMinutes)) without use.") }
+        if signInCodeMinutes > 0 { parts.append("A sign-in code works for \(Self.minutesWords(signInCodeMinutes)).") }
+        if admin && adminProofMinutes > 0 { parts.append("Confirming it is you for an administration change lasts \(Self.minutesWords(adminProofMinutes)).") }
+        return parts.joined(separator: " ")
+    }
 }
 
 var serviceTypes: [String] { FormOptions.list("service_types", ["Assistive Technology", "Rehab Teaching", "Counseling", "Pre-ETS", "Other"]) }
@@ -1225,6 +1282,22 @@ var serviceTypes: [String] { FormOptions.list("service_types", ["Assistive Techn
 struct TracksResponse: Decodable { let tracks: [TrackOption] }
 
 struct OKResponse: Decodable { let ok: Bool }
+
+/// 4.49.0: an offline entry's reply when it is sent later: whether it was saved, and anything the
+/// server said about it that the person must know (shown when online, and now after a sync too).
+struct SyncReply: Decodable {
+    let ok: Bool
+    let warning: String?
+    let hoursError: String?
+    /// The warnings as one text, or nil.
+    var said: String? {
+        var parts: [String] = []
+        for text in [warning, hoursError] {
+            if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, !parts.contains(text) { parts.append(text) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+}
 
 // MARK: - Case-note generator (v2.64 parity)
 
@@ -1404,6 +1477,9 @@ struct IncidentsResponse: Decodable {
     let statuses: [String]
     let types: [String]
     let severities: [String]
+    /// 4.49.0: where this page starts and whether more remain ("Show more incidents"); nil from an older server.
+    let offset: Int?
+    let more: Bool?
 }
 
 // MARK: - Utilization (v2.56 parity)
@@ -1790,6 +1866,9 @@ final class API: ObservableObject {
     @Published var org: String?
     /// Session recording (4.40.0, me.recording); nil from an older server (no Record session).
     @Published var recording: RecordingSettings?
+    /// 4.49.0: how long a sign-in lasts (me.session_limits), for My account's "Staying signed in";
+    /// nil until `me` has said it, and from an older server.
+    @Published var sessionLimits: SessionLimits?
     /// The AI draft feature was on when `recording` was last read (4.40.0 I-h, I-j): recording is
     /// offered only with it, and both are kept per server and user for opening offline.
     @Published var recordingDraft = false
@@ -1869,6 +1948,7 @@ final class API: ObservableObject {
             serverVersion = me.serverVersion
             org = me.org
             recording = me.recording
+            sessionLimits = me.sessionLimits.flatMap { $0.known ? $0 : nil }
             recordingDraft = aiHas("draft")
             // Kept for opening offline; an older server (no recording) leaves nothing kept (I-j).
             RecordingSettingsCache.save(me.recording, draft: recordingDraft, server: API.base.absoluteString, user: me.id)
@@ -2374,6 +2454,7 @@ final class API: ObservableObject {
             pendingSync = ownPending(q)
             var done: Set<UUID> = []
             var refused: [UUID: String] = [:]
+            var warned: [String] = []
             for item in q {
                 guard token == sessionToken, userId == owner else { break }
                 guard item.owner == owner else { continue }
@@ -2400,8 +2481,11 @@ final class API: ObservableObject {
                         break
                     }
                     if (200..<300).contains(http.statusCode),
-                       let ok = try? decoder.decode(OKResponse.self, from: data), ok.ok {
+                       let ok = try? decoder.decode(SyncReply.self, from: data), ok.ok {
                         done.insert(item.id)
+                        // 4.49.0: what the server said about it is kept and said (it was lost before):
+                        // "saved, but the hours were not logged", "not linked to the session".
+                        if let said = ok.said { warned.append("“\(item.label)” was sent. \(said)") }
                     } else if http.statusCode == 409,
                               (try? decoder.decode(APIErrorResponse.self, from: data))?.processing == true {
                         // 4.29.0: an earlier try of this entry is still being processed: kept as it is
@@ -2455,7 +2539,8 @@ final class API: ObservableObject {
             // was actually reached (4.28.0): an old entry that could be sent just now was sent,
             // not dropped, and one that could not be tried (no signal, server fault) is kept.
             if reachedServer, token == sessionToken, userId == owner, expireQueue(owner: owner) { current = try loadQueue() }
-            notice = syncNotice(current, transient: transient)
+            let base = syncNotice(current, transient: transient)
+            notice = warned.isEmpty ? base : ([base].compactMap { $0 } + warned).joined(separator: " ")
         } catch {
             notice = "Could not read or update offline entries. They have not been discarded."
         }
@@ -2632,6 +2717,7 @@ final class API: ObservableObject {
         accessHold = []
         org = nil
         recording = nil
+        sessionLimits = nil
         recordingDraft = false
         syncError = nil
         syncNoticeDismissed = false

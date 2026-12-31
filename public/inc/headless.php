@@ -62,6 +62,8 @@ function headless_run(string $file, string $pageName, array $get, ?array $post, 
     $_COOKIE = [];
     // Not a browser session: a plain array for this request, which the page's helpers read and write.
     $_SESSION = ['user_id' => (int)$user['id'], 'otp_verified' => true, 'last_activity' => time(), 'csrf' => 'headless'];
+    // 4.49.0: what the caller kept from this app session's earlier requests (a form's one-use token; inc/api_pages.php).
+    if (is_array($GLOBALS['HEADLESS_SESSION'] ?? null)) $_SESSION += $GLOBALS['HEADLESS_SESSION'];
     $_SERVER['REQUEST_METHOD'] = $post === null ? 'GET' : 'POST';
     $_SERVER['SCRIPT_NAME'] = '/' . $pageName . '.php';
     $_SERVER['REQUEST_URI'] = '/' . $pageName . '.php' . ($get ? '?' . http_build_query($get) : '');
@@ -70,37 +72,108 @@ function headless_run(string $file, string $pageName, array $get, ?array $post, 
         $_SERVER['HTTP_X_CSRF_TOKEN'], $_SERVER['CONTENT_LENGTH'], $_SERVER['HTTP_REFERER'], $_SERVER['HTTP_ORIGIN']);
     $GLOBALS['HEADLESS_OPEN'] = true;
     $level = ob_get_level();
-    register_shutdown_function(static function () use ($onExit, $level): void {
+    // 4.49.0 (inc/api_pages.php): a page that answers with a file (a CSV, a ZIP, a PDF) sends it
+    // on as it is. Only when the caller asked for that: an administration section never does.
+    $fileMode = !empty($GLOBALS['HEADLESS_FILE']);
+    unset($GLOBALS['HEADLESS_FILE_STARTED'], $GLOBALS['HEADLESS_FILE_HTML'], $GLOBALS['HEADLESS_ENDED_HTML'], $GLOBALS['HEADLESS_WENT']);
+    register_shutdown_function(static function () use ($onExit, $level, $fileMode): void {
         if (empty($GLOBALS['HEADLESS_OPEN'])) return;
         // The request is ending inside the page: nothing it printed leaves as the API's answer.
         $GLOBALS['HEADLESS_OPEN'] = false;
         // Whether PHP stopped it (the last error is one PHP cannot go on after) or it ended itself.
         $last = error_get_last();
         $fatal = is_array($last) && in_array($last['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR], true);
-        while (ob_get_level() > $level) ob_end_clean();
+        if ($fileMode && headless_file_decide()) {
+            // The page sent its file and ended the request (as a download page does): it leaves whole.
+            if (!$fatal) { while (ob_get_level() > $level) ob_end_flush(); return; }
+            // PHP stopped the page while it was sending a file. Part of it has left: nothing is
+            // added to it (the app sees a file cut short).
+            if (headers_sent()) { while (ob_get_level() > $level) ob_end_clean(); return; }
+            // None of it has left: it is thrown away, and the answer is the error in words.
+            $GLOBALS['HEADLESS_FILE_STARTED'] = false;
+        }
+        // 4.49.0: what the page had printed when it ended itself is kept for the caller that asked
+        // for files too (a page that says one thing and stops, such as "This AI tool is turned off").
+        $ended = '';
+        while (ob_get_level() > $level) $ended = (string)ob_get_clean() . $ended;
+        if ($fileMode && !$fatal) $GLOBALS['HEADLESS_ENDED_HTML'] = (string)($GLOBALS['HEADLESS_FILE_HTML'] ?? '') . $ended;
         headless_reset_headers($fatal);
         $onExit($fatal);
     });
-    ob_start();
+    if ($fileMode) ob_start('headless_file_sink', 65536); else ob_start();
     $redirect = null;
+    $ended = false;   // the page ran to its end, or went to another page: it did not throw
     try {
         (static function (string $headlessFile): void {
             global $CONFIG;
             require $headlessFile;
         })($file);
+        $ended = true;
     } catch (HeadlessRedirect $r) {
         $redirect = $r->to;
+        $ended = true;
+    } catch (Throwable $e) {
+        // The page had already gone to another page, and its own catch (Throwable) took that
+        // signal and went on to fail: a browser would have left at the first redirect.
+        if (!isset($GLOBALS['HEADLESS_WENT'])) throw $e;
+        error_log('headless_run: ' . $pageName . ' went on after its redirect and threw ' . get_class($e));
+        $ended = true;
     } finally {
         $html = '';
-        while (ob_get_level() > $level) $html = (string)ob_get_clean() . $html;
-        $GLOBALS['HEADLESS_OPEN'] = false;
-        headless_reset_headers();
+        // Where the page first went is where it went, with what it had said by then.
+        if (isset($GLOBALS['HEADLESS_WENT'])) $redirect = (string)$GLOBALS['HEADLESS_WENT']['to'];
+        if ($fileMode && headless_file_decide() && $ended && $redirect === null) {
+            // The page sent a file and ended without exit: the rest of it follows as it is.
+            while (ob_get_level() > $level) ob_end_flush();
+            $GLOBALS['HEADLESS_OPEN'] = false;
+        } elseif ($fileMode && headless_file_decide() && headers_sent()) {
+            // The page threw while sending a file, and part of it has left: nothing is added to
+            // it (the caller ends the request; the app sees a file cut short).
+            while (ob_get_level() > $level) ob_end_clean();
+            $GLOBALS['HEADLESS_OPEN'] = false;
+        } else {
+            // (A file the page had named but none of which has left is thrown away: it threw, or
+            // went to another page, and the answer is in words.)
+            if ($fileMode) $GLOBALS['HEADLESS_FILE_STARTED'] = false;
+            while (ob_get_level() > $level) $html = (string)ob_get_clean() . $html;
+            // What the page printed before its last piece (file mode passes it through a sink).
+            if ($fileMode) $html = (string)($GLOBALS['HEADLESS_FILE_HTML'] ?? '') . $html;
+            $GLOBALS['HEADLESS_OPEN'] = false;
+            headless_reset_headers();
+        }
     }
     $flashes = array_merge($GLOBALS['HEADLESS_FLASHES'] ?? [], (array)($_SESSION['flash'] ?? []));
     // Errors kept for the next page (a redirect), or set for the page just drawn.
     $errors = (array)($_SESSION['field_errors'] ?? []);
+    if (isset($GLOBALS['HEADLESS_WENT'])) { $flashes = (array)$GLOBALS['HEADLESS_WENT']['flashes']; $errors = (array)$GLOBALS['HEADLESS_WENT']['errors']; }
     if (!$errors && $redirect === null && $post !== null && function_exists('form_errors')) $errors = form_errors();
     return ['redirect' => $redirect, 'html' => $redirect === null ? $html : '', 'flashes' => array_values($flashes), 'errors' => array_map('strval', $errors)];
+}
+
+/** 4.49.0: whether the page is answering with a file: it named one (Content-Disposition) before
+ *  printing anything. Decided once, when the page's first output is about to leave or the page
+ *  ends, and kept. */
+function headless_file_decide(): bool {
+    if (!isset($GLOBALS['HEADLESS_FILE_STARTED'])) {
+        $isFile = false;
+        foreach (headers_list() as $h) if (stripos($h, 'Content-Disposition:') === 0) { $isFile = true; break; }
+        $GLOBALS['HEADLESS_FILE_STARTED'] = $isFile;
+    }
+    return (bool)$GLOBALS['HEADLESS_FILE_STARTED'];
+}
+
+/** 4.49.0: where a page's output goes in file mode: on to the app when the page is sending a
+ *  file (in pieces, so a large ZIP is never held in memory), kept for describing when it is
+ *  drawing itself. */
+function headless_file_sink(string $chunk, int $phase): string {
+    // The buffer is being thrown away (the page drew itself and its last piece was taken): nothing leaves.
+    if ($phase & PHP_OUTPUT_HANDLER_CLEAN) return '';
+    if (headless_file_decide()) {
+        // The file's own headers leave with it; a length the page gave is kept, and nothing of a browser page's.
+        return $chunk;
+    }
+    $GLOBALS['HEADLESS_FILE_HTML'] = (string)($GLOBALS['HEADLESS_FILE_HTML'] ?? '') . $chunk;
+    return '';
 }
 
 /** Whatever a page set for a browser is taken off the API's answer. $fatal: PHP stopped the page.
@@ -177,6 +250,22 @@ function headless_has_class(DOMElement $el, string $class): bool {
 }
 
 /** A link as the apps use it: another administration section (with its query), or the website. */
+/**
+ * A page's query for the apps: text by name. A list (a form's group of ticked boxes, cols[]=a&cols[]=b)
+ * is left out, as before, unless the caller set $GLOBALS['HEADLESS_LIST_JOIN'] (4.49.0,
+ * inc/api_pages.php): then it is its items, each followed by that character (so a list of one
+ * is still a list), which the caller splits again when the app sends the query back.
+ */
+function headless_query_text(array $q): array {
+    $join = is_string($GLOBALS['HEADLESS_LIST_JOIN'] ?? null) ? $GLOBALS['HEADLESS_LIST_JOIN'] : null;
+    $out = [];
+    foreach ($q as $k => $v) {
+        if (is_scalar($v)) $out[$k] = (string)$v;
+        elseif ($join !== null && is_array($v) && array_is_list($v) && $v && !array_filter($v, fn($i) => !is_scalar($i))) $out[$k] = implode($join, array_map('strval', $v)) . $join;
+    }
+    return $out;
+}
+
 function headless_link(DOMElement $a, array $sections, string $baseUrl): ?array {
     $href = trim($a->getAttribute('href'));
     $label = headless_clean(headless_text($a));
@@ -188,8 +277,8 @@ function headless_link(DOMElement $a, array $sections, string $baseUrl): ?array 
     if ($page !== '' && in_array($page, $sections, true) && str_ends_with((string)$parts['path'], '.php')) {
         $q = [];
         parse_str((string)($parts['query'] ?? ''), $q);
-        $q = array_filter($q, 'is_scalar');
-        return ['type' => 'link', 'label' => $label, 'section' => $page, 'query' => (object)array_map('strval', $q)]
+        $q = headless_query_text($q);
+        return ['type' => 'link', 'label' => $label, 'section' => $page, 'query' => (object)$q]
             + (isset($parts['fragment']) && $parts['fragment'] !== '' ? ['anchor' => (string)$parts['fragment']] : []);
     }
     // Any other page is opened on the website, in the browser (the person signs in there).

@@ -97,6 +97,7 @@ fun DocumentsScreen(api: Api, clientId: Int, nav: androidx.navigation.NavHostCon
             val queued = api.ownQueued().filter { it.optString("action") == "complete_homework" }.map { try { JSONObject(it.optString("body")).optInt("id") } catch (e: Exception) { 0 } }.toSet()
             Heading("Homework (${hw.size})")
             if (hw.isEmpty()) Text("No homework.")
+            val practice = nav != null && caseworkOffered(api) && api.can("clients")
             hw.forEach { h ->
                 val waiting = h.id in queued
                 val status = if (waiting) "Completed, waiting to send" else h.status
@@ -110,7 +111,10 @@ fun DocumentsScreen(api: Api, clientId: Int, nav: androidx.navigation.NavHostCon
                         api.can("clients") && !waiting -> ({ editingId = h.id })
                         else -> null
                     })
+                // 4.49.0: what the client reported on this assignment, and staff feedback on it.
+                if (practice) SecondaryButton(org.casemanagement.app.CaseworkWords.practiceFor(h.title)) { nav?.navigate("practice/$clientId/${h.id}") }
             }
+            if (practice) ListRow(listOf(org.casemanagement.app.CaseworkWords.PRACTICE_ALL), action = "open it", onClick = { nav?.navigate("practice/$clientId/0") })
             if (api.can("clients")) SecondaryButton("Assign homework") { assigning = true }
             // 4.45.0: practice quizzes on every track of the client, where the homework is (ClientQuizzes.kt).
             if (nav != null) PracticeQuizzesSection(api, nav, clientId)
@@ -187,21 +191,34 @@ fun DocumentsScreen(api: Api, clientId: Int, nav: androidx.navigation.NavHostCon
  * Downloads a client's document and opens it in another app (through the app's FileProvider).
  * Returns why it could not be opened, or null.
  */
-suspend fun openDocument(api: Api, context: android.content.Context, id: Int): String? {
-    val f = api.download(id, api.docsFolder)
-    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
+suspend fun openDocument(api: Api, context: android.content.Context, id: Int): String? = openDownloaded(context, api.download(id, api.docsFolder))
+
+/**
+ * Offers a downloaded file ([f], in the app's own temporary folder) to another app to open.
+ * 4.49.0: a file a website page sent is offered the very same way as a client's document.
+ * Returns why it could not be opened, or null.
+ */
+fun openDownloaded(context: android.content.Context, f: java.io.File): String? {
+    val uri = try { FileProvider.getUriForFile(context, context.packageName + ".files", f) } catch (e: IllegalArgumentException) { return "The file could not be offered to another app." }
     val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"
     val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     return if (!openLink(context, Intent.createChooser(i, "Open with"))) "No app on this phone can open this kind of file." else null
 }
 
+/**
+ * 4.49.0: [draft]: a homework draft from a note of track [draftTrack] ("Draft homework from this note" on the
+ * track screen): the form opens for that track with the title, the instructions and the due date filled from it,
+ * and says where they came from. Nothing is saved until Assign, as before.
+ */
 @Composable
-private fun AssignHomeworkDialog(api: Api, clientId: Int, onDone: (String) -> Unit, onCancel: () -> Unit) {
+internal fun AssignHomeworkDialog(api: Api, clientId: Int, onDone: (String) -> Unit, onCancel: () -> Unit, draft: org.casemanagement.app.HomeworkDraft? = null, draftTrack: Int = 0) {
     val tracks = rememberLoaded(clientId) { parseTracks(api.call("tracks")).filter { it.clientId == clientId } }
-    var track by rememberSaveable { mutableStateOf("") }
-    var title by rememberSaveable { mutableStateOf("") }
-    var instructions by rememberSaveable { mutableStateOf("") }
-    var due by rememberSaveable { mutableStateOf("") }
+    var track by rememberSaveable { mutableStateOf(if (draft != null && draftTrack > 0) draftTrack.toString() else "") }
+    var title by rememberSaveable { mutableStateOf(draft?.title ?: "") }
+    var instructions by rememberSaveable { mutableStateOf(draft?.instructions ?: "") }
+    var due by rememberSaveable { mutableStateOf(draft?.dueDate ?: "") }
+    // Said once as the form opens: the server's sentence about the draft, then its warning when it has one.
+    Announce(draft?.said?.ifBlank { null }, key = draft)
     var idem by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var dueError by remember { mutableStateOf<String?>(null) }
@@ -216,6 +233,11 @@ private fun AssignHomeworkDialog(api: Api, clientId: Int, onDone: (String) -> Un
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val list = tracks.data ?: emptyList()
+                if (draft != null && draft.said.isNotBlank()) {
+                    Heading(org.casemanagement.app.CaseworkWords.AI_DRAFT)
+                    if (draft.message.isNotBlank()) Text(draft.message)
+                    draft.warning?.let { Text(it) }
+                }
                 if (!tracks.loading && list.isEmpty()) Text("This client has no active training track, so homework cannot be assigned yet.")
                 if (list.isNotEmpty()) Choice("Training track", track, listOf("" to "Choose a track") + list.map { it.id.toString() to it.title }, error = trackError, required = true) { track = it }
                 Field("Title", title, { title = it }, required = true, error = titleError)
@@ -345,6 +367,7 @@ private fun HomeworkAiDraft(api: Api, trackId: String, title: String, instructio
     var applied by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var warning by remember { mutableStateOf<String?>(null) }
     val view = androidx.compose.ui.platform.LocalView.current
     val edits = LocalFormEdits.current
     val scope = rememberCoroutineScope()
@@ -362,7 +385,9 @@ private fun HomeworkAiDraft(api: Api, trackId: String, title: String, instructio
             try {
                 val res = api.call("at_ai_draft", body = homeworkDraftBody(selected, trackId, title, instructions, instruction, recordId))
                 draft = res.optString("text"); draftField = selected; incomplete = flag(res, "truncated")
-                announce(view, if (incomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY)
+                // 4.49.0: a draft that still uses he or she comes with the server's warning: shown with it, said once with the result.
+                warning = org.casemanagement.app.Casework.warning(res)
+                announce(view, org.casemanagement.app.Casework.withWarning(if (incomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY, res))
             } catch (e: ApiException) { error = e.message } finally { busy = false }
         }
     }
@@ -370,6 +395,7 @@ private fun HomeworkAiDraft(api: Api, trackId: String, title: String, instructio
     if (draftField.isNotEmpty()) {
         val target = homeworkDraftTarget(draftField)
         if (incomplete) Text(AT_DRAFT_INCOMPLETE, modifier = Modifier.clearAndSetSemantics { })
+        warning?.let { Text(it) }
         Field("AI draft for $target${if (incomplete) " (incomplete)" else ""}: review and edit", draft, { draft = it }, singleLine = false, minLines = 4)
         SecondaryButton("Use this draft for $target") {
             if (busy || formBusy) return@SecondaryButton

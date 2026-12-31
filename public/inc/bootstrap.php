@@ -199,7 +199,16 @@ endif;
 
 function redirect(string $path): never {
     // Without a browser (the app API), the page ends here and the API reads where it was going.
-    if (defined('CMS_HEADLESS')) throw new HeadlessRedirect($path);
+    if (defined('CMS_HEADLESS')) {
+        // A browser leaves the page at its first redirect. The first one is kept, with what the
+        // page had said by then, in case the page's own catch (Throwable) takes the signal below
+        // and goes on (4.49.0; read by headless_run).
+        if (!isset($GLOBALS['HEADLESS_WENT'])) {
+            $GLOBALS['HEADLESS_WENT'] = ['to' => $path, 'flashes' => array_values(array_merge($GLOBALS['HEADLESS_FLASHES'] ?? [], (array)($_SESSION['flash'] ?? []))),
+                'errors' => (array)($_SESSION['field_errors'] ?? [])];
+        }
+        throw new HeadlessRedirect($path);
+    }
     header('Location: ' . $path); exit;
 }
 

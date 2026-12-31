@@ -386,3 +386,65 @@ function offer_form_defaults(array $request, int $userId): array {
         'keeps_length' => ($request['type'] ?? '') === 'reschedule'];
 }
 
+/**
+ * 4.49.0: several open requests closed at once (Done or Declined), moved from portal_requests.php
+ * so the apps' portal_requests_close does the same. Never a records request (each needs its own
+ * outcome), never one off the caller's caseload, never one already closed: those are skipped.
+ * Each one closed completes its follow-up task, withdraws the times still offered on it, is
+ * audited and emails the client that it was answered. At most 200 ids. $via: what the apps add
+ * to the audit line. Returns how many were closed.
+ */
+function portal_requests_bulk_close(array $ids, string $to, int $userId, string $via = ''): int {
+    $to = $to === 'Declined' ? 'Declined' : 'Done';
+    $n = 0;
+    foreach (portal_requests_bulk_ids($ids) as $bid) {
+        $bq = db()->prepare("SELECT pr.id, pr.client_id, pr.type, pr.status, c.assigned_to FROM portal_requests pr JOIN clients c ON c.id = pr.client_id WHERE pr.id = ? AND pr.status IN ('New','In Progress')");
+        $bq->execute([$bid]);
+        $br = $bq->fetch();
+        if (!$br || isset(RECORDS_REQUEST_TYPES[$br['type']]) || (caseload_scoped() && (int)$br['assigned_to'] !== $userId)) continue;
+        $u = db()->prepare("UPDATE portal_requests SET status = ?, handled_by = ? WHERE id = ? AND status IN ('New','In Progress')");
+        $u->execute([$to, $userId, $bid]);
+        if ($u->rowCount() !== 1) continue;
+        complete_task_by_key('preq-' . $bid, $userId);
+        db()->prepare("UPDATE portal_request_offers SET status = 'Withdrawn' WHERE request_id = ? AND status = 'Offered'")->execute([$bid]);
+        audit($userId, 'portal_request.status', 'client', (int)$br['client_id'], 'request #' . $bid . ': ' . $br['status'] . ' → ' . $to . ' (several at once)' . $via);
+        request_closed_notice($bid);
+        $n++;
+    }
+    return $n;
+}
+/** 4.49.0: whether a request can be closed with others at once (portal_requests.php's list and the
+ *  apps' portal_requests): still open, and never a records request, which needs its outcome. */
+function portal_request_can_bulk_close(array $r): bool {
+    return in_array($r['status'], ['New', 'In Progress'], true) && !isset(RECORDS_REQUEST_TYPES[$r['type']]);
+}
+/** 4.49.0: whether "Publish a copy to the portal" is offered for a request (the page and the apps):
+ *  a "Copy of records" request that is still open. */
+function portal_request_can_publish(array $r): bool {
+    return $r['type'] === 'records' && !in_array($r['status'], ['Done', 'Declined'], true);
+}
+/** The ids ticked, as whole numbers, each once, the first 200. */
+function portal_requests_bulk_ids(array $ids): array {
+    return array_slice(array_values(array_unique(array_filter(array_map('intval', $ids)))), 0, 200);
+}
+/** What is said after several were closed at once (portal_requests.php and the apps). */
+function portal_requests_bulk_message(int $n, string $to): string {
+    $to = $to === 'Declined' ? 'Declined' : 'Done';
+    return $n ? $n . ' request' . ($n === 1 ? '' : 's') . ' set to ' . $to . '.' : 'Nothing was changed: the chosen requests are no longer open.';
+}
+
+/**
+ * 4.49.0: a copy of the client's record published to their portal for a records request, moved
+ * from portal_requests.php so the apps' portal_request_publish does the same. The request must
+ * be a "Copy of records" request on the caller's caseload. Returns ['ok', 'message', 'doc_id'];
+ * 'found' false when there is no such request for this user.
+ */
+function portal_request_publish_copy(int $requestId, int $userId, string $via = ''): array {
+    $r = db()->prepare("SELECT pr.client_id, c.name AS client_name, c.assigned_to FROM portal_requests pr JOIN clients c ON c.id = pr.client_id WHERE pr.id = ? AND pr.type = 'records'");
+    $r->execute([$requestId]);
+    $row = $r->fetch();
+    if (!$row || (caseload_scoped() && (int)$row['assigned_to'] !== $userId)) return ['ok' => false, 'found' => false, 'message' => 'That records request was not found on your caseload.', 'doc_id' => 0];
+    $docId = client_records_copy_publish((int)$row['client_id'], $userId, $via);
+    return ['ok' => (bool)$docId, 'found' => true, 'doc_id' => (int)$docId, 'client_id' => (int)$row['client_id'],
+        'message' => $docId ? 'A copy of ' . $row['client_name'] . '\'s records is now under Resources in their portal. Set the request to Done with how it was delivered.' : 'The copy could not be saved. Try again.'];
+}

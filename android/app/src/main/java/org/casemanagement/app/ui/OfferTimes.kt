@@ -123,6 +123,7 @@ fun OfferTimesScreen(api: Api, nav: NavHostController, id: Int) {
 @Composable
 private fun OfferBoxes(name: String, value: String, onChange: (String) -> Unit, required: Boolean, error: String?) {
     val (d, t) = offerParts(value)
-    DateField("$name date", d, { onChange(offerJoin(it, t)) }, required = required, range = DateRange.notPast(), error = error)
+    // 4.49.0: the date is this phone's (offerTimeText), so its own today is allowed even when the site's day is already the next.
+    DateField("$name date", d, { onChange(offerJoin(it, t)) }, required = required, range = DateRange.notPast(minOf(today(), phoneToday())), error = error)
     TimeField("$name time", t, { onChange(offerJoin(d, it)) }, required = required)
 }

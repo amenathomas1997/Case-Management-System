@@ -261,25 +261,38 @@ fun ReferralsScreen(api: Api, nav: NavHostController) {
     // 4.37.0 (S19): the website's Status and Show filters, and each referral's contact date.
     var who by rememberSaveable { mutableStateOf("all") }
     val state = rememberLoaded(status, who) { api.call("referrals", referralsQuery(status, who)) }
+    // 4.49.0: a referral added here (name and an optional reason), and the list read a page at a time.
+    val casework = caseworkOffered(api)
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    // 4.45.0: a self-referral says so, with its fee, in place of an agency.
+    fun rows(r: JSONObject) = parseReferrals(r).zip(r.optJSONArray("referrals").objects().map { selfReferralLine(it) })
     Page {
+        NoticeText(notice)
+        if (casework && api.can("referrals")) PrimaryButton(org.casemanagement.app.CaseworkWords.ADD_REFERRAL) { notice = null; adding = true }
         Choice("Status", status, REFERRAL_STATUSES) { status = it }
         Choice("Show", who, REFERRAL_WHO) { who = it }
         Show(state, "referrals") { r ->
             val list = parseReferrals(r)
-            // 4.45.0: a self-referral says so, with its fee, in place of an agency.
-            val selfLines = r.optJSONArray("referrals").objects().associate { it.optInt("id") to selfReferralLine(it) }
             val total = r.optInt("total", list.size)
+            val more = remember(r) { MoreRows(rows(r), pagedOn(api, org.casemanagement.app.Paging.info(r, list.size))) { it.first.id } }
+            val rowAt = newRowModifier(more)
             Announce(referralsCountText(status, list.size), key = "$status|$who|${list.size}")
             Heading(referralsHeadingText(r.str("heading"), status, list.size))
-            referralsCutText(list.size, total)?.let { Text(it) }
+            // With "Show more referrals" the older ones are a press away, so the sentence about narrowing is not shown.
+            if (!casework) referralsCutText(list.size, total)?.let { Text(it) }
             if (list.isEmpty()) Text("No referrals.")
-            list.forEach { x ->
+            more.rows.forEachIndexed { i, (x, self) ->
                 ListRow(listOfNotNull(x.clientName, x.status + ", " + whenText(x.createdAt),
-                    listOfNotNull(x.reason, selfLines[x.id] ?: x.counselorAgency, x.assignedName?.let { "assigned to $it" } ?: "unassigned").joinToString(", "), x.contactText),
-                    onClick = { nav.navigate("referral/${x.id}") })
+                    listOfNotNull(x.reason, self ?: x.counselorAgency, x.assignedName?.let { "assigned to $it" } ?: "unassigned").joinToString(", "), x.contactText),
+                    modifier = rowAt(i, clickable = true), onClick = { nav.navigate("referral/${x.id}") })
+            }
+            ShowMore(more, org.casemanagement.app.CaseworkWords.NOUN_REFERRALS) { shown ->
+                api.call("referrals", org.casemanagement.app.Paging.next(referralsQuery(status, who), shown)).let { page -> rows(page).let { it to org.casemanagement.app.Paging.info(page, shown + it.size) } }
             }
         }
     }
+    if (adding) AddReferralDialog(api, onDone = { m -> adding = false; notice = m; state.reload() }, onCancel = { adding = false })
 }
 
 fun openConversationLabel(name: String): String = "Open the conversation with $name"

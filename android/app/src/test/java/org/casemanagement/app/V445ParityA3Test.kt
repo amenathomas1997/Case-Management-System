@@ -111,8 +111,11 @@ class V445ParityA3Test {
         assertEquals("seats" to "Seats: enter a whole number from 1 to 100000.", atValidation(fields, mapOf("client_id" to "5", "seats" to "0"), "2026-12-08"))
         assertEquals("seats", atValidation(fields, mapOf("client_id" to "5", "seats" to "1.5"), "2026-12-08")!!.first)
         assertEquals("ease" to "Ease of use: choose 1 through 5.", atValidation(fields, mapOf("client_id" to "5", "ease" to "6"), "2026-12-08"))
-        assertNull(atValidation(fields, mapOf("client_id" to "5", "due_date" to "2026-12-31", "cost" to "12,50", "seats" to "100000", "ease" to "5"), "2026-12-08"))
-        assertEquals("12.50", atMoney("12,50"))
+        assertNull(atValidation(fields, mapOf("client_id" to "5", "due_date" to "2026-12-31", "cost" to "12.50", "seats" to "100000", "ease" to "5"), "2026-12-08"))
+        // 4.49.0: a comma only groups thousands (TypedNumber).
+        assertNull(atMoney("12,50")); assertEquals("1234.50", atMoney("1,234.5"))
+        assertEquals("cost", atValidation(fields, mapOf("client_id" to "5", "cost" to "12,50"), "2026-12-08")!!.first)
+        assertTrue(atValidation(fields, mapOf("client_id" to "5", "cost" to "12,50"), "2026-12-08")!!.second.endsWith(": Use a period for decimals, for example 12.50."))
         assertEquals("12345678.00", atMoney(" 12345678 "))
         assertNull(atMoney("123456789"))
         assertNull(atMoney("12.505"))
@@ -126,7 +129,8 @@ class V445ParityA3Test {
         assertEquals("Device trial comparison saved.", atSavedWords("trial"))
         val at = source("AtServicesScreen.kt")
         assertTrue(at.contains("draftIncomplete = flag(res, \"truncated\")"))
-        assertTrue(at.contains("announce(view, if (draftIncomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY)"))
+        // 4.49.0: the server's warning, when the draft has one, is said with it.
+        assertTrue(at.contains("announce(view, org.casemanagement.app.Casework.withWarning(if (draftIncomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY, res))"))
         // The trial report goes to the share sheet, and the copy-only way is gone.
         assertTrue(at.contains("Intent.createChooser(send, \"Share the comparison report\")"))
         assertFalse(at.contains("Trial report copied"))

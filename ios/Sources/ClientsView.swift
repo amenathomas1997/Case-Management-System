@@ -800,6 +800,20 @@ struct ClientDetailView: View {
                 HomeworkSection(clientId: clientId, tracks: detail.tracks, reloadToken: sectionReload, clientName: detail.client.name)
                 DocumentsSection(clientId: clientId, reloadToken: sectionReload, sharing: detail.extras.supports425)
 
+                // 4.49.0: the website's download of the whole file, and its administrator steps
+                // for this record, in the app (website pages, WebsitePages.swift). Not offered
+                // for the copy kept on this device with no signal: both need the server.
+                if offlineSince == nil && api.offersPage("clients") {
+                    HeadedSection("Record keeping") {
+                        WebsitePageLink(title: "Download the client's file (ZIP)", systemImage: "arrow.down.doc",
+                                        page: "client_export", query: ["id": String(clientId)])
+                        if api.showsAdministration {
+                            WebsitePageLink(title: "Administrator steps for this record (legal hold, purge)", systemImage: "lock.doc",
+                                            page: "client", query: ["id": String(clientId)], part: "records-h")
+                        }
+                    }
+                }
+
                 HeadedSection(notesHeader) {
                     ScopedForEach("note", shownNotes) { note in
                         let open = expandedNotes.contains(note.id)
@@ -869,6 +883,8 @@ struct ClientDetailView: View {
                                     if open { expandedNotes.remove(note.id) } else { expandedNotes.insert(note.id) }
                                 }
                             }
+                            // 4.49.0: "Earlier versions (N)" on a note that was edited.
+                            NoteCaseworkButtons(note: note)
                         }
                         .padding(.vertical, 2)
                     }
@@ -892,6 +908,10 @@ struct ClientDetailView: View {
         }
         .navigationTitle(detail?.client.name ?? "Client")
         .routeDestination(for: ClientRoute.self) { route in clientRouteScreen(route) }
+        // 4.49.0: the record's website pages and their files open from this screen.
+        .websitePages()
+        // 4.49.0: and the casework screens (practice updates, a note's earlier versions).
+        .caseworkScreens()
         .toolbar {
             // The assistant opened here knows which client is on screen ("read her latest note").
             if api.aiHas("voice") && api.can("clients") {
@@ -1431,6 +1451,10 @@ struct AddNoteSheet: View {
     @State private var hoursDraft: SessionHoursDraft?
     /// Why no hours are suggested (already logged for that day), as the server says it.
     @State private var hoursNote: String?
+    /// 4.48.3: a recording's note was drafted, and with which track (0 none): choosing a track
+    /// afterwards asks the server for the recording's hours (session_hours_suggest).
+    @State private var draftedRecording = false
+    @State private var hoursTrackAsked = 0
     /// The person's own note text from before the AI clean-up, so it can be put back.
     @State private var beforeCleanup: String?
     @State private var askingDiscard = false
@@ -1448,6 +1472,8 @@ struct AddNoteSheet: View {
     /// Whether this iPhone can turn speech into text on the phone itself; nil until checked.
     @State private var canRecord: RecordingCapability?
     @State private var askingConsent = false
+    /// 4.49.0: the iPhone's microphone as the consent question names it ("" when iOS does not say).
+    @State private var phoneMicrophoneLine = ""
     @State private var consentBusy = false
     /// Cancel, or the form going away, while the recording is being started: it does not start.
     @State private var startGate = RecordingStartGate()
@@ -1532,6 +1558,15 @@ struct AddNoteSheet: View {
             fields["recording_id"] = attached.id
             fields["transcript_in_box"] = transcriptInBox ? "1" : ""
         }
+        // 4.49.0: the reviewed goal progress, follow-up tasks and suggested hours are kept with the
+        // note (they came back empty, and nothing said so): in the same file, so with the same 14
+        // days and protection, and removed with it (clearDraft).
+        if updatesOffered {
+            let updates = SessionUpdateRules.kept(goals: goalUpdates, tasks: genTasks, hours: hoursDraft, hoursNote: hoursNote,
+                                                  trackId: attachTrackId, hoursTrackAsked: hoursTrackAsked,
+                                                  draftedRecording: draftedRecording, recordingId: attached?.id)
+            if !updates.isEmpty { fields[SessionUpdateRules.draftField] = updates }
+        }
         DraftStore.save(fields, key: draftKey, owner: api.userId)
     }
 
@@ -1547,6 +1582,26 @@ struct AddNoteSheet: View {
             attached = meta
             if draft["transcript_in_box"] == "1", let text = meta.transcript, !text.isEmpty { insertTranscript(text) }
         }
+        // 4.49.0: the goal progress, follow-up tasks and suggested hours kept with the note come
+        // back as they were reviewed. The hours are a recording's: only with that recording still
+        // attached. The note's track comes back with them (the hours are logged on it) while it
+        // can still be chosen; hoursTrackAsked first, so putting it back asks the server nothing.
+        var alsoRestored = ""
+        if updatesOffered, let kept = SessionUpdateRules.restored(draft[SessionUpdateRules.draftField]) {
+            goalUpdates = kept.goalUpdates
+            genTasks = kept.genTasks
+            let sameRecording = kept.recordingId != nil && attached?.id == kept.recordingId
+            if sameRecording {
+                hoursDraft = kept.hoursDraft
+                hoursNote = kept.hoursNote
+                draftedRecording = kept.draftedRecording
+            }
+            if kept.trackId > 0, attachTrackId == 0, attachableTracks.contains(where: { $0.id == kept.trackId }) {
+                hoursTrackAsked = kept.hoursTrackAsked
+                attachTrackId = kept.trackId
+            }
+            alsoRestored = SessionUpdateRules.restoredWords(goals: goalUpdates.count, tasks: genTasks.count, hours: hoursDraft != nil)
+        }
         restoredDraft = true
         #if os(macOS)
         // MH3: a draft that only names a recording stopped elsewhere: its own announcement is made
@@ -1557,7 +1612,7 @@ struct AddNoteSheet: View {
         if !typed, let id = draft["recording_id"], RecordingStore.load(id)?.awaitingNote == true { return }
         #endif
         // Said after the sheet has opened: its arrival moves VoiceOver focus.
-        announceAfterDismiss("Your unsaved note for this client was restored.")
+        announceAfterDismiss("Your unsaved note for this client was restored." + alsoRestored)
     }
 
     private func clearDraft() {
@@ -1662,6 +1717,40 @@ struct AddNoteSheet: View {
         }
     }
 
+    /// 4.48.3: the track was chosen (or changed) after a recording's note was drafted: the server
+    /// suggests the recording's hours for this track by the same rule as the draft
+    /// (session_hours_suggest), and they appear under the note to review. Hours already there are
+    /// kept (they may have been edited) unless this track cannot take them, which is said. Said once.
+    private func suggestHoursForTrack(_ track: Int) async {
+        guard draftedRecording, track > 0, track != hoursTrackAsked, sessionId == nil,
+              let attached, activeTracks.contains(where: { $0.id == track }) else { return }
+        let askedBefore = hoursTrackAsked
+        hoursTrackAsked = track
+        do {
+            let r: SessionHoursSuggestion = try await api.call("session_hours_suggest", query: [
+                "track_id": String(track), "duration_seconds": String(attached.durationSeconds), "recorded_at": attached.recordedAt])
+            guard attachTrackId == track else { return }
+            if let hours = r.hours {
+                guard hoursDraft == nil else { return }
+                hoursDraft = SessionHoursDraft(hoursText: SessionUpdateRules.hoursText(hours.hours), description: hours.description, date: hours.date)
+                // 4.49.0: a note can come with the hours (hours are already logged that day): kept, shown under them and said with them.
+                hoursNote = r.hoursNote
+                announce("\(SessionUpdateRules.hoursText(hours.hours)) hour\(hours.hours == 1 ? "" : "s") suggested for this track, under the note. Review before saving."
+                         + CaseworkNotes.added(r.hoursNote))
+            } else {
+                hoursDraft = nil
+                hoursNote = r.hoursNote
+                if let note = r.hoursNote, !note.isEmpty { announce(note) }
+            }
+        } catch {
+            // An older server, or no connection: asked again when the track is chosen again.
+            if attachTrackId == track { hoursTrackAsked = askedBefore }
+            guard attachTrackId == track, hoursDraft == nil else { return }
+            hoursNote = SessionUpdateRules.hoursNotSuggested
+            announce(SessionUpdateRules.hoursNotSuggested)
+        }
+    }
+
     /// Convert messy notes (pasted, or typed into the note itself) into the chosen structured format.
     private func generate() async {
         let source = generatorSource
@@ -1672,12 +1761,28 @@ struct AddNoteSheet: View {
         genBusy = true; error = nil
         let sentSections = sections
         let wasFree = !structured
+        // 4.48.3: the track chosen below for the hours is given back when no draft arrives, so
+        // nothing on the form changes without being said.
+        var autoTrack = 0
+        var draftApplied = false
+        let askedBefore = hoursTrackAsked
+        defer { if autoTrack > 0, !draftApplied, attachTrackId == autoTrack { attachTrackId = 0; hoursTrackAsked = askedBefore } }
         do {
             let fmt = structured ? noteFormat : "BIRP"
             var genBody: [String: Any] = ["client_id": clientId, "note_format": fmt, "text": source]
             // 4.46.0: a new note also asks for the drafts of what the session changes (goal
             // progress and follow-up tasks; hours too for a recording, below). An older server
             // ignores this and sends none.
+            // 4.48.3: a recording's note with no track chosen, for a client with one active track:
+            // that track is chosen, so the recording's hours can be suggested (said below).
+            var trackChosen: String?
+            let fromRecording = transcriptInBox && attached != nil && !messy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if updatesOffered, fromRecording, sessionId == nil, attachTrackId == 0, activeTracks.count == 1 {
+                autoTrack = activeTracks[0].id
+                hoursTrackAsked = autoTrack
+                attachTrackId = autoTrack
+                trackChosen = activeTracks[0].title
+            }
             if updatesOffered {
                 genBody["updates"] = true
                 if attachTrackId > 0 { genBody["track_id"] = attachTrackId }
@@ -1728,8 +1833,12 @@ struct AddNoteSheet: View {
             genTasks = r.tasks ?? []
             hoursDraft = r.hours.map { SessionHoursDraft(hoursText: SessionUpdateRules.hoursText($0.hours), description: $0.description, date: $0.date) }
             hoursNote = r.hoursNote
+            draftApplied = true
+            draftedRecording = updatesOffered && fromRecording && sessionId == nil
+            hoursTrackAsked = attachTrackId
             // The draft fills in higher up the form with nothing moving: say what arrived.
             var summary = "\(r.format) sections drafted."
+            if let trackChosen { summary += " Attached to the training track \(trackChosen), the client's only active track, for the session's hours." }
             if wasFree && structured && !body_.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 summary += " The text you typed in Note is kept as the narrative, saved after the sections."
             }
@@ -1843,6 +1952,9 @@ struct AddNoteSheet: View {
                         Picker("Attach to track", selection: $attachTrackId) {
                             Text("None").tag(0)
                             ForEach(attachableTracks) { Text($0.title).tag($0.id) }
+                        }
+                        .onValueChange(of: attachTrackId) { track in
+                            Task { await suggestHoursForTrack(track) }
                         }
                     }
                     CaptionedField(label: "Subject (required)", text: $subject, prompt: "Subject", errorName: "Subject")
@@ -2057,6 +2169,12 @@ struct AddNoteSheet: View {
             }
             .onValueChange(of: transcriptInBox) { _ in saveDraft() }
             .onValueChange(of: attached?.id) { _ in saveDraft() }
+            // 4.49.0: the goal progress, tasks and hours under the note are kept as they are reviewed.
+            .onValueChange(of: goalUpdates) { _ in saveDraft() }
+            .onValueChange(of: genTasks) { _ in saveDraft() }
+            .onValueChange(of: hoursDraft) { _ in saveDraft() }
+            .onValueChange(of: hoursNote) { _ in saveDraft() }
+            .onValueChange(of: attachTrackId) { _ in saveDraft() }
             // The escape gesture while recording asks about the recording, not about discarding.
             .onValueChange(of: askingDiscard) { asking in
                 if asking { startGate.close() }
@@ -2342,7 +2460,8 @@ struct AddNoteSheet: View {
             #if os(macOS)
             // 4.42.0: a call: the notice to say, and anything stopping the call's sound.
             MacCallRecordingExtras(recorder: recorder)
-            MacMicrophoneNotice()
+            // startedAsCall: after "Carry on with the microphone only" it is still the call's microphone.
+            MacMicrophoneNotice(call: recorder.startedAsCall)
             #endif
         } else if let attached {
             Text(Platform.onDevice("Recorded \(formatDateTime(attached.recordedAt)), \(RecordingRules.durationWords(attached.durationSeconds))\(attached.closedEarly == true ? ", stopped when the app closed" : ""). The recording stays on this iPhone."))
@@ -2393,7 +2512,7 @@ struct AddNoteSheet: View {
             // 4.42.0: this room, or a call on this Mac and which app's sound (a server that can
             // take calls: me.recording.calls).
             if callsOffered { MacRecordChoiceView() }
-            MacMicrophoneNotice()
+            MacMicrophoneNotice(call: recordingCall)
             #endif
             Button { Task { await prepareToRecord() } } label: {
                 Label(consentBusy ? "Starting…" : RecordingRules.recordLabel(voiceOver: voiceOverOn), systemImage: "record.circle")
@@ -2420,12 +2539,18 @@ struct AddNoteSheet: View {
     }
 
     /// Which microphone the Mac records from, at the end of the consent question.
+    /// 4.49.0: the iPhone's too (read just before the question is asked, prepareToRecord).
     private var microphoneInConsent: String {
         #if os(macOS)
-        guard let name = MacMicrophone.shared.name else { return "" }
-        return " " + (MacMicrophone.shared.bluetooth ? RecordingRules.bluetoothWarning(name) : RecordingRules.microphoneLine(name))
+        let mic = MacMicrophone.shared
+        // 4.48.3: a call with a Bluetooth headset as the microphone is recorded from the Mac's own.
+        if recordingCall, mic.callDevice != nil, let own = mic.builtInName, let headset = mic.name {
+            return " " + RecordingRules.macMicrophoneInsteadLine(own, headset: headset)
+        }
+        guard let name = mic.name else { return "" }
+        return " " + (mic.bluetooth ? RecordingRules.bluetoothWarning(name) : RecordingRules.microphoneLine(name))
         #else
-        return ""
+        return phoneMicrophoneLine.isEmpty ? "" : " " + phoneMicrophoneLine
         #endif
     }
 
@@ -2456,6 +2581,10 @@ struct AddNoteSheet: View {
                 return
             }
         }
+        #if os(iOS)
+        // 4.49.0: the microphone a recording would use now, named in the question as on the Mac.
+        phoneMicrophoneLine = PhoneMicrophone.consentLine()
+        #endif
         askingConsent = true
     }
 
@@ -2860,6 +2989,8 @@ struct AIDraftResponse: Decodable {
     let text: String
     /// True when the provider stopped at its output limit, so the draft is missing its end.
     let truncated: Bool?
+    /// 4.49.0: the server's sentence when the draft still says he or she after one more try.
+    var warning: String? = nil
 }
 
 /// The reply to a create that carries an idempotency key: `deduplicated` is true when an

@@ -1,0 +1,276 @@
+{
+    "status": 200,
+    "answer": {
+        "ok": true,
+        "pages": [
+            {
+                "id": "invoices",
+                "title": "Invoices",
+                "summary": "Create invoices from unbilled work, record payments, write off, void, add a memo, submit",
+                "group": "Billing",
+                "admin": false
+            },
+            {
+                "id": "vr_portal",
+                "title": "VR portal tracker",
+                "summary": "What has been entered in the funder's own portal for each track and invoice",
+                "group": "Billing",
+                "admin": false
+            },
+            {
+                "id": "exports",
+                "title": "Spreadsheet downloads",
+                "summary": "Every list that can be downloaded as a spreadsheet",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "analytics",
+                "title": "Business analytics",
+                "summary": "Referrals, clients, hours and revenue over a period",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "business_summary",
+                "title": "Business summary",
+                "summary": "The period's figures, with an AI narrative to edit",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "funder_report",
+                "title": "Funder report",
+                "summary": "Services and outcomes for one funder over a period",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "outcomes",
+                "title": "Outcome report",
+                "summary": "Goals, competencies and case outcomes over a period",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "agency_report",
+                "title": "Agency summary",
+                "summary": "Hours and billing by referring agency",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "agency_scorecard",
+                "title": "Agency scorecard",
+                "summary": "How each agency's referrals turned out",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "rsa_report",
+                "title": "RSA-911 export",
+                "summary": "The quarter's cases in the RSA-911 layout",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "at_act_report",
+                "title": "Assistive Technology Act report",
+                "summary": "Device loans and demonstrations for the AT Act, and each loan's details",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "attendance",
+                "title": "Attendance and no-shows",
+                "summary": "Kept, missed and cancelled sessions over a period",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "capacity",
+                "title": "Capacity",
+                "summary": "Booked and free hours by member of staff",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "custom_reports",
+                "title": "Custom reports",
+                "summary": "Build, save and download your own reports",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "risk",
+                "title": "Risk flags",
+                "summary": "Cases that may need attention",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "unused_authorizations",
+                "title": "Unused authorizations",
+                "summary": "Authorized hours that are not being used",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "survey_responses",
+                "title": "Survey responses",
+                "summary": "What clients answered in outcome surveys",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "referral_deadlines",
+                "title": "Referral deadlines",
+                "summary": "Referrals by the date they must be answered",
+                "group": "Reports",
+                "admin": false
+            },
+            {
+                "id": "templates",
+                "title": "Goal, assessment and instrument libraries",
+                "summary": "The goal and assessment templates, bundles and instruments staff choose from",
+                "group": "Libraries",
+                "admin": false
+            },
+            {
+                "id": "curriculum",
+                "title": "Curricula and competencies",
+                "summary": "Create and edit curricula and their skills",
+                "group": "Libraries",
+                "admin": false
+            },
+            {
+                "id": "curriculum_ai",
+                "title": "Curriculum generator",
+                "summary": "Draft a curriculum with AI, edit it, then save or download it",
+                "group": "Libraries",
+                "admin": false
+            },
+            {
+                "id": "letters",
+                "title": "Letters",
+                "summary": "Write a letter from a template; administrators change the wording here",
+                "group": "Libraries",
+                "admin": false
+            },
+            {
+                "id": "equipment",
+                "title": "Equipment (website page)",
+                "summary": "Everything on the website's equipment page, including a loan from a scanned label and correcting a last service date",
+                "group": "Equipment",
+                "admin": false
+            },
+            {
+                "id": "equipment_import",
+                "title": "Import equipment",
+                "summary": "Add equipment from a spreadsheet file",
+                "group": "Equipment",
+                "admin": false
+            },
+            {
+                "id": "equipment_labels",
+                "title": "Equipment QR labels",
+                "summary": "Labels to print for the equipment",
+                "group": "Equipment",
+                "admin": false
+            },
+            {
+                "id": "availability",
+                "title": "Availability and self-booking",
+                "summary": "Working hours; administrators set the rules for clients booking their own sessions",
+                "group": "Scheduling",
+                "admin": false
+            },
+            {
+                "id": "credentials",
+                "title": "Credentials",
+                "summary": "Licences and certificates; administrators see and edit everyone's",
+                "group": "People",
+                "admin": false
+            },
+            {
+                "id": "privacy_incidents",
+                "title": "Privacy incidents",
+                "summary": "Report, assess and close a privacy incident",
+                "group": "People",
+                "admin": false
+            },
+            {
+                "id": "audit",
+                "title": "Audit log",
+                "summary": "Who did what, and when",
+                "group": "Administration",
+                "admin": true
+            },
+            {
+                "id": "trash",
+                "title": "Trash",
+                "summary": "Restore what was deleted, or remove it for good",
+                "group": "Administration",
+                "admin": true
+            },
+            {
+                "id": "client_merge",
+                "title": "Merge duplicate client records",
+                "summary": "Join two records of the same person",
+                "group": "Administration",
+                "admin": true
+            },
+            {
+                "id": "client_import",
+                "title": "Import clients and authorizations",
+                "summary": "Add clients from a spreadsheet file",
+                "group": "Administration",
+                "admin": true
+            },
+            {
+                "id": "vendors",
+                "title": "Vendor agreements",
+                "summary": "Vendors that handle client information, and their agreements",
+                "group": "Administration",
+                "admin": true
+            },
+            {
+                "id": "staff_agreements",
+                "title": "Staff agreements",
+                "summary": "The agreements staff sign",
+                "group": "Administration",
+                "admin": true
+            },
+            {
+                "id": "staff_training",
+                "title": "Staff training",
+                "summary": "Training modules, and who is held until they finish",
+                "group": "Administration",
+                "admin": true
+            },
+            {
+                "id": "staff_report",
+                "title": "Staff compliance report",
+                "summary": "Training, agreements and credentials by member of staff",
+                "group": "Administration",
+                "admin": true
+            },
+            {
+                "id": "counselors",
+                "title": "Counselor portal",
+                "summary": "Portal access for referring counselors",
+                "group": "Administration",
+                "admin": true
+            }
+        ],
+        "proof": {
+            "proved": false,
+            "seconds_left": 0,
+            "lasts_minutes": 10,
+            "code_kind": "email",
+            "code_waiting": false,
+            "code_seconds_left": 0,
+            "microsoft": false
+        }
+    }
+}

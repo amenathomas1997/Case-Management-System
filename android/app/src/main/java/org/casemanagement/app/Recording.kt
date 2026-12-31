@@ -53,8 +53,96 @@ fun parseRecordingSettings(r: JSONObject?): RecordingSettings? {
 /** Why a recording stopped. */
 enum class StopReason { STAFF, LIMIT, NO_SPACE, FAILED, COULD_NOT_START, CANCELLED }
 
+/**
+ * 4.49.0: which microphone a recording uses, by name: in the consent question before it starts, and said once
+ * when it changes while recording (the iPhone and Mac apps' words). The phone's own microphone is asked for when
+ * a Bluetooth headset is connected and nothing is plugged in, so the headset's hands-free microphone is never
+ * the one recorded from (it would also drop the headset's sound to phone-call quality). Apart from Android, so
+ * the unit tests run the rules; RecordingService reads the phone's devices.
+ */
+object MicRules {
+    enum class Kind { OWN, WIRED, USB, BLUETOOTH, OTHER }
+    /** One sound input of the phone: the system's id for it, what it is, and the name the phone gives it (a headset's own name). */
+    data class Mic(val id: Int, val kind: Kind, val product: String = "")
+
+    fun name(mic: Mic): String = when (mic.kind) {
+        Kind.OWN -> "Phone microphone"
+        Kind.WIRED -> "Wired headset microphone"
+        Kind.USB -> mic.product.trim().ifEmpty { "USB microphone" }
+        Kind.BLUETOOTH -> mic.product.trim().ifEmpty { "Bluetooth headset" }
+        Kind.OTHER -> mic.product.trim().ifEmpty { "Another microphone" }
+    }
+
+    private fun plugged(inputs: List<Mic>): Mic? = inputs.firstOrNull { it.kind == Kind.WIRED } ?: inputs.firstOrNull { it.kind == Kind.USB }
+
+    /**
+     * The microphone to ask the phone for, or null to leave the choice to the phone: its own, when a Bluetooth
+     * headset's microphone is there and nothing is plugged in (a wired or USB microphone was plugged in to be used).
+     */
+    fun preferred(inputs: List<Mic>): Mic? =
+        if (inputs.any { it.kind == Kind.BLUETOOTH } && plugged(inputs) == null) inputs.firstOrNull { it.kind == Kind.OWN } else null
+
+    /** The microphone a recording started now would use: one plugged in, else the phone's own, else whatever there is. */
+    fun expected(inputs: List<Mic>): Mic? = plugged(inputs) ?: inputs.firstOrNull { it.kind == Kind.OWN } ?: inputs.firstOrNull { it.kind != Kind.BLUETOOTH } ?: inputs.firstOrNull()
+
+    fun microphoneLine(name: String): String = "Microphone: $name."
+    fun phoneMicrophoneInsteadLine(own: String, headset: String): String =
+        "Microphone: $own. The phone's own microphone is used so the sound in $headset stays at full quality."
+
+    /** The end of the consent question ("" when the phone names no microphone). [headset]: the Bluetooth headset the sound plays to, if any. */
+    fun consentLine(inputs: List<Mic>, headset: String?): String {
+        val mic = expected(inputs) ?: return ""
+        return if (mic.kind == Kind.OWN && !headset.isNullOrBlank()) phoneMicrophoneInsteadLine(name(mic), headset.trim()) else microphoneLine(name(mic))
+    }
+
+    /** Said once when the microphone changed while recording. */
+    fun changedMessage(name: String): String = "Now recording from $name."
+
+    /** Whether a change is said: only a microphone with another name than the one last named ([named]; null: none yet). */
+    fun changed(named: String?, now: String?): Boolean = !now.isNullOrBlank() && now != named
+
+    /** 4.49.0: the names the app itself gives a microphone ([name]); a headset's or a USB microphone's own name is the phone's. */
+    val OWN_NAMES = listOf("Phone microphone", "Wired headset microphone", "USB microphone", "Bluetooth headset", "Another microphone")
+
+    /**
+     * 4.49.0: the app's own microphone sentences with those names. A screen reader may say them
+     * while the microphone is on, so they are kept out of a transcript (RecordingRules.OWN_PHRASES).
+     */
+    val OWN_SENTENCES: List<String> = OWN_NAMES.flatMap { listOf(changedMessage(it), microphoneLine(it)) }
+
+    /** 4.49.0: the fixed words of [phoneMicrophoneInsteadLine] before and after the headset's name. */
+    const val INSTEAD_BEFORE = "The phone's own microphone is used so the sound in"
+    const val INSTEAD_AFTER = "stays at full quality"
+
+    private val said = LinkedHashSet<String>()
+
+    /**
+     * 4.49.0: a microphone's name the app said while recording ("Now recording from NAME."), so that
+     * sentence can be taken out of the transcript when the name is a headset's own. In memory only.
+     */
+    fun noteSaid(name: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        synchronized(said) { said.add(n); while (said.size > 20) said.remove(said.first()) }
+    }
+
+    fun saidNames(): List<String> = synchronized(said) { said.toList() }
+}
+
 /** The rules shared with the iPhone app (RecordingRules in SessionRecording.swift), word for word where they are words. */
 object RecordingRules {
+    /**
+     * 4.49.0: said in every Sign out confirmation, as the iPhone app: signing out deletes this phone's
+     * recordings, and those with no saved note are named first. null when there are none.
+     */
+    fun signOutWarning(count: Int, withoutNote: Int): String? = when {
+        count <= 0 -> null
+        withoutNote > 0 -> "The $count session ${if (count == 1) "recording" else "recordings"} on this phone ${if (count == 1) "is" else "are"} deleted too" +
+            (if (count == 1) ", and its note is not saved yet." else ", and $withoutNote of them ${if (withoutNote == 1) "has" else "have"} no saved note yet.") +
+            " Write ${if (withoutNote == 1) "its note" else "their notes"} first if you need ${if (withoutNote == 1) "it" else "them"}."
+        else -> "The $count session ${if (count == 1) "recording" else "recordings"} on this phone ${if (count == 1) "is" else "are"} deleted too."
+    }
+
     /** The longest recording: 6 hours (the server's RECORDING_MAX_SECONDS). */
     const val MAX_SECONDS = 6 * 3600
     /** 4.45.0 (2.2.1): the limit is said before recording starts, and ten minutes before it is reached. */
@@ -114,6 +202,8 @@ object RecordingRules {
     const val INTERRUPTED = "Recording paused because a call or another app took the microphone. Choose Resume to go on."
     /** Said once, and shown on the recording's panel and bar, while the microphone gives nothing at all ([MicrophoneWatch]). */
     const val MIC_SILENT = "No sound has come from the microphone for a minute. Check that it is not muted and that it is the right one."
+    /** 4.49.0: the notification's words when the microphone changed while the app was not in front (it names no device: the app does, when opened). */
+    const val MIC_CHANGED = "Recording: the microphone changed. Open the app to hear which one is used."
     private const val NOTICE_NOT_SPOKEN_HEAD = "The spoken notice was not played."
     private const val NOTICE_SAY_IT = "Say it to the client yourself now"
     private const val NOTICE_NOT_SPOKEN_TAIL = "The recording has started."
@@ -127,7 +217,9 @@ object RecordingRules {
     val OWN_PHRASES = listOf(
         NOTICE_NOT_SPOKEN, NOTICE_NOT_SPOKEN_HEAD, "$NOTICE_SAY_IT: “$SPOKEN_NOTICE”", NOTICE_SAY_IT, NOTICE_NOT_SPOKEN_TAIL,
         "$LIMIT_SOON $RECORD_MORE", LIMIT_SOON, RECORD_MORE,
-        INTERRUPTED, PAUSED, STARTED, RESUMED, MIC_SILENT)
+        INTERRUPTED, PAUSED, STARTED, RESUMED, MIC_SILENT) +
+        // 4.49.0: and the microphone sentences ("Now recording from Phone microphone.", "Microphone: Phone microphone."), as the iPhone app's list.
+        MicRules.OWN_SENTENCES
 
     /** A number the app says, as the phone may write it when it hears it. */
     private val NUMBER_WORDS = mapOf("6" to "six", LIMIT_WARNING_MINUTES.toString() to "ten")
@@ -142,8 +234,19 @@ object RecordingRules {
         return Regex("(?<![\\p{L}\\p{N}])$body(?![\\p{L}\\p{N}])[.!?…”\"’']*", RegexOption.IGNORE_CASE)
     }
 
+    /**
+     * 4.49.0: a sentence of the app's with a name in the middle that the app does not choose (a headset's):
+     * its own words before and after, with one to eight words between.
+     */
+    private fun ownPatternAround(before: String, after: String): Regex {
+        fun words(s: String) = Regex("[\\p{L}\\p{N}]+").findAll(s).joinToString("[^\\p{L}\\p{N}]+") { Regex.escape(it.value) }
+        return Regex("(?<![\\p{L}\\p{N}])" + words(before) + "[^\\p{L}\\p{N}]+(?:[\\p{L}\\p{N}]+[^\\p{L}\\p{N}]+){1,8}?" + words(after) + "(?![\\p{L}\\p{N}])[.!?…”\"’']*", RegexOption.IGNORE_CASE)
+    }
+
     /** The longest first, so a whole sentence goes before a part of it could. */
-    private val OWN_PATTERNS: List<Regex> by lazy { OWN_PHRASES.sortedByDescending { it.length }.map { ownPattern(it) } }
+    private val OWN_PATTERNS: List<Regex> by lazy {
+        listOf(ownPatternAround(MicRules.INSTEAD_BEFORE, MicRules.INSTEAD_AFTER)) + OWN_PHRASES.sortedByDescending { it.length }.map { ownPattern(it) }
+    }
     /** Sound is turned into text in parts of about this long, each cut where the room is quietest. */
     const val PART_SECONDS = 50
     const val QUIET_SEARCH_SECONDS = 3
@@ -238,7 +341,8 @@ object RecordingRules {
     fun keepDays(server: Int?): Int = (server ?: KEEP_DAYS_MAX).let { if (it < 1) KEEP_DAYS_MAX else it }.coerceAtMost(KEEP_DAYS_MAX)
 
     fun consentTitle(clientName: String): String = "Record this session with ${clientName.ifBlank { "this client" }}?"
-    fun consentText(keepDays: Int): String = CONSENT_TEXT_HEAD + keepDays(keepDays) + " days. " + LIMIT_TEXT
+    /** 4.49.0: [microphone]: which microphone it would use ([MicRules.consentLine]), at the end. */
+    fun consentText(keepDays: Int, microphone: String = ""): String = CONSENT_TEXT_HEAD + keepDays(keepDays) + " days. " + LIMIT_TEXT + if (microphone.isBlank()) "" else " $microphone"
 
     /** The Record session label: with TalkBack on, one sentence in the label (no extra stop) asks for headphones. */
     fun recordLabel(screenReader: Boolean): String =
@@ -317,8 +421,10 @@ object RecordingRules {
 
     fun condensingStatus(part: Int, of: Int): String = "Condensing the recording, part $part of $of…"
 
-    fun removingOwnPhrases(text: String): String {
+    /** 4.49.0: [micNames]: the microphones the app named aloud in this run ("Now recording from NAME."), a headset's own name included. */
+    fun removingOwnPhrases(text: String, micNames: List<String> = MicRules.saidNames()): String {
         var t = text
+        micNames.filter { it !in MicRules.OWN_NAMES }.sortedByDescending { it.length }.forEach { t = ownPattern(MicRules.changedMessage(it)).replace(t, "") }
         OWN_PATTERNS.forEach { t = it.replace(t, "") }
         return t.replace(Regex("[ \\t]{2,}"), " ").replace(Regex(" +\\n"), "\n").trim()
     }
@@ -412,6 +518,20 @@ object RecordingRules {
     fun deleteTitle(meta: RecordingMeta, whenWords: String): String =
         "Delete the recording of ${meta.clientName.ifBlank { "this client" }}'s session, $whenWords?"
     const val DELETE_TEXT = "It is removed from this phone now and cannot be brought back. A note already saved from it stays."
+
+    /** 4.49.0: asked before a second note is written from a recording whose note is saved (the iPhone app's words). */
+    const val WRITE_ANOTHER_TITLE = "A note from this recording was already saved. Write another note from it?"
+    const val WRITE_ANOTHER_YES = "Write another"
+
+    /** 4.49.0: the title and the words of what is said once, when the app opens, about recordings the app closed on (the iPhone app's words). */
+    const val CUT_SHORT_TITLE = "A recording ended early"
+    fun cutShortMessage(count: Int, clientName: String, seconds: Int): String {
+        if (count == 1) {
+            val kept = durationWords(seconds).replaceFirstChar { it.uppercase() }
+            return "Your recording${if (clientName.isEmpty()) "" else " with $clientName"} ended early because the app closed. $kept of it is kept. It is under My account, Recordings on this phone."
+        }
+        return "$count of your recordings ended early because the app closed. What was recorded is kept. They are under My account, Recordings on this phone."
+    }
 }
 
 /** One recording kept on this phone: what add_note is told about it, and what the app needs to find and read its sound. */
@@ -436,6 +556,8 @@ data class RecordingMeta(
     val condensedShortened: Boolean = false,
     /** This recording's own sound key (AES-256), itself kept only inside the file encrypted by the phone's Keystore. */
     val soundKey: String,
+    /** 4.49.0: the app closed on it ([closedEarly]) and its owner has not been told yet (told once, when the app next opens). */
+    val closedEarlyUntold: Boolean = false,
 ) {
     val transcriptPartial: Boolean get() = !transcript.isNullOrBlank() && !transcriptComplete
     /** Turning it into text can go on from where it stopped. */
@@ -465,6 +587,7 @@ data class RecordingMeta(
         .put("box_text", boxText ?: JSONObject.NULL).put("sound_key", soundKey)
         .put("part_text", partText ?: JSONObject.NULL).put("part_at", partAt).put("part_missed", partMissed)
         .put("box_transcript", boxTranscript ?: JSONObject.NULL).put("condensed_shortened", condensedShortened)
+        .put("closed_early_untold", closedEarlyUntold)
 
     companion object {
         fun fromJson(o: JSONObject): RecordingMeta? {
@@ -477,7 +600,8 @@ data class RecordingMeta(
                 o.optString("recorded_at"), o.optLong("started_at"), o.optInt("duration_seconds"), o.optString("consent_confirmed_at"), o.optBoolean("spoken_notice"),
                 text("transcript"), o.optBoolean("transcript_complete"), o.optBoolean("note_saved"), int("note_id"), o.optBoolean("finished"), o.optBoolean("closed_early"),
                 text("condensed_key"), List(parts?.length() ?: 0) { parts!!.optString(it) }, text("box_text"),
-                text("part_text"), o.optLong("part_at"), o.optBoolean("part_missed"), text("box_transcript"), o.optBoolean("condensed_shortened"), key)
+                text("part_text"), o.optLong("part_at"), o.optBoolean("part_missed"), text("box_transcript"), o.optBoolean("condensed_shortened"), key,
+                o.optBoolean("closed_early_untold"))
         }
 
         fun newSoundKey(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.let { java.util.Base64.getEncoder().encodeToString(it) }
@@ -802,9 +926,17 @@ class RecordingStore(context: Context) {
             if (meta.finished) return@forEach
             val bytes = try { SoundFile.pcmBytes(SoundFile.key(meta), soundFile(id)) } catch (e: Exception) { 0L }
             if (bytes < RecordingRules.CHUNK_BYTES / 2) delete(id)
-            else save(meta.copy(finished = true, closedEarly = true, durationSeconds = RecordingRules.durationFromBytes(bytes, meta.durationSeconds)))
+            // 4.49.0: and its owner is told once, when the app is next open and unlocked ([takeCutShort]).
+            else save(meta.copy(finished = true, closedEarly = true, closedEarlyUntold = true, durationSeconds = RecordingRules.durationFromBytes(bytes, meta.durationSeconds)))
         }
     }
+
+    /**
+     * 4.49.0: this account's recordings the app closed on that it has not been told about yet, newest first; each is
+     * marked as told, so it is said once (one whose mark could not be written is not said now, and is found again).
+     */
+    @Synchronized fun takeCutShort(owner: Int, server: String): List<RecordingMeta> =
+        all(owner, server).filter { it.closedEarlyUntold }.filter { save(it.copy(closedEarlyUntold = false)) }
 
     companion object {
         const val FOLDER = "recordings"

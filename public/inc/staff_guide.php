@@ -759,13 +759,14 @@ $sgTimeout = max(1, (int)cfg('session_timeout_minutes'));
   <li>For a call, the browser now asks what to share. Choose Entire Screen, or the window the call is in. Turn on Also share system audio (it may be named Also share app audio or Also share tab audio). Choose Share. Only the sound is kept, never the picture, and you keep hearing the call.</li>
   <li>Pause and Resume as you need. The page names the microphone in use. Choose Stop and keep the recording when the session ends.</li>
   <li>The computer turns the speech into text. Keep the page open; you can use other tabs and programs meanwhile. The first time in each browser, the speech files (about 105 MB) are loaded from this website first.</li>
-  <li>Choose Write the note. The client's note form opens with the drafted note, with the training track already chosen when you started from a track. Read it, fix it and save it. The note says it was drafted from a recording made on the website. Hours are not logged by the recording: log them on the track under Record a session.</li>
+  <li>Choose Write the note. The client's note form opens with the drafted note, with the training track already chosen when you started from a track. Read it, fix it and save it. The note says it was drafted from a recording made on the website. When a training track is chosen, the form also suggests the session's hours from the recording's length, under the note: change them, or uncheck Log this session's hours. They are logged on the track when you save the note. If the track already has hours for that day, the form says how many, and these are added to them. A note for a session on the schedule is offered none: its hours are logged when the session is completed.</li>
 </ol>
 <p>The page tells you when something needs you:</p>
 <ul>
   <li>No sound has come from the microphone for a minute, or it is muted. Check that it is on and is the right one.</li>
   <li>The computer was asleep. The recording is paused, and the time asleep is not counted. Choose Resume to go on, once everyone present has agreed.</li>
-  <li>The recording stopped by itself: the microphone was unplugged, it was paused for 30 minutes, it reached 6 hours, or the browser could not save it. What was recorded is kept. The reason stays on the page and in the list, the page's title changes, and a sound plays if your sound cues are on.</li>
+  <li>On a call, no sound has come from the call for a minute. If the call is still going, choose Choose the call's sound again. The page says when the call's sound is being recorded again.</li>
+  <li>The recording stopped by itself: the microphone was unplugged or had a problem, it was paused for 30 minutes, it reached 6 hours, or the browser could not save it. What was recorded is kept. The reason stays on the page and in the list, the page's title changes, and a sound plays if your sound cues are on.</li>
   <li>The browser has little room left, or has not agreed to keep recordings if the disk gets full. Write the note soon.</li>
   <li>Part of a long recording was shortened to fit. Check the note against the recording's text.</li>
 </ul>

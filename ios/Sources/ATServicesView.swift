@@ -604,7 +604,7 @@ struct ATEditSheet: View {
                 if APIDate.strictDay(value) == nil { return TypedDateRules.unreadableDate(field.label, today: TypedDay.today) }
             case "money":
                 // inc/at_services.php allows one more whole digit than api_money does.
-                if checkedAmount(value, maxWholeDigits: 8) == nil { return amountFormatMessage(field.label, maxWholeDigits: 8) }
+                if checkedAmount(value, maxWholeDigits: 8) == nil { return amountFormatMessage(field.label, maxWholeDigits: 8, typed: value) }
             case "integer":
                 let digitsOnly = value.allSatisfy { ("0"..."9").contains($0) }
                 if !digitsOnly || !(1...100_000).contains(Int(value) ?? 0) { return "\(field.label): enter a whole number from 1 to 100000." }
@@ -620,8 +620,8 @@ struct ATEditSheet: View {
     private func save() async {
         if typed.refuses(&error) { return }
         if let problem = validationProblem() { showFormError(problem, in: &error); return }
-        // Money goes in the server's shape: a comma typed as the decimal mark ("12,50") is
-        // sent with a period, as validationProblem() accepted it.
+        // Money goes in the server's shape: thousands separators ("1,250.00") are taken out, as
+        // validationProblem() accepted it (4.49.0: "12,50" is refused there, TypedNumber).
         var sent = values
         for field in fields where field.type == "money" {
             if let raw = sent[field.key], let amount = checkedAmount(raw, maxWholeDigits: 8) { sent[field.key] = amount }
@@ -962,12 +962,16 @@ struct ATAIDraftResponse: Decodable {
     /// The provider stopped at its output limit, so the draft ends before it was finished
     /// (false when an older server does not say).
     let truncated: Bool
-    private enum CodingKeys: String, CodingKey { case text, truncated }
+    /// 4.49.0: the server's sentence when the draft still says he or she after one more try.
+    let warning: String?
+    private enum CodingKeys: String, CodingKey { case text, truncated, warning }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         text = try c.decode(String.self, forKey: .text)
         truncated = (try? c.decodeIfPresent(Bool.self, forKey: .truncated))
             ?? (try? c.decodeIfPresent(Int.self, forKey: .truncated)).map { $0 != 0 } ?? false
+        warning = ((try? c.decodeIfPresent(String.self, forKey: .warning)) ?? nil)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 struct ATAIDraftPanel: View {
@@ -983,6 +987,8 @@ struct ATAIDraftPanel: View {
     @State private var draftField = ""
     /// The draft stops before the end (the AI reached its output limit).
     @State private var draftIncomplete = false
+    /// 4.49.0: the server's warning about the draft's wording.
+    @State private var draftWarning: String?
     /// Each field's own text from before a draft was placed in it, kept until the sheet
     /// closes, so "Restore" always gives back the person's own text (not an earlier draft).
     @State private var previous: [String: String] = [:]
@@ -1015,6 +1021,10 @@ struct ATAIDraftPanel: View {
                     Label("The AI stopped before finishing. Check the end, or ask for a shorter draft.", systemImage: "exclamationmark.triangle")
                         .font(.callout.weight(.semibold))
                 }
+                // 4.49.0: the server's warning about the draft's wording (said once with "AI draft ready").
+                if let draftWarning {
+                    Label(draftWarning, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
+                }
                 LongTextBox(heading, text: $draft, minHeight: 140).accessibilityLabel(heading).accessibilityFocused($draftFocused)
                 Button("Use this draft for \(target)") {
                     // As on the website: the field's text is kept for Restore on the first draft,
@@ -1041,11 +1051,12 @@ struct ATAIDraftPanel: View {
         do {
             let result: ATAIDraftResponse = try await api.call("at_ai_draft", body: ["kind": kind, "field": selected, "values": context, "instruction": instruction, "id": recordId])
             draft = result.text; draftField = selected; draftIncomplete = result.truncated
+            draftWarning = result.warning
             // The draft appears below the button with no focus move: say so, then put
             // VoiceOver on it.
-            announce(result.truncated
+            announce((result.truncated
                      ? "AI draft ready, but it is incomplete: the AI stopped before finishing. Check the end, or ask for a shorter draft."
-                     : "AI draft ready. Review it before using it.")
+                     : "AI draft ready. Review it before using it.") + CaseworkNotes.added(result.warning))
             Task { try? await Task.sleep(nanoseconds: 900_000_000); draftFocused = true }
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }

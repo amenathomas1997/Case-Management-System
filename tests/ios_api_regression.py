@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.48.2"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "85"') == 3,
-             'the app, widget and Mac app are version 4.48.2 (85)')
+static_check(project_yml.count('MARKETING_VERSION: "4.49.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "86"') == 3,
+             'the app, widget and Mac app are version 4.49.0 (86)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -1604,7 +1604,7 @@ static_check(all(s in referrals_swift for s in ('Picker("Status", selection: $st
              and 'Text(heading).font(.headline)' in referrals_swift and '(\\(total ?? referrals.count))' not in referrals_swift
              and decodes(referrals_swift, 'ReferralRow', 'contactText', 'contactOverdue') and decodes(referrals_swift, 'ReferralsResponse', 'heading')
              and '.onValueChange(of: statusFilter)' in referrals_swift and '.pickerStyle(' not in referrals_swift
-             and reads_input(api_case('referrals'), 'who') and sends(api_case('referrals'), 'heading', 'limit')
+             and reads_input(api_case('referrals'), 'who') and sends(api_case('referrals'), 'heading') and 'api_449_paged($refTotal, ' in api_case('referrals')   # 4.49.0: total, limit, offset and more
              and 'contact_text' in api_case('referrals') + php('inc/referral_request.php')
              and 'referral_who_sql(' in api_case('referrals') and 'referral_who_sql(' in php('referrals.php'),
              'S19: Referrals has the website\'s Status (open first) and Show filters, quiet, says the new count once, and shows each referral\'s contact date')
@@ -1636,8 +1636,10 @@ static_check(all(s in new_cohort for s in ('label: "Cohort name (required)"', 'l
              and 'cohort_input(' in api_case('add_cohort') and 'cohort_input(' in php('programs.php')
              and '$acts = [' not in api_case('log_cohort_session'),
              'S21: a new cohort has the coordinator, dates and notes; a logged session is deleted after the website\'s question; cohorts are archived or reactivated and listed by Show')
-sessions_block = between(programs_swift, 'Section("Recent sessions") {', 'if let active = d.active {')
-static_check('.accessibilityElement(children: .combine)\n                            // 4.37.0 (S21): a visible button after the session\'s one stop.\n                            if s.canDelete {' in sessions_block,
+# 4.49.0: the heading counts the sessions shown once more are fetched, and the session's one stop
+# is where VoiceOver is put when "Show more sessions" adds a page.
+sessions_block = between(programs_swift, ': "Recent sessions") {', 'if let active = d.active {')
+static_check('.accessibilityElement(children: .combine)\n                            .accessibilityFocused($focusedSession, equals: s.id)\n                            // 4.37.0 (S21): a visible button after the session\'s one stop.\n                            if s.canDelete {' in sessions_block,
              'S21: each session\'s Delete button is its own stop after the session\'s one stop')
 
 # S22: instructor matching.
@@ -2245,6 +2247,8 @@ source = source.replace('UserDefaults.standard', 'testDefaults')
 # (the Foundation-only part of SessionUpdates.swift).
 _su_all = (root / 'ios/Sources/SessionUpdates.swift').read_text()
 source += '\n' + _su_all[_su_all.index('// MARK: - Models and rules (Foundation only)'):_su_all.index('// MARK: - Note form rows')]
+# 4.49.0: with the one comma rule those hours are read by (TypedNumber, CaseManagementApp.swift).
+source += '\n' + swift_decl((root / 'ios/Sources/CaseManagementApp.swift').read_text(), 'enum TypedNumber')
 prefix = r'''
 import Foundation
 import CryptoKit
@@ -2911,7 +2915,7 @@ static_check('try await RecordingStore.waitForProtectedData()' in transcribe_fn
 begin_fn = swift_func(rec_swift, 'func begin(_ newMeta: RecordingMeta, spokenNotice: Bool) throws {')
 prepare_fn = swift_func(rec_swift, 'private func prepareRecorder() {')
 static_check('.voiceChat' not in rec_swift and 'EchoCancelled' not in rec_swift and 'mode: .default' in begin_fn
-             and '.allowBluetoothHFP' in begin_fn and '.defaultToSpeaker' in begin_fn
+             and 'options: PhoneMicrophone.options' in begin_fn and '.allowBluetoothHFP' not in rec_swift and '.defaultToSpeaker' in rec_swift
              and 'UIAccessibility.announcementDidFinishNotification' in prepare_fn and 'announce("Recording started")' in prepare_fn
              and 'Task.sleep(nanoseconds: 3_000_000_000)' in prepare_fn and 'r.record()' not in prepare_fn
              and 'r.record()' in swift_func(rec_swift, 'private func beginRecording() {')
@@ -3320,8 +3324,9 @@ static_check('&& !lock.handedOver' in cmds441 and 'private var canSwitch: Bool {
              # 4.44.0: File › New (Command-N) is the ninth command that waits for an open sheet;
              # 4.45.0: the Actions menu's items (one with a shortcut, one without) are two more,
              # and its Voice Assistant command (from any screen) is the twelfth;
-             # Go > Administration (administrators only) is the thirteenth.
-             and cmds441.count('.disabled(!canSwitch') == 13 and cmds441.count('.disabled(!ready)') == 2,
+             # Go > Administration (administrators only) is the thirteenth;
+             # 4.49.0: Go > Reports, billing and more (website pages) is the fourteenth.
+             and cmds441.count('.disabled(!canSwitch') == 14 and cmds441.count('.disabled(!ready)') == 2,
              'L-H2/L-M1: no menu command while a client is signing; no section change while a sheet is open')
 static_check('if signedIn && unlocked { lockNow() }' in between(lock441, 'func endHandOver()', '\n    }\n')
              and 'return !lock.locked && !lock.handedOver && !macWindow.sheetOpen' in app441
@@ -3603,10 +3608,1486 @@ restart_fn = swift_func(cap442, 'private func tryMicrophone(round: Int, attempt:
 static_check('RecordingRules.microphoneRetryDelays' in restart_fn and 'if state == .recording { failed() }' in restart_fn
              and 'guard round == restartRound' in restart_fn and 'state = .stopped\n        restartRound += 1' in cap442,
              'Audit 10a: after a sound device change the microphone is tried for 10 seconds before the recording stops')
-static_check('kAudioHardwarePropertyDefaultInputDevice' in cap442 and 'if microphone.bluetooth, let name = microphone.name {' in ui442
-             and notes442.count('MacMicrophoneNotice()') == 2 and 'RecordingRules.limitInConsent + microphoneInConsent' in notes442
+static_check('kAudioHardwarePropertyDefaultInputDevice' in cap442 and 'if call ? microphone.callBluetooth : microphone.bluetooth, let name = microphone.name {' in ui442
+             and notes442.count('MacMicrophoneNotice(call: ') == 2 and 'MacMicrophoneNotice()' not in notes442 and 'RecordingRules.limitInConsent + microphoneInConsent' in notes442
              and 'AudioObjectSetPropertyData' not in between(cap442, '@MainActor final class MacMicrophone: ObservableObject {', '\n}\n') and cap442.count('AudioObjectSetPropertyData') == 2,
              'Audit 10b: the consent question names the Mac\'s microphone; a Bluetooth one is warned of; the Mac\'s sound settings are never changed')
+# 4.48.3 (2026-12-31: a call recorded with AirPods as microphone and output lost the call's sound).
+_engine4483 = swift_func(cap442, 'private func makeEngine() -> AVAudioEngine? {')
+_use4483 = swift_func(cap442, 'private static func use(_ device: AudioObjectID, for engine: AVAudioEngine) -> Bool {')
+_restart4483 = swift_func(cap442, 'private func microphoneRestarted(newEngine: Bool) -> Bool {')
+_mic4483 = between(cap442, '@MainActor final class MacMicrophone: ObservableObject {', '\n}\n')
+_tap4483 = between(cap442, 'final class MacTapCapture: @unchecked Sendable {', '\n/// A call recorded on the Mac')
+static_check(_engine4483.index('MacMicrophone.shared.callDevice') < _engine4483.index('Self.hasMicrophone(engine.inputNode)')
+             and 'if Self.use(device, for: engine) {' in _engine4483 and 'MacMicrophone.shared.refuseOwn()' in _engine4483
+             and 'inputDevice(of: engine) == device else { return false }' in _use4483 and 'abs(format.sampleRate - rate) < 1' in _use4483
+             and _use4483.index('if inputDevice(of: engine) != device {') < _use4483.index('AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice')
+             and 'var callDevice: AudioObjectID? { bluetooth && !ownRefused && builtInDevice != AudioObjectID(kAudioObjectUnknown) ? builtInDevice : nil }' in _mic4483
+             and 'announceQueued(RecordingRules.macOwnMicrophoneRefused(name))' in swift_func(cap442, 'private func startMicrophone() -> Bool {')
+             and 'MacMicrophone.shared.allowOwn()' in swift_func(cap442, 'func prepare() -> Bool {')
+             and 'var callBluetooth: Bool { bluetooth && callDevice == nil }' in _mic4483 and 'kAudioDeviceTransportTypeBuiltIn' in _mic4483
+             and 'micName = MacMicrophone.shared.callName' in cap442 and 'bluetooth: MacMicrophone.shared.callBluetooth' in cap442
+             and 'if recordingCall, mic.callDevice != nil, let own = mic.builtInName, let headset = mic.name {' in notes442
+             and 'RecordingRules.macMicrophoneInsteadLine(own, headset: headset)' in notes442
+             and '"Microphone: \\(builtIn). The Mac\'s own microphone is used so the sound in \\(headset) stays at full quality."' in rec442,
+             '4.48.3: a call on the Mac is recorded from the Mac\'s own microphone when the default one is a Bluetooth headset\'s (set on the engine before its format is read, checked, and said when it cannot be), the consent question says so, and only a Mac with no microphone of its own is still warned')
+static_check('if newEngine || (wanted == nil && ownMicrophone) {' in _restart4483 and 'guard Self.use(wanted, for: engine) else { return replaceEngine()' in _restart4483
+             and '!engineHasCallMicrophone(old), !replaceEngine() { return false }' in cap442
+             and 'return ownMicrophone && Self.inputDevice(of: engine) == wanted' in cap442
+             and 'MacMicrophoneNotice(call: recorder.startedAsCall)' in notes442,
+             '4.48.3: the Mac\'s own microphone is set again when the microphone restarts during a call or after a pause, and the warning under a call follows the call\'s microphone after "Carry on with the microphone only"')
+static_check('if heardDevice != output { watched.append((heardDevice, kAudioDevicePropertyNominalSampleRate)) }' in _tap4483
+             and 'Self.nominalRate(heardDevice) != startedHeardRate || (Self.tapFormat(tap)?.mSampleRate ?? 0) != startedOwnTapRate { rebuild() }' in _tap4483
+             and 'guard !stopped, AudioHardwareCreateAggregateDevice(' in _tap4483 and _tap4483.count('guard !stopped else { return false }') >= 2,
+             '4.48.3: the headset\'s own rate and the tap\'s are watched when the clock is the built-in output, and Stop is looked at between the calls that can wait')
+static_check('let output = Self.clockDevice()' in swift_func(_tap4483, 'private func startAggregate() -> Bool {')
+             and 'RecordingRules.isBluetooth(transport: transport) else { return output }' in _tap4483 and 'return builtInOutputDevice() ?? output' in _tap4483
+             and 'guard !stopped, AudioDeviceStart(device, proc) == noErr else { return false }' in _tap4483,
+             '4.48.3: the call\'s private sound device takes its clock from the Mac\'s built-in output when the default output is Bluetooth, and is not started once the recording stopped')
+_stop4483 = swift_func(_tap4483, 'func stop() {')
+_retry4483 = swift_func(_tap4483, 'func retryNow() {')
+static_check(_stop4483.index('stoppedFlag = true') < _stop4483.index('queue.async') and 'private var stopped: Bool { flags.lock(); defer { flags.unlock() }; return stoppedFlag }' in _tap4483
+             and _retry4483.index('retryRound += 1') < _retry4483.index('queue.async') and 'guard !stopped, latest else { return }' in _retry4483,
+             '4.48.3: Stop and the latest Try again are marked at once, so work queued behind a sound service that is not answering is skipped')
+_sug4483 = swift_func(notes442, 'private func suggestHoursForTrack(_ track: Int) async {')
+_kt4483 = (root / 'android/app/src/main/java/org/casemanagement/app/ui/ClientsScreen.kt').read_text()
+static_check('guard draftedRecording, track > 0, track != hoursTrackAsked, sessionId == nil,' in _sug4483
+             and 'api.call("session_hours_suggest", query: [' in _sug4483 and 'guard attachTrackId == track else { return }' in _sug4483
+             and 'guard hoursDraft == nil else { return }' in _sug4483 and len(re.findall(r'\bannounce\(', _sug4483)) == 3
+             and 'if attachTrackId == track { hoursTrackAsked = askedBefore }' in _sug4483 and 'announce(SessionUpdateRules.hoursNotSuggested)' in _sug4483
+             and '.onValueChange(of: attachTrackId) { track in' in notes442
+             and 'if updatesOffered, fromRecording, sessionId == nil, attachTrackId == 0, activeTracks.count == 1 {' in notes442
+             and 'draftedRecording = updatesOffered && fromRecording && sessionId == nil' in notes442
+             and 'defer { if autoTrack > 0, !draftApplied, attachTrackId == autoTrack { attachTrackId = 0; hoursTrackAsked = askedBefore } }' in notes442,
+             '4.48.3 iPhone and Mac: a recording\'s note drafted with no track takes the client\'s only active track (given back if no draft arrives), and a track chosen after the draft asks the server for the recording\'s hours')
+static_check('androidx.compose.runtime.LaunchedEffect(noteTrack) {' in _kt4483 and 'api.call("session_hours_suggest", mapOf("track_id" to track.toString()' in _kt4483
+             and 'if (!draftedRecording || track <= 0 || track == hoursTrackAsked || forSession || id == null) return@LaunchedEffect' in _kt4483
+             and 'if (hoursRows.isNotEmpty()) return@LaunchedEffect' in _kt4483 and 'notice = org.casemanagement.app.SessionUpdateRules.HOURS_NOT_SUGGESTED' in _kt4483
+             and 'val onlyTrack = (tracks.data ?: emptyList()).singleOrNull()' in _kt4483
+             and 'draftedRecording = mode == "new" && fromRecording != null && !forSession' in _kt4483
+             and 'if (autoTrack > 0 && !draftApplied && noteTrack == autoTrack) { noteTrack = 0; hoursTrackAsked = askedBefore }' in _kt4483,
+             '4.48.3 Android: the same: the only active track is taken, and a track chosen after the draft asks for the recording\'s hours')
+_app4483 = (ios442 / 'Sources' / 'CaseManagementApp.swift').read_text()
+_track4483 = (ios442 / 'Sources' / 'TrackDetailView.swift').read_text()
+_helpers4483 = (root / 'android/app/src/main/java/org/casemanagement/app/ui/V435Helpers.kt').read_text()
+static_check('"Hours logged: %.2f of %.2f authorized, %.2f remaining."' in _app4483 and '"Hours logged: %.2f. No authorization entered."' in _app4483
+             and 'Authorization usage' not in _app4483
+             and 'said += " " + ClientParity.hoursEntryPlace' in (ios442 / 'Sources' / 'LogHoursView.swift').read_text()
+             and 'static let hoursEntryPlace = "The entry is on the track\'s page, under Hours logged."' in (ios442 / 'Sources' / 'Parity445Clients.swift').read_text()
+             and 'const val HOURS_ENTRY_PLACE = "The entry is on the track\'s page, under Hours logged."' in _helpers4483
+             and '"Hours logged: ${hoursText(worked)} of ${hoursText(auth)} authorized"' in _kt4483 and '"Hours logged: ${hoursText(worked)}. No authorization entered."' in _kt4483,
+             '4.48.3: a track\'s row on the client\'s page says "Hours logged" in words on every app, and logging hours says where the entry is')
+static_check('if !workLogsLoaded && workLogsFailed {' in _track4483 and 'Text("The hours logged could not be loaded.")' in _track4483
+             and '.accessibilityLabel("Try again: load the hours logged")' in _track4483
+             and 'workLogsFailed = true' in swift_func(_track4483, 'private func loadWorkLogs() async {'),
+             '4.48.3 iPhone and Mac: hours that could not be loaded are said in the Hours logged section, with Try again (as Android)')
+static_check("'session_hours_suggest' => 'clients'" in api_php and 'session_update_hours_suggest($tcid, $tid,' in api_case('session_hours_suggest'),
+             '4.48.3: session_hours_suggest needs the clients permission and the track\'s client, and uses the generator\'s own rule')
+# 4.49.0 (the 2026-12-31 audit, section 2), iPhone and Mac.
+_s449 = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_note449 = between(_s449['ClientsView.swift'], 'struct AddNoteSheet: View {', '\n// MARK: - Parity helpers')
+_save449 = swift_func(_note449, 'private func saveDraft() {')
+_restore449 = swift_func(_note449, 'private func restoreDraft() {')
+static_check('if !updates.isEmpty { fields[SessionUpdateRules.draftField] = updates }' in _save449
+             and _save449.index('fields[SessionUpdateRules.draftField] = updates') < _save449.index('DraftStore.save(fields, key: draftKey, owner: api.userId)')
+             and 'SessionUpdateRules.restored(draft[SessionUpdateRules.draftField])' in _restore449
+             and 'let sameRecording = kept.recordingId != nil && attached?.id == kept.recordingId' in _restore449
+             and _restore449.index('hoursTrackAsked = kept.hoursTrackAsked') < _restore449.index('attachTrackId = kept.trackId')
+             and 'announceAfterDismiss("Your unsaved note for this client was restored." + alsoRestored)' in _restore449
+             and all('.onValueChange(of: %s) { _ in saveDraft() }' % v in _note449 for v in ('goalUpdates', 'genTasks', 'hoursDraft', 'hoursNote', 'attachTrackId'))
+             and 'if editNote == nil { DraftStore.clear(key: draftKey, owner: api.userId) }' in _note449,
+             '4.49.0 (audit 6): the reviewed goal progress, follow-up tasks and suggested hours are kept in the note\'s own draft file (the same 14 days and protection), put back with it, said, and removed with it')
+_hours449 = _s449['LogHoursView.swift']
+static_check('@State private var hoursText = ""' in _hours449 and 'hoursText = "1"' not in _hours449
+             and 'showFormError("Enter the hours worked, or write a session note to save the note on its own.", in: &error, field: "Hours")' in _hours449
+             and _hours449.count('hoursText = ""      // 4.49.0') == 2,
+             '4.49.0 (audit 7): Log hours opens with the hours blank, starts blank again after an entry, and blank hours with no note are refused on the Hours field')
+_move449 = swift_decl(_s449['ScheduleView.swift'], 'struct MoveSessionSheet: View')
+static_check('let s = APIDate.parseDateTimeCentral(session.startAt) ?? Date()' in _move449
+             and 'let e = APIDate.parseDateTimeCentral(session.endAt) ?? s.addingTimeInterval(3600)' in _move449
+             and '"start_at": APIDate.dayCentral(start) + " " + APIDate.timeCentral(start)' in _move449 and 'DateFormatter()' not in _move449
+             and '"date": APIDate.dayCentral(date),\n                "time": APIDate.timeCentral(date),' in _s449['ScheduleView.swift'],
+             '4.49.0 (audit 8): Move session reads and sends the time in the site\'s zone, exactly as Schedule a session does')
+static_check('@State private var date = APIDate.todayCentral' in _hours449
+             and 'static var todayCentral: Date { parseDay(dayCentral(Date())) ?? Date() }' in _s449['CaseManagementApp.swift']
+             and 'day <= APIDate.dayCentral(Date()) {\n            date = saved' in _hours449,
+             '4.49.0 (audit 10): Log hours starts on today in the site\'s time zone, and a restored entry is checked against that day')
+_edit449 = _s449['ClientEditSheet.swift']
+_zones449 = re.findall(r"'((?:America|Pacific)/[A-Za-z_]+)' => '([^']+)'", between(php('inc/agencies.php'), 'const US_TIME_ZONES = [', '];'))
+static_check(len(_zones449) == 10 and all('("%s", "%s"),' % z in between(_edit449, 'let usTimeZones: [(id: String, name: String)] = [', '\n]\n') for z in _zones449)
+             and between(_edit449, 'let usTimeZones: [(id: String, name: String)] = [', '\n]\n').count('("') == 10
+             and 'let usTimeZoneNone = "The state\'s usual zone, or the office\'s"' in _edit449
+             and "kv_options(US_TIME_ZONES, html_entity_decode($v('time_zone'), ENT_QUOTES), 'The state\\'s usual zone, or the office\\'s')" in php('client_edit.php')
+             and 'Picker("Time zone for the client\'s emails and portal", selection: $clientZone) {' in _edit449
+             and '<label for="time_zone">Time zone for the client\'s emails and portal</label>' in php('client_edit.php')
+             and 'if clientZone != (base?.timeZone ?? "") { body["time_zone"] = clientZone }' in _edit449
+             and 'if usState.isEmpty && clientZone != (base?.timeZone ?? "") {' in _edit449
+             and 'take(&clientZone, old.timeZone ?? "", now.timeZone ?? "")' in _edit449
+             and "array_key_exists('time_zone', $input) ? us_zone(" in api_case('save_client'),
+             '4.49.0 (audit 11): the client\'s time zone is set in the client form with the website\'s own name and choices, a plain picker, sent only when changed and with the state')
+_rec449 = _s449['SessionRecording.swift']
+_begin449 = swift_func(_rec449, 'func begin(_ newMeta: RecordingMeta, spokenNotice: Bool) throws {')
+_route449 = swift_func(_rec449, 'private func routeChanged() {')
+static_check('static let options: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker]' in _rec449
+             and 'try session.setCategory(.playAndRecord, mode: .default, options: PhoneMicrophone.options)' in _begin449
+             and 'allowBluetoothHFP' not in _rec449 and '[.allowBluetooth,' not in _rec449 and 'duckOthers' not in _rec449 and '.voiceChat' not in _rec449
+             and 'microphoneUID = PhoneMicrophone.input(session)?.uid' in _begin449
+             and 'center.addObserver(forName: AVAudioSession.routeChangeNotification' in _rec449
+             and 'guard now.uid != microphoneUID else { return }' in _route449
+             and len(re.findall(r'\bannounce(?:Queued)?\(', _route449)) == 1
+             and 'announceQueued(RecordingRules.microphoneChangedMessage(now.name, bluetooth: false))' in _route449
+             and '"Microphone: \\(own). The iPhone\'s own microphone is used so the sound in \\(headset) stays at full quality."' in _rec449
+             and 'defer { try? session.setCategory(before.0, mode: before.1, options: before.2) }' in swift_func(_rec449, 'static func consentLine() -> String {')
+             and 'phoneMicrophoneLine = PhoneMicrophone.consentLine()' in swift_func(_note449, 'private func prepareToRecord() async {')
+             and 'return phoneMicrophoneLine.isEmpty ? "" : " " + phoneMicrophoneLine' in _note449,
+             '4.49.0 (audit 12, 19): the iPhone records with its own microphone, never a Bluetooth headset\'s hands-free one (sound still plays to the headset), with no voice processing and nothing ducked; the consent question names the microphone and a change while recording is said once')
+_comma449 = [n for n, t in _s449.items() if 'replacingOccurrences(of: ",", with: ".")' in t]
+static_check(_comma449 == [] and 'static let commaSentence = "Use a period for decimals, for example 12.50."' in _s449['CaseManagementApp.swift']
+             and 'guard let text = TypedNumber.plain(raw) else { return nil }' in swift_decl(_s449['CaseManagementApp.swift'], 'func checkedAmount(')
+             and _hours449.count('TypedNumber.commaProblem(') == 2 and 'guard let text = TypedNumber.plain(raw), text.range(of:' in _hours449
+             and _s449['ScheduleView.swift'].count('TypedNumber.commaProblem(') == 4 and _s449['TrackDetailView.swift'].count('TypedNumber.commaProblem(') == 5
+             and _s449['ContractsView.swift'].count('TypedNumber.commaProblem(moneyInput(amount)') == 3
+             and 'TypedNumber.commaProblem(moneyInput(cost), field: "Estimated cost")' in _s449['BookingsView.swift']
+             and 'TypedNumber.commaProblem(moneyInput(value), field: what)' in _edit449
+             and 'period or comma' not in ''.join(_s449.values()),
+             '4.49.0 (audit 25): no number box reads a comma as the decimal mark any more; a comma that is not a thousands separator is refused in one sentence on its field (%s)' % _comma449)
+_acct449 = _s449['AccountView.swift']
+_kt449 = (root / 'android/app/src/main/java/org/casemanagement/app/Parsing.kt').read_text()
+static_check('if let limits = api.sessionLimits {' in _acct449 and 'Text("Staying signed in")' in _acct449
+             and 'Text(limits.words(admin: api.showsAdministration))' in _acct449
+             and between(_acct449, 'if let limits = api.sessionLimits {', '.accessibilityElement(children: .combine)').count('Text(') == 2
+             and 'sessionLimits = me.sessionLimits.flatMap { $0.known ? $0 : nil }' in _s449['API.swift']
+             and 'sessionLimits = nil' in _s449['API.swift'] and "'session_limits' => ['app_idle_minutes' =>" in api_php
+             and all(s in _s449['API.swift'] and s in _kt449 for s in (
+                 '"After that you sign in again; your open screens, what you typed and anything waiting to send are kept."',
+                 ' at most."', '"This app stays signed in until it has not been used for ', '"A sign-in code works for ', '"The website signs you out after ',
+                 '"Confirming it is you for an administration change lasts ')),
+             '4.49.0 (audit 27): My account on the iPhone and the Mac has the Android app\'s "Staying signed in" row, one stop, in the same sentences, from me.session_limits')
+_su449 = _s449['SessionUpdates.swift']
+_run449 = 'import Foundation\n' + '\n'.join([
+    swift_decl(_s449['CaseManagementApp.swift'], 'enum TypedNumber'), swift_decl(_s449['CaseManagementApp.swift'], 'func checkedAmount('),
+    swift_decl(_s449['CaseManagementApp.swift'], 'func amountFormatMessage('), swift_decl(_s449['API.swift'], 'struct SessionLimits:'),
+    _su449[_su449.index('// MARK: - Models and rules (Foundation only)'):_su449.index('// MARK: - Note form rows')],
+]) + r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+check(TypedNumber.plain("1,000") == "1000" && TypedNumber.plain("1,000.50") == "1000.50" && TypedNumber.plain("1,234,567") == "1234567"
+      && TypedNumber.plain(" 12.5 ") == "12.5" && TypedNumber.plain("") == "" && TypedNumber.plain("abc") == "abc"
+      && ["12,50", "1,5", "1,00", "1,0000", ",5", "1,000,5", "1.000,50", "1,2,3", "1000,000", "1,000,"].allSatisfy { TypedNumber.plain($0) == nil },
+      "a comma is a thousands separator only, between groups of exactly three digits; any other comma is refused")
+check(checkedAmount("1,000", maxWholeDigits: 4) == "1000" && checkedAmount("1,250.5") == "1250.5" && checkedAmount("12.50") == "12.50" && checkedAmount("") == ""
+      && checkedAmount("12,50") == nil && checkedAmount("1,5") == nil && checkedAmount("12345", maxWholeDigits: 4) == nil
+      && amountFormatMessage("Cost", typed: "12,50") == "Cost: Use a period for decimals, for example 12.50."
+      && amountFormatMessage("Cost", typed: "abc").hasPrefix("Cost: enter the amount in digits") && !amountFormatMessage("Cost", typed: "abc").contains("comma")
+      && TypedNumber.commaProblem("1,5", field: "Hours") == "Hours: Use a period for decimals, for example 12.50." && TypedNumber.commaProblem("1,000", field: "Miles") == nil,
+      "money and miles: 1,000 is 1000 and 12,50 is refused with the one sentence, named with its field")
+check(SessionUpdateRules.hours("1,5") == nil && SessionUpdateRules.hours("1.5") == 1.5
+      && SessionUpdateRules.problem(goals: [], hours: SessionHoursDraft(hoursText: "1,5", description: "x", date: ""))?.message == "Hours worked: Use a period for decimals, for example 12.50."
+      && SessionUpdateRules.problem(goals: [], hours: SessionHoursDraft(hoursText: "1,5", description: "x", date: ""))?.field == "Hours worked",
+      "a note's suggested hours follow the same rule")
+let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+let limits = try! decoder.decode(SessionLimits.self, from: Data(#"{"app_idle_minutes":43200,"app_max_minutes":129600,"website_idle_minutes":30,"sign_in_code_minutes":10,"admin_proof_minutes":10}"#.utf8))
+let none = try! decoder.decode(SessionLimits.self, from: Data("{}".utf8))
+let staff = "This app stays signed in until it has not been used for 30 days, and for 90 days at most. After that you sign in again; your open screens, what you typed and anything waiting to send are kept. The website signs you out after 30 minutes without use. A sign-in code works for 10 minutes."
+check(limits.known && !none.known && limits.words(admin: false) == staff
+      && limits.words(admin: true) == staff + " Confirming it is you for an administration change lasts 10 minutes."
+      && SessionLimits.minutesWords(1440) == "1 day" && SessionLimits.minutesWords(60) == "1 hour" && SessionLimits.minutesWords(720) == "12 hours"
+      && SessionLimits.minutesWords(90) == "90 minutes" && SessionLimits.minutesWords(1) == "1 minute",
+      "how long a sign-in lasts is said in the Android app's sentences; a server that does not say gets no row")
+let wire = JSONDecoder(); wire.keyDecodingStrategy = .convertFromSnakeCase
+struct Drafts: Decodable { let goalUpdates: [GenGoalUpdate]; let tasks: [GenTask] }
+let drafts = try! wire.decode(Drafts.self, from: Data(#"{"goal_updates":[{"goal_id":7,"goal":"Read a web page by headings","track":"Screen reader training","current_status":"In Progress","current_pct":40,"status":"In Progress","progress_pct":60,"note":"Found every heading."}],"tasks":[{"title":"Send the keystroke sheet","due":"2026-12-18"}]}"#.utf8))
+var goals = drafts.goalUpdates; goals[0].pctText = "65"; goals[0].status = "Achieved"; goals[0].note = "Reviewed."
+var tasks = drafts.tasks; tasks[0].include = false
+let hoursKept = SessionHoursDraft(include: false, hoursText: "1.25", description: "Practised headings.", date: "2026-12-10")
+let text = SessionUpdateRules.kept(goals: goals, tasks: tasks, hours: hoursKept, hoursNote: nil, trackId: 3, hoursTrackAsked: 3, draftedRecording: true, recordingId: "rec-1")
+let back = SessionUpdateRules.restored(text)
+check(back?.goalUpdates.first?.goalId == 7 && back?.goalUpdates.first?.pctText == "65" && back?.goalUpdates.first?.status == "Achieved" && back?.goalUpdates.first?.note == "Reviewed."
+      && back?.goalUpdates.first?.currentPct == 40 && back?.goalUpdates.first?.currentStatus == "In Progress" && back?.goalUpdates.first?.include == true
+      && back?.genTasks.first?.title == "Send the keystroke sheet" && back?.genTasks.first?.due == "2026-12-18" && back?.genTasks.first?.include == false
+      && back?.hoursDraft == hoursKept && back?.trackId == 3 && back?.hoursTrackAsked == 3 && back?.draftedRecording == true && back?.recordingId == "rec-1"
+      && SessionUpdateRules.signature(goals: back!.goalUpdates, tasks: back!.genTasks, hours: back!.hoursDraft) == SessionUpdateRules.signature(goals: goals, tasks: tasks, hours: hoursKept),
+      "the reviewed goal progress, tasks and hours come back from a note's draft as they were left, switched-off rows too")
+check(SessionUpdateRules.kept(goals: [], tasks: [], hours: nil, hoursNote: " ", trackId: 3, hoursTrackAsked: 0, draftedRecording: false, recordingId: nil) == ""
+      && SessionUpdateRules.restored(SessionUpdateRules.kept(goals: [], tasks: [], hours: nil, hoursNote: "Hours are already logged.", trackId: 0, hoursTrackAsked: 0, draftedRecording: true, recordingId: "r"))?.hoursNote == "Hours are already logged."
+      && SessionUpdateRules.restored(nil) == nil && SessionUpdateRules.restored("") == nil && SessionUpdateRules.restored("not json") == nil
+      && SessionUpdateRules.restoredWords(goals: 2, tasks: 1, hours: true) == " Also restored: goal progress, follow-up tasks and suggested hours."
+      && SessionUpdateRules.restoredWords(goals: 1, tasks: 0, hours: true) == " Also restored: goal progress and suggested hours."
+      && SessionUpdateRules.restoredWords(goals: 0, tasks: 3, hours: false) == " Also restored: follow-up tasks." && SessionUpdateRules.restoredWords(goals: 0, tasks: 0, hours: false) == "",
+      "nothing drafted keeps nothing; an unreadable draft restores nothing; what came back with the note is named")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-449-') as _tmp449:
+    (Path(_tmp449) / 'main.swift').write_text(_run449)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_tmp449) / 'm'), str(Path(_tmp449) / 'main.swift'), '-o', str(Path(_tmp449) / 't')], check=True)
+    _ran449 = subprocess.run([str(Path(_tmp449) / 't')], capture_output=True, text=True)
+    print(_ran449.stdout, end='')
+    static_check(_ran449.returncode == 0 and _ran449.stdout.count('PASS: ') == 6,
+                 '4.49.0: the comma rule, the sign-in sentences and the drafts kept with a note, run as the app runs them')
+# 4.49.0: website pages in the iPhone and Mac apps (inc/api_pages.php), the label scanner, and the batch 1 follow-ups.
+_pg = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_pgmac = (root / 'ios/Mac/MacApp.swift').read_text()
+_pgmodel, _pgapi, _pgviews, _pgweb = _pg['AdminModel.swift'], _pg['AdminAPI.swift'], _pg['AdminViews.swift'], _pg['WebsitePages.swift']
+_pgsender = swift_func(_pgapi, 'func admin(_ action: String')
+static_check('static let actions: Set<String> = ["pages", "page_read", "page_save"]' in _pgmodel
+             and 'let isPage = PageRules.actions.contains(action)' in _pgsender and 'guard action.hasPrefix("admin_") || isPage, var parts' in _pgsender
+             and '(data, response, file) = try await API.pageAnswer(for: request)' in _pgsender and _pgsender.count('API.pageAnswer(for: request)') == 1
+             and _pgsender.count('file?.discard()') == 2
+             and _pgsender.index('if let file {') < _pgsender.index('JSONSerialization.jsonObject(with: data)')
+             and 'message: file.problem, fileLost: true)' in _pgsender
+             and sum(t.count('"page_read"') for n, t in _pg.items() if n != 'AdminModel.swift') == 3
+             and sum(t.count('"page_save"') for n, t in _pg.items() if n != 'AdminModel.swift') == 1
+             and sum(t.count('api.admin("pages")') for t in _pg.values()) == 1
+             and not [n for n, t in _pg.items() if n not in ('AdminAPI.swift', 'WebsitePages.swift') and 'pageAnswer(' in t],
+             '4.49.0 pages: pages, page_read and page_save go through the one administration sender (sent once, never queued, never kept, the proof id in its one header), and a file answer is taken before anything is read as JSON')
+_pganswer = swift_func(_pgweb, 'nonisolated static func pageAnswer(for request: URLRequest)')
+static_check('try await API.session.bytes(for: request)' in _pganswer
+             and _pganswer.index('PageRules.isFile(status:') < _pganswer.index('for try await byte in bytes')
+             and 'PreviewStore.directory.appendingPathComponent(UUID().uuidString, isDirectory: true)' in _pganswer
+             and 'FileProtectionType.completeUnlessOpen' in _pganswer and '[.protectionKey: FileProtectionType.complete]' in _pganswer
+             and _pganswer.count('try? FileManager.default.removeItem(at: folder)') == 2
+             and 'problem: cut ? PageRules.fileCutShort : PageRules.fileNotKept' in _pganswer
+             and 'UserDefaults' not in _pgweb and 'OfflineCache' not in _pgweb and 'DraftStore' not in _pgweb and 'callCached' not in _pgweb and 'enqueue(' not in _pgweb
+             and 'print(' not in _pgweb and 'NSLog' not in _pgweb and '.accessibilityHint(' not in _pgweb,
+             '4.49.0 pages: a file is decided by its headers, written as it arrives to the protected temporary folder documents are opened from, removed when it cannot be kept, and nothing else of a page is written anywhere')
+_pgoffer = swift_func(_pgweb, 'func offer(_ file: AdminFileAnswer) {')
+_pgcore = swift_decl(_pgweb, 'private struct WebsitePagesCore: ViewModifier')
+static_check('previewURL = file.url' in _pgoffer and _pgoffer.count('A11y.announce(said, queued: true)') == 1 and 'let said = PageRules.downloaded(file.name)' in _pgoffer
+             and 'static func downloaded(_ name: String) -> String { "Downloaded \\(name)." }' in _pgmodel
+             and '.quickLookPreview($pages.previewURL)' in _pgcore and 'if url == nil { pages.removePreview() }' in _pgcore
+             and 'try? FileManager.default.removeItem(at: folder)' in swift_func(_pgweb, 'func removePreview() {')
+             and 'if nowLocked { PageHandOff.drop() }' in _pgweb
+             and 'AdminRouteScreen(route: route).environment(\\.adminViaPages, true)' in _pgcore,
+             '4.49.0 pages: a file is offered as a downloaded document is (the system preview), said once as "Downloaded NAME.", and removed when the preview closes; a page read for a screen is dropped when the app locks')
+_pgsection = swift_decl(_pgviews, '@MainActor final class AdminSectionModel: ObservableObject')
+_pgload = swift_func(_pgsection, 'func load(_ api: API, keepNotice: Bool = false')
+_pgsend = swift_func(_pgsection, 'private func send(_ p: AdminPendingSave, _ body: [String: Any], api: API) {')
+_pgpress = swift_func(_pgsection, 'func press(')
+static_check('if let id = handOff, let held = PageHandOff.take(id) {' in _pgload
+             and 'answer = await api.admin("admin_section", body: AdminRules.readBody(section: section, query: query))' in _pgload
+             and 'answer = await api.admin("page_read", body: PageRules.readBody(page: section, query: query, part: part), wait: PageRules.wait)' in _pgload
+             and 'if let was { (section, query) = (was.section, was.query) }' in _pgload
+             and 'if family == .page, AdminJSON.bool(answer.reply, "website_only") {' in _pgload
+             and '? await api.admin("admin_save", body: body, wait: AdminRules.saveWait(section: form.section))' in _pgsend
+             and ': await api.admin("page_save", body: PageRules.saveBody(body, asAdmin: form.drawnAsAdmin), wait: PageRules.wait)' in _pgsend
+             and 'let toAdmin = family == .admin || form.toAdmin' in _pgsend
+             and _pgsend.index('if answer.file != nil || answer.fileLost {') < _pgsend.index('await ended(AdminRules.outcome(')
+             and 'Task { await load(api, afterFilter: true, fileRevertsTo: was) }' in _pgpress
+             and 'if family == .page, form.toAdmin, !form.section.isEmpty {' in _pgpress
+             and 'notice = message.isEmpty ? nil : message' in _pgsection and 'landOnTop: message.isEmpty' in _pgsection
+             and 'if next.toAdmin { family = .admin }' in _pgsection
+             and 'let said = (r["message"] as? String) == "" ? "" : (AdminJSON.str(r, "message") ?? "Done.")' in _pgmodel
+             and 'case .page(let id, let query, let anchor, let part, let handOff):\n            AdminSectionView(section: id, query: query, anchor: anchor, family: .page, part: part, handOff: handOff)' in _pgviews
+             and _pgviews.count('struct AdminSectionView: View') == 1 and 'struct AdminSectionView' not in _pgweb and 'AdminFieldView' not in _pgweb,
+             '4.49.0 pages: the one administration screen draws a website page too (not a copy): read with page_read or from the answer already read for it, saved with page_save and its as_admin, a GET form read in place, a file never replacing the page, an empty message said as nothing, and next followed')
+_pgfollow = swift_func(_pgsection, 'func follow(page id: String')
+_pglink = swift_func(_pgviews, '@ViewBuilder private func pageLinkRow(_ link: AdminLink, line: String) -> some View {')
+static_check('api.admin("page_read", body: PageRules.readBody(page: id, query: query), wait: PageRules.wait)' in _pgfollow
+             and 'pages?.push(.page(id: id, query: query, anchor: anchor, part: nil, handOff: PageHandOff.keep(answer)))' in _pgfollow
+             and 'if locked { fail(nil, PageRules.lockedMeanwhile) }' in _pgfollow and 'took(file)' in _pgfollow
+             and 'switch PageRules.target(link, mayOpenRecords: api.can("clients")) {' in _pglink
+             and 'AdminOpenLink(route: .section(id: section, query: query, anchor: anchor))' in _pglink
+             and 'AdminOpenLink(route: .client(id))' in _pglink and 'AdminOpenLink(route: .track(id))' in _pglink
+             and 'model.open(workflowURL(PageRules.trackPath(id))?.absoluteString, with: openURL)' in _pglink
+             and 'if model.family == .page { pageLinkRow(link, line: line.id) } else { linkRow(link) }' in _pgviews
+             and 'case .client(let id):\n            ClientDetailView(clientId: id)' in _pgviews
+             and 'case .track(let id):\n            WebsiteTrackScreen(trackId: id)' in _pgviews
+             and 'if viaPages { OpenButton(value: WebsiteRoute(route: route)) { label() } } else { OpenButton(value: route) { label() } }' in _pgviews
+             and 'content.navigationDestination(for: WebsiteRoute.self) { value in\n                AdminRouteScreen(route: value.route)' in _pg['MacNavigation.swift'],
+             '4.49.0 pages: a link to another page is asked for once and pushed with its answer (a file is offered in place), an administration link opens the administration screen, and client and track links open the app\'s own screens; on the Mac every stack can open them')
+_pgview = swift_decl(_pgviews, 'struct AdminSectionView: View')
+static_check('static let confirmParts = "Confirm it is you to see the administrator parts of this page"' in _pgmodel
+             and _pgview.count('PageRules.confirmParts') == 1 and 'if model.offersAdminParts {\n                    Button { model.askProofForParts() } label: {' in _pgview
+             and 'var offersAdminParts: Bool { family == .page && page?.adminParts == true }' in _pgsection
+             and 'proofRequest = AdminProofRequest(why: PageRules.partsWhy(proof: proof, device: Platform.deviceWord), proof: proof, startAtCode: waiting)' in _pgsection
+             and 'if partsProof {\n                partsProof = false\n                pending = nil\n                Task { await readWithParts(api) }\n                return' in _pgsection
+             and 'if page?.asAdmin == true {\n            notice = PageRules.partsShown' in _pgsection
+             and 'toAdmin: AdminJSON.str(o, "family") == "admin", drawnAsAdmin: asAdmin)' in _pgmodel
+             and '.websitePages(pages)' in _pgview and 'model.pages = pages' in _pgview,
+             '4.49.0 pages: an administrator who has not just confirmed it is them gets the one button "Confirm it is you to see the administrator parts of this page", which runs the proof and reads the page again; a form drawn with those powers says so when it is sent')
+_pglist = swift_decl(_pgweb, 'struct WebsitePagesView: View')
+_pgdash = _pg['DashboardView.swift']
+static_check('OpeningList(WebsiteRoute.self) {' in _pglist and 'PageRules.groups(pages)' in _pglist and 'if pages.isEmpty { Text(PageRules.noPages) }' in _pglist
+             and 'HeadedSection(' in _pglist and 'if !page.summary.isEmpty { Text(page.summary).font(.callout) }' in _pglist
+             and '.navigationTitle(PageRules.menuTitle)' in _pglist and 'await api.admin("pages")' in _pglist
+             and 'static let menuTitle = "Reports, billing and more"' in _pgmodel and 'static let menuHint = "Website pages in the app"' in _pgmodel
+             and 'static let noPages = "No more pages are available to your account."' in _pgmodel
+             and 'static let groupOrder = ["Billing", "Reports", "Libraries", "Equipment", "Scheduling", "People", "Administration"]' in _pgmodel
+             and 'if api.serverAtLeast(4, 49) {\n                        MoreToolLink(title: PageRules.menuTitle, subtitle: PageRules.menuHint, systemImage: "doc.richtext") { WebsitePagesView() }.onMac("websitePages")' in _pgdash
+             and _pgdash.index('WebsitePagesView()') < _pgdash.index('AdminHomeView()')
+             and 'case .websitePages: return api.serverAtLeast(4, 49)' in _pgmac and 'case .websitePages: WebsitePagesView()' in _pgmac
+             and 'if api.serverAtLeast(4, 49) { sectionRow(PageRules.menuTitle, "doc.richtext", .websitePages, hint: PageRules.menuHint) }' in _pgmac
+             and 'Button(PageRules.menuTitle) { MacActions.shared.request(.section(.websitePages)) }.disabled(!canSwitch)' in _pgmac
+             and '.aiTools, .websitePages, .search, .account, .administration]' in _pgmac,
+             '4.49.0 pages: "Reports, billing and more" (Website pages in the app) is offered to everyone on a 4.49 server, on the iPhone\'s More list and in the Mac\'s sidebar and Go menu, and lists the pages under the server\'s groups')
+_pgclient = swift_decl(_pg['ClientsView.swift'], 'struct ClientDetailView: View')
+_pginv = swift_decl(_pg['InvoicesView.swift'], 'struct InvoicesView: View')
+_pgequip = swift_decl(_pg['EquipmentView.swift'], 'struct EquipmentView: View')
+_pgtrack, _pgeval = _pg['TrackDetailView.swift'], _pg['EvalReportView.swift']
+static_check('func offersPage(_ permission: String?) -> Bool {\n        serverAtLeast(4, 49) && (permission.map { can($0) } ?? true)' in _pgweb
+             and 'if offlineSince == nil && api.offersPage("clients") {' in _pgclient
+             and 'WebsitePageLink(title: "Download the client\'s file (ZIP)", systemImage: "arrow.down.doc",\n                                        page: "client_export", query: ["id": String(clientId)])' in _pgclient
+             and 'if api.showsAdministration {\n                            WebsitePageLink(title: "Administrator steps for this record (legal hold, purge)", systemImage: "lock.doc",\n                                            page: "client", query: ["id": String(clientId)], part: "records-h")' in _pgclient
+             and 'if api.offersPage("billing") {\n                Section {\n                    // One invoice was asked for: the page opens on that invoice, as invoices.php?id= does.\n                    WebsitePageLink(title: "Payments, write-off, void and memo (Invoices page)", systemImage: "doc.plaintext", page: "invoices",' in _pginv
+             and 'WebsitePageLink(title: "Download the invoice", systemImage: "arrow.down.doc", page: "invoice_pdf",\n                        query: ["invoice": String(inv.id)], spoken: "Download the invoice \\(inv.invoiceNumber)")' in _pginv
+             and _pginv.count('if api.offersPage("billing") { invoiceDownload(inv) }') == 2
+             and 'if api.offersPage("reports") {\n                        WebsitePageLink(title: "Training progress report", systemImage: "doc.text", page: "report",\n                                        query: ["track": String(track.id)])' in _pgtrack
+             and 'if api.offersPage("reports") {\n                        Section {\n                            WebsitePageLink(title: "Download or email the evaluation report", systemImage: "arrow.down.doc",\n                                            page: "eval_report", query: ["assessment": String(assessmentId)])' in _pgeval
+             and 'if api.offersPage("equipment") {' in _pgequip
+             and 'WebsitePageLink(title: "Import equipment", systemImage: "square.and.arrow.down", page: "equipment_import")' in _pgequip
+             and 'WebsitePageLink(title: "QR labels", systemImage: "qrcode", page: "equipment_labels")' in _pgequip
+             and 'WebsitePageLink(title: "Equipment page (loan from a scanned label, correct a last service date)",\n                                        systemImage: "shippingbox", page: "equipment")' in _pgequip
+             and all(t.count('.websitePages()') == 1 for t in (_pgclient, _pginv, _pgeval, _pgtrack)) and _pgequip.count('.websitePages(pages, steps: true)') == 1
+             and "'client_export' =>" in php('inc/api_pages.php') and "'invoice_pdf' =>" in php('inc/api_pages.php') and "'eval_report' =>" in php('inc/api_pages.php')
+             and "'equipment_import' =>" in php('inc/api_pages.php') and "'equipment_labels' =>" in php('inc/api_pages.php'),
+             '4.49.0 pages: the app\'s own screens offer their website pages, each with the page\'s permission on a 4.49 server: the client\'s file and administrator steps, the Invoices page and an invoice\'s file, the progress report, the evaluation report and the three equipment pages')
+_pgscanner = _pgweb[_pgweb.index('// MARK: - The equipment label scanner (iPhone)'):]
+_pgscansheet = swift_decl(_pgscanner, 'struct EquipmentLabelScanner: View')
+static_check(_pgscanner.startswith('// MARK: - The equipment label scanner (iPhone)\n\n#if os(iOS)\nimport VisionKit') and _pgscanner.rstrip().endswith('#endif')
+             and 'DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])]' in _pgscanner
+             and 'guard DataScannerViewController.isSupported else { return PageRules.scanNotSupported }' in _pgscanner
+             and 'if !(await AVCaptureDevice.requestAccess(for: .video)) { return PageRules.scanNoCamera }' in _pgscanner
+             and 'if let id = PageRules.scanId(code) {' in _pgscansheet and 'openURL' not in _pgscanner and 'URLSession' not in _pgscanner
+             and '.navigationTitle(PageRules.scanTitle)' in _pgscansheet
+             and 'ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }' in _pgscansheet
+             and 'guard code != lastRefused else { return }' in _pgscansheet
+             and 'pages.open(page: "equipment", query: ["scan": String(id)], part: nil, key: key, title: PageRules.scanTitle, api: api)' in _pgscanner
+             and '#if os(iOS)\n                        ScanEquipmentLabelRow { scanning = true }\n                        #endif' in _pgequip
+             and _pgequip.count('announceAfterDismiss(PageRules.scanRead)') == 1 and 'EquipmentLabelScanner { id in readLabel = id }' in _pgequip
+             and 'ScanEquipmentLabelRow.open(item: id, with: pages, api: api)' in _pgequip
+             and 'static let scanButton = "Scan an equipment label"' in _pgmodel and 'static let scanRead = "Label read: opening the item."' in _pgmodel
+             and 'WebsitePageLink(title: PageRules.equipmentPageInstead, systemImage: "shippingbox", page: "equipment")' in _pgscanner
+             and 'The camera reads equipment labels.' in (root / 'ios/project.yml').read_text() and 'The camera reads equipment labels.' in (root / 'ios/Info.plist').read_text()
+             and 'NSCameraUsageDescription' not in (root / 'ios/Mac/Info.plist').read_text(),
+             '4.49.0 scanner: on the iPhone only, "Scan an equipment label" reads a QR code with the camera, takes nothing from it but the item number of an equipment label, never opens its address, says once that the label was read, and says in words when the camera cannot be used, offering the Equipment page')
+_pgrec = _pg['SessionRecording.swift']
+static_check('sentenceStart + "Now recording from [^.!?\\\\n]{1,60}[.!?]"' in _pgrec and 'sentenceStart + "The microphone is [^.!?\\\\n]{1,60},? a Bluetooth device[.!?]"' in _pgrec
+             and 'private static let sentenceStart = "(?:^|(?<=[.!?]\\\\s{1,3})|(?<=\\\\n))"' in _pgrec
+             and 'for pattern in ownPatterns { t = t.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive]) }' in swift_func(_pgrec, 'static func removingOwnPhrases(_ text: String) -> String {')
+             and 'noMicrophoneSound,\n' in _pgrec and '                             microphoneBack,\n' in _pgrec
+             and 'guard let a = APIDate.parseDateTimeCentral(session.startAt), let b = APIDate.parseDateTimeCentral(session.endAt), b > a else { return 0 }' in swift_decl(_pg['ScheduleView.swift'], 'struct CompleteSessionSheet: View'),
+             '4.49.0: what the app says about the microphone while recording is taken out of the transcript, device name and all; the scheduled length of a session is read in the site\'s time zone')
+_pgrun = r"""
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+let listed = PageRules.parsePages(["pages": [
+    ["id": "equipment_labels", "title": "QR labels", "summary": "Print labels", "group": "Equipment", "admin": false],
+    ["id": "audit", "title": "Audit log", "summary": "", "group": "Administration", "admin": true],
+    ["id": "invoices", "title": "Invoices", "summary": "Payments and memos", "group": "Billing", "admin": false],
+    ["id": "later", "title": "Later", "summary": "", "group": "A later group", "admin": false],
+    ["id": "analytics", "title": "Analytics", "summary": "", "group": "Reports", "admin": false],
+    ["id": "invoices", "title": "Twice", "summary": "", "group": "Billing", "admin": false],
+] as [[String: Any]]])
+let grouped = PageRules.groups(listed)
+check(listed.count == 5 && grouped.map(\.title) == ["Billing", "Reports", "Equipment", "Administration", "A later group"]
+      && grouped[0].pages.map(\.title) == ["Invoices"] && listed[1].admin && !listed[0].admin && PageRules.groups([]).isEmpty
+      && PageRules.parsePages(["pages": "x"]).isEmpty,
+      "the list of pages is grouped in the contract's order, a later server's group follows, and a page named twice is listed once")
+let read = PageRules.readBody(page: "client", query: ["id": "12"], part: "records-h")
+let sent = PageRules.saveBody(["section": "equipment_import", "query": ["a": "1"], "post": ["step": "import"], "files": ["csv": ["name": "items.csv"]]], asAdmin: true)
+let plain = PageRules.saveBody(["section": "invoices", "query": [String: String](), "post": [String: Any]()], asAdmin: false)
+check(read["page"] as? String == "client" && (read["query"] as? [String: String]) == ["id": "12"] && read["part"] as? String == "records-h" && read["section"] == nil
+      && PageRules.readBody(page: "invoices", query: [:]).count == 1
+      && sent["page"] as? String == "equipment_import" && sent["section"] == nil && sent["as_admin"] as? Bool == true && sent["files"] != nil && sent["post"] != nil
+      && plain["as_admin"] == nil && plain["page"] as? String == "invoices",
+      "a page is read by its id, query and part, and saved as an administration form is, with page for section, its files, and as_admin only when it was drawn so")
+check(PageRules.isFile(status: 200, disposition: "attachment; filename=\"report.csv\"", contentType: "text/csv; charset=utf-8")
+      && PageRules.isFile(status: 200, disposition: "inline; filename=\"invoice.html\"", contentType: "text/html")
+      && !PageRules.isFile(status: 200, disposition: "attachment; filename=\"a.json\"", contentType: "application/json")
+      && !PageRules.isFile(status: 200, disposition: nil, contentType: "text/csv") && !PageRules.isFile(status: 200, disposition: " ", contentType: "text/csv")
+      && !PageRules.isFile(status: 403, disposition: "attachment; filename=\"report.csv\"", contentType: "text/csv")
+      && PageRules.fileName(disposition: "attachment; filename=\"report.csv\"") == "report.csv"
+      && PageRules.fileName(disposition: "attachment; filename=\"x.zip\"; filename*=UTF-8''Caf%C3%A9%20file.zip") == "Café file.zip"
+      && PageRules.fileName(disposition: "attachment; filename=\"../../etc/passwd\"") == "passwd"
+      && PageRules.fileName(disposition: "attachment; filename=\"C:\\\\Users\\\\x\\\\a.pdf\"") == "a.pdf"
+      && PageRules.fileName(disposition: "attachment") == "download" && PageRules.fileName(disposition: "attachment; filename=\"..\"") == "download"
+      && PageRules.downloaded("report.csv") == "Downloaded report.csv.",
+      "a file answer is known by its Content-Disposition header and a type that is not JSON; its name is a plain name, never a path, never empty")
+let reply: [String: Any] = ["ok": true, "title": "Client", "as_admin": true, "admin_parts": false, "blocks": [
+    ["type": "heading", "level": 2, "text": "Contact", "anchor": "contact-h"],
+    ["type": "link", "label": "Progress report", "section": "report", "query": ["track": "7"]],
+    ["type": "link", "label": "Users", "section": "users", "family": "admin", "anchor": "list"],
+    ["type": "link", "label": "Ada Example", "section": "client", "query": ["id": "12"], "native": "client", "id": 12],
+    ["type": "link", "label": "Screen reader training", "url": "https://cms.example/track.php?id=5", "external": true, "native": "track", "id": 5],
+    ["type": "link", "label": "Help", "url": "https://cms.example/help.php", "external": true],
+    ["type": "heading", "level": 2, "text": "Record keeping", "anchor": "records-h"],
+    ["type": "form", "id": "hold", "section": "client", "method": "post", "query": ["id": "12"], "fields": [], "actions": [["label": "Place a legal hold", "name": "hold", "value": "1", "proof": true]]],
+    ["type": "heading", "level": 3, "text": "Purge", "anchor": "purge-h"],
+    ["type": "form", "id": "users", "section": "users", "family": "admin", "method": "get", "fields": [], "actions": []],
+    ["type": "heading", "level": 2, "text": "Documents", "anchor": "docs-h"],
+    ["type": "text", "text": "No documents."],
+] as [[String: Any]]]
+let page = parseAdminPage(reply, fallbackSection: "client", fallbackQuery: ["id": "12"])
+let links = page.blocks.compactMap { block -> AdminLink? in if case .link(let l) = block.item { return l } else { return nil } }
+check(links.count == 5
+      && PageRules.target(links[0], mayOpenRecords: true) == .page(id: "report", query: ["track": "7"], anchor: nil)
+      && PageRules.target(links[1], mayOpenRecords: true) == .admin(section: "users", query: [:], anchor: "list")
+      && PageRules.target(links[2], mayOpenRecords: true) == .client(12)
+      && PageRules.target(links[2], mayOpenRecords: false) == .page(id: "client", query: ["id": "12"], anchor: nil)
+      && PageRules.target(links[3], mayOpenRecords: true) == .track(5) && PageRules.target(links[3], mayOpenRecords: false) == .trackWebsite(5)
+      && PageRules.target(links[4], mayOpenRecords: true) == .url("https://cms.example/help.php") && PageRules.trackPath(5) == "track.php?id=5",
+      "a link leads to another page, an administration section, the app's own client or track screen (the page or the website without the permission), or a website address")
+let part = PageRules.part(page, anchor: "records-h")
+let partHeadings = part.blocks.compactMap { block -> String? in if case .heading(_, let t, _) = block.item { return t } else { return nil } }
+check(page.asAdmin && !page.adminParts && page.forms.count == 2 && page.forms.allSatisfy { $0.drawnAsAdmin } && !page.forms[0].toAdmin && page.forms[1].toAdmin && page.forms[1].isFilter
+      && partHeadings == ["Record keeping", "Purge"] && part.forms.count == 2 && part.asAdmin
+      && PageRules.part(page, anchor: "missing").blocks.count == page.blocks.count && PageRules.part(page, anchor: nil).blocks.count == page.blocks.count
+      && !parseAdminPage(["ok": true, "blocks": [["type": "form", "id": "f", "section": "invoices", "fields": [], "actions": []]] as [[String: Any]], "as_admin": false, "admin_parts": true]).forms[0].drawnAsAdmin
+      && parseAdminPage(["ok": true, "blocks": [[String: Any]](), "as_admin": false, "admin_parts": true]).adminParts,
+      "every form of a page drawn with an administrator's powers is stamped so, an administration form is told apart, and a screen opened for one part shows that part only")
+func outcome(_ reply: [String: Any]) -> (String, AdminNext?, Bool)? {
+    if case .saved(let message, let next, let drawn, _) = AdminRules.outcome(AdminAnswer(status: 200, reply: reply, network: false, message: ""), section: "invoices", query: [:]) { return (message, next, drawn != nil) }
+    return nil
+}
+let quiet = outcome(["ok": true, "message": "", "blocks": [[String: Any]]()])
+let moved = outcome(["ok": true, "message": "Saved.", "next": ["section": "users", "query": ["id": "3"], "family": "admin"]])
+let usual = outcome(["ok": true])
+check(quiet?.0 == "" && quiet?.2 == true && moved?.0 == "Saved." && moved?.1?.toAdmin == true && moved?.1?.section == "users" && usual?.0 == "Done."
+      && AdminFamily.page.said("Read this section again from the server") == "Read this page again from the server"
+      && AdminFamily.admin.said("Read this section again from the server") == "Read this section again from the server"
+      && AdminAnswer(status: 200, reply: [:], network: false, message: "x", fileLost: true).ok == false,
+      "an empty message stays empty (nothing of the app's own is said), a missing one is Done., next says when it is an administration section, and a page's sentences say page")
+check(PageRules.scanId("https://cms.example/equipment.php?scan=42") == 42 && PageRules.scanId(" http://old.example/cms/equipment.php?scan=7\n") == 7
+      && PageRules.scanId("https://cms.example/equipment.php?scan=42&x=1") == 42
+      && PageRules.scanId("https://cms.example/equipment.php?scan=") == nil && PageRules.scanId("https://cms.example/equipment.php?scan=4a") == nil
+      && PageRules.scanId("https://cms.example/equipment.php?scan=-4") == nil && PageRules.scanId("https://cms.example/equipment.php?scan=0") == nil
+      && PageRules.scanId("https://cms.example/equipment.php?scan=1&scan=2") == nil && PageRules.scanId("https://cms.example/equipment.php?id=42") == nil
+      && PageRules.scanId("https://cms.example/equipment.php?scan=1234567890") == nil
+      && PageRules.scanId("https://cms.example/other.php?scan=42") == nil && PageRules.scanId("https://cms.example/notequipment.php?scan=42") == nil
+      && PageRules.scanId("https://cms.example/equipment.php/x?scan=42") == nil
+      && PageRules.scanId("javascript:equipment.php?scan=42") == nil && PageRules.scanId("equipment.php?scan=42") == nil
+      && PageRules.scanId("42") == nil && PageRules.scanId("") == nil && PageRules.scanId("WIFI:S:net;T:WPA;P:x;;") == nil,
+      "an equipment label is a web address whose path ends equipment.php with one numeric scan value; anything else is not a label")
+"""
+with tempfile.TemporaryDirectory(prefix='cms-449pages-') as _pgtmp:
+    (Path(_pgtmp) / 'main.swift').write_text('import Foundation\n' + _pgrun)
+    (Path(_pgtmp) / 'AdminModel.swift').write_text(_pgmodel)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_pgtmp) / 'm'), str(Path(_pgtmp) / 'main.swift'), str(Path(_pgtmp) / 'AdminModel.swift'),
+                    '-o', str(Path(_pgtmp) / 't')], check=True)
+    _pgran = subprocess.run([str(Path(_pgtmp) / 't')], capture_output=True, text=True)
+    print(_pgran.stdout, end='')
+    static_check(_pgran.returncode == 0 and _pgran.stdout.count('PASS: ') == 7,
+                 '4.49.0 pages: the list, the requests, a file answer, where a link leads, the administrator stamp, an empty message and an equipment label, compiled and run as the apps run them')
+# 4.49.0 pages: the app's own parser run over the server's real answers (tests/fixtures/pages449/*.json, each
+# {"status": N, "answer": {...}}, made by tests/v449_pages_cases.php from the server's code with made-up data).
+_pgfx = r"""
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+/// A fixture as the app receives it: the HTTP status and the server's JSON (AdminAPI fills `message` from `error`).
+func fixture(_ name: String) -> (status: Int, reply: [String: Any], answer: AdminAnswer) {
+    let whole = (try? JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent(name + ".json")))) as? [String: Any] ?? [:]
+    let status = whole["status"] as? Int ?? 0
+    let reply = whole["answer"] as? [String: Any] ?? [:]
+    var answer = AdminAnswer(status: status, reply: reply, network: false, message: "")
+    if !answer.ok { answer.message = AdminJSON.str(reply, "error") ?? "" }
+    return (status, reply, answer)
+}
+func raw(_ reply: [String: Any], _ key: String) -> [[String: Any]] { reply[key] as? [[String: Any]] ?? [] }
+
+// pages: every entry, under its group, with the admin flag.
+let listed = fixture("pages")
+let sentPages = raw(listed.reply, "pages")
+let entries = PageRules.parsePages(listed.reply)
+let grouped = PageRules.groups(entries)
+check(listed.status == 200 && listed.answer.ok && !sentPages.isEmpty && entries.count == sentPages.count
+      && zip(entries, sentPages).allSatisfy { e, p in
+          e.id == p["id"] as? String && e.title == p["title"] as? String && e.summary == p["summary"] as? String
+              && e.group == p["group"] as? String && e.admin == (p["admin"] as? Bool ?? false) }
+      && entries.contains(where: \.admin) && entries.contains(where: { !$0.admin })
+      && grouped.map(\.pages.count).reduce(0, +) == entries.count
+      && grouped.allSatisfy { g in !g.pages.isEmpty && g.pages.allSatisfy { $0.group == g.title } }
+      && grouped.map(\.title) == PageRules.groupOrder.filter { g in entries.contains { $0.group == g } }
+      && grouped.first(where: { $0.title == "Administration" })?.pages.allSatisfy(\.admin) == true
+      && listed.answer.proof?.proved == false && listed.answer.proof?.codeKind == "email",
+      "the server's own list of pages: every entry is kept with its title, summary, group and admin flag, under the groups in the list's order")
+
+// The reads: the title, the blocks, as_admin and admin_parts as the file has them; a button that
+// needs proof is marked; a form drawn as an administrator says so when it is sent.
+func formsSent(_ reply: [String: Any]) -> [[String: Any]] { raw(reply, "blocks").filter { $0["type"] as? String == "form" } }
+func readAgrees(_ name: String) -> AdminPage? {
+    let f = fixture(name)
+    let page = parseAdminPage(f.reply)
+    let sent = formsSent(f.reply)
+    guard f.status == 200, f.answer.ok, !page.title.isEmpty, page.title == f.reply["title"] as? String,
+          page.blocks.count == raw(f.reply, "blocks").count, !page.blocks.isEmpty,
+          page.asAdmin == (f.reply["as_admin"] as? Bool ?? false), page.adminParts == (f.reply["admin_parts"] as? Bool ?? false),
+          page.section == f.reply["section"] as? String,
+          page.forms.count == sent.count,
+          page.forms.allSatisfy({ $0.drawnAsAdmin == page.asAdmin }),
+          zip(page.forms, sent).allSatisfy({ form, s in
+              let actions = s["actions"] as? [[String: Any]] ?? []
+              let fields = s["fields"] as? [[String: Any]] ?? []
+              return form.id == s["id"] as? String && form.section == s["section"] as? String
+                  && form.actions.map(\.label) == actions.map { $0["label"] as? String ?? "" }
+                  && form.actions.map(\.proof) == actions.map { $0["proof"] as? Bool ?? false }
+                  && form.fields.map(\.name) == fields.map { $0["name"] as? String ?? "" }
+          }) else { return nil }
+    return page
+}
+func sent(_ form: AdminForm) -> [String: Any] {
+    PageRules.saveBody(AdminRules.saveBody(form, action: form.actions.first, entered: [:]), asAdmin: form.drawnAsAdmin)
+}
+let adminPage = readAgrees("read_admin_page")
+let partsPage = readAgrees("read_staff_page_admin_parts")
+let asAdminPage = readAgrees("read_staff_page_as_admin")
+let endedPage = readAgrees("read_page_that_ended")
+check(adminPage != nil && partsPage != nil && asAdminPage != nil && endedPage != nil,
+      "the server's own page answers: the title, every block, as_admin and admin_parts are read as the file has them, and each form keeps its buttons, their need for proof and its fields")
+check(adminPage?.asAdmin == true && adminPage?.adminParts == false && (adminPage?.forms.count ?? 0) > 1
+      && adminPage?.forms.allSatisfy({ !$0.actions.isEmpty && $0.actions.allSatisfy(\.proof) }) == true
+      && partsPage?.asAdmin == false && partsPage?.adminParts == true && partsPage?.forms.count == 1
+      && partsPage?.forms.first?.actions.contains(where: \.proof) == false
+      && asAdminPage?.asAdmin == true && asAdminPage?.adminParts == false && asAdminPage?.forms.count == 1
+      && asAdminPage?.forms.first?.actions.allSatisfy(\.proof) == true && asAdminPage?.proof?.proved == true && asAdminPage?.proof?.secondsLeft == 600
+      && endedPage?.forms.isEmpty == true && endedPage?.blocks.count == 1 && endedPage?.asAdmin == false && endedPage?.adminParts == false,
+      "a page drawn with an administrator's powers marks its saving buttons as needing proof; the same page without them does not, and says it has more to show; a page that ended is its one text")
+let asAdminSend = asAdminPage.flatMap { $0.forms.first.map(sent) } ?? [:]
+let plainSend = partsPage.flatMap { $0.forms.first.map(sent) } ?? [:]
+check(asAdminSend["as_admin"] as? Bool == true && asAdminSend["page"] as? String == "credentials" && asAdminSend["section"] == nil
+      && (asAdminSend["post"] as? [String: Any])?["user_id"] as? String == "4320"
+      && plainSend["as_admin"] == nil && plainSend["page"] as? String == "credentials"
+      && adminPage?.forms.allSatisfy({ sent($0)["as_admin"] as? Bool == true }) == true,
+      "a form drawn as an administrator is sent with as_admin true and its hidden values; the same form drawn without is sent without it")
+
+// The saves.
+let refused = fixture("save_field_errors")
+var refusedErrors: [String: String] = [:]
+var refusedSummary = ""
+if case .refused(let summary, let errors, let proof) = AdminRules.outcome(refused.answer, section: "credentials", query: [:]), proof?.proved == true {
+    refusedErrors = errors
+    refusedSummary = summary
+}
+let refusedNext = parseAdminNext(refused.reply["next"])
+let tied = asAdminPage?.forms.first.map { AdminRules.fieldErrors($0, refusedErrors) } ?? [:]
+check(refused.status == 422 && !refused.answer.ok && refusedSummary == "Name the credential, since Other is chosen."
+      && refusedErrors == ["other_name": "Name the credential, since Other is chosen."] && tied == refusedErrors
+      && refusedNext == AdminNext(section: "credentials", query: ["user": "4320"], anchor: "add-h", toAdmin: false),
+      "a refused save gives the server's sentence, its error under the field's name (a field of the form that was drawn), and where the page stands")
+let unproved = fixture("save_proof_required")
+var unprovedSaid: String?
+var unprovedProof: AdminProof?
+if case .needsProof(let message, let proof) = AdminRules.outcome(unproved.answer, section: "credentials", query: [:]) { unprovedSaid = message; unprovedProof = proof }
+check(unproved.status == 403 && unproved.answer.proofRequired
+      && unprovedSaid == "Confirm it is you first: this change needs your password and a code again. Nothing was changed."
+      && unprovedProof?.proved == false && unprovedProof?.codeKind == "email" && unprovedProof?.lastsMinutes == 10,
+      "a save that needs proof of identity is known as that (not as a refusal or as no access), with the server's sentence and how this account proves it")
+let done = fixture("save_done")
+var doneSaid: String?
+var doneNext: AdminNext?
+var doneDrew = true
+if case .saved(let message, let next, let page, let proof) = AdminRules.outcome(done.answer, section: "credentials", query: [:]), proof?.proved == true {
+    doneSaid = message; doneNext = next; doneDrew = page != nil
+}
+check(done.status == 200 && doneSaid == "Saved V449P Synthetic Certificate." && !doneDrew
+      && doneNext == AdminNext(section: "credentials", query: ["user": "4320"], anchor: nil, toAdmin: false),
+      "a finished save gives the server's message and the page to read next")
+
+// A list in a page's query (a GET form's group of ticked boxes) is one text: each item followed by U+001F
+// (always a trailing separator, so one item alone is still a list to the server).
+let listPage = parseAdminPage(["ok": true, "section": "custom_reports", "title": "Custom reports", "query": ["subject": "clients", "cols": "name\u{1F}status\u{1F}"],
+    "blocks": [[
+        "type": "form", "id": "f1", "section": "custom_reports", "method": "get", "query": ["subject": "clients", "cols": "name\u{1F}status\u{1F}"], "hidden": [:] as [String: Any],
+        "fields": [
+            ["type": "choice", "id": "cols", "name": "cols", "label": "Columns", "multiple": true, "value": ["name", "status"],
+             "options": [["value": "name", "label": "Name"], ["value": "status", "label": "Status"], ["value": "city", "label": "City"]]],
+            ["type": "choice", "id": "sort", "name": "sort", "label": "Sort by", "multiple": false, "value": "name",
+             "options": [["value": "name", "label": "Name"], ["value": "city", "label": "City"]]],
+            ["type": "toggle", "id": "desc", "name": "desc", "label": "Largest first", "value": false, "on_value": "1"],
+        ] as [[String: Any]],
+        "actions": [["label": "Run report", "name": "run", "value": "1"]],
+    ] as [String: Any]]])
+let listForm = listPage.forms.first
+let listField = listForm?.fields.first { $0.name == "cols" }
+let listRun = listForm?.actions.first
+func listQuery(_ entered: [String: AdminEntry]) -> [String: String] {
+    guard let listForm else { return ["": "no form"] }
+    return AdminRules.filterQuery(listForm, action: listRun, entered: entered)
+}
+let listKey = listField?.key ?? ""
+let listSent = PageRules.readBody(page: "custom_reports", query: listQuery([listKey: .list(["status", "city"])]), part: nil)
+let listWire = (try? JSONSerialization.data(withJSONObject: listSent)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+let listBack = ((try? JSONSerialization.jsonObject(with: Data(listWire.utf8))) as? [String: Any])?["query"] as? [String: String]
+check(AdminRules.listSeparator.unicodeScalars.map(\.value) == [0x1F]
+      && listForm?.isFilter == true && listField?.multiple == true && listField?.values == ["name", "status"] && listRun?.label == "Run report"
+      && listQuery([:]) == ["subject": "clients", "cols": "name\u{1F}status\u{1F}", "sort": "name", "run": "1"]
+      && listQuery([listKey: .list(["status", "city"])])["cols"] == "status\u{1F}city\u{1F}"
+      && listQuery([listKey: .list(["city"])])["cols"] == "city\u{1F}"
+      && listQuery([listKey: .list([])]) == ["subject": "clients", "sort": "name", "run": "1"]
+      && listQuery([listKey: .list(["", "name"])])["cols"] == "name\u{1F}"
+      && listWire.lowercased().contains("status\\u001fcity\\u001f") && listBack?["cols"] == "status\u{1F}city\u{1F}"
+      && (listForm.map { AdminRules.post($0, action: listRun, entered: [listKey: .list(["status", "city"])])["cols"] as? [String] } ?? nil) == ["status", "city"],
+      "a filter's group of ticked boxes goes in the page's query as one text, each item followed by U+001F: as read, as changed, one item alone (still with its separator), left out when nothing is ticked, and whole through the request's JSON")
+"""
+_pgfxdir = root / 'tests/fixtures/pages449'
+static_check(sorted(f.name for f in _pgfxdir.glob('*.json')) == ['pages.json', 'read_admin_page.json', 'read_page_that_ended.json', 'read_staff_page_admin_parts.json',
+                                                               'read_staff_page_as_admin.json', 'save_done.json', 'save_field_errors.json', 'save_proof_required.json'],
+             '4.49.0 pages: the server\'s real answers for the page family are in tests/fixtures/pages449, and each one is checked below')
+with tempfile.TemporaryDirectory(prefix='cms-449pagesfx-') as _pgfxtmp:
+    (Path(_pgfxtmp) / 'main.swift').write_text('import Foundation\n' + _pgfx)
+    (Path(_pgfxtmp) / 'AdminModel.swift').write_text(_pgmodel)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_pgfxtmp) / 'm'), str(Path(_pgfxtmp) / 'main.swift'), str(Path(_pgfxtmp) / 'AdminModel.swift'),
+                    '-o', str(Path(_pgfxtmp) / 't')], check=True)
+    _pgfxran = subprocess.run([str(Path(_pgfxtmp) / 't'), str(_pgfxdir)], capture_output=True, text=True)
+    print(_pgfxran.stdout, end='')
+    static_check(_pgfxran.returncode == 0 and _pgfxran.stdout.count('PASS: ') == 8,
+                 '4.49.0 pages: the list, each page as read (plain, with more to show, as an administrator, an administration page, a page that ended) and each save (done, a field error, proof needed) are parsed from the server\'s real answers as the apps parse them, and a list in a query is one text, each item followed by U+001F')
+# 4.49.0 pages: a file that holds more for an administrator (a client's file). Without a fresh proof the server answers
+# page_read with a page (one text, admin_parts) in place of the file: every way a page is asked for pushes the page
+# screen when a page arrives; after "Confirm it is you" the page is read again and the file arrives, said once, and the
+# screen is then the one of a page that was only a file (never "the administrator parts were not shown").
+_pgpages = (root / 'ios/Sources/WebsitePages.swift').read_text()
+_pgviews = (root / 'ios/Sources/AdminViews.swift').read_text()
+_pgopen = swift_func(_pgpages, 'func open(page: String, query: [String: String], part: String?, key: String, title: String, api: API) {')
+_pgfollow = swift_func(_pgviews, 'func follow(page id: String, query: [String: String], anchor: String?, label: String, line: String, api: API) {')
+_pgtook = swift_func(_pgviews, 'private func took(_ file: AdminFileAnswer) {')
+_pgparts = swift_func(_pgviews, 'private func readWithParts(_ api: API) async {')
+_pgload = _pgviews[_pgviews.index('    func load(_ api: API, keepNotice: Bool = false'):_pgviews.index('    private func took(_ file: AdminFileAnswer) {')]
+static_check(_pgopen.index('if let file = answer.file {') < _pgopen.index('if answer.ok {') < _pgopen.index('push(.page(id: page, query: query, anchor: nil, part: part, handOff: PageHandOff.keep(answer)))')
+             and _pgfollow.index('if let file = answer.file {') < _pgfollow.index('} else if answer.ok {') < _pgfollow.index('pages?.push(.page(id: id, query: query, anchor: anchor, part: nil, handOff: PageHandOff.keep(answer)))')
+             and 'page: "client_export", query: ["id": String(clientId)]' in (root / 'ios/Sources/ClientsView.swift').read_text()
+             and 'var offersAdminParts: Bool { family == .page && page?.adminParts == true }' in _pgviews
+             and 'Button { model.askProofForParts() } label: {' in _pgviews and 'Text(PageRules.confirmParts)' in _pgviews
+             and 'static let confirmParts = "Confirm it is you to see the administrator parts of this page"' in _pgmodel
+             and 'if partsProof {' in _pgviews and 'Task { await readWithParts(api) }' in _pgviews
+             and _pgparts.index('partsRead = true') < _pgparts.index('await load(api)') < _pgparts.index('partsRead = false')
+                 < _pgparts.index('guard !fileAnswered, page != nil else { return }') < _pgparts.index('fail(nil, PageRules.partsNotShown)')
+             and _pgload.index('fileAnswered = false') < _pgload.index('if answer.file != nil || answer.fileLost {') < _pgload.index('fileAnswered = true')
+                 < _pgload.index('if let file = answer.file { took(file) } else { fail(nil, answer.message) }')
+             and _pgtook.index('if partsRead, let shownPage = page {') < _pgtook.index('titleKept = shownPage.title') < _pgtook.index('page = nil')
+                 < _pgtook.index('if page == nil { fileOnly = file.name }') < _pgtook.index('notice = PageRules.downloaded(file.name)') < _pgtook.index('pages.offer(file)')
+             and _pgtook.count('A11y.announce') == 0 and _pgpages.count('A11y.announce(said, queued: true)') == 1
+             and 'var title: String { page?.title ?? titleKept }' in _pgviews
+             and '} else if let name = model.fileOnly {' in _pgviews and 'Text(PageRules.fileOnlyAgain)' in _pgviews,
+             '4.49.0 pages: a download that answers with a page (a client\'s file for an administrator without a fresh proof) pushes the page screen from every entry point; after "Confirm it is you" the file that arrives is offered and said once, the words that asked for the proof go, and "Download it again" is offered')
+_pgrecrun = 'import Foundation\nenum RecordingRules {\n' + '\n'.join([
+    '    static let noMicrophoneSound = "No sound has come from the microphone for a minute. Check that it is not muted and that it is the right one."',
+    '    static let microphoneBack = "The microphone stopped for a few seconds because the sound device changed. It is recording again."',
+    _pgrec[_pgrec.index('    static let ownPhrases = ['):_pgrec.index('    // MARK: After 4.47.1 (the recording audit)')],
+    swift_func(_pgrec, 'static func bluetoothWarning(_ name: String) -> String {'),
+    swift_func(_pgrec, 'static func macOwnMicrophoneRefused(_ name: String) -> String {'),
+    swift_func(_pgrec, 'static func microphoneChangedMessage(_ name: String, bluetooth: Bool) -> String {'),
+    swift_func(_pgrec, 'static func removingOwnPhrases(_ text: String) -> String {'),
+]) + '\n}\n' + r"""
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+let said = "We opened the mail app. " + RecordingRules.microphoneChangedMessage("Desk Microphone", bluetooth: false) + " Then the client read two messages. "
+    + RecordingRules.microphoneChangedMessage("Travel Buds", bluetooth: true) + " " + RecordingRules.microphoneBack + " "
+    + RecordingRules.macOwnMicrophoneRefused("Travel Buds") + " The client is now recording from memory what was practised."
+check(RecordingRules.removingOwnPhrases(said) == "We opened the mail app. Then the client read two messages. The client is now recording from memory what was practised."
+      && RecordingRules.removingOwnPhrases("now recording from desk microphone. Good.") == "Good."
+      && RecordingRules.removingOwnPhrases("Now recording from a name with no end") == "Now recording from a name with no end"
+      && RecordingRules.removingOwnPhrases("Recording started. We practised VoiceOver.") == "We practised VoiceOver.",
+      "the app's microphone sentences are taken out of a transcript with the device's name; speech that only resembles them stays")
+"""
+with tempfile.TemporaryDirectory(prefix='cms-449rec-') as _pgtmp2:
+    (Path(_pgtmp2) / 'main.swift').write_text(_pgrecrun)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_pgtmp2) / 'm'), str(Path(_pgtmp2) / 'main.swift'), '-o', str(Path(_pgtmp2) / 't')], check=True)
+    _pgran2 = subprocess.run([str(Path(_pgtmp2) / 't')], capture_output=True, text=True)
+    print(_pgran2.stdout, end='')
+    static_check(_pgran2.returncode == 0 and _pgran2.stdout.count('PASS: ') == 1,
+                 '4.49.0: the microphone sentences are taken out of a transcript, compiled and run')
+# 4.49.0 (casework), iPhone and Mac: the daily casework on the server's new actions (inc/api_449.php), as the
+# apps' own screens. The words, replies and rules are in CaseworkRules.swift (Foundation only: compiled and run
+# below); the screens are in CaseworkViews.swift; the rest are hooks in the screens that already existed.
+_cw = {p.name: p.read_text() for p in sorted((root / 'ios/Sources').glob('*.swift'))}
+_cwrules, _cwviews = _cw['CaseworkRules.swift'], _cw['CaseworkViews.swift']
+_cwserver = (root / 'public/inc/api_449.php').read_text()
+_cwall = '\n'.join(_cw.values())
+_cwacts = ['closed_sessions', 'close_sessions_choices', 'close_sessions', 'homework_practice', 'homework_feedback', 'ai_homework_draft', 'doc_review_ack', 'add_referral',
+           'invoice_preview', 'generate_invoice', 'portal_request_publish', 'portal_requests_close', 'note_versions', 'ai_quality', 'ai_quality_rate', 'work_log_signature']
+static_check(all('api.call("%s"' % a in _cwall and "case '%s': {" % a in _cwserver for a in _cwacts)
+             # None is kept to send later, none is read from or written to the offline copy, and nothing of them is written to the device.
+             and not any(re.search(r'(enqueue|callCached)\("%s"' % a, _cwall) for a in _cwacts)
+             and not any(w in _cwviews for w in ('enqueue(', 'callCached(', 'DraftStore', 'OfflineCache', 'FileManager', 'UserDefaults', 'URLCache', 'Keychain', 'NSLog', 'print(', '.write(to:',
+                                                 '.accessibilityHint(', '.navigationDestination('))
+             and 'import SwiftUI' not in _cwrules and 'import UIKit' not in _cwrules and 'import AppKit' not in _cwrules
+             # The two that create something are sent with one key for the life of the form, and say so when no answer came.
+             and _cwviews.count('body["idem_key"] = idem.key(for: body)') == 2 and _cwviews.count('idem.answered()') == 2 and _cwviews.count('idem.failed(error)') == 2
+             and 'showFormError(IdemKey.message(for: error, what: "the referral"), in: &self.error, field: field)' in _cwviews
+             and 'failed(IdemKey.message(for: error, what: "the invoice"))' in _cwviews,
+             '4.49.0 (casework): each new action is called by the name the server has, none is queued or kept offline, nothing of them is written to the device, and a referral and an invoice are sent once with a key')
+# tests/ios_models.py lifts every `struct X: Decodable` out of its file without the helpers beside it, so the
+# casework replies declare Decodable in extensions and are compiled whole here instead.
+def _cwblock(text, start, opened):
+    """A declaration from `start` to the brace that closes the one ending at `opened`."""
+    depth, end = 1, opened
+    while depth:
+        depth += {'{': 1, '}': -1}.get(text[end], 0)
+        end += 1
+    return text[start:end]
+static_check(not re.search(r'\bstruct\s+\w+\s*:\s*[^\n{]*\bDecodable\b[^\n{]*\{', _cwrules)
+             and len(re.findall(r'^extension [\w.]+: Decodable \{\}$', _cwrules, re.M)) == 20
+             and not [n for n, t in _cw.items() if n not in ('CaseworkRules.swift', 'CaseworkViews.swift')
+                      for m in re.finditer(r'\bstruct\s+\w+\s*:\s*[^\n{]*\bDecodable\b[^\n{]*\{', t)
+                      if re.search(r'\bCasework(Words|Notes|Fields)\b', _cwblock(t, m.start(), m.end()))],
+             '4.49.0 (casework): the casework replies are Decodable by extension, and no reply model elsewhere leans on the casework helpers (the website suite compiles each model on its own)')
+# The app's own words that are also the server's are the server's, word for word.
+_cwwords = dict(re.findall(r'static let (\w+) = "((?:[^"\\]|\\.)*)"', _cwrules))
+_cwphp = _cwserver + (root / 'public/inc/workflows.php').read_text() + (root / 'public/inc/portal_history.php').read_text()
+_cwbad = [k for k in ('bulkTitle', 'bulkButton', 'bulkConfirm', 'bulkNone', 'practiceNote', 'practiceEmpty', 'feedbackLabel', 'feedbackSaved', 'feedbackEmpty', 'noClosed',
+                      'ackEmpty', 'ackStale', 'referralNoName', 'closeNone', 'ratingLabel', 'commentLabel', 'ratingMissing', 'saveFeedback')
+          if "'" + _cwwords.get(k, '\0').replace("'", "\\'") + "'" not in _cwphp and "'" + _cwwords.get(k, '\0').replace("'", "\\'") + " " not in _cwphp]
+static_check(_cwbad == [] and "'statuses' => ['Completed', 'No Show', 'Cancelled']" in _cwserver and '["Completed", "No Show", "Cancelled"]' in _cwrules
+             and "'ratings' => ['Helpful', 'Incorrect', 'Missing information', 'Accessibility issue']" in _cwserver
+             and '["Helpful", "Incorrect", "Missing information", "Accessibility issue"]' in _cwrules
+             and "'feedback_max' => 2000" in _cwserver and 'f.int("feedbackMax") ?? 2000' in _cwrules and "'comment_max' => 1000" in _cwserver and 'f.int("commentMax") ?? 1000' in _cwrules
+             and 'static let ackMax = 1000' in _cwrules and 'static let referralNameMax = 120' in _cwrules and 'static let referralReasonMax = 255' in _cwrules
+             and 'static let noteSubjectMax = 255' in _cwrules and "api_text($input, 'session_subject', 255, 'The session note subject')" in (root / 'public/api.php').read_text()
+             and 'static let closeChoices = ["Done", "Declined"]' in _cwrules,
+             '4.49.0 (casework): where the app has words of its own for a value the server may leave out, they are the server\'s words, and each box takes what the server takes (%s)' % _cwbad)
+# Show more: one pattern, in every list that was cut.
+_cwmore = (('TrackDetailView.swift', 'ShowMoreRow(noun: CaseworkWords.notesNoun, paging: notesPaging) { Task { await loadMoreNotes() } }',
+            'api.call("track_notes", query: ["track_id": String(track.id), "notes_offset": String(notesPaging.next)])', 'showedMore(fresh.count) { focusedNote = fresh.first?.id }'),
+           ('TrackDetailView.swift', 'ShowMoreRow(noun: "hours", paging: hoursPaging) { Task { await loadMoreHours() } }',
+            'api.call("work_logs", query: ["track_id": String(track.id), "offset": String(hoursPaging.next)])', 'showedMore(fresh.count) { focusedLog = fresh.first?.id }'),
+           ('TrackDetailView.swift', 'ShowMoreRow(noun: "history", paging: paging) { Task { await loadMore() } }',
+            'api.call("goal_progress", query: ["goal": String(goalId), "offset": String(paging.next)])', 'showedMore(r.history.count) { focusedEntry = first }'),
+           ('EquipmentView.swift', 'ShowMoreRow(noun: "service history", paging: servicePaging) { Task { await loadMoreService() } }',
+            'api.call("equipment_detail", query: ["id": String(itemId), "offset": String(servicePaging.next)])', 'showedMore(r.maintenance.count) { focusedService = first }'),
+           ('ProgramsView.swift', 'ShowMoreRow(noun: "sessions", paging: sessionsPaging) { Task { await loadMoreSessions() } }',
+            'api.call("cohort", query: ["id": String(id), "offset": String(sessionsPaging.next)])', 'showedMore(fresh.count) { focusedSession = fresh.first?.id }'),
+           ('ReferralsView.swift', 'ShowMoreRow(noun: "referrals", paging: paging) { Task { await loadMore() } }',
+            'query["offset"] = String(paging.next)\n            let r: ReferralsResponse = try await api.call("referrals", query: query)', 'showedMore(fresh.count) { focusedReferral = fresh.first?.id }'),
+           ('IncidentsView.swift', 'ShowMoreRow(noun: "incidents", paging: paging) { Task { await loadMore() } }',
+            'query["offset"] = String(paging.next)\n            let r: IncidentsResponse = try await api.call("incidents", query: query)', 'showedMore(fresh.count) { focusedIncident = fresh.first?.id }'),
+           ('ProcurementView.swift', 'ShowMoreRow(noun: "device requests", paging: paging) { Task { await loadMore() } }',
+            'api.call("device_requests", query: ["offset": String(paging.next)])', 'showedMore(fresh.count) { focusedRequest = fresh.first?.id }'),
+           ('CaseworkViews.swift', 'ShowMoreRow(noun: CaseworkWords.closedNoun, paging: paging) { Task { await loadMore() } }',
+            'api.call("closed_sessions", query: applied.query(offset: paging.next))', 'showedMore(fresh.count) { focused = fresh.first?.id }'),
+           ('CaseworkViews.swift', 'ShowMoreRow(noun: CaseworkWords.practiceNoun, paging: paging) { Task { await loadMore() } }',
+            'q["offset"] = String(paging.next)\n            let r: PracticeReply = try await api.call("homework_practice", query: q)', 'showedMore(fresh.count) { focused = fresh.first?.id }'))
+_cwmorebad = ['%s: %s' % (f, w) for f, button, fetch, focus in _cwmore for w, ok in (('the button', button in _cw[f]), ('the next page', fetch in _cw[f]), ('focus and the count', focus in _cw[f])) if not ok]
+_cwshowed = swift_func(_cwviews, '@MainActor func showedMore(_ count: Int, focus: @escaping @MainActor () -> Void) {')
+_cwrow = swift_decl(_cwviews, 'struct ShowMoreRow: View')
+static_check(_cwmorebad == [] and sum(t.count('ShowMoreRow(noun:') for t in _cw.values()) == len(_cwmore)
+             and sum(t.count('guard paging.begin() else { return }') + len(re.findall(r'guard \w+Paging\.begin\(\) else \{ return \}', t)) for t in _cw.values()) == len(_cwmore)
+             and sum(len(re.findall(r'guard \w*[pP]aging\.token == token else \{ return \}', t)) for t in _cw.values()) == 2 * len(_cwmore)
+             and _cwshowed.index('focus()') < _cwshowed.index('A11y.announce(words, queued: true)') and 'guard count > 0 else { announce(words); return }' in _cwshowed
+             and 'let name = paging.busy ? CaseworkWords.wait : CaseworkWords.showMore(noun)' in _cwrow and '.disabled(paging.busy)' in _cwrow
+             and '.accessibilityValue(paging.busy ? CaseworkWords.working : "")' in _cwrow and 'if let problem = paging.error { ErrorBanner(message: problem, announces: false) }' in _cwrow
+             # The older sentences stay for a server that does not page (it sends no `more`), and are not shown beside the button.
+             and 'if notesLoaded && notesCapped && !notesPaging.more {' in _cw['TrackDetailView.swift']
+             and 'if workLogsLoaded, !hoursPaging.more, let total = workLogsTotal, total > workLogs.count {' in _cw['TrackDetailView.swift']
+             and 'if loaded, !paging.more, let cut = ClientParity.historyCutLine(shown: history.count, total: total) {' in _cw['TrackDetailView.swift']
+             and 'if !paged, (d.maintenanceTotal ?? 0) > d.maintenance.count {' in _cw['EquipmentView.swift']
+             and 'if !paged, let total = d.sessionsTotal, total > d.sessions.count {' in _cw['ProgramsView.swift']
+             and 'if loaded, !paging.more, let total, let cut = referralsCutText(shown: referrals.count, total: total) {' in _cw['ReferralsView.swift']
+             and 'notesPaging = ShowMore(more: api.serverAtLeast(4, 49) && (r.notesTotal ?? 0) > r.notes.count,' in _cw['TrackDetailView.swift'],
+             '4.49.0 (casework): "Show more" is one pattern in all ten lists: it asks for the page after the rows listed, drops a page asked for before a reload, puts VoiceOver on the first new row and then says how many were added, and reads "Please wait…" while it works (%s)' % _cwmorebad)
+# 1 and 16: the Schedule's closed sessions and several ended sessions at once.
+_cwsched = swift_decl(_cw['ScheduleView.swift'], 'struct ScheduleView: View')
+_cwclosed = swift_decl(_cwviews, 'struct ClosedSessionsView: View')
+_cwbulk = swift_decl(_cwviews, 'struct CloseSessionsSheet: View')
+static_check(_cwsched.index('Toggle("My sessions only", isOn: $mineOnly)') < _cwsched.index('OpenButton(value: ScheduleRoute.closed) {') < _cwsched.index('if let bulkTitle {')
+             and 'case .closed: ClosedSessionsView()' in _cwsched and 'Label(CaseworkWords.closedTitle, systemImage: "clock.arrow.circlepath")' in _cwsched
+             and 'bulkTitle = choices.offered ? choices.title : nil' in _cwsched and 'guard live, api.serverAtLeast(4, 49) else { bulkTitle = nil; return }' in _cwsched
+             and 'await probeBulkClose(live: savedAt == nil)' in _cwsched
+             and '.sheet(isPresented: $showingBulkClose, onDismiss: announceSheetResult) {\n                CloseSessionsSheet { message in\n                    confirmation = message\n                    sheetResult = message' in _cwsched
+             and all(s in _cwclosed for s in ('HelpedPicker("Client", errorName: "Client", selection: $draft.clientId) {', 'if let offices = reply?.offices, !offices.isEmpty {',
+                                              'HelpedPicker("Status", errorName: "Status", selection: $draft.status) {', 'TypedDateField("From", day: $draft.from, entries: typed, allowsEmpty: true)',
+                                              'TypedDateField("To", day: $draft.to, entries: typed, allowsEmpty: true)', 'Toggle(CaseworkWords.taughtByMe, isOn: $draft.mine)',
+                                              'if typed.refuses(&error) { return }', 'Text(reply.emptyText).foregroundStyle(Color.secondaryText)',
+                                              'if announcing { announce(r.sessions.isEmpty ? r.emptyText : CaseworkWords.closedCount(r.total ?? r.sessions.count)) }',
+                                              '.rowSummary(s.spoken(when: when, checkedIn: checkedIn))', 'if s.canWriteNote && api.can("clients") {',
+                                              'if let track = s.trackId, s.workLogId != nil {', 'CaseworkLink(route: .client(s.clientId)) {',
+                                              'SessionNoteSheet(request: request) { message in noteSaved = message }',
+                                              'refusal: { field = caseworkField($0, ClosedFilters.fieldName) })', 'showFormError(error.localizedDescription, in: &self.error, field: field)'))
+             and all(s in _cwbulk for s in ('ErrorFocusForm(inNavigationStack: true, error: error, title: title) {', 'Text(c.sessionsLabel).macSectionHeading().accessibilityAddTraits(.isHeader)',
+                                            'HelpedPicker(c.toLabel, errorName: c.toLabel, selection: $to) {', 'CaseworkFormButton(title: c.button, busy: busy) { submit(c) }',
+                                            '.confirmationDialog(c.confirm, isPresented: $confirming, titleVisibility: .visible) {\n                            Button(c.button) { Task { await send() } }',
+                                            'showFormError(CaseworkWords.bulkNone, in: &error, field: c.sessionsLabel)', 'if first { toggle.errorField(group, spokenLabel: s.label) } else { toggle }',
+                                            'api.call("close_sessions", body: ["session_ids": chosen.sorted(), "to": to], refusal: { reply in',
+                                            'skipped = CloseSessionsResult.skipped(inRefusal: reply)', 'onDone(CloseSessionsResult.said(r.message ?? "\\(r.recorded) recorded.", skipped: r.skipped))',
+                                            'let said = CloseSessionsResult.said(error.localizedDescription, skipped: skipped)', 'if !skipped.isEmpty { await load() }',
+                                            'showFormError(said, in: &self.error, field: field)', '.interactiveDismissDisabled(busy)'))
+             and 'guard !completedOffline.contains(session.id) else { return false }' in swift_func(_cwsched, 'private func canCheckIn(_ session: Session, at now: Date) -> Bool {'),
+             '4.49.0 (casework 1, 16): the Schedule opens Closed sessions with the website\'s filters and a typed From and To, offers "Record several…" only while the server offers it and never from the saved copy, asks the server\'s question, reads who was left out with the result or the refusal, and hides Check in for a completion kept on the device')
+# 2, 3: practice updates and feedback; homework drafted from a note.
+_cwhw = _cw['DocumentsAndHomework.swift']
+_cwassign = swift_decl(_cwhw, 'struct AssignHomeworkSheet: View')
+_cwnote = swift_decl(_cwviews, 'struct NoteCaseworkButtons: View')
+_cwpractice = swift_decl(_cwviews, 'struct PracticeUpdatesView: View') + swift_decl(_cwviews, 'struct PracticeFeedbackSheet: View')
+static_check('private var offersPractice: Bool { api.can("clients") && api.serverAtLeast(4, 49) }' in _cwhw
+             and 'CaseworkLink(route: .practice(clientId: clientId, homeworkId: item.id, title: item.title)) {' in _cwhw
+             and '.accessibilityLabel("\\(CaseworkWords.practiceTitle): \\(item.title)")' in _cwhw
+             and 'CaseworkLink(route: .practice(clientId: clientId, homeworkId: nil, title: nil)) {\n                    Label(CaseworkWords.practiceRow, systemImage: "text.bubble")' in _cwhw
+             and all(s in _cwpractice for s in ('homeworkId.map { ["homework_id": String($0)] } ?? ["client_id": String(clientId)]', 'Text(reply.note).font(.callout)',
+                                                'if updates.isEmpty { Text(reply.emptyText).foregroundStyle(Color.secondaryText) }',
+                                                '.rowSummary(u.spoken(reported: reported, feedbackWhen: u.feedbackAt.map(formatDateTime)))',
+                                                'CaseworkRowButton(visible: u.feedbackButton, name: u.feedbackButtonName(reported: reported),',
+                                                'CaptionedField(label: "\\(label) (required)", text: $text, prompt: label, lines: 3...10, errorName: label)', '.keeps($text, to: most)',
+                                                'showFormError(CaseworkWords.feedbackEmpty, in: &error, field: label)',
+                                                'api.call("homework_feedback", body: ["practice_id": update.id, "feedback": typed],',
+                                                'onSaved(r.message ?? CaseworkWords.feedbackSaved, r.update)', 'question: "Discard the feedback you typed?"'))
+             and 'track != nil && api.can("clients") && api.aiHas("homework_draft") && api.serverAtLeast(4, 49)' in _cwnote
+             and 'api.call("ai_homework_draft", body: ["track_id": track.id, "note_id": note.id])' in _cwnote
+             and 'AssignHomeworkSheet(tracks: [track], draft: d) { message in assigned(message) }' in _cwnote and 'failed(error.localizedDescription)' in _cwnote
+             and 'name: "\\(CaseworkWords.draftHomework): \\(note.subject)"' in _cwnote
+             and 'var draft: HomeworkDraft? = nil' in _cwassign and _cwassign.index('opened = values') < _cwassign.index('if item == nil, let draft {')
+             and all(s in _cwassign for s in ('title = draft.title', 'instructions = draft.instructions', 'hasDue = draft.dueDate != nil',
+                                              'if let date = draft.dueDate.flatMap(APIDate.parseDay) { dueDate = date }', 'A11y.announce(said, queued: true)',
+                                              'Text(draft.message).font(.callout)', 'if let warning = draft.warning {',
+                                              'Text(CaseworkWords.aiDraftHeading).macSectionHeading().accessibilityAddTraits(.isHeader)'))
+             and 'noteCasework(note)' in _cw['TrackDetailView.swift'] and 'NoteCaseworkButtons(note: note, track: track,' in _cw['TrackDetailView.swift'],
+             '4.49.0 (casework 2, 3): a client\'s homework opens its practice updates (all, or one assignment\'s) with the server\'s words and a feedback box of the server\'s size; "Draft homework from this note" fills the app\'s Assign homework form after it is opened, so nothing is saved until Assign and leaving asks first, and shows the server\'s sentence and warning')
+# 4, 5: the documentation review's rationale; a referral added by staff.
+_cwdoc = swift_decl(_cw['DocReviewView.swift'], 'struct DocReviewView: View')
+_cwack = swift_decl(_cwviews, 'struct DocReviewAckSheet: View')
+_cwref = swift_decl(_cw['ReferralsView.swift'], 'struct ReferralsView: View')
+_cwadd = swift_decl(_cwviews, 'struct AddReferralSheet: View')
+static_check('api.can("clients") && api.serverAtLeast(4, 49) && !item.fingerprint.isEmpty' in _cwdoc
+             and 'CaseworkRowButton(visible: CaseworkWords.ackButton,\n                                              name: "\\(CaseworkWords.ackButton): \\(item.clientName), \\(item.subject)",' in _cwdoc
+             and '.sheet(item: $acking, onDismiss: afterAck) { item in' in _cwdoc and 'A11y.announce(message, queued: true)' in _cwdoc
+             and 'fingerprint = ' in between(_cw['DocReviewView.swift'], 'struct DocReviewItem', 'struct DocReviewView: View')
+             and all(s in _cwack for s in ('CaptionedField(label: "\\(CaseworkWords.ackLabel) (required)", text: $rationale, prompt: CaseworkWords.ackLabel,', '.keeps($rationale, to: CaseworkWords.ackMax)',
+                                           'showFormError(CaseworkWords.ackEmpty, in: &error, field: Self.box)',
+                                           'body: ["note_id": item.noteId, "fingerprint": item.fingerprint, "rationale": typed],', 'stale = (reply["stale"] as? Bool) == true',
+                                           'if let fresh = await reload() {\n                item = fresh\n                showFormError(message, in: &self.error)',
+                                           'onGone(message)\n                dismiss()', 'question: "Discard the reason you typed?"'))
+             and 'if api.can("referrals") && api.serverAtLeast(4, 49) {\n                    Button { showingAdd = true } label: { Label(CaseworkWords.addReferral, systemImage: "plus") }' in _cwref
+             and 'AddReferralSheet { message in\n                    confirmation = message\n                    sheetResult = message\n                    Task { await load() }' in _cwref
+             and all(s in _cwadd for s in ('CaptionedField(label: CaseworkWords.referralName, text: $name, prompt: "Name", errorName: "Name")', '.keeps($name, to: CaseworkWords.referralNameMax)',
+                                           'CaptionedField(label: CaseworkWords.referralReason, text: $reason, prompt: "Reason", lines: 2...6, errorName: "Reason")',
+                                           '.keeps($reason, to: CaseworkWords.referralReasonMax)', 'if let problem = ReferralEntry.problem(name: name) {',
+                                           'var body = ReferralEntry.body(name: name, reason: reason)', 'refusal: { field = caseworkField($0, ReferralEntry.fieldName) })',
+                                           'question: CaseworkWords.referralDiscard')),
+             '4.49.0 (casework 4, 5): a flagged note offers "Record why this note is acceptable" with the note\'s fingerprint, and when the server says the note was edited the list is read again and the form keeps what was typed (or closes with the server\'s sentence when the note is no longer flagged); Referrals adds a referral with a name and an optional reason')
+# 6, 7: a draft invoice from a track; client requests.
+_cwinv = swift_decl(_cwviews, 'struct TrackInvoiceSection: View')
+_cwreq = swift_decl(_cw['PortalRequestsView.swift'], 'struct PortalRequestsView: View')
+_cwclose = swift_decl(_cwviews, 'struct CloseRequestsSheet: View')
+static_check(all(s in _cwinv for s in ('if api.serverAtLeast(4, 49) && api.can("clients") {', 'HeadedSection(CaseworkWords.invoiceHeading) {', 'if !preview.summary.isEmpty { Text(preview.summary).font(.callout) }',
+                                       'if preview.canGenerate {', 'Label(busy ? CaseworkWords.wait : preview.button, systemImage: "doc.badge.plus")',
+                                       '.confirmationDialog(preview.confirm, isPresented: $confirming, titleVisibility: .visible) {',
+                                       'api.call("invoice_preview", query: ["track_id": String(trackId)])', 'var body: [String: Any] = ["track_id": trackId]',
+                                       'if made.id > 0 { screens?.open(.invoice(id: made.id, number: made.invoiceNumber)) }', '.sectionLoad(id: reloadToken) { await load() }'))
+             and 'TrackInvoiceSection(trackId: track.id, reloadToken: invoiceToken,' in _cw['TrackDetailView.swift']
+             and 'BuiltDocumentView(navigationTitle: number.isEmpty ? "Invoice" : "Invoice \\(number)", action: "invoice_document",' in _cwviews
+             and 'canPublish = SessionNoteTarget.flag(c, .canPublish) ?? false' in _cw['PortalRequestsView.swift'] and 'canBulkClose = SessionNoteTarget.flag(c, .canBulkClose) ?? false' in _cw['PortalRequestsView.swift']
+             and 'if r.canPublish && api.can("clients") {\n                CaseworkRowButton(visible: CaseworkWords.publishCopy,\n                                  name: RequestClosing.publishName(client: r.clientName, type: r.typeLabel),' in _cwreq
+             and 'api.call("portal_request_publish", body: ["id": r.id])' in _cwreq
+             and 'if api.can("clients"), RequestClosing.offered(d.requests.filter(\\.canBulkClose).count) {\n                            Button { closingSeveral = true } label: { Label(CaseworkWords.closeSeveral, systemImage: "checklist") }' in _cwreq
+             and 'CloseRequestsSheet(requests: (data?.requests ?? []).filter(\\.canBulkClose),' in _cwreq
+             and all(s in _cwclose for s in ('HelpedPicker(CaseworkWords.setThemTo, errorName: CaseworkWords.setThemTo, selection: $to) {', 'CaseworkFormButton(title: CaseworkWords.closeChosen, busy: busy) { Task { await send() } }',
+                                             'showFormError(CaseworkWords.closeNone, in: &error, field: CaseworkWords.openRequests)',
+                                             'api.call("portal_requests_close", body: ["request_ids": chosen.sorted(), "to": to], refusal: { reply in', 'if changedNothing { onStale() }',
+                                             'if first { toggle.errorField(CaseworkWords.openRequests, spokenLabel: label) } else { toggle }')),
+             '4.49.0 (casework 6, 7): the track screen says what an invoice would bill and offers the server\'s button with the server\'s question only when the server says it can be made, then opens the invoice; a records request offers "Publish a copy to the portal", and several open requests are set to Done or Declined at once when more than one can be')
+# 8, 9, 11, 12, 14: more notes, a note's earlier versions, attendance by name, the note's subject, a signature.
+_cwsig = swift_decl(_cwviews, 'struct WorkLogSignatureSheet: View')
+_cwhours = _cw['LogHoursView.swift']
+static_check('versions = (try? c.decodeIfPresent(Int.self, forKey: .versions)) ?? 0' in _cw['API.swift']
+             and 'if note.versions > 0 {\n            CaseworkLink(route: .versions(noteId: note.id, subject: note.subject)) {\n                Text(CaseworkWords.earlierVersions(note.versions))' in _cwnote
+             and '.accessibilityLabel("\\(CaseworkWords.earlierVersions(note.versions)): \\(note.subject)")' in _cwnote
+             and 'NoteCaseworkButtons(note: note)' in _cw['ClientsView.swift'] and '.caseworkScreens()' in _cw['ClientsView.swift'] and '.caseworkScreens()' in _cw['TrackDetailView.swift']
+             and 'reply = try await api.call("note_versions", query: ["note_id": String(noteId)])' in _cwviews and '.navigationTitle(reply?.heading ?? "Earlier versions")' in _cwviews
+             and '.navigationDestination(for: CaseworkRoute.self) { route in\n                CaseworkRouteScreen(route: route).environment(\\.stackRouter, router)' in _cw['MacNavigation.swift']
+             and 'if let who = s.attendance { Text(who).font(.caption).foregroundStyle(Color.secondaryText) }' in _cw['ProgramsView.swift']
+             and 'return CaseworkWords.attendance(present: presentNames, absent: absentNames ?? [])' in _cw['ProgramsView.swift']
+             and _cwhours.index('CaptionedField(label: CaseworkWords.noteSubject, text: $sessionSubject, errorName: "Session note subject")') < _cwhours.index('CaptionedField(label: "Session note (optional)", text: $sessionNote,')
+             and '.keeps($sessionSubject, to: CaseworkWords.noteSubjectMax)' in _cwhours and 'if withNote && !subject.isEmpty { body["session_subject"] = subject }' in _cwhours
+             and '"session_subject": sessionSubject]' in _cwhours and 'sessionSubject = subject' in _cwhours and _cwhours.count('sessionSubject = ""\n') == 3
+             and '("session_subject", "Session note subject"),' in _cw['Parity445Clients.swift'] and '("The session note subject", "Session note subject"),' in _cw['Parity445Clients.swift']
+             and 'if log.hasSignature && api.serverAtLeast(4, 49) {\n                        WorkLogSignatureButton(logId: log.id, entry: log.summary)' in _cw['TrackDetailView.swift']
+             and 'hasSignature = (try? c.decodeIfPresent(Bool.self, forKey: .hasSignature)) ?? false' in _cw['TrackDetailView.swift']
+             and all(s in _cwsig for s in ('signature = try await api.call("work_log_signature", query: ["id": String(logId)])', 'if !signature.text.isEmpty { Text(signature.text) }',
+                                           '.accessibilityLabel(signature.alt)', 'if locked {\n                    signature = nil\n                    dismiss()', 'Text(CaseworkWords.signatureUnreadable)'))
+             and _cwsig.index('Text(signature.text)') < _cwsig.index('.accessibilityLabel(signature.alt)')
+             and 'name: "\\(CaseworkWords.viewSignature): \\(entry)"' in _cwviews,
+             '4.49.0 (casework 8, 9, 11, 12, 14): a note that was edited offers "Earlier versions (N)" on the track screen and the client record; a Pre-ETS session says who was present and absent; Log hours has the note\'s subject above the note, kept in the draft and sent only with a note; a signed work entry offers "View signature", read each time with a plain call, with the server\'s words above the picture and its name on it, gone under the lock')
+# 13 and the follow-ups: AI quality, an AI draft's warning, the hours note with suggested hours.
+_cwai = _cw['AIToolsView.swift']
+_cwquality = swift_decl(_cwviews, 'struct AIQualityView: View') + swift_decl(_cwviews, 'struct AIRatingSheet: View')
+static_check('private var showQuality: Bool { api.serverAtLeast(4, 49) }' in _cwai and 'case .quality: AIQualityView()' in _cwai
+             and 'OpenRow(value: AIToolRoute.quality) {\n                            Label(CaseworkWords.qualityTitle, systemImage: "star.bubble")\n                                .accessibilityLabel("\\(CaseworkWords.qualityTitle), \\(CaseworkWords.qualityHint)")' in _cwai
+             and all(s in _cwquality for s in ('if reply.isAdmin {\n                    HeadedSection(CaseworkWords.qualityLast30) {', 'HeadedSection(CaseworkWords.qualityStaff) {',
+                                               'HeadedSection(CaseworkWords.qualityHeading(requests.count)) {', '.rowSummary(r.spoken)',
+                                               'CaseworkRowButton(visible: r.rateButton, name: r.rateButtonName, systemImage: "hand.thumbsup") { rating = r }',
+                                               'HelpedPicker("\\(ratingLabel) (required)", errorName: ratingLabel, selection: $rating) {', 'ForEach(form?.ratings ?? [], id: \\.self) { Text($0).tag($0) }',
+                                               '.keeps($comment, to: form?.commentMax ?? 1000)', 'showFormError(CaseworkWords.ratingMissing, in: &error, field: ratingLabel)',
+                                               'api.call("ai_quality_rate", body: ["usage_id": request.id, "rating": rating, "comment": typed],'))
+             and _cwai.count('CaseworkNotes.notice(') == 6 and _cwai.count('warning: r.warning)') == 5 and 'warning = r.warning' in _cwai
+             and 'notice: CaseworkNotes.notice(incomplete ? aiDraftIncomplete : nil, warning: warning), reveal: $reveal)' in _cw['ClientEditSheet.swift']
+             and 'var warning: String? = nil' in between(_cw['ClientsView.swift'], 'struct AIDraftResponse: Decodable {', '\n}\n')
+             and ': "AI draft ready. Review it before using it.") + CaseworkNotes.added(result.warning))' in _cw['ATServicesView.swift'] and 'if let draftWarning {' in _cw['ATServicesView.swift']
+             and '+ CaseworkNotes.added(r.warning))' in _cw['DashboardView.swift'] and 'if !items.isEmpty, let briefWarning {' in _cw['DashboardView.swift']
+             and 'announce(said + CaseworkNotes.added(r.warning))' in _cw['Parity445Clients.swift'] and 'if items != nil, let briefWarning {' in _cw['Parity445Clients.swift']
+             and 'if let hoursNote, !hoursNote.isEmpty, hours != nil {\n                        Text(hoursNote).font(.callout)' in _cw['SessionUpdates.swift']
+             and 'else if let note = hoursNote?.trimmingCharacters' not in _cw['SessionUpdates.swift']
+             and 'hoursNote = r.hoursNote\n                announce("\\(SessionUpdateRules.hoursText(hours.hours)) hour\\(hours.hours == 1 ? "" : "s") suggested for this track, under the note. Review before saving."\n                         + CaseworkNotes.added(r.hoursNote))' in _cw['ClientsView.swift'],
+             '4.49.0 (casework 13 and follow-ups): AI quality is a row beside the AI tools, with what an administrator also sees and a rating form in the server\'s words; an AI draft\'s warning is shown with the draft and said once with its result; a note that comes with suggested hours is shown under them and said with them')
+# The rules themselves, compiled alone and run on replies shaped as inc/api_449.php sends them.
+_cwrun = r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+/// A reply read as the app reads it: the server's snake_case names turned into camelCase.
+func read<T: Decodable>(_ type: T.Type, _ json: String) -> T? {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    return try? decoder.decode(type, from: Data(json.utf8))
+}
+struct Row: Identifiable { let id: Int }
+
+// Show more.
+var paging = ShowMore(more: true, count: 50, offset: 0)
+let first = paging.token
+let began = paging.begin()
+let again = paging.begin()
+paging.ended(more: true, count: 50, offset: 50)
+var last = paging
+_ = last.begin()
+last.ended(more: true, count: 0, offset: 100)
+var failing = ShowMore(more: true, count: 200)
+_ = failing.begin()
+failing.failed("Could not reach the server. Check your connection.")
+var old = ShowMore(more: nil, count: 50)
+check(began && !again && paging.more && paging.next == 100 && !paging.busy && paging.token == first
+      && !last.more && last.next == 100
+      && failing.more && !failing.busy && failing.next == 200 && failing.error == "Could not reach the server. Check your connection." && failing.begin() && failing.error == nil
+      && !old.more && !old.begin() && ShowMore().more == false && ShowMore().token != ShowMore().token
+      && ShowMore.fresh([Row(id: 3), Row(id: 4), Row(id: 4), Row(id: 5)], known: [Row(id: 1), Row(id: 3)]).map(\.id) == [4, 5]
+      && CaseworkWords.showMore("hours") == "Show more hours" && CaseworkWords.added(3) == "3 more shown." && CaseworkWords.added(0) == "No more to show."
+      && CaseworkWords.counted("Hours logged", shown: 200, total: 431) == "Hours logged (200 of 431)"
+      && CaseworkWords.counted("Hours logged", shown: 431, total: 431) == "Hours logged (431)" && CaseworkWords.counted("Hours logged", shown: 4, total: nil) == "Hours logged (4)",
+      "Show more: the next page starts after the rows listed, one fetch at a time, an empty page or an older server ends it, a failure keeps the button, a row is never listed twice, and the words")
+
+// Closed sessions.
+let closed = read(ClosedSessionsReply.self, """
+{"ok":true,"sessions":[
+ {"id":41,"start_at":"2026-12-28 09:00:00","end_at":"2026-12-28 10:00:00","status":"Completed","client_id":7,"client":"Ada Example","user_id":2,"instructor":"Sam Teacher",
+  "track_id":5,"track_title":"Screen reader training","location":null,"is_remote":true,"notes":null,"group_uid":null,"checked_in_at":"2026-12-28 09:02:00",
+  "client_time":"10:00 AM EST","note_pending":true,"can_write_note":true,"work_log_id":88},
+ {"id":40,"start_at":"2026-12-27 13:00:00","end_at":"2026-12-27 14:00:00","status":"No Show","client_id":8,"client":"Ben Sample","user_id":2,"instructor":null,
+  "track_id":null,"track_title":null,"location":"Main office","is_remote":false,"notes":"Called twice.","group_uid":null,"checked_in_at":null,
+  "client_time":null,"note_pending":false,"can_write_note":false,"work_log_id":null},
+ {"start_at":"no id"}],
+ "total":120,"limit":50,"offset":0,"more":true,"statuses":["Completed","No Show","Cancelled"],"offices":[{"id":1,"name":"North"},{"id":2,"name":"South"}],
+ "filtered":true,"empty_text":"No closed sessions match."}
+""")
+let bare = read(ClosedSessionsReply.self, #"{"ok":true,"sessions":[]}"#)
+var filters = ClosedFilters()
+let none = filters.query(offset: 0)
+filters.clientId = 7; filters.officeId = 2; filters.status = "No Show"; filters.from = "2026-12-01"; filters.to = "2026-12-31"; filters.mine = true
+check(closed?.sessions.map(\.id) == [41, 40] && closed?.total == 120 && closed?.more == true && closed?.offset == 0 && closed?.filtered == true
+      && closed?.emptyText == "No closed sessions match." && closed?.offices.map(\.name) == ["North", "South"] && closed?.statuses == ["Completed", "No Show", "Cancelled"]
+      && closed?.sessions[0].spoken(when: "Dec 28, 9:00 AM to 10:00 AM", checkedIn: "9:02 AM")
+          == "Ada Example, Completed, Dec 28, 9:00 AM to 10:00 AM, client's time 10:00 AM EST, with Sam Teacher, Screen reader training, Remote, checked in at 9:02 AM, Note not written yet"
+      && closed?.sessions[1].spoken(when: "Dec 27, 1:00 PM to 2:00 PM", checkedIn: nil) == "Ben Sample, No Show, Dec 27, 1:00 PM to 2:00 PM, Main office, Session notes: Called twice."
+      && closed?.sessions[0].canWriteNote == true && closed?.sessions[0].workLogId == 88 && closed?.sessions[1].trackId == nil && closed?.sessions[1].canWriteNote == false
+      && bare?.sessions.isEmpty == true && bare?.emptyText == "No closed sessions yet." && bare?.more == nil && bare?.offices.isEmpty == true && bare?.statuses.count == 3
+      && none.isEmpty && ClosedFilters().isEmpty && !filters.isEmpty
+      && filters.query(offset: 50) == ["client_id": "7", "office_id": "2", "status": "No Show", "from": "2026-12-01", "to": "2026-12-31", "mine": "1", "offset": "50"]
+      && ClosedFilters.fieldName("from") == "From" && ClosedFilters.fieldName("office_id") == "Office" && ClosedFilters.fieldName("client_id") == nil
+      && CaseworkWords.closedCount(1) == "1 closed session." && CaseworkWords.closedCount(120) == "120 closed sessions.",
+      "closed sessions: the reply is read row by row (a row with no id is left out), a row is one sentence in the screen's order, and the filters are sent by the server's names")
+
+// Several ended sessions at once.
+let choices = read(CloseSessionsChoices.self, """
+{"ok":true,"sessions":[{"id":31,"client_id":7,"client":"Ada Example","start_at":"2026-12-29 09:00:00","end_at":"2026-12-29 10:00:00","label":"Ada Example, Tue Dec 29, 9:00 AM"},
+ {"id":32,"client_id":8,"client":"Ben Sample","start_at":"2026-12-29 11:00:00","end_at":"2026-12-29 12:00:00","label":"Ben Sample, Tue Dec 29, 11:00 AM"}],
+ "offered":true,"title":"Record several as no-show or cancelled","sessions_label":"Sessions","to_label":"Record them as",
+ "to_choices":[{"value":"No Show","label":"No show"},{"value":"Cancelled","label":"Cancelled"}],"to_default":"No Show",
+ "button":"Record the chosen sessions","confirm":"Record the chosen sessions? Each client's counselor is emailed about a no-show."}
+""")
+let oneChoice = read(CloseSessionsChoices.self, #"{"ok":true,"sessions":[{"id":31,"label":"Ada Example, Tue Dec 29, 9:00 AM"}],"offered":false}"#)
+let result = read(CloseSessionsResult.self, """
+{"ok":true,"recorded":1,"recorded_ids":[31],"to":"No Show","skipped":[{"id":32,"name":"Ben Sample, Tue Dec 29, 11:00 AM","why":"Its outcome was already recorded."},
+ {"id":33,"name":"Session #33","why":"It is not on your caseload."}],"message":"1 session recorded as No Show. 2 could not be recorded."}
+""")
+let refusal: [String: Any] = ["ok": false, "error": "Nothing was recorded: 1 could not be (already recorded, or not on your caseload).", "recorded": 0,
+                              "skipped": [["id": 32, "name": "Ben Sample, Tue Dec 29, 11:00 AM", "why": "Its outcome was already recorded."]]]
+check(choices?.offered == true && choices?.sessions.map(\.id) == [31, 32] && choices?.sessions[0].label == "Ada Example, Tue Dec 29, 9:00 AM"
+      && choices?.title == CaseworkWords.bulkTitle && choices?.button == CaseworkWords.bulkButton && choices?.confirm == CaseworkWords.bulkConfirm
+      && choices?.sessionsLabel == "Sessions" && choices?.toLabel == "Record them as" && choices?.toChoices.map(\.value) == ["No Show", "Cancelled"]
+      && choices?.toChoices.map(\.label) == ["No show", "Cancelled"] && choices?.toDefault == "No Show"
+      && oneChoice?.offered == false && oneChoice?.toChoices.count == 2 && oneChoice?.toDefault == "No Show" && oneChoice?.confirm == CaseworkWords.bulkConfirm
+      && read(CloseSessionsChoices.self, #"{"ok":true,"sessions":[],"offered":true}"#)?.offered == false
+      && result?.recorded == 1 && result?.skipped.count == 2
+      && CloseSessionsResult.said(result?.message ?? "", skipped: result?.skipped ?? [])
+          == "1 session recorded as No Show. 2 could not be recorded. Ben Sample, Tue Dec 29, 11:00 AM: Its outcome was already recorded. Session #33: It is not on your caseload."
+      && CloseSessionsResult.said("Nothing was recorded: 1 could not be (already recorded, or not on your caseload).", skipped: CloseSessionsResult.skipped(inRefusal: refusal))
+          == "Nothing was recorded: 1 could not be (already recorded, or not on your caseload). Ben Sample, Tue Dec 29, 11:00 AM: Its outcome was already recorded."
+      && CloseSessionsResult.skipped(inRefusal: ["ok": false]).isEmpty && CloseSessionsResult.line(.init(name: "Session #9", why: "")) == "Session #9.",
+      "several sessions at once: the form's words, choices and confirmation are the server's, it is offered only when the server offers it, and each session left out is said with why, after a result or a refusal")
+
+// Practice updates and feedback; homework drafted from a note.
+let practice = read(PracticeReply.self, """
+{"ok":true,"client_id":7,"client_name":"Ada Example","homework_id":null,"homework_title":null,"updates":[
+ {"id":9,"homework_id":3,"homework_title":"Practice headings","minutes":20,"difficulty":"Hard","notes":"Got stuck on tables.","created_at":"2026-12-28 18:00:00",
+  "line":"20 minutes — Hard","staff_feedback":"Try the table commands first.","feedback_at":"2026-12-29 08:00:00","feedback_by":"Sam Teacher"},
+ {"id":8,"homework_id":3,"homework_title":"Practice headings","minutes":10,"difficulty":"Easy","notes":"","created_at":"2026-12-27 18:00:00",
+  "line":"10 minutes — Easy","staff_feedback":null,"feedback_at":null,"feedback_by":null}],
+ "total":2,"limit":50,"offset":0,"more":false,"note":"Client reports do not mark homework complete.","empty_text":"No practice updates for this client yet.",
+ "feedback_label":"Feedback for the client","feedback_max":2000}
+""")
+let saved = read(PracticeFeedbackReply.self, """
+{"ok":true,"id":8,"message":"Feedback saved. The client sees it in their portal.","update":{"id":8,"homework_id":3,"homework_title":"Practice headings","minutes":10,
+ "difficulty":"Easy","notes":"","created_at":"2026-12-27 18:00:00","line":"10 minutes — Easy","staff_feedback":"Well done","feedback_at":"2026-12-29 09:00:00","feedback_by":"Sam Teacher"}}
+""")
+let draft = read(HomeworkDraft.self, """
+{"ok":true,"track_id":5,"note_id":77,"title":"Practice table navigation","instructions":"Open the sample page.\\nMove by row.","minutes":20,"due_days":7,"due_date":"2027-01-07",
+ "usage_id":12,"warning":"The draft still uses “she”. Change it to “the client” before assigning.",
+ "message":"Draft from the note \\"Session 4\\": review and change it before assigning. The AI suggests it is due in 7 days. Nothing is saved until you choose Assign."}
+""")
+let plainDraft = read(HomeworkDraft.self, #"{"ok":true,"title":"T","instructions":"I","due_days":0,"due_date":null,"warning":null,"message":"Draft from the note \"S\": review and change it before assigning. Nothing is saved until you choose Assign."}"#)
+check(practice?.updates.map(\.id) == [9, 8] && practice?.more == false && practice?.total == 2 && practice?.feedbackMax == 2000
+      && practice?.note == CaseworkWords.practiceNote && practice?.emptyText == CaseworkWords.practiceEmpty && practice?.feedbackLabel == CaseworkWords.feedbackLabel
+      && practice?.updates[0].spoken(reported: "Dec 28, 2026", feedbackWhen: "Dec 29, 2026 at 8:00 AM")
+          == "Practice headings, 20 minutes — Hard, reported Dec 28, 2026. Got stuck on tables. Feedback: Try the table commands first. By Sam Teacher, Dec 29, 2026 at 8:00 AM."
+      && practice?.updates[1].spoken(reported: "Dec 27, 2026", feedbackWhen: nil) == "Practice headings, 10 minutes — Easy, reported Dec 27, 2026. No feedback yet."
+      && practice?.updates[0].feedbackButton == "Update feedback" && practice?.updates[1].feedbackButton == "Give feedback"
+      && practice?.updates[1].feedbackButtonName(reported: "Dec 27, 2026") == "Give feedback on Practice headings, reported Dec 27, 2026"
+      && practice?.updates[1].notes == nil && practice?.updates[1].feedbackBy == nil
+      && saved?.message == CaseworkWords.feedbackSaved && saved?.update?.staffFeedback == "Well done" && saved?.update?.id == 8
+      && draft?.title == "Practice table navigation" && draft?.instructions == "Open the sample page.\nMove by row." && draft?.dueDate == "2027-01-07"
+      && draft?.said == "Draft from the note \"Session 4\": review and change it before assigning. The AI suggests it is due in 7 days. Nothing is saved until you choose Assign. The draft still uses “she”. Change it to “the client” before assigning."
+      && plainDraft?.dueDate == nil && plainDraft?.warning == nil && plainDraft?.said.hasSuffix("Nothing is saved until you choose Assign.") == true,
+      "homework: a practice update is one sentence with its feedback, its button says Give or Update, the saved update comes back, and an AI draft carries its title, instructions, due date, the server's sentence and its warning")
+
+// A referral, an invoice, client requests, a note's versions.
+let preview = read(InvoicePreview.self, """
+{"ok":true,"track_id":5,"track_title":"Screen reader training","client_id":7,"client_name":"Ada Example","summary":"Unbilled: 3.50 hours and 12 miles, $262.50.","billable":true,
+ "can_generate":true,"button":"Generate invoice","confirm":"Create a draft invoice for $262.50 from this track's unbilled work?","billable_total":262.5,"unbilled_total":262.5,
+ "billable_hours":3.5,"billable_mileage":12,"billable_expenses":0,"invoiced_amount":0,"submitted_amount":0,"no_charge":false}
+""")
+let noBilling = read(InvoicePreview.self, #"{"ok":true,"summary":"Nothing unbilled.","billable":false,"can_generate":false,"button":"Generate invoice","confirm":""}"#)
+let made = read(GeneratedInvoice.self, #"{"ok":true,"id":19,"invoice_number":"INV-2026-0019","total_amount":262.5,"message":"Draft invoice INV-2026-0019 created. Review it, then submit it."}"#)
+let versions = read(NoteVersionsReply.self, """
+{"ok":true,"note_id":77,"client_id":7,"subject":"Session 4","created_at":"2026-12-20 10:00:00","versions":[
+ {"id":3,"subject":"Session 4","note_type":"Session","note_format":"SOAP","body":"Earlier text.","written_at":"2026-12-20 10:00:00","written_by":"Sam Teacher",
+  "replaced_at":"2026-12-21 09:00:00","replaced_by":"Sam Teacher","line":"Written Dec 20, 2026, 10:00 AM by Sam Teacher · replaced Dec 21, 2026, 9:00 AM by Sam Teacher · Session"}],
+ "total":1,"heading":"Earlier versions (1)"}
+""")
+let body = ReferralEntry.body(name: "  Cy Newcomer ", reason: " Asked at the fair\n")
+check(ReferralEntry.problem(name: "  ")?.message == "Who is the referral for?" && ReferralEntry.problem(name: " ")?.field == "Name" && ReferralEntry.problem(name: "Cy") == nil
+      && body["name"] as? String == "Cy Newcomer" && body["reason"] as? String == "Asked at the fair" && body.count == 2
+      && ReferralEntry.fieldName("name") == "Name" && ReferralEntry.fieldName("reason") == "Reason" && ReferralEntry.fieldName("x") == nil
+      && read(CaseworkMessage.self, #"{"ok":true,"id":4,"task_created":true,"message":"Referral created for Cy Newcomer."}"#)?.message == "Referral created for Cy Newcomer."
+      && read(CaseworkMessage.self, #"{"ok":true,"message":""}"#)?.message == nil
+      && preview?.canGenerate == true && preview?.summary == "Unbilled: 3.50 hours and 12 miles, $262.50." && preview?.button == "Generate invoice"
+      && preview?.confirm == "Create a draft invoice for $262.50 from this track's unbilled work?" && noBilling?.canGenerate == false
+      && read(InvoicePreview.self, #"{"ok":true,"summary":"x"}"#)?.canGenerate == false
+      && made?.id == 19 && made?.invoiceNumber == "INV-2026-0019" && made?.message == "Draft invoice INV-2026-0019 created. Review it, then submit it."
+      && RequestClosing.offered(2) && !RequestClosing.offered(1) && CaseworkWords.closeChoices == ["Done", "Declined"]
+      && RequestClosing.publishName(client: "Ada Example", type: "Copy of records") == "Publish a copy to the portal for Ada Example, copy of records request"
+      && RequestClosing.choice(client: "Ada Example", type: "Appointment", sent: "Dec 28, 2026") == "Ada Example, Appointment, Dec 28, 2026"
+      && versions?.heading == "Earlier versions (1)" && versions?.versions.first?.body == "Earlier text." && versions?.subject == "Session 4"
+      && versions?.versions.first?.line.hasPrefix("Written Dec 20, 2026") == true && CaseworkWords.earlierVersions(2) == "Earlier versions (2)",
+      "a referral is checked and sent trimmed, an invoice is offered only when the server says it can be made and uses its button and question, requests are closed together only when more than one can be, and a note's versions are read")
+
+// AI quality, a signature, attendance, an AI warning.
+let quality = read(AIQualityReply.self, """
+{"ok":true,"requests":[
+ {"id":12,"feature":"homework_draft","created_at":"2026-12-29 10:00:00","outcome":"Succeeded","cut_off":false,"title":"#12 homework_draft — 2026-12-29 10:00:00 — Succeeded",
+  "provider":"anthropic","model":"m","chars_in":900,"chars_out":400,"detail":"anthropic / m; 900 input characters, 400 output characters.","rating":"Helpful","comment":"Clear."},
+ {"id":11,"feature":"note","created_at":"2026-12-28 10:00:00","outcome":"Unknown","cut_off":false,"title":"#11 note — 2026-12-28 10:00:00 — Unknown",
+  "provider":"","model":"","chars_in":10,"chars_out":0,"detail":" / ; 10 input characters, 0 output characters.","rating":null,"comment":""}],
+ "intro":"Newest 100 AI requests across the organization. Historical outcomes may be unknown.","ratings":["Helpful","Incorrect","Missing information","Accessibility issue"],
+ "rating_label":"Rating","comment_label":"Feedback (no client information)","comment_max":1000,"button":"Save feedback","is_admin":true,
+ "summary":["note: 4 calls, 0 failures, 0 cut off, 1 with no recorded outcome; mean provider time: 900 ms"],"staff_feedback":["note #11 — Incorrect: Wrong date"]}
+""")
+let ownQuality = read(AIQualityReply.self, #"{"ok":true,"requests":[],"intro":"Newest 100 AI requests made by you.","is_admin":false}"#)
+let signature = read(WorkLogSignature.self, """
+{"ok":true,"id":88,"track_id":5,"signed_name":"Ada Example","text":"Signed by Ada Example (work log #88).","alt":"Handwritten signature of Ada Example, as drawn on the work log",
+ "name":"signature-88.png","mime":"image/png","data":"iVBORw0KGgo="}
+""")
+check(quality?.requests.map(\.id) == [12, 11] && quality?.isAdmin == true && quality?.summary.count == 1 && quality?.staffFeedback == ["note #11 — Incorrect: Wrong date"]
+      && quality?.ratings.count == 4 && quality?.commentMax == 1000 && quality?.button == "Save feedback" && quality?.ratingLabel == "Rating"
+      && quality?.requests[0].spoken == "#12 homework_draft — 2026-12-29 10:00:00 — Succeeded. anthropic / m; 900 input characters, 400 output characters. Rated Helpful. Feedback: Clear."
+      && quality?.requests[0].rateButton == "Change rating" && quality?.requests[0].rateButtonName == "Change the rating of AI request #12"
+      && quality?.requests[1].rating == nil && quality?.requests[1].rateButton == "Rate" && quality?.requests[1].rateButtonName == "Rate AI request #11"
+      && quality?.requests[1].spoken.hasSuffix("0 output characters. Not rated yet.") == true
+      && CaseworkWords.sentences(["One", " ", "Two.", "Three?"]) == "One. Two. Three?"
+      && ownQuality?.isAdmin == false && ownQuality?.summary.isEmpty == true && ownQuality?.ratings.count == 4 && ownQuality?.commentLabel == CaseworkWords.commentLabel
+      && signature?.text == "Signed by Ada Example (work log #88)." && signature?.alt == "Handwritten signature of Ada Example, as drawn on the work log"
+      && signature?.imageData?.count == 8 && read(WorkLogSignature.self, #"{"ok":true,"data":""}"#)?.imageData == nil
+      && CaseworkWords.attendance(present: ["Ada", "Ben"], absent: ["Cy"]) == "Present: Ada, Ben. Absent: Cy."
+      && CaseworkWords.attendance(present: [], absent: ["Cy"]) == "Present: nobody. Absent: Cy." && CaseworkWords.attendance(present: ["Ada"], absent: []) == "Present: Ada."
+      && CaseworkNotes.notice("Incomplete.", warning: " The draft still uses “he”. ") == "Incomplete. The draft still uses “he”."
+      && CaseworkNotes.notice(nil, warning: "W.") == "W." && CaseworkNotes.notice("N.", warning: nil) == "N." && CaseworkNotes.notice(nil, warning: " ") == nil
+      && CaseworkNotes.added("2 hours are already logged.") == " 2 hours are already logged." && CaseworkNotes.added(nil) == "" && CaseworkNotes.added(" ") == "",
+      "AI quality is read with what only an administrator gets, a signature gives its picture, its words and its name for VoiceOver, attendance reads as the website's line, and an AI warning follows the notice it comes with")
+'''
+with tempfile.TemporaryDirectory(prefix='cms-449casework-') as _cwtmp:
+    (Path(_cwtmp) / 'main.swift').write_text('import Foundation\n' + _cwrun)
+    (Path(_cwtmp) / 'CaseworkRules.swift').write_text(_cwrules)
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_cwtmp) / 'm'), str(Path(_cwtmp) / 'main.swift'), str(Path(_cwtmp) / 'CaseworkRules.swift'),
+                    '-o', str(Path(_cwtmp) / 't')], check=True)
+    _cwran = subprocess.run([str(Path(_cwtmp) / 't')], capture_output=True, text=True)
+    print(_cwran.stdout, end='')
+    static_check(_cwran.returncode == 0 and _cwran.stdout.count('PASS: ') == 6,
+                 '4.49.0 (casework): paging, closed sessions, several sessions at once, practice and homework drafts, a referral, an invoice, requests, versions, AI quality, a signature and an AI warning, compiled and run as the apps run them')
+# 4.49.0 (the 2026-12-31 audit), Android: the same rules and the same words as the iPhone and Mac apps.
+_adir449 = root / 'android/app/src/main/java/org/casemanagement/app'
+_a449 = {str(p.relative_to(_adir449)): p.read_text() for p in sorted(_adir449.rglob('*.kt'))}
+_swift449 = ''.join(_s449.values())
+static_check('const val UNEXPECTED_REPLY = "Unexpected response from the server. Nothing was saved. Try again."' in _a449['Api.kt']
+             and 'catch (e: Exception) { JSONObject().put(UNREADABLE, true) }' in _a449['Api.kt']
+             and 'if (status in 200..299 && json.optBoolean(UNREADABLE)) throw ApiException(UNEXPECTED_REPLY, status, reply = JSONObject())' in _a449['Api.kt']
+             and 'status in 200..299 && json.optBoolean(UNREADABLE) -> {' in _a449['Api.kt']
+             and 'status >= 500 || status == 429 || json.optBoolean(UNREADABLE) -> break' in _a449['Api.kt']
+             and 'fun outcomeUnknown(e: ApiException): Boolean = e.network || e.status in 502..504 || unreadableSuccess(e)' in _a449['ClientExtras.kt'],
+             '4.49.0 (audit 1), Android: a reply that is not the server\'s JSON is never taken as a save: the form says so, the offline entry and the signature stay, and the retry key is kept')
+static_check('fun signOutWarning(count: Int, withoutNote: Int): String? = when {' in _a449['Recording.kt']
+             and _a449['ui/MoreScreen.kt'].count('recordingsSignOutWarning(api)') == 2 and _a449['ui/MoreScreen.kt'].count('recordingsGo') >= 3
+             and 'recordingsGo' in _a449['ui/RootScreen.kt'] and 'recordingsGo' in _a449['ui/LoginScreen.kt'] and 'recordingsSignOutWarning(api)' in _a449['ui/SignaturesScreen.kt'],
+             '4.49.0 (audit 2), Android: every way of signing out says first that the session recordings on the phone are deleted, and how many have no saved note')
+static_check('r.str("sms_note")' in _a449['ui/ClientEditScreen.kt'] and "'sms_note'" in api_php
+             and 'QueueRules.replyWarning(json)?.let { warned.add(' in _a449['Api.kt'] and 'fun replyWarning(reply: JSONObject): String? =' in _a449['OfflineEntries.kt'],
+             '4.49.0 (audit 3, 4), Android: the server\'s note about a client\'s texts is said with the save, and so is its warning about an offline entry sent later')
+static_check(all(('"%s"' % w) in _a449['ui/V435Helpers.kt'] and ('"%s"' % w) in _s449['ScheduleView.swift'] for w in (
+                 'Completed offline — will sync when connected',
+                 'The completion saved on this phone was not accepted by the server. Open Offline entries to read why. Discard it there to complete the session again.'))
+             and 'if (item.optString("action") != "complete_session") continue' in _a449['ui/V435Helpers.kt'] and 'queuedSessionOutcomes(' in _a449['ui/ScheduleScreen.kt'],
+             '4.49.0 (audit 5), Android: a session completed with no signal shows that on the schedule, in the iPhone\'s words, and is not offered again')
+static_check('draft.Keep(if (mode == "new") noteDraftWithUpdates(' in _a449['ui/ClientsScreen.kt'] and 'return "Also restored: " +' in _a449['ui/Parity445A1.kt']
+             and 'if (trackFromDraft && !noteDraftTrackUsable(noteTrack, active.map { it.optInt("id") })) noteTrack = 0' in _a449['ui/ClientsScreen.kt']
+             and 'hours = ""; description = ""; miles = ""; sessionNote = ""; signature.clear(); signedName = ""' in _a449['ui/ClientsScreen.kt']
+             and 'return " Also restored: \\(list)."' in _s449['SessionUpdates.swift']
+             and all(('"%s"' % w) in _a449['ui/Parity445A1.kt'] and ('"%s"' % w) in _s449['SessionUpdates.swift'] for w in ('goal progress', 'follow-up tasks', 'suggested hours')),
+             '4.49.0 (audit 6), Android: the reviewed goal progress, follow-up tasks and suggested hours are kept in the note\'s own draft, put back with it and said in the iPhone\'s words')
+static_check('stampFormat("yyyy-MM-dd HH:mm:ss", java.util.TimeZone.getTimeZone(siteZone)).parse(it)' in _a449['ui/Common.kt']
+             and 'parseServer(s, phoneZone, siteZone)?.let { stampFormat(WHEN_FORMAT, phoneZone).format(it) }' in _a449['ui/Common.kt']
+             and _a449['ui/NewSessionScreen.kt'].count('siteDateTime(date, it)') == 2 and 'phoneDateTime(' in _a449['ui/NewSessionScreen.kt']
+             and 'siteDateTime(date, it)' in _a449['ui/GroupSessions.kt'] and 'siteDateTime(date, t ?: "09:00")' in _a449['ui/ProgramsScreens.kt']
+             and 'return siteDateTime(day, time, phoneZone, siteZone)' in _a449['ui/V435Helpers.kt'] and 'phoneDay(it.startAt)' in _a449['ui/ScheduleScreen.kt']
+             and 'unitTests.all { it.systemProperty("user.timezone", "America/Chicago") }' in (root / 'android/app/build.gradle.kts').read_text(),
+             '4.49.0 (audit 9), Android: a session\'s time is shown in the phone\'s own zone and a time typed there is sent in the site\'s, as the iPhone and Mac apps do')
+static_check(all('"%s" to "%s"' % z in between(_a449['ClientExtras.kt'], 'val CLIENT_TIME_ZONES = listOf(', '\n)\n') for z in _zones449)
+             and between(_a449['ClientExtras.kt'], 'val CLIENT_TIME_ZONES = listOf(', '\n)\n').count(' to ') == 10
+             and 'const val CLIENT_ZONE_LABEL = "Time zone for the client\'s emails and portal"' in _a449['ClientExtras.kt']
+             and 'const val CLIENT_ZONE_USUAL = "The state\'s usual zone, or the office\'s"' in _a449['ClientExtras.kt']
+             and 'Choice(org.casemanagement.app.CLIENT_ZONE_LABEL, zone, org.casemanagement.app.clientZoneChoices(c.str("time_zone"))) { zone = it }' in _a449['ui/ClientEditScreen.kt']
+             and 'if (zoneChanged && usState.isNotEmpty()) b.put("time_zone", zone)' in _a449['ui/ClientEditScreen.kt']
+             and 'if (usState.isEmpty() && (stateRequired || zoneChanged)) "state" to CLIENT_STATE_NEEDED' in _a449['ui/ClientEditScreen.kt']
+             and all('"State: choose the state the client lives in. It sets their time zone for reminders and texts."' in t for t in (_a449['ui/Parity445A1.kt'], _edit449)),
+             '4.49.0 (audit 11), Android: the client\'s time zone is a plain choice in the client form, with the website\'s own name and choices, sent only when changed and with the state')
+static_check('const val CUT_SHORT_TITLE = "A recording ended early"' in _a449['Recording.kt'] and '"A recording ended early"' in _swift449
+             and ' ended early because the app closed. $kept of it is kept. It is under My account, Recordings on this phone."' in _a449['Recording.kt']
+             and '"$count of your recordings ended early because the app closed. What was recorded is kept. They are under My account, Recordings on this phone."' in _a449['Recording.kt']
+             and '\\(count) of your recordings ended early because the app closed. What was recorded is kept. "' in _s449['SessionRecording.swift']
+             and 'closedEarlyUntold = true' in _a449['Recording.kt'] and '.filter { save(it.copy(closedEarlyUntold = false)) }' in _a449['Recording.kt']
+             and 'CutShortNotice(api, waiting = hidden || handedOver || api.reauthRequired)' in _a449['ui/RootScreen.kt']
+             and _a449['ui/RootScreen.kt'].count('.takeCutShort(') == 1,
+             '4.49.0 (audit 17), Android: a recording the app closed on is told once when the app is next open, in the iPhone\'s words, never over the app lock')
+static_check(all(w in _a449['Recording.kt'] and w in _s449['SessionRecording.swift'] for w in (
+                 '"A note from this recording was already saved. Write another note from it?"', '"Write another"'))
+             and 'if (m.noteSaved) another = m else writeNote(m)' in _a449['ui/RecordingScreens.kt'] and 'if (!m.noteSaved && api.recordingAllowed)' not in _a449['ui/RecordingScreens.kt'],
+             '4.49.0 (audit 18), Android: a recording whose note is saved still offers Write the note, asked about first in the iPhone\'s words')
+static_check('fun microphoneLine(name: String): String = "Microphone: $name."' in _a449['Recording.kt'] and '"Microphone: \\(name)."' in _s449['SessionRecording.swift']
+             and 'fun changedMessage(name: String): String = "Now recording from $name."' in _a449['Recording.kt'] and '"Now recording from \\(name)."' in _s449['SessionRecording.swift']
+             and '"Microphone: $own. The phone\'s own microphone is used so the sound in $headset stays at full quality."' in _a449['Recording.kt']
+             and 'rec.setPreferredDevice(want?.let { w -> inputs.firstOrNull { it.id == w.id } })' in _a449['RecordingService.kt']
+             and _a449['RecordingService.kt'].count('MicRules.changedMessage(') == 1
+             and 'RecordingRules.consentText(api.recordingKeepDays, remember { RecordingService.consentMicrophone(context) })' in _a449['ui/RecordingScreens.kt']
+             and not any(w in t for t in _a449.values() for w in ('startBluetoothSco', 'setCommunicationDevice', 'MODE_IN_COMMUNICATION')),
+             '4.49.0 (audit 19), Android: the consent question names the microphone, the phone\'s own is asked for beside a Bluetooth headset (whose hands-free microphone is never switched on), and a change while recording is said once, by name')
+_acomma449 = [n for n, t in _a449.items() if "replace(',', '.')" in t or 'replace(",", ".")' in t or 'period or comma' in t]
+static_check(_acomma449 == [] and 'const val COMMA_SENTENCE = "Use a period for decimals, for example 12.50."' in _a449['Parsing.kt']
+             and all('"^[0-9]{1,3}(,[0-9]{3})+(\\\\.[0-9]*)?$"' in t for t in (_a449['Parsing.kt'], _s449['CaseManagementApp.swift']))
+             and 'fun number(s: String): Double? = plainNumber(s)?.toDoubleOrNull()' in _a449['ui/Common.kt']
+             and 'val t = TypedNumber.plain(text) ?: return null' in _a449['SessionUpdates.kt']
+             and 'val t = plainNumber(raw) ?: return null' in _a449['ui/Parity445A1.kt'] and 'val t = plainNumber(raw) ?: return null' in _a449['ui/Parity445A3.kt']
+             and sum(t.count('commaProblem(') for t in _a449.values()) >= 28,
+             '4.49.0 (audit 25), Android: hours, miles and money read a comma by the iPhone\'s rule, and any other comma is refused in the same sentence on its field (%s)' % _acomma449)
+static_check('"Session completed — %.2f hours logged for %s.".format(java.util.Locale.US, hoursLogged, client)' in _a449['ui/ScheduleScreen.kt']
+             and '"Session completed — %.2f hours logged for %@."' in _s449['ScheduleView.swift'] and "'hours_logged'" in api_php
+             and 'sessionCompletedMessage(r.optDouble("hours_logged", 0.0), s.optString("client"), r.str("warning"))' in _a449['ui/ScheduleScreen.kt'],
+             '4.49.0 (audit 26), Android: completing a session says the hours logged and for whom, in the iPhone\'s words')
+static_check('"Expired or expiring within $it days"' in _a449['ui/DashboardScreen.kt'] and '"Expired or expiring within \\($0) days"' in _s449['DashboardView.swift']
+             and '"No authorizations have expired or expire in the next $it days."' in _a449['ui/DashboardScreen.kt']
+             and '"No authorizations have expired or expire in the next \\($0) days."' in _s449['DashboardView.swift']
+             and '"No authorizations have expired or are ending soon."' in _a449['ui/DashboardScreen.kt'] and '"No authorizations have expired or are ending soon."' in _s449['DashboardView.swift']
+             and '"Showing the $shown soonest of $total. Compliance lists them all."' in _a449['ui/DashboardScreen.kt']
+             and 'r.intOrNull("auth_soon_days")?.takeIf { it > 0 }' in _a449['Parsing.kt'] and "'auth_soon_days'" in api_php,
+             '4.49.0 (audit 28), Android: the dashboard says the days its authorization list covers, and says so when there are none, in the iPhone\'s words')
+_status449 = _a449['ui/ScheduleScreen.kt'][_a449['ui/ScheduleScreen.kt'].index('api.call("set_session_status"'):]
+static_check(0 < _status449.index('catch (e: ApiException)') < _status449.index('state.reload()'),
+             '4.49.0 (audit 29), Android: the schedule is read again after a refused No Show or Cancelled, and the error stays')
+# 4.49.0, Android: website pages in the app (inc/api_pages.php). The administration renderer draws a second family of pages.
+_apg449 = (root / 'public/inc/api_pages.php').read_text()
+_apm449, _aps449, _apu449 = _a449['PageModel.kt'], _a449['ui/AdminScreens.kt'], _a449['ui/PageScreens.kt']
+_aall449 = '\n'.join(_a449.values())
+static_check('ADMIN("admin", "admin_section", "admin_save", "section", "section")' in _apm449 and 'PAGE("page", "page_read", "page_save", "page", "page")' in _apm449
+             and all(("case '%s': {" % a) in _apg449 for a in ('pages', 'page_read', 'page_save'))
+             and all(_aall449.count(one) == 1 for one in ('fun AdminSectionScreen(', 'class AdminSectionModel', 'private fun AdminItems(', 'private fun AdminFormView(', 'private fun AdminFieldView(', 'private fun AdminTable('))
+             and 'val answer = ask(api, form.family, form.family.save, body, AdminRules.saveWaitMs(form.section))' in _aps449 and _aps449.count('.family.save') == 1
+             and 'val answer = ask(api, t.family, t.family.read, AdminRules.readBody(t), AdminRules.WAIT_MS)' in _aps449
+             and 'if (f == PageFamily.ADMIN) PageAnswer(api.admin(action, body = body, waitMs = waitMs)) else api.page(action, body, waitMs)' in _aps449
+             and 'it.arguments?.getInt("k") ?: 0, org.casemanagement.app.PageFamily.PAGE)' in _a449['ui/RootScreen.kt']
+             and 'if (action.startsWith("admin_") || action in PageRules.ACTIONS) adminProofId?.let { conn.setRequestProperty("X-Admin-Proof", it) }' in _a449['Api.kt'],
+             '4.49.0 (pages), Android: one renderer draws both families (admin_section / admin_save and page_read / page_save), told the family by the route, and nothing of it is copied')
+static_check("'as_admin' => $asAdmin, 'admin_parts' => !$asAdmin && api_page_has_admin_parts($page)" in _apg449 and "api_bool($input['as_admin'] ?? false)" in _apg449
+             and 'val asAdmin = family == PageFamily.PAGE && r.optBoolean("as_admin")' in _a449['AdminModel.kt'] and 'r.optBoolean("admin_parts")' in _a449['AdminModel.kt']
+             and 'if (asAdmin && form.family == PageFamily.PAGE) body.put("as_admin", true)' in _a449['AdminModel.kt']
+             and 'AdminRules.saveBody(form, action, entered.toMap(), asAdmin = page?.asAdmin == true)' in _aps449
+             and 'const val ADMIN_PARTS = "Confirm it is you to see the administrator parts of this page"' in _apm449
+             and _aps449.count('SecondaryButton(PageRules.ADMIN_PARTS,') == 1 and 'proved = { np -> noteProof(np); if (!loading) { partsAsked = true; load(api) } }' in _aps449
+             and 'if (partsAsked) { if (page?.asAdmin == true) notice = PageRules.PARTS_SHOWN else fail(null, PageRules.PARTS_NOT_SHOWN) }' in _aps449
+             and 'cancelled = { notice = AdminRules.PROOF_CANCELLED }' in _aps449,
+             '4.49.0 (pages), Android: a page drawn with an administrator\'s powers sends as_admin with its saves, and one button confirms identity to show the administrator parts, then reads the page again and says what came of it')
+_apwords449 = [w for w in (
+    '"Confirm it is you to see the administrator parts of this page"', '"Confirmed. The administrator parts of this page are shown now."',
+    '"The server did not show the administrator parts of this page. Try confirming again, or use the website."',
+    '"The server sent a file, but it could not be saved on this device to open. Free some space, then ask for it again."',
+    '"The connection was lost while the file was arriving, so it was not kept. Ask for it again."',
+    '"The app locked before the page arrived, so it was not opened. Choose it again."', '"Download it again"', '"That page could not be opened."',
+    '"Reports, billing and more"', '"Website pages in the app"', '"No more pages are available to your account."',
+    'Parts of this page are shown only to an administrator who has just confirmed who they are. Enter your account password, then ',
+    ' only. Confirming changes nothing by itself."') if w not in _apm449 or w not in _swift449]
+static_check(_apwords449 == []
+             and 'throw ApiException(PageRules.FILE_CUT_SHORT)' in _a449['PageFiles.kt'] and 'throw e as? ApiException ?: ApiException(PageRules.FILE_NOT_KEPT)' in _a449['PageFiles.kt']
+             and 'if (locked) m.problem(PageRules.LOCKED_MEANWHILE)' in _aps449 and 'if (file != null && !locked) { m.downloaded = null; openDownloaded(context, file.file)' in _aps449
+             and 'SecondaryButton("${PageRules.FILE_ONLY_AGAIN}: ${m.onlyFile}") { m.load(api) }' in _aps449,
+             '4.49.0 (pages), Android: the page sentences are the iPhone\'s (the administrator parts, a file that was cut short or could not be kept, a page that arrived under the lock, a page that was only a file): %s' % _apwords449)
+static_check("$node['family'] = 'admin';" in _apg449 and "$node['native'] = $section; $node['id'] = $id;" in _apg449
+             and 'PageFamily.of(o.str("family"), family), native, if (native != null) o.optInt("id") else 0)' in _a449['AdminModel.kt']
+             and 'val NATIVE = setOf("client", "track")' in _apm449
+             and 'PageRules.Opens.RECORD -> if (link.native == "track") { if (trackAsked == 0 && link.nativeId > 0) trackAsked = link.nativeId } else openClientRecord(api, nav, link.nativeId)' in _aps449
+             and 'PageRules.Opens.PAGE -> m.follow(api, link)' in _aps449
+             and 'PageRules.Opens.SECTION -> if (to != null) nav.navigate(AdminNav.route(to, link.query, link.anchor))' in _aps449
+             and 'nav.navigate(if (api.can("clients")) "client/$id" else pageRoute("client", mapOf("id" to id.toString())))' in _apu449
+             and 'suspend fun trackOwner(api: Api, trackId: Int): Int = parseTracks(api.call("tracks")).firstOrNull { it.id == trackId }?.clientId ?: 0' in _apu449
+             and 'try await api.call("tracks")' in swift_decl(_pgweb, 'struct WebsiteTrackScreen: View')
+             and 'if (owner > 0) nav.navigate("track/$owner/$id") else trackNotHere = id' in _aps449
+             and 'Confirm(PageRules.TRACK_TITLE, PageRules.TRACK_NOT_HERE, PageRules.TRACK_ON_WEBSITE,' in _aps449 and 'openSitePage(api, context, PageRules.trackPath(id))' in _aps449
+             and 'Announce(if (trackAsked != 0) PageRules.TRACK_LOADING else null)' in _aps449
+             and all(w in _apm449 and w in _swift449 for w in ('"Loading track…"', '"Open the track on the website"', '"track.php?id=',
+                 '"That track is not among your active tracks, so it cannot be opened here. Open it on the website."')),
+             '4.49.0 (pages), Android: a link marked family "admin" opens the administration screens, one marked native opens the app\'s own client or track screen (a track found among the active tracks as on the iPhone, else offered on the website in its words), any other a page')
+static_check('load(api, to = PageTarget(form.family, to, AdminRules.filterQuery(form, action, entered.toMap()), part.takeIf { to == section && form.family == family }))' in _aps449
+             and 'if (t.family == PageFamily.PAGE && !t.part.isNullOrEmpty()) body.put("part", t.part)' in _a449['AdminModel.kt'] and "$_GET['part']" in _apg449
+             and "'The page is shown again.'" in _apg449
+             and 'val said = r.str("message") ?: if (family == PageFamily.PAGE && r.has("message")) "" else "Done."' in _a449['AdminModel.kt']
+             and 'notice = out.message.ifEmpty { null }' in _aps449
+             and 'load(api, keepNotice = out.message.isNotEmpty(), anchor = next?.anchor, to = to)' in _aps449,
+             '4.49.0 (pages), Android: a GET form is a read with its fields as the query, an empty message is not announced, and "next" is followed by its own family')
+static_check(0 < _a449['Api.kt'].index('PageRules.isFile(conn.getHeaderField("Content-Disposition"), conn.contentType)') < _a449['Api.kt'].index('val text = stream?.bufferedReader(Charsets.UTF_8)')
+             and 'into.receive(conn.getHeaderField("Content-Disposition"), conn.inputStream)' in _a449['Api.kt']
+             and "$GLOBALS['HEADLESS_FILE'] = true;" in _apg449
+             and 'if (expectFile && !store.phoneCanKeepClientData) throw ApiException(NO_LOCK_NO_FILE)' in _a449['Api.kt']
+             and 'PageFileSink(java.io.File(docsFolder, PageRules.FOLDER)) { store.phoneCanKeepClientData }' in _a449['Api.kt']
+             and _a449['Api.kt'].count('"This phone has no screen lock, so documents are not saved on it to open. Open it on the website, or set a screen lock in Settings."') == 1
+             and 'const val NO_LOCK_NO_FILE = "This phone has no screen lock, so documents are not saved on it to open. Open it on the website, or set a screen lock in Settings."' in _a449['PageFiles.kt']
+             and 'if (!canKeep()) {' in _a449['PageFiles.kt'] and 'part.delete()' in _a449['PageFiles.kt'] and 'into.discard()' in _a449['Api.kt']
+             and 'java.io.File(docsFolder, PageRules.FOLDER).listFiles { f -> f.name.endsWith(".tmp") || docExpired(f.lastModified(), now) }?.forEach { it.delete() }' in _a449['Api.kt']
+             and 'fun downloaded(name: String): String = "Downloaded $name."' in _apm449 and 'notice = PageRules.downloaded(f.name)' in _aps449
+             and 'const val NOT_A_FILE = "The server did not send a file, so nothing was downloaded."' in _apm449
+             and 'f != null -> PageRules.downloaded(f.name) to openDownloaded(context, f.file)' in _apu449 and 'else -> null to PageRules.notAFile(answer.reply)' in _apu449
+             # A described page in place of the file (an administrator must confirm it is them first) opens as a page, handed what was read.
+             and 'val instead = if (f == null && nav != null) PageRules.pageInsteadOfFile(answer.reply, page, query) else null' in _apu449
+             and 'if (reply.optBoolean("ok") && reply.optJSONArray("blocks") != null) parseAdminPage(reply, asked, query, PageFamily.PAGE) else null' in _apm449
+             and 'if (PageRules.fileReplacesPage(partsAsked, page)) page = null' in _aps449
+             and 'suspend fun openDocument(api: Api, context: android.content.Context, id: Int): String? = openDownloaded(context, api.download(id, api.docsFolder))' in _a449['ui/DocumentsScreen.kt']
+             and 'openDownloaded(context, file.file)' in _aps449,
+             '4.49.0 (pages), Android: a file answer is told by its Content-Disposition header before anything is read as JSON, streamed to disk under a client document\'s rules, offered as one is, said once as "Downloaded NAME.", and never taken from a page that is not a file')
+static_check('ActivityResultContracts.OpenDocument()' in _aps449 and 'GetContent' not in _aall449
+             and 'picker.launch(PageRules.pickerTypes(f.accept).toTypedArray())' in _aps449
+             and '"csv" to listOf("text/csv", "text/comma-separated-values", "application/csv", "application/vnd.ms-excel", "text/plain")' in _apm449
+             and all('accept=".csv,text/csv"' in (root / 'public' / f).read_text() for f in ('equipment_import.php', 'client_import.php'))
+             and "api_admin_files($input['files'] ?? null)" in _apg449
+             and 'out.put(f.name, JSONObject().put("name", it.name).put("data", java.util.Base64.getEncoder().encodeToString(it.bytes)))' in _a449['AdminModel.kt'],
+             '4.49.0 (pages), Android: a form with a file field opens the system document picker for the types the field accepts (a CSV for the import pages) and sends the file in "files" as base64')
+static_check('const val MENU_TITLE = "Reports, billing and more"' in _apm449 and 'const val MENU_HINT = "Website pages in the app"' in _apm449
+             and 'const val NONE = "No more pages are available to your account."' in _apm449 and 'const val SERVER = "4.49"' in _apm449
+             and 'if (pagesOffered(api)) ListRow(listOf(org.casemanagement.app.PageRules.MENU_TITLE, org.casemanagement.app.PageRules.MENU_HINT), onClick = { nav.navigate("pages") })' in _a449['ui/MoreScreen.kt']
+             and 'fun pagesOffered(api: Api): Boolean = serverAtLeast(api.serverVersion, PageRules.SERVER)' in _apu449
+             and 'val state = rememberLoaded(api.userId) { parsePages(api.page("pages").reply) }' in _apu449
+             and 'if (home.pages.isEmpty()) Text(PageRules.NONE)' in _apu449 and 'Heading(group.ifBlank { PageRules.OTHER_GROUP })' in _apu449 and 'const val OTHER_GROUP = "Other"' in _apm449
+             and 'HeadedSection(group.title.isEmpty ? "Other" : group.title) {' in _pgweb
+             and 'ListRow(listOfNotNull(p.title, p.summary.takeIf { it.isNotBlank() }), action = "open it", onClick = { nav.navigate(pageRoute(p.id)) })' in _apu449
+             and 'if (org.casemanagement.app.AdminRules.entryShown(api.permsLoaded, api.perms)) ListRow(listOfNotNull("Administration", "Settings, users, offices, wording, connections and software update",' in _a449['ui/MoreScreen.kt'],
+             '4.49.0 (pages), Android: More has "Reports, billing and more" (hint "Website pages in the app" in the same label) on a 4.49 server, listing the pages by group; Administration is unchanged')
+_aentry449 = (
+    ('ui/ClientsScreen.kt', 'PageDownloadButton(api, org.casemanagement.app.PageRules.CLIENT_ZIP, "client_export", mapOf("id" to id.toString()), nav)', 'const val CLIENT_ZIP = "Download the client\'s file (ZIP)"', 'client_export', 'clients', "$_GET['id']"),
+    ('ui/ClientsScreen.kt', 'PageOpenButton(nav, org.casemanagement.app.PageRules.CLIENT_ADMIN_STEPS, "client", mapOf("id" to id.toString()), org.casemanagement.app.PageRules.CLIENT_RECORDS_PART)', 'const val CLIENT_ADMIN_STEPS = "Administrator steps for this record (legal hold, purge)"', 'client', 'clients', "$_GET['id']"),
+    ('ui/V438Screens.kt', 'if (pages) PageOpenButton(nav, org.casemanagement.app.PageRules.INVOICES_PAGE, "invoices", if (single > 0) mapOf("id" to single.toString()) else emptyMap())', 'const val INVOICES_PAGE = "Payments, write-off, void and memo (Invoices page)"', 'invoices', 'billing', ''),
+    ('ui/V438Screens.kt', 'PageDownloadButton(api, org.casemanagement.app.PageRules.INVOICE_DOWNLOAD, "invoice_pdf", mapOf("invoice" to id.toString()), nav)', 'const val INVOICE_DOWNLOAD = "Download the invoice"', 'invoice_pdf', 'billing', "$_GET['invoice']"),
+    ('ui/TrackScreen.kt', 'if (pagesOffered(api) && api.can("reports")) PageOpenButton(nav, org.casemanagement.app.PageRules.TRACK_REPORT, "report", mapOf("track" to trackId.toString()))', 'const val TRACK_REPORT = "Training progress report"', 'report', 'reports', "$_GET['track']"),
+    ('ui/V437Screens.kt', 'if (pagesOffered(api) && api.can("reports")) PageOpenButton(nav, org.casemanagement.app.PageRules.EVAL_REPORT, "eval_report", mapOf("assessment" to assessmentId.toString()))', 'const val EVAL_REPORT = "Download or email the evaluation report"', 'eval_report', 'reports', "$_GET['assessment']"),
+    ('ui/EquipmentScreen.kt', 'PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_IMPORT, "equipment_import")', 'const val EQUIPMENT_IMPORT = "Import equipment"', 'equipment_import', 'equipment', ''),
+    ('ui/EquipmentScreen.kt', 'PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_LABELS, "equipment_labels")', 'const val EQUIPMENT_LABELS = "QR labels"', 'equipment_labels', 'equipment', ''),
+    ('ui/EquipmentScreen.kt', 'PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_PAGE, "equipment")', 'const val EQUIPMENT_PAGE = "Equipment page (loan from a scanned label, correct a last service date)"', 'equipment', 'equipment', ''),
+)
+_aentrybad449 = [e[3] + ': ' + w for e in _aentry449 for w, ok in (
+    ('the button', e[1] in _a449[e[0]]), ('its words', e[2] in _apm449),
+    ('the page and its permission', re.search(r"'%s' => \[[^\n]*, '%s', (true|false)\]," % (e[3], e[4]), _apg449) is not None),
+    ('the query name', e[5] == '' or e[5] in (root / 'public' / (e[3] + '.php')).read_text())) if not ok]
+static_check(_aentrybad449 == []
+             and 'if (savedAt == null && pagesOffered(api) && api.can("clients")) {' in _a449['ui/ClientsScreen.kt']
+             and 'Heading(org.casemanagement.app.PageRules.CLIENT_RECORDS_HEADING)' in _a449['ui/ClientsScreen.kt'] and 'const val CLIENT_RECORDS_HEADING = "Record keeping"' in _apm449
+             and 'HeadedSection("Record keeping") {' in _swift449 and "$_GET['id']" in (root / 'public/invoices.php').read_text()
+             and 'fun invoiceDownload(number: String): String = if (number.isBlank()) INVOICE_DOWNLOAD else "$INVOICE_DOWNLOAD $number"' in _apm449
+             and 'spoken: "Download the invoice \\(inv.invoiceNumber)"' in _swift449
+             and 'const val DOWNLOADING = "Please wait…"' in _apm449 and 'const val ANOTHER_OPENING = "Another page is still being opened. Wait for it."' in _apm449
+             and '"Another page is still being opened. Wait for it."' in _swift449
+             and 'page = if (t.family == PageFamily.PAGE) p.onlyPart(t.part) else p' in _aps449 and 'page = if (family == PageFamily.PAGE) shown.onlyPart(part) else shown' in _aps449 and 'if (org.casemanagement.app.AdminRules.entryShown(api.permsLoaded, api.perms))\n                    PageOpenButton(' in _a449['ui/ClientsScreen.kt']
+             and 'val pages = pagesOffered(api) && api.can("billing")' in _a449['ui/V438Screens.kt'] and 'if (pagesOffered(api) && api.can("equipment")) {' in _a449['ui/EquipmentScreen.kt']
+             and 'downloadPageFile(api, context, "invoice_pdf", mapOf("invoice" to invoice.toString()), nav)' in _a449['ui/V438Screens.kt']
+             # 4.49.0: a GET form's ticked boxes go in the query as one text, each item followed by U+001F (one box alone too).
+             and 'if (chosen.isEmpty()) q.remove(f.name) else q[f.name] = chosen.joinToString("") { it + LIST_SEPARATOR }' in _a449['AdminModel.kt'] and 'const val LIST_SEPARATOR = "\\u001F"' in _a449['AdminModel.kt']
+             and 'const val CLIENT_RECORDS_PART = "records-h"' in _apm449 and '<h2 id="records-h">' in (root / 'public/client.php').read_text(),
+             '4.49.0 (pages), Android: the app\'s own screens offer their pages in the contract\'s words, each with the page\'s own permission and the website\'s query names (%s)' % _aentrybad449)
+_agradle449 = (root / 'android/app/build.gradle.kts').read_text().lower()
+static_check(not any(w in _agradle449 for w in ('mlkit', 'zxing', 'barcode')) and 'Barcode' not in _aall449,
+             '4.49.0 (pages), Android: no label scanner and no barcode library (the Equipment page is the way to a loan from a label)')
+static_check('var built by remember(t) { mutableIntStateOf(PageRules.TABLE_ROWS) }' in _aps449 and 't.rows.take(built).forEachIndexed { i, row ->' in _aps449
+             and 'if (t.rows.size > built) SecondaryButton(PageRules.moreRows(t.rows.size - built)) { moveTo = built; built += PageRules.TABLE_ROWS }' in _aps449
+             and 'const val TABLE_ROWS = 100' in _apm449,
+             '4.49.0 (pages), Android: a long table\'s rows are built a hundred at a time, each row one stop')
+static_check('MicRules.OWN_SENTENCES' in between(_a449['Recording.kt'], 'val OWN_PHRASES = listOf(', '/** A number the app says')
+             and 'val OWN_SENTENCES: List<String> = OWN_NAMES.flatMap { listOf(changedMessage(it), microphoneLine(it)) }' in _a449['Recording.kt']
+             and 'listOf(ownPatternAround(MicRules.INSTEAD_BEFORE, MicRules.INSTEAD_AFTER))' in _a449['Recording.kt'] and 'MicRules.noteSaid(name)' in _a449['RecordingService.kt']
+             and '"check_in"' in between(_a449['ui/V435Helpers.kt'], 'val QUEUED_OUTCOME_HIDES = setOf(', ')'),
+             '4.49.0 (parity), Android: the app\'s own microphone sentences are kept out of a transcript, and Check in stays hidden for a session with a kept completion')
+# 4.49.0, Android: the daily casework on the server's new actions (inc/api_449.php), as the app's own screens.
+_acw449, _acs449 = _a449['Casework449.kt'], _a449['ui/V449Screens.kt']
+_icw449 = (root / 'ios/Sources/CaseworkRules.swift').read_text()
+_pcw449 = (root / 'public/inc/api_449.php').read_text()
+_akw449 = dict(re.findall(r'const val (\w+) = "((?:[^"\\]|\\.)*)"', _acw449))
+_ikw449 = dict(re.findall(r'static let (\w+) = "((?:[^"\\]|\\.)*)"', _icw449))
+_asame449 = {'CLOSED': 'closedTitle', 'FILTERS': 'filters', 'ALL_CLIENTS': 'allClients', 'ALL_OFFICES': 'allOffices', 'ALL_STATUSES': 'allStatuses', 'MINE': 'taughtByMe',
+             'APPLY': 'applyFilters', 'CLEAR': 'clearFilters', 'NO_CLOSED': 'noClosed', 'WRITE_NOW': 'writeNow', 'OPEN_TRACK': 'openTrack', 'CLOSE_TITLE': 'bulkTitle',
+             'CLOSE_NONE': 'bulkNone', 'CLOSE_BUTTON': 'bulkButton', 'CLOSE_CONFIRM': 'bulkConfirm', 'PRACTICE_ALL': 'practiceRow', 'PRACTICE': 'practiceTitle', 'PRACTICE_EMPTY': 'practiceEmpty',
+             'FEEDBACK_LABEL': 'feedbackLabel', 'NO_FEEDBACK': 'noFeedback', 'SAVE_FEEDBACK': 'saveFeedback', 'UPDATE_FEEDBACK': 'updateFeedback', 'FEEDBACK_NEEDED': 'feedbackEmpty',
+             'DRAFTING_HOMEWORK': 'draftingHomework', 'AI_DRAFT': 'aiDraftHeading', 'REVIEW_TITLE': 'ackTitle', 'REVIEW_BOX': 'ackLabel', 'REVIEW_NEEDED': 'ackEmpty',
+             'ADD_REFERRAL': 'addReferral', 'ADD_REFERRAL_BUTTON': 'referralSave', 'REFERRAL_NAME_NEEDED': 'referralNoName', 'INVOICE': 'invoiceHeading',
+             'GENERATE_INVOICE': 'invoiceGenerate', 'INVOICE_READING': 'invoiceLoading', 'INVOICE_RETRY': 'invoiceRetryName', 'CLOSE_SEVERAL': 'closeSeveral',
+             'OPEN_REQUESTS': 'openRequests', 'SET_THEM_TO': 'setThemTo', 'CLOSE_REQUESTS_BUTTON': 'closeChosen', 'CLOSE_REQUESTS_NONE': 'closeNone',
+             'NOUN_CLOSED': 'closedNoun', 'NOUN_PRACTICE': 'practiceNoun', 'NOUN_NOTES': 'notesNoun', 'TRACK_NOTES': 'trackNotesHeading', 'NO_VERSIONS': 'versionsEmpty',
+             'AI_QUALITY': 'qualityTitle', 'AI_QUALITY_HINT': 'qualityHint', 'LAST_30': 'qualityLast30', 'STAFF_FEEDBACK': 'qualityStaff', 'NO_STAFF_FEEDBACK': 'qualityNoStaff',
+             'NO_AI_REQUESTS': 'qualityEmpty', 'NOT_RATED': 'notRated', 'CHOOSE_RATING': 'chooseRating', 'RATING_LABEL': 'ratingLabel', 'COMMENT_LABEL': 'commentLabel',
+             'RATING_NEEDED': 'ratingMissing', 'SIGNATURE': 'signatureTitle', 'SIGNATURE_UNREADABLE': 'signatureUnreadable'}
+_awbad449 = sorted(k for k, i in _asame449.items() if k not in _akw449 or _akw449[k] != _ikw449.get(i))
+static_check(not _awbad449
+             # A label's "(required)" or "(optional)" is added by the phone's own field, so the whole label reads as the iPhone's.
+             and _akw449.get('REFERRAL_NAME', '') + ' (required)' == _ikw449.get('referralName') and _akw449.get('REFERRAL_REASON', '') + ' (optional)' == _ikw449.get('referralReason')
+             and _akw449.get('SESSION_SUBJECT', '') + ' (optional)' == _ikw449.get('noteSubject')
+             and 'Field(CaseworkWords.REFERRAL_NAME, name, { name = it.take(Casework.REFERRAL_NAME_MAX) }, required = true, error = nameError)' in _acs449
+             and 'Field(CaseworkWords.REFERRAL_REASON, reason, { reason = it.take(Casework.REFERRAL_REASON_MAX) }, hint = "optional", error = reasonError)' in _acs449
+             # A button's name is the iPhone's, with what it is about after it.
+             and 'fun draftHomework(subject: String): String = "%s: $subject"' % _ikw449.get('draftHomework') in _acw449
+             and 'fun recordWhy(client: String, subject: String): String = "%s: $client, $subject"' % _ikw449.get('ackButton') in _acw449
+             and 'fun publishCopy(client: String, type: String): String = "%s for $client, $type request"' % _ikw449.get('publishCopy') in _acw449
+             and 'fun viewSignature(entry: String): String = "%s: $entry"' % _ikw449.get('viewSignature') in _acw449
+             and 'fun showMore(noun: String): String = "Show more $noun"' in _acw449 and 'static func showMore(_ noun: String) -> String { "Show more \\(noun)" }' in _icw449
+             and 'fun added(n: Int): String = if (n <= 0) "No more to show." else "$n more shown."' in _acw449
+             and 'static func added(_ count: Int) -> String { count > 0 ? "\\(count) more shown." : "No more to show." }' in _icw449
+             and 'fun closedCount(n: Int): String = if (n == 1) "1 closed session." else "$n closed sessions."' in _acw449
+             and 'static func closedCount(_ n: Int) -> String { n == 1 ? "1 closed session." : "\\(n) closed sessions." }' in _icw449
+             and 'fun versionsLabel(n: Int): String = "Earlier versions ($n)"' in _acw449 and 'static func earlierVersions(_ n: Int) -> String { "Earlier versions (\\(n))" }' in _icw449
+             and 'fun aiRequests(n: Int): String = "AI requests ($n)"' in _acw449 and 'static func qualityHeading(_ n: Int) -> String { "AI requests (\\(n))" }' in _icw449
+             and 'fun aiRequestTitle(id: Int): String = "AI request #$id"' in _acw449 and 'static func ratingTitle(_ id: Int) -> String { "AI request #\\(id)" }' in _icw449
+             and '"Present: nobody."' in _acw449 and '"Present: nobody."' in _icw449 and '"Absent: ${names.joinToString(", ")}."' in _acw449
+             # What each box takes is what the server takes.
+             and 'const val RATIONALE_MAX = 1000' in _acw449 and 'static let ackMax = 1000' in _icw449 and 'const val REFERRAL_NAME_MAX = 120' in _acw449 and 'static let referralNameMax = 120' in _icw449
+             and 'const val REFERRAL_REASON_MAX = 255' in _acw449 and 'static let referralReasonMax = 255' in _icw449 and 'const val SUBJECT_MAX = 255' in _acw449 and 'static let noteSubjectMax = 255' in _icw449,
+             '4.49.0 (casework), Android: the screens\' own words are the iPhone\'s, word for word (%s)' % _awbad449)
+_aacts449 = ['closed_sessions', 'close_sessions_choices', 'close_sessions', 'homework_practice', 'homework_feedback', 'ai_homework_draft', 'doc_review_ack', 'add_referral',
+             'invoice_preview', 'generate_invoice', 'portal_request_publish', 'portal_requests_close', 'note_versions', 'ai_quality', 'ai_quality_rate', 'work_log_signature']
+_aposts449 = set(re.findall(r'"(\w+)"', between(_acw449, 'val POSTS = setOf(', ')')))
+static_check(all('"%s"' % a in _aall449 and "case '%s': {" % a in _pcw449 for a in _aacts449)
+             and _aposts449 == {'close_sessions', 'homework_feedback', 'ai_homework_draft', 'doc_review_ack', 'add_referral', 'generate_invoice', 'portal_request_publish',
+                                'portal_requests_close', 'ai_quality_rate'}
+             # None of the changes is kept to send later, and none of the reads is kept as an offline copy.
+             and not any(re.search(r'saveOrQueue\(api, "%s"' % a, _aall449) for a in _aacts449)
+             and not any('"%s"' % a in _a449['OfflineEntries.kt'] + _a449['CachePolicy.kt'] for a in _aacts449)
+             and not any(w in _acs449 for w in ('cachedCall', 'saveOrQueue', 'java.io.File', 'openFileOutput', 'FileOutputStream', 'cacheDir', 'filesDir', 'api.store', 'SharedPreferences', 'Log.', 'println('))
+             # The two that create something are sent once, with one key for the life of the form.
+             and 'api.callOnce("add_referral", Casework.referralBody(name, reason), idem, { idem = it }, "the referral")' in _acs449
+             and 'api.callOnce("generate_invoice", JSONObject().put("track_id", trackId), idem, { idem = it }, "the invoice")' in _acs449
+             and 'fun caseworkOffered(api: Api): Boolean = serverAtLeast(api.serverVersion, Casework.SERVER)' in _acs449 and 'const val SERVER = "4.49"' in _acw449,
+             '4.49.0 (casework), Android: each new action is called by the name the server has, none is queued or kept offline, a referral and an invoice are sent once with a key, and all of it is offered on a 4.49 server only')
+_aclose449 = between(_acs449, 'fun CloseSeveralDialog', 'fun PracticeScreen')
+_asched449 = _a449['ui/ScheduleScreen.kt']
+static_check('val casework = caseworkOffered(api) && api.can("schedule")' in _asched449
+             and _asched449.index('Tick("My sessions only"') < _asched449.index('nav.navigate("closedSessions")') < _asched449.index('closeChoices.data?.takeIf { it.offered && savedAt == null }')
+             and 'composable("closedSessions") { ClosedSessionsScreen(api, nav) }' in _a449['ui/RootScreen.kt']
+             and 'if (d != null && d.offices.isNotEmpty()) Choice("Office"' in _acs449 and 'if (d?.filtered == true) SecondaryButton(CaseworkWords.CLEAR)' in _acs449
+             and 'said = if (r.sessions.isEmpty()) r.emptyText.ifEmpty { CaseworkWords.NO_CLOSED } else CaseworkWords.closedCount(r.page.total)' in _acs449
+             and 'if (s.canWriteNote && clientsOk) SecondaryButton(CaseworkWords.writeNow(s.client, start))' in _acs449
+             and 'if (s.workLogId != null && track != null && clientsOk) SecondaryButton(CaseworkWords.openTrack(s.client, s.trackTitle ?: ""))' in _acs449
+             and 'fun openClient(client: String): String = "Open the client record for $client"' in _acw449
+             # Several at once: the server's title, labels, button and question; nothing is sent before the question is answered.
+             and 'FormDialog(choices.title.ifEmpty { CaseworkWords.CLOSE_TITLE }, button, busy' in _aclose449 and 'Tick(c.label, c.id in chosen' in _aclose449
+             and 'Choice(choices.toLabel.ifEmpty { CaseworkWords.CLOSE_TO }, to, choices.toChoices' in _aclose449
+             and 'mutableStateOf(first.toDefault.ifEmpty {' in _aclose449 and _aclose449.count('"close_sessions"') == 1
+             and _aclose449.index('if (asking) Confirm(choices.confirm.ifEmpty') < _aclose449.index('"close_sessions"')
+             and 'onDone(Casework.closeResult(api.call("close_sessions", body = Casework.closeBody(chosen, to))).said)' in _aclose449
+             and 'throw ApiException(none.said, e.status, reply = e.reply)' in _aclose449
+             and 'val said: String get() = (listOf(message) + skippedLines).filter { it.isNotBlank() }.joinToString(" ")' in _acw449,
+             '4.49.0 (casework 1, 16), Android: Closed sessions is under "My sessions only" with the website\'s filters, and several ended sessions are recorded in the server\'s words, asked about first, with each skipped session read out')
+_atrack449, _adocs449 = _a449['ui/TrackScreen.kt'], _a449['ui/DocumentsScreen.kt']
+static_check('val practice = nav != null && caseworkOffered(api) && api.can("clients")' in _adocs449 and 'nav?.navigate("practice/$clientId/${h.id}")' in _adocs449
+             and 'nav?.navigate("practice/$clientId/0")' in _adocs449 and 'Field(label, text, { text = it.take(p.feedbackMax) }, singleLine = false, minLines = 3, required = true, error = boxError)' in _acs449
+             and 'api.call("homework_feedback", body = Casework.feedbackBody(u.id, text))' in _acs449
+             # A homework draft fills the one Assign homework form; the only thing that saves is that form's Assign.
+             and 'val canDraftHomework = paged && api.can("clients") && api.aiHas("homework_draft") && t.active' in _atrack449
+             and 'AssignHomeworkDialog(api, clientId, onDone = { m -> homeworkDraft = null; notice = m }, onCancel = { homeworkDraft = null }, draft = d, draftTrack = trackId)' in _atrack449
+             and _adocs449.count('"assign_homework"') == 1 and '"assign_homework"' not in _acs449 + _atrack449
+             and 'Announce(draft?.said?.ifBlank { null }, key = draft)' in _adocs449 and 'Heading(org.casemanagement.app.CaseworkWords.AI_DRAFT)' in _adocs449,
+             '4.49.0 (casework 2, 3), Android: practice updates and feedback open from the client\'s homework, and a homework draft from a note only fills the Assign homework form, with its message and warning said once')
+_atools449 = _a449['ui/MoreTools.kt']
+_areview449 = between(_acs449, 'fun ReviewAckDialog', 'ErrorText(error, focusKey = presses)')
+static_check('CaseworkWords.recordWhy(i.optString("client_name"), i.str("subject") ?: "Case note")' in _atools449
+             and 'api.call("doc_review_ack", body = Casework.reviewAckBody(noteId, item.optString("fingerprint"), text))' in _areview449
+             and 'if (Casework.reviewStale(e))' in _areview449 and 'list()?.let { onStale(message, it) }' in _areview449
+             and 'if (fresh.none { it.optInt("note_id") == reviewFor }) { reviewFor = 0; notice = null; error = message; errorKey++ }' in _atools449
+             and 'fun reviewStale(e: ApiException): Boolean = e.status == 409 && e.reply?.optBoolean("stale") == true' in _acw449
+             and 'Field(CaseworkWords.REVIEW_BOX, text, { text = it.take(Casework.RATIONALE_MAX) }, singleLine = false, minLines = 3, required = true, error = boxError)' in _areview449
+             # Client requests: a copy published from a row with no question first, and several closed at once.
+             and 'if (casework && q.optBoolean("can_publish")) SecondaryButton(' in _atools449 and 'api.call("portal_request_publish", body = JSONObject().put("id", q.optInt("id")))' in _atools449
+             and 'if (casework && org.casemanagement.app.Casework.bulkClosable(list).size > 1)' in _atools449
+             and 'var to by rememberSaveable { mutableStateOf("Done") }' in between(_acs449, 'fun CloseRequestsDialog', 'ErrorText(error, focusKey = presses)')
+             and 'if (e.status == 409) { chosenText = ""; reload() }' in _acs449,
+             '4.49.0 (casework 4, 7), Android: a flagged note is recorded as reviewed with why (a note edited meanwhile keeps what was typed), a records copy is published from its row, and several open requests are closed at once')
+static_check('offsetKey = "notes_offset"' in _atrack449 and 'if (paged && n.versions > 0) SecondaryButton(org.casemanagement.app.CaseworkWords.versionsButton(n.versions, n.subject))' in _atrack449
+             and 'if (onVersions != null) SecondaryButton(org.casemanagement.app.CaseworkWords.versionsButton(n.versions, n.subject), onClick = onVersions)' in _a449['ui/ClientsScreen.kt']
+             and 'composable("noteVersions/{id}") { NoteVersionsScreen(api, n0(it, "id")) }' in _a449['ui/RootScreen.kt']
+             and 'versions = n.optInt("versions").coerceAtLeast(0)' in _a449['Parsing.kt']
+             # Each list that was cut has its "Show more", and the sentence that sent people to the website stays only for an older server.
+             and all('ShowMore(%s, org.casemanagement.app.CaseworkWords.%s)' % (rows, noun) in _a449[f] for rows, noun, f in (
+                 ('noteRows', 'NOUN_NOTES', 'ui/TrackScreen.kt'), ('logRows', 'NOUN_HOURS', 'ui/TrackScreen.kt'), ('more', 'NOUN_HISTORY', 'ui/TrackScreen.kt'),
+                 ('more', 'NOUN_SERVICE', 'ui/EquipmentScreen.kt'), ('sessionRows', 'NOUN_SESSIONS', 'ui/ProgramsScreens.kt'), ('more', 'NOUN_REFERRALS', 'ui/TasksScreen.kt'),
+                 ('more', 'NOUN_INCIDENTS', 'ui/ReportsScreens.kt'), ('more', 'NOUN_DEVICE_REQUESTS', 'ui/ProcurementScreens.kt')))
+             and 'ShowMore(more, CaseworkWords.NOUN_CLOSED)' in _acs449 and 'ShowMore(more, CaseworkWords.NOUN_PRACTICE)' in _acs449
+             and '!paged && t.logsTotal > logs.size -> Text("The older entries are on the website\'s track page.")' in _atrack449
+             and 'else if (notes != null && notes.total > notes.notes.size) Text("The older notes are on the website\'s track page.")' in _atrack449
+             and 'if (!paged && total > list.size) Text("Showing the latest' in _atrack449
+             and 'if (!paged && d.maintenanceTotal > d.maintenance.size) Text("The older entries are on the website\'s equipment page.")' in _a449['ui/EquipmentScreen.kt']
+             and 'if (!paged && sessionsTotal > sessions.size) Text(' in _a449['ui/ProgramsScreens.kt']
+             and 'if (!casework) referralsCutText(list.size, total)?.let { Text(it) }' in _a449['ui/TasksScreen.kt']
+             and 'fun pagedOn(api: Api, info: PageInfo): PageInfo = if (caseworkOffered(api)) info else info.copy(more = false)' in _acs449
+             # What came is said once, focus goes to the first new row, and a row is never listed twice.
+             and 'said = CaseworkWords.added(fresh.size)' in _acs449 and 'val fresh = Paging.fresh(rows, page, id)' in _acs449 and 'firstNew = if (fresh.isEmpty()) -1 else rows.size' in _acs449
+             and 'try { bring.bringIntoView(); focus.requestFocus(); ScreenFocus.claim() }' in _acs449 and 'Announce(m.said, key = m.adds)' in _acs449
+             and 'more = info.more && fresh.isNotEmpty()' in _acs449 and '"limit"' not in between(_acs449, 'fun <T> ShowMore', 'const val BUSY_WAIT'),
+             '4.49.0 (casework 8, 9, 10), Android: track notes, hours, goal history, service history, cohort sessions, referrals, incidents and device requests have "Show more" (focus to the first new row, how many were added said once, no row twice), and an edited note offers its earlier versions')
+_aclients449 = _a449['ui/ClientsScreen.kt']
+_asig449 = between(_acs449, 'fun SignatureDialog', 'fun AddReferralDialog')
+static_check('+ org.casemanagement.app.Casework.attendanceLines(s)' in _a449['ui/ProgramsScreens.kt']
+             and 'Field(org.casemanagement.app.CaseworkWords.SESSION_SUBJECT, sessionSubject, { sessionSubject = it.take(org.casemanagement.app.Casework.SUBJECT_MAX) }, hint = "optional", error = fieldErrors["session_subject"])' in _aclients449
+             and _aclients449.index('CaseworkWords.SESSION_SUBJECT') < _aclients449.index('Field("Session note", sessionNote')
+             and 'org.casemanagement.app.Casework.sessionSubject(sessionNote, sessionSubject)?.let { payload.put("session_subject", it) }' in _aclients449
+             and 'subject.trim().take(SUBJECT_MAX).takeIf { it.isNotEmpty() && note.isNotBlank() }' in _acw449
+             # AI quality: the last row of the AI tools screen; administrators also see the summary and the staff feedback.
+             and 'ListRow(listOf(org.casemanagement.app.CaseworkWords.AI_QUALITY, org.casemanagement.app.CaseworkWords.AI_QUALITY_HINT), action = "open it", onClick = { nav.navigate("aiQuality") })' in _a449['ui/AiScreens.kt']
+             and 'if (q.isAdmin) {' in _acs449 and 'listOf("" to CaseworkWords.CHOOSE_RATING) + q.ratings.map { it to it }' in _acs449
+             and 'api.call("ai_quality_rate", body = Casework.rateBody(r.id, rating, comment))' in _acs449
+             # A signature: the server's sentence above the picture, its description as the picture's name, held in memory only.
+             and 'if (paged && l.hasSignature && api.can("clients")) SecondaryButton(org.casemanagement.app.CaseworkWords.viewSignature(workLogSummary(l)))' in _atrack449
+             and 'BitmapFactory.decodeByteArray(s.image, 0, s.image.size)' in _asig449 and 'contentDescription = s.alt.ifBlank { s.text }' in _asig449
+             and _asig449.index('if (s.text.isNotBlank()) Text(s.text)') < _asig449.index('Image(picture.asImageBitmap()')
+             and 'LaunchedEffect(locked) { if (locked) onClose() }' in _asig449 and 'rememberSaveable' not in _asig449,
+             '4.49.0 (casework 11, 12, 13, 14), Android: a Pre-ETS session row says who was present and absent, Log hours has the session note\'s subject, AI quality lists the requests to rate, and a signed work entry shows its signature from memory only')
+static_check('Announce(listOfNotNull("Result ready.", warning).joinToString(" "), key = text)' in _a449['ui/AiScreens.kt']
+             and _a449['ui/AiScreens.kt'].count('warning = org.casemanagement.app.Casework.warning(r))') == 6
+             and 'Announce(org.casemanagement.app.Casework.withWarning("Result ready.", r), key = resultText)' in _a449['ui/AiScreens.kt']
+             and 'Announce(org.casemanagement.app.Casework.withWarning("Goal suggestions ready.", d), key = replyText)' in _a449['ui/V437Screens.kt']
+             and 'warning = org.casemanagement.app.Casework.warning(r)' in _a449['ui/ActionCenter.kt']
+             and 'announce(view, org.casemanagement.app.Casework.withWarning(if (draftIncomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY, res))' in _a449['ui/AtServicesScreen.kt']
+             and 'announce(view, org.casemanagement.app.Casework.withWarning(if (incomplete) AT_DRAFT_READY_INCOMPLETE else AT_DRAFT_READY, res))' in _adocs449
+             and 'fun warning(r: JSONObject?): String? = r?.str("warning")?.trim()?.ifEmpty { null }' in _acw449
+             # Suggested hours with a note: both are kept, the note is shown under the hours and said with them.
+             and 'hoursRows = listOf(row); hoursNote = r.str("hours_note")' in _aclients449
+             and 'if (!hoursNote.isNullOrBlank()) Text(hoursNote)' in between(_a449['ui/SessionUpdatesUi.kt'], 'if (hours != null) {', '} else if (!hoursNote.isNullOrBlank())')
+             and 'else if (!hoursNote.isNullOrBlank()) s += " " + hoursNote.trim()' not in _a449['SessionUpdates.kt'],
+             '4.49.0 (casework), Android: an AI draft\'s warning is shown with the draft and said once with its result, and a note that comes with suggested hours is shown under them')
 static_check('didFinish utterance: AVSpeechUtterance) {\n        Task { @MainActor in self.noticeFinished(spoken: true) }' in rec442
              and rec442.count('noticeFinished(spoken: false)') == 2
              and begin_fn.index('meta?.spokenNotice = false') < begin_fn.index('synth.speak(u)'),
@@ -4419,7 +5900,7 @@ static_check('private struct RoutedDestination<V: Hashable, D: View>: ViewModifi
              and 'FrontRouter.current = front?.router ?? targets.last(where: { $0.router != nil })?.router' in _nav4441
              and not [n for n, t in _all4441.items() if '.navigationDestination(' in t]
              and 'destination().environment(\\.stackRouter, router)' in _nav4441
-             and sum(t.count('.pushedDestination(isPresented:') for t in _all4441.values()) == 11   # 4.45.0 I2: opensCreated (Parity445I2.swift)
+             and sum(t.count('.pushedDestination(isPresented:') for t in _all4441.values()) == 13   # 4.45.0 I2: opensCreated (Parity445I2.swift); 4.49.0: a website page pushed from a screen (WebsitePages.swift), and a casework screen (CaseworkViews.swift)
              and sum(t.count('.valueDestination(for: Int.self)') for t in _all4441.values()) == 4,
              '4.44.1: a pushed screen (the client record) is handed its stack\'s router, so its rows are not links that open when VoiceOver selects them')
 static_check('func sectionLoad<ID: Equatable>(id: ID' in _nav4441
@@ -6740,19 +8221,19 @@ def _r2target(name):
 _r2macapp, _r2macwidget = _r2target('CaseManagementMac'), _r2target('CaseManagementMacWidget')
 _r2pbx = (root / 'ios/CaseManagement.xcodeproj/project.pbxproj').read_text()
 _r2widgetplist = plistlib.loads((root / 'ios/MacWidget/Info.plist').read_bytes())
-static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.48\.2"\n    CURRENT_PROJECT_VERSION: "85"\n', _r2yml)
+static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.49\.0"\n    CURRENT_PROJECT_VERSION: "86"\n', _r2yml)
              and 'groups: [macVersion]' in _r2macapp and 'groups: [macVersion]' in _r2macwidget
              and 'MARKETING_VERSION:' not in _r2macapp and 'MARKETING_VERSION:' not in _r2macwidget
              and 'CFBundleShortVersionString: $(MARKETING_VERSION)' in _r2macwidget and 'CFBundleVersion: $(CURRENT_PROJECT_VERSION)' in _r2macwidget
              and 'postBuildScripts' not in _r2macwidget and 'PlistBuddy' not in _r2yml
-             and _r2yml.count('MARKETING_VERSION: "4.48.2"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "85"') == 3,
+             and _r2yml.count('MARKETING_VERSION: "4.49.0"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "86"') == 3,
              '4.45.0 round 2 IOS2-2: the Mac app and its widget take one version setting group, the widget\'s Info.plist is filled from build settings (no script writes into the built widget), and the version is still written in three places')
-static_check(_r2pbx.count('MARKETING_VERSION = 4.48.2;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 85;') == 8
-             and not re.search(r'MARKETING_VERSION = (?!4\.48\.2;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!85;)', _r2pbx)
+static_check(_r2pbx.count('MARKETING_VERSION = 4.49.0;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 86;') == 8
+             and not re.search(r'MARKETING_VERSION = (?!4\.49\.0;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!86;)', _r2pbx)
              and _r2widgetplist.get('CFBundleShortVersionString') == '$(MARKETING_VERSION)' and _r2widgetplist.get('CFBundleVersion') == '$(CURRENT_PROJECT_VERSION)'
              and 'Version as the Mac app' not in _r2pbx
              and all(name in _r2pbx for name in list(_r2) + list(_r2mac)),
-             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.48.2 (85) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
+             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.49.0 (86) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
 _r2check = _r2rel[_r2rel.index('plist_value() {'):_r2rel.index('# Asks a yes/no question')]
 with tempfile.TemporaryDirectory(prefix='cms-r2widget-') as _r2tmp:
     def _r2bundle(name, app, widget):
@@ -7280,7 +8761,7 @@ check(goals.count == 2 && goals[0].goalId == 7 && goals[0].include && goals[0].c
       "the drafts decode from the server's reply, each switched on; an older server's reply without them still decodes")
 check(SessionUpdateRules.percent(" 60 ") == 60 && SessionUpdateRules.percent("0") == 0 && SessionUpdateRules.percent("100") == 100
       && ["", "101", "-1", "5.5", "50%", "1000", "ten"].allSatisfy { SessionUpdateRules.percent($0) == nil }
-      && SessionUpdateRules.hours("1,5") == 1.5 && SessionUpdateRules.hours(".25") == 0.25 && SessionUpdateRules.hours("24") == 24
+      && SessionUpdateRules.hours("1,5") == nil && SessionUpdateRules.hours("1.5") == 1.5 && SessionUpdateRules.hours(".25") == 0.25 && SessionUpdateRules.hours("24") == 24
       && ["", "0", "24.01", "-1", "1h", "1.2.3", "."].allSatisfy { SessionUpdateRules.hours($0) == nil }
       && SessionUpdateRules.hoursText(1.25) == "1.25" && SessionUpdateRules.hoursText(1) == "1" && SessionUpdateRules.hoursText(0.5) == "0.5" && SessionUpdateRules.hoursText(10) == "10",
       "a typed percent is a whole number from 0 to 100, typed hours are more than 0 and at most 24, and hours are shown without trailing zeros")
@@ -7332,7 +8813,8 @@ check(lines == ["Goal progress: In Progress, 15%", "Task: Call the counselor", "
 '''
 with tempfile.TemporaryDirectory(prefix='cms-su446-') as _su_tmp:
     (Path(_su_tmp) / 'main.swift').write_text(_su_run)
-    (Path(_su_tmp) / 'Rules.swift').write_text('import Foundation\n' + _su_rules)
+    # 4.49.0: with the one comma rule the hours are read by (TypedNumber, CaseManagementApp.swift).
+    (Path(_su_tmp) / 'Rules.swift').write_text('import Foundation\n' + swift_decl((root / 'ios/Sources/CaseManagementApp.swift').read_text(), 'enum TypedNumber') + '\n' + _su_rules)
     subprocess.run(['swiftc', '-module-cache-path', str(Path(_su_tmp) / 'm'), str(Path(_su_tmp) / 'main.swift'), str(Path(_su_tmp) / 'Rules.swift'),
                     '-o', str(Path(_su_tmp) / 't')], check=True)
     _su_ran = subprocess.run([str(Path(_su_tmp) / 't')], capture_output=True, text=True)
@@ -7368,3 +8850,22 @@ static_check(_su_form.count('.helpInLabel(') == 3 and _su_form.count('.accessibi
              and '.accessibilityHint(' not in _su_form
              and _su_form.count('.accessibilityAddTraits(.isHeader)') == 3,
              '4.46.0: each draft row is one switch that says what it does in its own name (no hint, no extra stop), with plain status choices, errors tied to its fields and a typed due date; each group has a heading')
+
+# 4.49.0: the casework actions the apps gained (inc/api_449.php) and the paging of the lists that were cut.
+_api_449 = php('inc/api_449.php')
+_api_now = (root / 'public/api.php').read_text()
+_actions_449 = ('closed_sessions', 'close_sessions_choices', 'close_sessions', 'homework_practice', 'homework_feedback', 'ai_homework_draft', 'doc_review_ack',
+                'add_referral', 'invoice_preview', 'generate_invoice', 'portal_request_publish', 'portal_requests_close', 'note_versions', 'work_log_signature')
+static_check(all("'%s' => '" % a in _api_449[_api_449.index('const API_449_PERMS'):_api_449.index('];', _api_449.index('const API_449_PERMS'))] and "case '%s': {" % a in _api_449 for a in _actions_449)
+             and "const API_449_OPEN = ['ai_quality', 'ai_quality_rate'];" in _api_449 and "case 'ai_quality': {" in _api_449 and "case 'ai_quality_rate': {" in _api_449
+             and '+ API_449_PERMS;' in _api_now and '?? api_449($action, $input, $userId);' in _api_now and "'add_referral', 'generate_invoice'];" in _api_now
+             and "require_once __DIR__ . '/api_449.php';" in php('inc/core.php')
+             and not re.search(r"case '(?:page_|pages'|admin_)", _api_449),
+             '4.49.0: every casework action has its permission and its case, the two AI quality actions need only a sign-in, and the file is loaded, merged and dispatched')
+static_check(all('api_449_paged(' in api_case(a) and 'api_449_page(' in api_case(a) and "' OFFSET ' . $pgOffset" in api_case(a)
+                 for a in ('work_logs', 'goal_progress', 'equipment_detail', 'cohort', 'referrals', 'incidents', 'device_requests'))
+             and "return ['total' => $total, 'limit' => $limit, 'offset' => $offset, 'more' => $offset + $count < $total];" in _api_449
+             and "'has_signature' =>" in api_case('work_logs') and "'signed_name' =>" in api_case('work_logs')
+             and "$client['time_zones'] = api_449_time_zones();" in api_case('client') and "'time_zones' => api_449_time_zones()," in php('inc/api_more.php')
+             and "'can_publish' =>" in php('inc/api_parity.php') and "'can_bulk_close' =>" in php('inc/api_parity.php'),
+             '4.49.0: the lists that were cut take offset and limit and say total and more; work entries say their signature; the client form gets its time zones; client requests say what can be done')

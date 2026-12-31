@@ -24,6 +24,12 @@ enum AdminRoute: Hashable {
     case section(id: String, query: [String: String], anchor: String?)
     /// A step done on the website: its name, why, and the page (nil: not offered at all).
     case website(title: String, reason: String, url: String?)
+    /// 4.49.0: a website page (page_read / page_save), with its own query, the heading to go
+    /// to, the one part of it asked for, and the answer already read for it (PageHandOff).
+    case page(id: String, query: [String: String], anchor: String?, part: String?, handOff: UUID?)
+    /// 4.49.0: the app's own screen for a client or a track that a website page links to.
+    case client(Int)
+    case track(Int)
 
     static func link(_ link: AdminLink) -> AdminRoute? {
         link.section.map { .section(id: $0, query: link.query, anchor: link.anchor) }
@@ -39,6 +45,13 @@ struct AdminRouteScreen: View {
             if id == "update" { AdminUpdateView() } else { AdminSectionView(section: id, query: query, anchor: anchor) }
         case .website(let title, let reason, let url):
             AdminWebsiteStepView(title: title, reason: reason, url: url)
+        // 4.49.0: a website page is drawn by the same screen, asked for as a page.
+        case .page(let id, let query, let anchor, let part, let handOff):
+            AdminSectionView(section: id, query: query, anchor: anchor, family: .page, part: part, handOff: handOff)
+        case .client(let id):
+            ClientDetailView(clientId: id)
+        case .track(let id):
+            WebsiteTrackScreen(trackId: id)
         }
     }
 }
@@ -49,11 +62,14 @@ struct AdminRouteScreen: View {
 private struct AdminOpenLink<Label: View>: View {
     let route: AdminRoute
     @ViewBuilder let label: () -> Label
+    /// 4.49.0: this screen was opened through a website page, in a stack that is not
+    /// Administration's own: on the Mac the link opens through the route every stack has.
+    @Environment(\.adminViaPages) private var viaPages
     var body: some View {
         #if os(macOS)
-        OpenButton(value: route) { label() }
+        if viaPages { OpenButton(value: WebsiteRoute(route: route)) { label() } } else { OpenButton(value: route) { label() } }
         #else
-        NavigationLink { AdminRouteScreen(route: route) } label: { label() }
+        NavigationLink { AdminRouteScreen(route: route).environment(\.adminViaPages, viaPages) } label: { label() }
         #endif
     }
 }
@@ -280,6 +296,16 @@ struct AdminFocus: Equatable {
     private(set) var section: String
     private(set) var query: [String: String]
     private var anchor: String?
+    /// 4.49.0: an administration section, or one of the website's other pages (the same screen,
+    /// asked for and sent with the page actions).
+    private(set) var family: AdminFamily
+    /// 4.49.0: the one part of the page this screen was opened for (a heading's anchor).
+    private var part: String?
+    /// 4.49.0: the answer the screen that opened this one already read for it (taken once).
+    private var handOff: UUID?
+    /// 4.49.0: the screen's opener: a file a page answers with is offered through it, and a
+    /// page a link leads to is pushed through it.
+    weak var pages: WebsitePages?
 
     @Published private(set) var page: AdminPage?
     @Published private(set) var groups: [AdminGroup] = []
@@ -315,6 +341,21 @@ struct AdminFocus: Equatable {
     @Published var pickingFile = false
     /// A section the server pointed to instead of the one asked for (offered, never followed by itself).
     @Published private(set) var offered: AdminNext?
+    /// 4.49.0: the link whose page is being asked for (its row's id).
+    @Published private(set) var following: String?
+    /// 4.49.0: the page this screen was opened for answered with a file (its name): there is
+    /// no page to draw, and the file is not asked for again unless the person asks.
+    @Published private(set) var fileOnly: String?
+    /// 4.49.0: "Confirm it is you" was asked to see the administrator parts, not to send a form.
+    private var partsProof = false
+    /// 4.49.0: the read after that proof is on its way. A page that holds more for an
+    /// administrator as a file (a client's file) answers it with the file: the few words that
+    /// asked for the proof then go, and the screen is the one of a page that was only a file.
+    private var partsRead = false
+    /// 4.49.0: the last read was answered with a file (or one that could not be kept), not a page.
+    private var fileAnswered = false
+    /// 4.49.0: the title of the page a file took the place of.
+    private var titleKept = ""
 
     private var proof: AdminProof?
     private var proofAt = Date()
@@ -332,10 +373,13 @@ struct AdminFocus: Equatable {
     /// The answer was dropped because the app locked: read again on unlock.
     private var dropped = false
 
-    init(section: String, query: [String: String], anchor: String?) {
+    init(section: String, query: [String: String], anchor: String?, family: AdminFamily = .admin, part: String? = nil, handOff: UUID? = nil) {
         self.section = section
         self.query = query
         self.anchor = anchor
+        self.family = family
+        self.part = part
+        self.handOff = handOff
     }
 
     /// The screen's identity: another section or query read in place is another form (nothing a
@@ -343,10 +387,17 @@ struct AdminFocus: Equatable {
     var identity: String { section + "?" + query.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&") }
 
     var hasEdits: Bool { !entered.isEmpty }
-    var title: String { page?.title ?? "" }
+    var title: String { page?.title ?? titleKept }
     func form(_ id: String) -> AdminForm? { forms[id] }
     func busyKey(_ form: AdminForm, _ action: AdminAction) -> String { form.id + "/" + action.label }
-    var idle: Bool { busy == nil && !loading && !closed }
+    var idle: Bool { busy == nil && !loading && !closed && following == nil }
+    /// 4.49.0: whether the page on screen has more for an administrator who confirms it is them.
+    var offersAdminParts: Bool { family == .page && page?.adminParts == true }
+    /// 4.49.0: the screen a server's "go here instead" opens.
+    func route(for next: AdminNext) -> AdminRoute {
+        family == .page && !next.toAdmin ? .page(id: next.section, query: next.query, anchor: next.anchor, part: nil, handOff: nil)
+            : .section(id: next.section, query: next.query, anchor: next.anchor)
+    }
 
     /// The date and time boxes of one form: text one of them could not read stops only that form's buttons.
     func entries(_ formId: String) -> TypedEntries {
@@ -389,23 +440,52 @@ struct AdminFocus: Equatable {
     /// Reads the section. `keepNotice`: a save's confirmation stays. `anchor`: the heading to
     /// move to. `quiet`: nothing is said or moved (coming back to the screen). `afterFilter`:
     /// a filter's button asked for it: the result is told once (round 2, WI2-6).
-    func load(_ api: API, keepNotice: Bool = false, anchor: String? = nil, quiet: Bool = false, afterFilter: Bool = false) async {
+    /// 4.49.0: `fileRevertsTo`: where the screen was before a filter asked for this read; a
+    /// file answer puts it back (a file never replaces the page on screen). `landOnTop`: nothing
+    /// is said by the app (a save answered with an empty message): VoiceOver is put on the
+    /// page's first heading, which is the page's own words.
+    func load(_ api: API, keepNotice: Bool = false, anchor: String? = nil, quiet: Bool = false, afterFilter: Bool = false,
+              fileRevertsTo was: (section: String, query: [String: String])? = nil, landOnTop: Bool = false) async {
         guard !loading else { return }
         loading = true
+        fileAnswered = false
         let asked = (section, query)
-        let answer = await api.admin("admin_section", body: AdminRules.readBody(section: section, query: query))
+        let answer: AdminAnswer
+        if let id = handOff, let held = PageHandOff.take(id) {
+            // Read a moment ago by the screen that opened this one: not asked for twice.
+            answer = held
+        } else if family == .admin {
+            answer = await api.admin("admin_section", body: AdminRules.readBody(section: section, query: query))
+        } else {
+            answer = await api.admin("page_read", body: PageRules.readBody(page: section, query: query, part: part), wait: PageRules.wait)
+        }
+        handOff = nil
         loading = false
         guard asked == (section, query) else { return }
+        if answer.file != nil || answer.fileLost {
+            // The page on screen is still the one it was.
+            fileAnswered = true
+            if let was { (section, query) = (was.section, was.query) }
+            if let file = answer.file { took(file) } else { fail(nil, answer.message) }
+            return
+        }
         if answer.ok {
             if !quiet, errorForm == nil { error = nil }
             offered = nil
+            fileOnly = nil
             show(parseAdminPage(answer.reply, fallbackSection: section, fallbackQuery: query),
-                 anchor: anchor ?? self.anchor, keepNotice: keepNotice, quiet: quiet, afterFilter: afterFilter)
+                 anchor: anchor ?? self.anchor, keepNotice: keepNotice, quiet: quiet, afterFilter: afterFilter, landOnTop: landOnTop)
             self.anchor = nil
         } else {
             note(answer.proof)
             if quiet, page != nil { return }      // what is shown stays; the next press says what is wrong
             offered = parseAdminNext(answer.reply["next"])
+            // 4.49.0: a page only the website can show: its address is offered, as for a step.
+            if family == .page, AdminJSON.bool(answer.reply, "website_only") {
+                website = AdminWebsiteStep(title: title.isEmpty ? PageRules.menuTitle : title,
+                                           reason: answer.message.isEmpty ? AdminRules.websiteStep : answer.message,
+                                           url: AdminJSON.str(answer.reply, "url"))
+            }
             fail(nil, answer.message)
             // The permission may have been taken away: `me` is read again, so the entry goes if it was.
             if answer.status == 403 {
@@ -415,7 +495,35 @@ struct AdminFocus: Equatable {
         }
     }
 
-    private func show(_ p: AdminPage, anchor: String?, keepNotice: Bool, quiet: Bool = false, afterFilter: Bool = false) {
+    /// 4.49.0: a file arrived: it is offered as a downloaded document is, and said once
+    /// (WebsitePages.offer). The page on screen stays as it is.
+    private func took(_ file: AdminFileAnswer) {
+        guard let pages else {
+            PageFileResult(kept: file).discard()
+            return
+        }
+        if partsRead, let shownPage = page {
+            // 4.49.0: asked for after "Confirm it is you": the page was only the words that
+            // asked for the proof, and the file is what it is. They are not left on screen
+            // with their button: the screen offers the file again instead (fileOnly).
+            titleKept = shownPage.title
+            page = nil
+            groups = []
+            actionNames = [:]
+            forms = [:]
+            entered = [:]
+        }
+        if page == nil { fileOnly = file.name }
+        error = nil
+        errorForm = nil
+        notice = PageRules.downloaded(file.name)
+        noticeGroup = nil
+        pages.offer(file)
+    }
+
+    private func show(_ drawn: AdminPage, anchor: String?, keepNotice: Bool, quiet: Bool = false, afterFilter: Bool = false, landOnTop: Bool = false) {
+        // 4.49.0: a screen opened for one part of a page keeps showing that part.
+        let p = family == .page ? PageRules.part(drawn, anchor: part) : drawn
         note(p.proof)
         // Under the lock nothing the server answered is held: it is read again after the unlock.
         if locked {
@@ -451,9 +559,14 @@ struct AdminFocus: Equatable {
             case .heading(let group):
                 focusSerial += 1
                 focus = AdminFocus(serial: focusSerial, group: group)
-            case .say(let words):
+            case .say(let sentence):
+                // 4.49.0: on a website page the sentence says "page".
+                let words = family.said(sentence)
                 A11y.announce(words, queued: true)
             }
+        } else if landOnTop, let first = groups.first(where: { $0.heading != nil }) {
+            focusSerial += 1
+            focus = AdminFocus(serial: focusSerial, group: first.id)
         }
     }
 
@@ -476,7 +589,7 @@ struct AdminFocus: Equatable {
             // A save still on its way keeps its form until it is answered; the page is then
             // dropped as soon as it is (dropUnderLock, round 1, IC-7).
             if page != nil, busy == nil { dropUnderLock() }
-        } else if dropped || (shown && page == nil && !closed) {
+        } else if dropped || (shown && page == nil && !closed && fileOnly == nil) {
             dropped = false
             // Quietly: nothing is said twice. The rows were taken away under the lock and are
             // built again here, so the screen then puts VoiceOver, the keyboard and the scroll
@@ -537,10 +650,23 @@ struct AdminFocus: Equatable {
             return
         }
         if form.isFilter {
+            // 4.49.0: a filter of an administration section met on a website page opens that section.
+            if family == .page, form.toAdmin, !form.section.isEmpty {
+                pages?.push(.section(id: form.section, query: AdminRules.filterQuery(form, action: action, entered: entered), anchor: nil))
+                return
+            }
             // A filter: the section is read again with the form's values as its query.
+            // 4.49.0: on a website page the answer may be a file (a report's spreadsheet): it
+            // is offered, and the screen stays where it was.
+            let was = (section: section, query: query)
             if !form.section.isEmpty { section = form.section }
+            if section != was.section { part = nil }
             query = AdminRules.filterQuery(form, action: action, entered: entered)
-            Task { await load(api, afterFilter: true) }
+            if family == .admin {
+                Task { await load(api, afterFilter: true) }
+            } else {
+                Task { await load(api, afterFilter: true, fileRevertsTo: was) }
+            }
             return
         }
         // A destructive step always asks first, in the server's words when it sent them.
@@ -571,6 +697,36 @@ struct AdminFocus: Equatable {
                                          proof: proof, startAtCode: waiting)
     }
 
+    /// 4.49.0: "Confirm it is you to see the administrator parts of this page": the same proof
+    /// of identity, after which the page is read again with an administrator's powers.
+    func askProofForParts() {
+        guard idle, proofRequest == nil, offersAdminParts else { return }
+        pending = nil
+        partsProof = true
+        proofAnswered = false
+        let waiting = AdminRules.codeStillWaiting(proof, receivedAt: proofAt, now: Date())
+            || (codeWaitingUntil.map { $0.timeIntervalSinceNow > Double(AdminRules.proofMarginSeconds) } ?? false)
+        proofRequest = AdminProofRequest(why: PageRules.partsWhy(proof: proof, device: Platform.deviceWord), proof: proof, startAtCode: waiting)
+    }
+
+    private func readWithParts(_ api: API) async {
+        partsRead = true
+        fileAnswered = false
+        await load(api)
+        partsRead = false
+        // 4.49.0: the answer was the file itself (said once as it is offered), or a file that
+        // could not be kept (its own error is on screen): nothing about "administrator parts".
+        guard !fileAnswered, page != nil else { return }
+        if page?.asAdmin == true {
+            notice = PageRules.partsShown
+            noticeGroup = nil
+            focusSerial += 1
+            focus = AdminFocus(serial: focusSerial, group: nil)
+        } else {
+            fail(nil, PageRules.partsNotShown)
+        }
+    }
+
     /// The proof sheet's password step was accepted: its code may be entered for this long.
     func codeAwaited(seconds: Int) {
         codeWaitingUntil = seconds > 0 ? Date().addingTimeInterval(TimeInterval(seconds)) : nil
@@ -585,15 +741,23 @@ struct AdminFocus: Equatable {
         case .proved(let now):
             codeWaitingUntil = nil
             note(now)
+            if partsProof {
+                partsProof = false
+                pending = nil
+                Task { await readWithParts(api) }
+                return
+            }
             // Sent once more, exactly as it was built when the button was pressed: nothing is typed again.
             if let waiting = pending, let body = waiting.takeForRetry() { send(waiting, body, api: api) } else { pending = nil }
         case .cancelled:
             pending = nil
+            partsProof = false
             notice = AdminRules.proofCancelled
             noticeGroup = nil
             announceAfterDismiss(AdminRules.proofCancelled)
         case .refused(let message, let signedOut):
             pending = nil
+            partsProof = false
             codeWaitingUntil = nil
             fail(nil, message)
             // The server ended the app's sessions: asking `me` brings the app's own sign-in.
@@ -609,8 +773,24 @@ struct AdminFocus: Equatable {
         busy = p.action.map { busyKey(form, $0) } ?? form.id
         Task {
             // Sent once. Whatever comes back, the app never sends it a second time by itself.
-            let answer = await api.admin("admin_save", body: body, wait: AdminRules.saveWait(section: form.section))
+            // 4.49.0: a website page's form goes to page_save, saying whether it was drawn with
+            // an administrator's powers; a form of an administration section met on such a page
+            // goes to admin_save, as ever.
+            let toAdmin = family == .admin || form.toAdmin
+            let answer = toAdmin
+                ? await api.admin("admin_save", body: body, wait: AdminRules.saveWait(section: form.section))
+                : await api.admin("page_save", body: PageRules.saveBody(body, asAdmin: form.drawnAsAdmin), wait: PageRules.wait)
             busy = nil
+            if answer.file != nil || answer.fileLost {
+                // 4.49.0: the page answered with a file: what it did is done, the file is
+                // offered, and the page on screen stays (a secret typed in the form is gone).
+                // A file that could not be kept here is said, and nothing is sent again.
+                pending = nil
+                _ = clearSecrets(form)
+                if let file = answer.file { took(file) } else { fail(nil, answer.message) }
+                dropUnderLock()
+                return
+            }
             await ended(AdminRules.outcome(answer, section: section, query: query), p, api: api)
             // The app locked while this was on its way: the page it was sent from goes now.
             dropUnderLock()
@@ -628,17 +808,22 @@ struct AdminFocus: Equatable {
             error = nil
             errorForm = nil
             fieldErrors = [:]
-            notice = message
+            // 4.49.0: a website page may answer with an empty message: nothing of the app's own
+            // is said then; the page it drew, or went to, is shown.
+            notice = message.isEmpty ? nil : message
             noticeGroup = nil
             if let drawn {
                 // The page answered by drawing itself (what a database upgrade did, a connection test's results).
-                show(drawn, anchor: nil, keepNotice: true)
+                show(drawn, anchor: nil, keepNotice: true, landOnTop: message.isEmpty)
             } else {
                 if let next {
+                    // 4.49.0: a website page that went to an administration section is that section from here on.
+                    if next.toAdmin { family = .admin }
+                    if next.section != section || family == .admin { part = nil }
                     section = next.section
                     query = next.query
                 }
-                await load(api, keepNotice: true, anchor: next?.anchor)
+                await load(api, keepNotice: true, anchor: next?.anchor, landOnTop: message.isEmpty)
             }
         case .refused(let summary, let errors, let now):
             pending = nil
@@ -670,10 +855,10 @@ struct AdminFocus: Equatable {
                 // Nothing typed that reading again would replace (a tick and a button): read it now, as the server has it.
                 entered = [:]
                 await load(api, keepNotice: true)
-                fail(nil, AdminRules.unknownReadAgain)
+                fail(nil, family.said(AdminRules.unknownReadAgain))
             } else {
                 offersReread = true
-                fail(form, message + (cleared ? " " + AdminRules.secretsCleared : ""))
+                fail(form, family.said(message) + (cleared ? " " + AdminRules.secretsCleared : ""))
             }
         case .stopped(let message):
             // The server said the page stopped part way: its sentence is the error, once. Not
@@ -708,6 +893,39 @@ struct AdminFocus: Equatable {
     func discard() {
         entered = [:]
         pending = nil
+    }
+
+    // MARK: A link to another website page (4.49.0)
+
+    /// A link on a website page to another one. The page is asked for once, from here: a file
+    /// (a spreadsheet, an invoice to print) is offered and this screen stays; a page is handed
+    /// to the screen that is then pushed; a refusal is this screen's error, in the server's words.
+    func follow(page id: String, query: [String: String], anchor: String?, label: String, line: String, api: API) {
+        guard idle, !locked else { return }
+        error = nil
+        errorForm = nil
+        fieldErrors = [:]
+        notice = nil
+        noticeGroup = nil
+        following = line
+        Task {
+            let answer = await api.admin("page_read", body: PageRules.readBody(page: id, query: query), wait: PageRules.wait)
+            following = nil
+            note(answer.proof)
+            if let file = answer.file {
+                took(file)
+            } else if answer.ok {
+                // Nothing a page answered is shown or held under the lock.
+                if locked { fail(nil, PageRules.lockedMeanwhile) }
+                else { pages?.push(.page(id: id, query: query, anchor: anchor, part: nil, handOff: PageHandOff.keep(answer))) }
+            } else if AdminJSON.bool(answer.reply, "website_only") {
+                website = AdminWebsiteStep(title: label, reason: answer.message.isEmpty ? AdminRules.websiteStep : answer.message,
+                                           url: AdminJSON.str(answer.reply, "url"))
+            } else {
+                fail(nil, answer.message.isEmpty ? "That page could not be opened." : answer.message)
+                if answer.status == 403 { await api.refreshMe() }
+            }
+        }
     }
 
     // MARK: Website pages, files, the Mac's Save command
@@ -889,11 +1107,16 @@ struct AdminSectionView: View {
     @State private var place = AdminPlace()
     @State private var askingLeave = false
 
-    init(section: String, query: [String: String] = [:], anchor: String? = nil) {
-        _model = StateObject(wrappedValue: AdminSectionModel(section: section, query: query, anchor: anchor))
+    /// 4.49.0: the screen's opener for files and for pages its links lead to (WebsitePages.swift).
+    @StateObject private var pages = WebsitePages()
+
+    init(section: String, query: [String: String] = [:], anchor: String? = nil,
+         family: AdminFamily = .admin, part: String? = nil, handOff: UUID? = nil) {
+        _model = StateObject(wrappedValue: AdminSectionModel(section: section, query: query, anchor: anchor,
+                                                              family: family, part: part, handOff: handOff))
     }
 
-    private var title: String { model.title.isEmpty ? "Administration" : model.title }
+    private var title: String { model.title.isEmpty ? (model.family == .admin ? "Administration" : PageRules.menuTitle) : model.title }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -933,7 +1156,12 @@ struct AdminSectionView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .screenRefreshable { await model.refresh(api) }
-        .task { await model.appeared(api) }
+        .task {
+            model.pages = pages
+            await model.appeared(api)
+        }
+        // 4.49.0: a file a page answers with is previewed, and a page a link leads to is pushed, from here.
+        .websitePages(pages)
         .onValueChange(of: lock.locked) { locked in
             // Where the person is, noted before the rows go.
             if locked { place.lock(order: model.groups.flatMap { $0.lines.map(\.id) }) }
@@ -975,11 +1203,11 @@ struct AdminSectionView: View {
         } message: { step in
             Text(step.reason)
         }
-        .confirmationDialog("Read the section again?", isPresented: $model.askingReread, titleVisibility: .visible) {
+        .confirmationDialog(model.family.said("Read the section again?"), isPresented: $model.askingReread, titleVisibility: .visible) {
             Button("Read it again", role: .destructive) { model.readAgain(api) }
             Button("Keep what I typed", role: .cancel) {}
         } message: {
-            Text("What you typed in this section is replaced by what the server has now.")
+            Text(model.family.said("What you typed in this section is replaced by what the server has now."))
         }
         .sheet(item: $model.proofRequest, onDismiss: { model.proofSheetClosed(api: api) }) { request in
             AdminProofSheet(request: request, codeAwaited: { model.codeAwaited(seconds: $0) }) { model.proofEnded($0, api: api) }
@@ -1045,7 +1273,7 @@ struct AdminSectionView: View {
     // MARK: The top of the page
 
     @ViewBuilder private var top: some View {
-        if model.error != nil || model.notice != nil || model.page == nil || model.offersReread || model.offered != nil {
+        if model.error != nil || model.notice != nil || model.page == nil || model.offersReread || model.offered != nil || model.offersAdminParts {
             Section {
                 if let error = model.error, model.errorForm == nil {
                     ErrorBanner(message: error)
@@ -1057,25 +1285,43 @@ struct AdminSectionView: View {
                         .id(AdminRowID.notice)
                         .accessibilityFocused($noticeFocused)
                 }
+                // 4.49.0: an administrator who has not just confirmed it is them sees a website
+                // page as other staff do; the page says when it has more for them.
+                if model.offersAdminParts {
+                    Button { model.askProofForParts() } label: {
+                        Text(PageRules.confirmParts).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .disabled(!model.idle)
+                }
                 if model.page == nil {
-                    if model.loading || (model.error == nil && !model.closed) {
-                        ProgressView("Reading this section…")
+                    if model.loading {
+                        ProgressView(model.family.said("Reading this section…"))
+                    } else if let name = model.fileOnly {
+                        // 4.49.0: the page was a file: there is nothing to draw here.
+                        Button { Task { await model.load(api) } } label: {
+                            Text(PageRules.fileOnlyAgain).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .accessibilityLabel("\(PageRules.fileOnlyAgain): \(name)")
+                        .accessibilityInputLabels([PageRules.fileOnlyAgain])
+                    } else if model.error == nil && !model.closed {
+                        ProgressView(model.family.said("Reading this section…"))
                     } else if !model.closed {
                         Button { Task { await model.load(api) } } label: {
                             Text("Try again").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
                     }
                     if let next = model.offered {
-                        AdminOpenLink(route: .section(id: next.section, query: next.query, anchor: next.anchor)) {
-                            Text("Open the section the website would show instead")
+                        AdminOpenLink(route: model.route(for: next)) {
+                            Text(model.family.said("Open the section the website would show instead"))
                         }
                     }
                 }
                 if model.offersReread {
+                    let again = model.family.said("Read this section again from the server")
                     Button { model.askingReread = true } label: {
-                        Text("Read this section again from the server").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        Text(again).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
-                    .helpInLabel("Asks first: what you typed in this section is replaced.", label: "Read this section again from the server")
+                    .helpInLabel(model.family.said("Asks first: what you typed in this section is replaced."), label: again)
                 }
             }
         }
@@ -1108,7 +1354,7 @@ struct AdminSectionView: View {
         case .text(let text):
             Text(text).fixedSize(horizontal: false, vertical: true)
         case .link(let link):
-            linkRow(link)
+            if model.family == .page { pageLinkRow(link, line: line.id) } else { linkRow(link) }
         case .row(let row):
             // The row's text is one stop; its links and buttons are the next ones, each named with the row.
             VStack(alignment: .leading, spacing: 3) {
@@ -1145,6 +1391,52 @@ struct AdminSectionView: View {
             }
             .accessibilityRemoveTraits(.isButton)
             .accessibilityAddTraits(.isLink)
+        }
+    }
+
+    /// 4.49.0: a link on a website page (PageRules.target): another page is asked for from
+    /// here, so a file it answers with is offered in place; an administration section and the
+    /// app's own client and track screens open as screens; a track for someone who may not
+    /// open the app's track screen, and any other address, open as website pages.
+    @ViewBuilder private func pageLinkRow(_ link: AdminLink, line: String) -> some View {
+        switch PageRules.target(link, mayOpenRecords: api.can("clients")) {
+        case .page(let id, let query, let anchor)?:
+            let waiting = model.following == line
+            Button { model.follow(page: id, query: query, anchor: anchor, label: link.label, line: line, api: api) } label: {
+                Text(waiting ? "Please wait…" : link.label).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .disabled(!model.idle)
+            .accessibilityLabel(link.label)
+            .accessibilityInputLabels([link.label])
+            .accessibilityValue(waiting ? "Working" : "")
+            .accessibilityRemoveTraits(.isButton)
+            .accessibilityAddTraits(.isLink)
+        case .admin(let section, let query, let anchor)?:
+            AdminOpenLink(route: .section(id: section, query: query, anchor: anchor)) {
+                Text(link.label).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+        case .client(let id)?:
+            AdminOpenLink(route: .client(id)) {
+                Text(link.label).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+        case .track(let id)?:
+            AdminOpenLink(route: .track(id)) {
+                Text(link.label).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+        case .trackWebsite(let id)?:
+            Button { model.open(workflowURL(PageRules.trackPath(id))?.absoluteString, with: openURL) } label: {
+                Text(link.label).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .accessibilityRemoveTraits(.isButton)
+            .accessibilityAddTraits(.isLink)
+        case .url(let url)?:
+            Button { model.open(url, with: openURL) } label: {
+                Text(link.label).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .accessibilityRemoveTraits(.isButton)
+            .accessibilityAddTraits(.isLink)
+        case nil:
+            EmptyView()
         }
     }
 

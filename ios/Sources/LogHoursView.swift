@@ -16,14 +16,21 @@ struct LogHoursView: View {
     @State private var rsaCategory = ""
     @State private var goals: [Goal] = []
     @State private var selectedGoal: Int?
-    @State private var date = Date()
+    /// 4.49.0: today in the site's time zone, not the device's day (east of the site, just after
+    /// midnight, the device's day was refused as a future date).
+    @State private var date = APIDate.todayCentral
     /// The hours as typed (4.34.0, as the website: two decimals, 0 to 24; 0 with miles for
     /// travel only; blank with a session note saves the note on its own).
-    @State private var hoursText = "1"
+    /// 4.49.0: blank when the form opens, as on Android and the website (it opened with 1, so
+    /// one press of Log hours logged a billable hour nobody typed).
+    @State private var hoursText = ""
     @State private var mileage = ""
     @State private var descriptionText = ""
     /// The session note, saved with the hours as a case note on the track (log_hours session_note, 3.0.31).
     @State private var sessionNote = ""
+    /// 4.49.0: the note's subject (log_hours session_subject, at most 255 characters); without
+    /// one the server names the note itself. Sent only with a note.
+    @State private var sessionSubject = ""
     @State private var busy = false
     @State private var error: String?
     @State private var confirmation: String?
@@ -57,7 +64,11 @@ struct LogHoursView: View {
 
     private var trimmedSignedName: String { signedName.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// What closing the form would throw away: the typed entry, a typed name or a signature.
-    private var hasUnsaved: Bool { hasEntry || signature != nil || !trimmedSignedName.isEmpty }
+    private var hasUnsaved: Bool {
+        // 4.49.0: a typed note subject is unsaved work too.
+        hasEntry || signature != nil || !trimmedSignedName.isEmpty
+            || !sessionSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     /// The client of the chosen track, for the signature sheet's words.
     private var signerName: String { tracks.first(where: { $0.id == selectedTrack })?.client ?? "" }
 
@@ -155,6 +166,10 @@ struct LogHoursView: View {
                 CaptionedField(label: "Mileage (optional, 0 to 1000 miles)", text: $mileage, keyboard: .decimalPad, errorName: "Mileage")
                 CaptionedField(label: "What did you work on? (required with hours)", text: $descriptionText,
                                prompt: "What did you work on?", lines: 3...8, errorName: "Description")
+                // 4.49.0: the note's subject, where the note is written (the box takes no more
+                // than the server keeps).
+                CaptionedField(label: CaseworkWords.noteSubject, text: $sessionSubject, errorName: "Session note subject")
+                    .keeps($sessionSubject, to: CaseworkWords.noteSubjectMax)
                 // The session's case note, saved with the hours in one step (as on the website).
                 CaptionedField(label: "Session note (optional)", text: $sessionNote,
                                prompt: "Progress, concerns, plan for next time", lines: 3...12, errorName: "Session note")
@@ -220,6 +235,7 @@ struct LogHoursView: View {
             }
             .onValueChange(of: descriptionText) { _ in saveDraft() }
             .onValueChange(of: sessionNote) { _ in saveDraft() }
+            .onValueChange(of: sessionSubject) { _ in saveDraft() }
             .onValueChange(of: mileage) { _ in saveDraft() }
             .onValueChange(of: hoursText) { _ in saveDraft() }
             .onValueChange(of: date) { _ in
@@ -245,7 +261,7 @@ struct LogHoursView: View {
 
     private func saveDraft() {
         guard let tid = draftTrackId else { return }
-        var fields = ["description": descriptionText, "mileage": mileage, "session_note": sessionNote]
+        var fields = ["description": descriptionText, "mileage": mileage, "session_note": sessionNote, "session_subject": sessionSubject]
         // The rest of the entry travels only with text: a draft with nothing typed is removed.
         if fields.values.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
             fields["hours"] = hoursText
@@ -265,15 +281,18 @@ struct LogHoursView: View {
         let text = draft["description"] ?? ""
         let miles = draft["mileage"] ?? ""
         let note = draft["session_note"] ?? ""
-        guard !text.isEmpty || !miles.isEmpty || !note.isEmpty else { return }
+        let subject = draft["session_subject"] ?? ""
+        guard !text.isEmpty || !miles.isEmpty || !note.isEmpty || !subject.isEmpty else { return }
         descriptionText = text
         mileage = miles
         sessionNote = note
+        sessionSubject = subject
         if let h = draft["hours"] { hoursText = h }
         var checks: [String] = []
         // 2000 through today, as the date picker allows (yyyy-MM-dd compares as text).
-        if let day = draft["date"], let saved = APIDate.strictDay(day), day >= "2000-01-01", day <= APIDate.day(Date()) {
-            date = min(saved, Date())
+        // 4.49.0: through the site's today, the day the server checks against.
+        if let day = draft["date"], let saved = APIDate.strictDay(day), day >= "2000-01-01", day <= APIDate.dayCentral(Date()) {
+            date = saved
         } else {
             checks.append("The date was not restored: check it before logging.")
         }
@@ -303,11 +322,10 @@ struct LogHoursView: View {
         DraftStore.clear(key: draftKey(trackId), owner: api.userId)
     }
 
-    /// Typed hours as the website takes them (0 to 24, at most two decimals; a comma may be the
-    /// decimal point), or nil.
+    /// Typed hours as the website takes them (0 to 24, at most two decimals, a period for the
+    /// decimal point; 4.49.0: a comma only as a thousands separator, TypedNumber), or nil.
     static func parsedHours(_ raw: String) -> Double? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        guard text.range(of: "^[0-9]{1,2}(\\.[0-9]{1,2})?$|^\\.[0-9]{1,2}$", options: .regularExpression) != nil,
+        guard let text = TypedNumber.plain(raw), text.range(of: "^[0-9]{1,2}(\\.[0-9]{1,2})?$|^\\.[0-9]{1,2}$", options: .regularExpression) != nil,
               let value = Double(text), value >= 0, value <= 24 else { return nil }
         return value
     }
@@ -406,8 +424,18 @@ struct LogHoursView: View {
             showFormError("Enter the hours worked, or write a session note to save the note on its own.", in: &error, field: "Hours")
             return
         }
+        // 4.49.0: a comma that is not a thousands separator is refused on its own field, in the
+        // one sentence every number box uses ("12,50" is never read as 12.50, nor "1,5" as 1.5).
+        if !noteOnly, let comma = TypedNumber.commaProblem(trimmedHours, field: "Hours") {
+            showFormError(comma, in: &error, field: "Hours")
+            return
+        }
+        if let comma = TypedNumber.commaProblem(mileage, field: "Mileage") {
+            showFormError(comma, in: &error, field: "Mileage")
+            return
+        }
         let hours = noteOnly ? 0 : (Self.parsedHours(trimmedHours) ?? -1)
-        let typedMiles = Double(mileage.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) ?? 0
+        let typedMiles = Double(TypedNumber.plain(mileage) ?? "") ?? 0
         if !noteOnly && (hours < 0 || (hours == 0 && typedMiles <= 0)) {
             showFormError("Enter the hours worked as a number more than 0 and no more than 24, such as 1.5, or 0 with miles for travel only.", in: &error, field: "Hours")
             return
@@ -441,6 +469,9 @@ struct LogHoursView: View {
         if let selectedGoal { body["goal_id"] = selectedGoal }
         let withNote = !trimmedNote.isEmpty
         if withNote { body["session_note"] = trimmedNote }
+        // 4.49.0: the subject goes only with a note (it names the note).
+        let subject = String(sessionSubject.trimmingCharacters(in: .whitespacesAndNewlines).prefix(CaseworkWords.noteSubjectMax))
+        if withNote && !subject.isEmpty { body["session_subject"] = subject }
         // Only once the person turned it on, in answer to the server's authorization problem.
         if authorizationIssue != nil && authorizationAck { body["authorization_ack"] = true }
         // 4.45.0: the client's signature and typed name (the server keeps 120 characters).
@@ -458,6 +489,8 @@ struct LogHoursView: View {
                 said = withNote ? "Travel logged with no hours, and the session note saved." : "Travel logged with no hours."
             } else {
                 said = String(format: withNote ? "%.2f hours logged and the session note saved." : "%.2f hours logged.", hours)
+                // 4.48.3: where the entry is (the client's page lists tracks, not entries).
+                said += " " + ClientParity.hoursEntryPlace
             }
             // The website's reminder when the track has no homework (4.34.0).
             if let reminder = result.reminder, !reminder.isEmpty { said += " " + reminder }
@@ -467,6 +500,8 @@ struct LogHoursView: View {
             descriptionText = ""
             mileage = ""
             sessionNote = ""
+            sessionSubject = ""
+            hoursText = ""      // 4.49.0: the next entry starts blank, as the form opens
             signature = nil
             signedName = ""
             idemKey = UUID().uuidString     // the next entry is a new one
@@ -481,6 +516,8 @@ struct LogHoursView: View {
                 descriptionText = ""
                 mileage = ""
                 sessionNote = ""
+                sessionSubject = ""
+                hoursText = ""      // 4.49.0: the next entry starts blank, as the form opens
                 signature = nil
                 signedName = ""
                 idemKey = UUID().uuidString

@@ -217,6 +217,8 @@ private fun EvalReportForm(api: Api, nav: NavHostController, assessmentId: Int, 
                 } catch (e: ApiException) { error = e.message } finally { presses++; sharing = false }
             }
         }
+        // 4.49.0: the website's evaluation report page for this assessment (its letterhead PDF, its email), in the app.
+        if (pagesOffered(api) && api.can("reports")) PageOpenButton(nav, org.casemanagement.app.PageRules.EVAL_REPORT, "eval_report", mapOf("assessment" to assessmentId.toString()))
     }
     if (asking) Confirm(evalConfirmTitle(to), EVAL_SIGNED_TEXT, "Email signed report", {
         if (sending) return@Confirm
@@ -259,8 +261,10 @@ fun GoalSuggestionsDialog(api: Api, assessmentId: Int, date: String, onDismiss: 
                 val d = replyText?.let { try { JSONObject(it) } catch (e: Exception) { null } }
                 when {
                     d != null -> {
-                        Announce("Goal suggestions ready.", key = replyText)
+                        // 4.49.0: the server's warning with the draft: shown with it and said once with the result.
+                        Announce(org.casemanagement.app.Casework.withWarning("Goal suggestions ready.", d), key = replyText)
                         if (flag(d, "truncated")) Text(AI_INCOMPLETE)
+                        org.casemanagement.app.Casework.warning(d)?.let { Text(it) }
                         SelectionContainer { Text(d.optString("text")) }
                         SecondaryButton("Copy suggestions") { copyText(context, d.optString("text")); copied = true }
                         if (copied) NoticeText(COPIED_NOTE)
@@ -421,12 +425,16 @@ private fun RecordAmendmentSection(api: Api, trackId: Int, d: JSONObject, letter
     PrimaryButton("Record request as sent", busy = busy) {
         if (busy) return@PrimaryButton
         presses++; error = null
-        errors = listOfNotNull(pastDateError(sentOn, todayIs, SENT_ON_RULE)?.let { "requested_on" to it }).toMap()
+        // 4.49.0: hours and money are typed one way in every app (TypedNumber): a comma only groups thousands, and is
+        // taken out before it is sent. (The server takes every comma out of the dollars, so "12,50" was 1250.)
+        errors = listOfNotNull(pastDateError(sentOn, todayIs, SENT_ON_RULE)?.let { "requested_on" to it },
+            commaProblem(hours, "Additional hours requested")?.let { "hours" to it },
+            commaProblem(moneyInput(amount), "Additional dollars requested")?.let { "amount" to it }).toMap()
         if (errors.isNotEmpty()) { error = errorSummary(errors.values); return@PrimaryButton }
         busy = true
         scope.launch {
             try {
-                val res = api.callOnce("record_amendment", recordAmendmentBody(trackId, sentOn, sentTo, hours, amount, newEnd, letter), idem, { idem = it }, "the amendment request")
+                val res = api.callOnce("record_amendment", recordAmendmentBody(trackId, sentOn, sentTo, plainNumber(hours) ?: hours, plainNumber(moneyInput(amount)) ?: amount, newEnd, letter), idem, { idem = it }, "the amendment request")
                 hours = ""; amount = ""; newEnd = ""
                 onDone(res.optString("message").ifEmpty { "Recorded: amendment requested." })
             } catch (e: ApiException) {

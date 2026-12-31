@@ -83,7 +83,12 @@ android {
         compose = true
         buildConfig = true
     }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        // 4.49.0: times are shown in the phone's own zone; the tests that leave the zone to the machine are run
+        // with the site's default zone, so they give the same answer on any machine (CI runs in UTC).
+        unitTests.all { it.systemProperty("user.timezone", "America/Chicago") }
+    }
     // The build types' resources win over main's, so a private icon replaces the built-in one.
     if (privateRes.isDirectory) {
         sourceSets.getByName("debug").res.srcDir(privateRes)

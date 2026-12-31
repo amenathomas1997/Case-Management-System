@@ -276,7 +276,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log_service'])) {
     // 2000 (0026 for 2026, say) is refused as the app refuses it. The error is
     // shown on this item's date field with what was typed kept.
     $dateRaw = trim((string)($_POST['service_date'] ?? ''));
-    $date = valid_date($dateRaw, 2000, (int)date('Y'));
+    // 4.49.0: next year passes the date check, so a date after today gets the "in the future" message below (on December 31 it got the format message).
+    $date = valid_date($dateRaw, 2000, (int)date('Y') + 1);
     $svcErrors = [];
     if ($dateRaw === '' && !input_was_unreadable('service_date')) $svcErrors['service_date_' . $eid] = 'Service date is required.';
     elseif ($date === null) $svcErrors['service_date_' . $eid] = 'Service date: enter the full date (month, day and year) with a year from 2000 to ' . date('Y') . '.';
@@ -334,7 +335,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['correct_service'])) {
     $ex = db()->prepare('SELECT id FROM equipment WHERE id = ?'); $ex->execute([$eid]);
     if (!$ex->fetchColumn()) { flash('Item not found.', 'error'); redirect('equipment.php'); }
     $dateRaw = trim((string)($_POST['corrected_date'] ?? ''));
-    $date = valid_date($dateRaw, 2000, (int)date('Y'));
+    $date = valid_date($dateRaw, 2000, (int)date('Y') + 1);   // 4.49.0: as the service date above
     $reason = trim((string)($_POST['correction_reason'] ?? ''));
     $errors = [];
     // Blank means the item has no service on record. A mistyped year is refused, as

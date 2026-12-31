@@ -45,7 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
             $names[(int)$r['id']] = $r['name'];
             $ctx .= risk_ai_line($r);
         }
-        $res = ai_run('risk', risk_ai_system(), risk_ai_prompt($period['from'], $period['to'], $ctx), 1500, null, (int)$user['id']);
+        $res = ai_run_neutral('risk', risk_ai_system(), risk_ai_prompt($period['from'], $period['to'], $ctx), 1500, null, (int)$user['id'], true);   // 4.49.0: never he or she
         audit($user['id'], 'ai.risk', 'user', (int)$user['id'], count($rows) . ' active clients assessed (client names tokenized)');
         if ($res['ok']) {
             $flags = preg_replace_callback('/\bC(\d+)\b/', fn($m) => $names[(int)$m[1]] ?? $m[0], $res['text']);
@@ -53,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
             // clients that would have followed were never assessed.
             $cutOff = !empty($res['truncated']);
             if ($cutOff) flash('The risk flags below are incomplete: the AI stopped before finishing the list, so the clients after the last item were not assessed. Check them in the Signals table.', 'error');
-            else flash('Risk flags are ready below, under the heading "Risk flags (AI triage)".');
+            else flash('Risk flags are ready below, under the heading "Risk flags (AI triage)".' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : ''));
         }
         else flash($res['error'], 'error');
     }

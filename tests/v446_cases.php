@@ -182,13 +182,34 @@ $db->prepare("INSERT INTO work_logs (track_id, work_date, hours, description, cr
 check($st === 200 && $d['hours'] === ['hours' => 1.25, 'date' => $recDay446, 'description' => 'Practised reading a news page by headings.'] && $d['hours_note'] === null
     && str_contains($sHours[0][0], '"hours_description":"..."') && str_contains($sHours[0][0], 'for the hours on the invoice'),
     'S3: a recording with a track is given hours (1.25 for 73 minutes), the day it was recorded and the drafted description');
-check($dShort['hours'] === null && $dSession['hours'] === null && $dNoTrack['hours'] === null && $dNoDate['hours'] === null && $dTyped['hours'] === null && $dShort['hours_note'] === null,
+check($dShort['hours'] === null && $dSession['hours'] === null && $dNoTrack['hours'] === null && $dNoDate['hours'] === null && $dTyped['hours'] === null && $dShort['hours_note'] === 'The recording is under 8 minutes, so no hours are suggested from it.' && $dSession['hours_note'] === null && $dNoTrack['hours_note'] === null,
     'S3: no hours for a recording too short to round to any, a scheduled session\'s note, a note without a track, a time that cannot be read, or typed notes');
-check($dLogged['hours'] === null && $dLogged['hours_note'] === 'Hours are already logged on this track for ' . date('F j, Y', strtotime($recDay446)) . ' (1.5 hours), so none are suggested from the recording.',
-    'S3: when the track already has hours for that day none are suggested, and the reply says why');
+// 4.49.0: hours already on the track that day no longer stop the suggestion; the reply says they would be added.
+check($dLogged['hours'] === ['hours' => 1.25, 'date' => $recDay446, 'description' => 'Practised reading a news page by headings.'] && $dLogged['hours_note'] === '1.5 hours are already logged on this track for that day. These hours would be added to them.',
+    'S3 (4.49.0): when the track already has hours for that day the recording\'s hours are still suggested, and the reply says how many are logged and that these would be added');
 $queue446([$reply446()]);
 [, $dPlain] = $hoursGen446(['track_id' => $tB446]);
 check($dPlain['hours'] === ['hours' => 1.25, 'date' => $recDay446, 'description' => 'Training session'], 'S3: without a drafted description the hours say "Training session"');
+
+// 4.48.3: the same hours for a track chosen after the note was drafted (session_hours_suggest): no AI is asked.
+$sug446 = fn(array $q) => $req446('GET', 'session_hours_suggest', [], array_merge(['track_id' => $tB446, 'duration_seconds' => '4400', 'recorded_at' => $recAt446], $q));
+$queue446([]);
+[$stS, $dS] = $sug446([]);
+[, $dSLogged] = $sug446(['track_id' => $tA446]);
+[, $dSDone] = $sug446(['track_id' => $tDone446]);
+[, $dSSession] = $sug446(['session_id' => '5']);
+[, $dSShort] = $sug446(['duration_seconds' => '300']);
+[$stSBad, $dSBad] = $sug446(['duration_seconds' => 'long']);
+[$stSWhen] = $sug446(['recorded_at' => 'yesterday']);
+[$stSNone] = $sug446(['track_id' => '99999999']);
+check($stS === 200 && $dS['hours'] === ['hours' => 1.25, 'date' => $recDay446, 'description' => 'Training session'] && $dS['hours_note'] === null && $sent446() === [],
+    '4.48.3: a track chosen after the draft is given the recording\'s hours (1.25 for 73 minutes, the day it was recorded, "Training session"), and no AI is asked');
+check($dSLogged['hours'] === ['hours' => 1.25, 'date' => $recDay446, 'description' => 'Training session'] && $dSLogged['hours_note'] === '1.5 hours are already logged on this track for that day. These hours would be added to them.'
+    && $dSDone['hours'] === null && $dSDone['hours_note'] === 'This track is not active, so no hours are suggested from the recording.' && $dSSession['hours'] === null && $dSSession['hours_note'] === null
+    && $dSShort['hours'] === null && $dSShort['hours_note'] === 'The recording is under 8 minutes, so no hours are suggested from it.',
+    '4.48.3: none for a finished track or a recording too short, and each reply says why; none, and nothing said, for a scheduled session\'s note; 4.49.0: a track that already has hours that day is given hours, with a note that they would be added');
+check($stSBad === 422 && str_contains((string)($dSBad['error'] ?? ''), 'duration_seconds') && $stSWhen === 422 && $stSNone === 404,
+    '4.48.3: a length or time that cannot be read is refused, and a track that does not exist is not found');
 
 /* ---- S4: the reviewed goal progress and tasks are saved with the note ---- */
 $noteBody446 = fn(array $extra = []) => array_merge(['client_id' => $c446, 'subject' => 'V446 session note', 'body' => 'Synthetic note', 'track_id' => $tA446, 'idem_key' => $uuid446()], $extra);
@@ -294,17 +315,15 @@ $db->exec("DELETE FROM work_logs WHERE idem_key = " . $db->quote($hoursKey446));
 [$st, $d] = $req446('POST', 'add_note', $hoursBody446);
 check($st === 200 && ($d['deduplicated'] ?? false) === true && $d['hours_logged'] === 1.25 && (int)$one446("SELECT COUNT(*) FROM work_logs WHERE idem_key = " . $db->quote($hoursKey446)) === 1 && $notes446($c446) === $before446[0] + 2,
     'S7: a note sent again whose first send stopped before the hours has them logged then, with no second note');
-// Hours already on the track for that day: the note is saved, the hours are not, and a task says so.
+// 4.49.0: hours already on the track for that day (a session split over two recordings): this note's hours are logged too, and no task is needed.
 $tasksBefore = $tasks446($c446);
 [$st, $d] = $req446('POST', 'add_note', $noteBody446(['subject' => 'V446 second recording that day', 'recording' => $recording446, 'session_hours' => ['hours' => 0.5, 'description' => 'Second visit']]));
 $twiceNote446 = (int)($d['id'] ?? 0);
-$why446 = 'Hours are already logged on this track for ' . date('F j, Y', strtotime($recDay446)) . ' (1.25 hours), so this session\'s hours were not logged a second time. If this was a separate visit, log its hours on the track. A task was added to your tasks so they are not forgotten.';
-$autoTask446 = $db->query("SELECT title, details, client_id, due_date, assigned_to, status FROM tasks WHERE auto_key = 'note-hours-$twiceNote446'")->fetch(PDO::FETCH_NUM);
-check($st === 200 && $d['ok'] === true && $twiceNote446 > 0 && $d['hours_logged'] === null && $d['hours_error'] === $why446 && $d['warning'] === $why446 && $d['updates_summary'] === ''
-    && (int)$one446("SELECT COUNT(*) FROM work_logs WHERE track_id = $tA446 AND work_date = " . $db->quote($recDay446)) === 1
-    && $autoTask446 == ['Log the hours for: V446 second recording that day', substr($why446, 0, strpos($why446, ' A task was added')) . ' The hours asked for: 0.5 hours. Description: Second visit', $c446, date('Y-m-d'), 1, 'Open']
-    && $tasks446($c446) === $tasksBefore + 1,
-    'S7: when the track already has hours for that day the note is saved, the hours are not logged a second time, the reply says why, and one task reminds the staff member');
+check($st === 200 && $d['ok'] === true && $twiceNote446 > 0 && $d['hours_logged'] === 0.5 && $d['hours_error'] === null && $d['warning'] === null && $d['updates_summary'] === '0.5 hours logged.'
+    && $db->query("SELECT hours FROM work_logs WHERE track_id = $tA446 AND work_date = " . $db->quote($recDay446) . ' ORDER BY id')->fetchAll(PDO::FETCH_COLUMN) == [1.25, 0.5]
+    && (int)$one446("SELECT COUNT(*) FROM tasks WHERE auto_key = 'note-hours-$twiceNote446'") === 0
+    && $tasks446($c446) === $tasksBefore,
+    'S7 (4.49.0): a second recording on a day that already has hours on the track has its own hours logged as well, and no reminder task is made');
 // No track, a scheduled session's note, and a track with no rate.
 [$st, $d] = $req446('POST', 'add_note', ['client_id' => $c446, 'subject' => 'V446 no track', 'body' => 'Synthetic', 'idem_key' => $uuid446(), 'recording' => $recording446, 'session_hours' => ['hours' => 1, 'description' => 'Training session']]);
 check($st === 200 && $d['hours_logged'] === null && str_starts_with((string)$d['hours_error'], 'The hours were not logged, because the note is not attached to a training track. Log them on the track.') && $d['id'] > 0,
@@ -427,11 +446,12 @@ check($st === 200 && $d['sections'] === $sections446 && $d['goal_updates'] === [
 $queue446([$reply446()]);
 [, $d] = $gen446(['updates' => true]);
 check(array_key_exists('updates_note', $d) && $d['updates_note'] === null, 'S10: a reply that fits has no such note');
-// The hours step looks for this note's own hours again once it holds the track, before it looks at the day.
+// The hours step looks for this note's own hours again once it holds the track, before it logs any.
 $try446 = (string)file_get_contents($root . '/public/inc/session_updates.php');
 $try446 = substr($try446, (int)strpos($try446, 'function session_update_note_hours_try('));
 check(strpos($try446, 'FOR UPDATE') !== false && strpos($try446, 'FOR UPDATE') < strpos($try446, 'WHERE idem_key = ? AND created_by = ? LOCK IN SHARE MODE')
-    && strpos($try446, 'WHERE idem_key = ? AND created_by = ? LOCK IN SHARE MODE') < strpos($try446, '$logged = session_update_logged_that_day($trackId, $date);'),
+    && strpos($try446, 'WHERE idem_key = ? AND created_by = ? LOCK IN SHARE MODE') < strpos($try446, '$logId = auto_log_session($trackId, $date,')
+    && !str_contains($try446, 'were not logged a second time'),
     'S10: a second send of the same note that waited for the track finds the first send\'s hours as its own, and is not told to log them again');
 // A refusal by the authorization is worded for a note that is saved.
 $tExpired446 = $track446($c446, 'V446 expired authorization');

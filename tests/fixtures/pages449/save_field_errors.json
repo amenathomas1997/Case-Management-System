@@ -1,0 +1,30 @@
+{
+    "status": 422,
+    "answer": {
+        "ok": false,
+        "error": "Name the credential, since Other is chosen.",
+        "errors": {
+            "other_name": "Name the credential, since Other is chosen."
+        },
+        "messages": [],
+        "next": {
+            "section": "credentials",
+            "page": "credentials",
+            "query": {
+                "user": "4320"
+            },
+            "anchor": "add-h"
+        },
+        "as_admin": true,
+        "admin_parts": false,
+        "proof": {
+            "proved": true,
+            "seconds_left": 600,
+            "lasts_minutes": 10,
+            "code_kind": "email",
+            "code_waiting": false,
+            "code_seconds_left": 0,
+            "microsoft": false
+        }
+    }
+}

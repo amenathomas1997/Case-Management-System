@@ -219,6 +219,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['do_merge'])) {
             . ($unarchive ? ' The kept record was archived; the merge re-opened it.' : '')
             . ($holdCarried ? ' The duplicate was on hold, so this record is now on hold for the same reason.' : ''));
         redirect('client.php?id=' . $keepId);
+    } catch (HeadlessRedirect $went) {
+        throw $went;   // the app API's signal that the page went to another page (inc/headless.php): not a failure
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         // Only the merge's own validation messages are safe to show. Database

@@ -493,11 +493,21 @@ final class MacTapCapture: @unchecked Sendable {
     private var outputDevice = AudioObjectID(kAudioObjectUnknown)
     private var startedTapRate: Double = 0
     private var startedOutputRate: Double = 0
+    /// 4.48.3: the default output (where the call is heard) when it is not the clock, and the tap's own rate.
+    private var heardDevice = AudioObjectID(kAudioObjectUnknown)
+    private var startedHeardRate: Double = 0
+    private var startedOwnTapRate: Double = 0
     private var systemListeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     private var deviceListeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     private var retry: DispatchWorkItem?
     private var reported: MacCallIssue?
-    private var stopped = false
+    /// Stopped, and which Try again is the latest: set at once from any thread (4.48.3), so work
+    /// queued behind a Core Audio call that is not answering (each waits 30 seconds) is skipped
+    /// rather than run, one after another, after the recording stopped or after a newer Try again.
+    private let flags = NSLock()
+    private var stoppedFlag = false
+    private var retryRound = 0
+    private var stopped: Bool { flags.lock(); defer { flags.unlock() }; return stoppedFlag }
     /// Told on the main queue: why the call's sound is not recorded, or nil once it is again.
     var onIssue: (@Sendable (MacCallIssue?) -> Void)?
     /// Told on the main queue when the device was made again (the silence watch starts again).
@@ -524,8 +534,10 @@ final class MacTapCapture: @unchecked Sendable {
 
     /// Try again: a new tap and device.
     func retryNow() {
+        flags.lock(); retryRound += 1; let round = retryRound; flags.unlock()
         queue.async { [self] in
-            guard !stopped else { return }
+            flags.lock(); let latest = round == retryRound; flags.unlock()
+            guard !stopped, latest else { return }
             retry?.cancel()
             destroyAggregate()
             destroyTap()
@@ -539,8 +551,8 @@ final class MacTapCapture: @unchecked Sendable {
     /// its own queue (it may be busy with macOS's permission question).
     func stop() {
         writer.ring.setPaused(true)
+        flags.lock(); stoppedFlag = true; flags.unlock()
         queue.async { [self] in
-            stopped = true
             retry?.cancel()
             retry = nil
             for (address, block) in systemListeners {
@@ -594,8 +606,14 @@ final class MacTapCapture: @unchecked Sendable {
     /// app. Not auto-started by the tap: the device runs from the start, so silence from the call
     /// is recorded as silence. The output device's own inputs (a headset's microphone) are left
     /// off (CH1), so a Bluetooth headset is not switched to its hands-free profile.
+    ///
+    /// 4.48.3: when the default output is Bluetooth, the Mac's built-in output is the clock instead
+    /// (Self.clockDevice). The tap still takes the call's sound wherever it plays (the AirPods), and
+    /// nothing is played on the speakers; but a device made around AirPods in their hands-free mode
+    /// was found (2026-12-31) to leave every Core Audio call on it unanswered for 30 seconds and then
+    /// fail, so the call was never recorded while the call itself went on.
     private func startAggregate() -> Bool {
-        guard tap != kAudioObjectUnknown, let output = Self.defaultOutputDevice(),
+        guard tap != kAudioObjectUnknown, let output = Self.clockDevice(),
               let outputUID = Self.string(output, kAudioDevicePropertyDeviceUID), let tapUID = Self.string(tap, kAudioTapPropertyUID) else { return false }
         let description: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Session recording",
@@ -608,8 +626,10 @@ final class MacTapCapture: @unchecked Sendable {
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tapUID, kAudioSubTapDriftCompensationKey: true]],
         ]
         var device = AudioObjectID(kAudioObjectUnknown)
-        guard AudioHardwareCreateAggregateDevice(description as CFDictionary, &device) == noErr, device != kAudioObjectUnknown else { return false }
+        guard !stopped, AudioHardwareCreateAggregateDevice(description as CFDictionary, &device) == noErr, device != kAudioObjectUnknown else { return false }
         aggregate = device
+        // Stopped while that call waited: nothing more is asked of a sound service that is slow to answer.
+        guard !stopped else { return false }
         // The tap's stream is the aggregate's last input stream: its rate and format, as the
         // IOProc gets them (CH1), else the tap's own.
         guard let format = Self.lastInputFormat(device) ?? Self.tapFormat(tap), format.mFormatID == kAudioFormatLinearPCM,
@@ -631,11 +651,18 @@ final class MacTapCapture: @unchecked Sendable {
         }
         guard made == noErr, let proc else { return false }
         procID = proc
+        guard !stopped else { return false }
         Self.useOnlyLastInput(device, proc)
-        guard AudioDeviceStart(device, proc) == noErr else { return false }
+        // Stopped while the calls above waited: not started (the caller takes the device down).
+        guard !stopped, AudioDeviceStart(device, proc) == noErr else { return false }
         outputDevice = output
         startedTapRate = format.mSampleRate
         startedOutputRate = Self.nominalRate(output)
+        // 4.48.3: the clock may not be the device the call plays on (a Bluetooth headset): that
+        // one's rate, and the tap's own, are watched too (a headset changes rate as a call starts).
+        heardDevice = Self.number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice) ?? output
+        startedHeardRate = Self.nominalRate(heardDevice)
+        startedOwnTapRate = Self.tapFormat(tap)?.mSampleRate ?? 0
         listenDevice(output)
         return true
     }
@@ -721,8 +748,10 @@ final class MacTapCapture: @unchecked Sendable {
     /// CH1: a change of the tap's format, or of the output's or the aggregate's sample rate.
     private func listenDevice(_ output: AudioObjectID) {
         let changed: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.formatMayHaveChanged() }
-        for (object, selector) in [(tap, kAudioTapPropertyFormat), (output, kAudioDevicePropertyNominalSampleRate),
-                                   (aggregate, kAudioDevicePropertyNominalSampleRate)] {
+        var watched = [(tap, kAudioTapPropertyFormat), (output, kAudioDevicePropertyNominalSampleRate),
+                       (aggregate, kAudioDevicePropertyNominalSampleRate)]
+        if heardDevice != output { watched.append((heardDevice, kAudioDevicePropertyNominalSampleRate)) }
+        for (object, selector) in watched {
             var where_ = Self.address(selector)
             if AudioObjectAddPropertyListenerBlock(object, &where_, queue, changed) == noErr {
                 deviceListeners.append((object, where_, changed))
@@ -734,7 +763,8 @@ final class MacTapCapture: @unchecked Sendable {
     private func formatMayHaveChanged() {
         guard !stopped, aggregate != kAudioObjectUnknown else { return }
         let tapRate = (Self.lastInputFormat(aggregate) ?? Self.tapFormat(tap))?.mSampleRate ?? 0
-        if tapRate != startedTapRate || Self.nominalRate(outputDevice) != startedOutputRate { rebuild() }
+        if tapRate != startedTapRate || Self.nominalRate(outputDevice) != startedOutputRate
+            || Self.nominalRate(heardDevice) != startedHeardRate || (Self.tapFormat(tap)?.mSampleRate ?? 0) != startedOwnTapRate { rebuild() }
     }
 
     private static func nominalRate(_ device: AudioObjectID) -> Double {
@@ -763,6 +793,37 @@ final class MacTapCapture: @unchecked Sendable {
         let flags = (raw + flagsOffset).assumingMemoryBound(to: UInt32.self)
         for i in 0..<count { flags[i] = i == count - 1 ? 1 : 0 }
         _ = AudioObjectSetPropertyData(device, &where_, 0, nil, size, raw)
+    }
+
+    /// The aggregate's clock: the default output, or the Mac's built-in output when the default is
+    /// Bluetooth and the Mac has one (4.48.3).
+    private static func clockDevice() -> AudioObjectID? {
+        guard let output = defaultOutputDevice() else { return nil }
+        guard let transport = number(output, kAudioDevicePropertyTransportType), RecordingRules.isBluetooth(transport: transport) else { return output }
+        return builtInOutputDevice() ?? output
+    }
+
+    /// The first output device whose transport is built-in (the Mac's speakers or headphone jack).
+    private static func builtInOutputDevice() -> AudioObjectID? {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var where_ = address(kAudioHardwarePropertyDevices)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &where_, 0, nil, &size) == noErr, size > 0 else { return nil }
+        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &where_, 0, nil, &size, &devices) == noErr else { return nil }
+        return devices.first { device in
+            guard number(device, kAudioDevicePropertyTransportType) == kAudioDeviceTransportTypeBuiltIn else { return false }
+            var streams = address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput)
+            var streamSize: UInt32 = 0
+            return AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &streamSize) == noErr && streamSize > 0
+        }
+    }
+
+    private static func number(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+        var where_ = address(selector)
+        var found: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(object, &where_, 0, nil, &size, &found) == noErr ? found : nil
     }
 
     private static func defaultOutputDevice() -> AudioObjectID? {
@@ -838,6 +899,8 @@ final class MacCallRecorder: SessionAudioSource {
     private var micTapped = false
     /// The microphone's name as last used, to say when it changes while recording.
     private var micName: String?
+    /// 4.48.3: the engine's input was set to the Mac's own microphone (not the default one).
+    private var ownMicrophone = false
     private var silenceTimer: Timer?
     /// The silence watch's own clock (6): seconds recorded by the clock (not the microphone),
     /// not counting pauses or sleep; when it (re)started; when call sound was last heard.
@@ -875,6 +938,7 @@ final class MacCallRecorder: SessionAudioSource {
                 }
             }
         }
+        MacMicrophone.shared.allowOwn()
         guard let made = makeEngine() else { writer.finish(); return false }
         engine = made
         return true
@@ -887,7 +951,8 @@ final class MacCallRecorder: SessionAudioSource {
         switch state {
         case .paused:
             // The microphone went while paused: a new engine for the one there is now.
-            if let old = engine, !micTapped || !Self.hasMicrophone(old.inputNode), !replaceEngine() { return false }
+            // 4.48.3: or the microphone a call is taken from is no longer this engine's.
+            if let old = engine, !micTapped || !Self.hasMicrophone(old.inputNode) || !engineHasCallMicrophone(old), !replaceEngine() { return false }
             guard let engine else { return false }
             writer.beginSegment(host: mach_absolute_time())
             guard (try? engine.start()) != nil else { return false }
@@ -983,11 +1048,50 @@ final class MacCallRecorder: SessionAudioSource {
     /// then). The output is not used either. A Bluetooth headset's own microphone still puts that
     /// headset into its hands-free quality whoever opens it, so it is warned of (MacMicrophone).
     private func makeEngine() -> AVAudioEngine? {
-        let engine = AVAudioEngine()
+        // 4.48.3: the Mac's own microphone when the default is a Bluetooth headset's (MacMicrophone),
+        // set before the input's format is read. Only the input is used, so no sound device is made
+        // around the headset's output and the headset stays at full quality. If it cannot be set,
+        // or is not kept, the default microphone is used and said to be (MacMicrophone.ownRefused).
+        MacMicrophone.shared.refresh()
+        var engine = AVAudioEngine()
+        ownMicrophone = false
+        if let device = MacMicrophone.shared.callDevice {
+            if Self.use(device, for: engine) {
+                ownMicrophone = true
+            } else {
+                MacMicrophone.shared.refuseOwn()
+                engine = AVAudioEngine()
+            }
+        }
         guard Self.hasMicrophone(engine.inputNode) else { return nil }
         installMicTap(engine.inputNode)
         engine.prepare()
         return engine
+    }
+
+    /// The device the engine's input is taken from, or nil if it cannot be asked.
+    private static func inputDevice(of engine: AVAudioEngine) -> AudioObjectID? {
+        guard let unit = engine.inputNode.audioUnit else { return nil }
+        var device = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, &size) == noErr else { return nil }
+        return device
+    }
+
+    /// Sets the engine's input to this device (not set again when it already is, so no change is
+    /// reported for nothing). True only when the engine then really has it and reads it at the
+    /// device's own sample rate: a format left over from another device would stop the app when
+    /// the tap is installed.
+    private static func use(_ device: AudioObjectID, for engine: AVAudioEngine) -> Bool {
+        guard let unit = engine.inputNode.audioUnit else { return false }
+        if inputDevice(of: engine) != device {
+            var wanted = device
+            guard AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &wanted, UInt32(MemoryLayout<AudioObjectID>.size)) == noErr,
+                  inputDevice(of: engine) == device else { return false }
+        }
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        let rate = MacMicrophone.sampleRate(device)
+        return format.channelCount > 0 && format.sampleRate > 0 && (rate <= 0 || abs(format.sampleRate - rate) < 1)
     }
 
     /// No input device gives a format of no channels, and a tap on that stops the app.
@@ -1011,7 +1115,11 @@ final class MacCallRecorder: SessionAudioSource {
     private func startMicrophone() -> Bool {
         guard let engine, (try? engine.start()) != nil else { return false }
         MacMicrophone.shared.refresh()
-        micName = MacMicrophone.shared.name
+        micName = MacMicrophone.shared.callName
+        // 4.48.3: the consent question said the Mac's own microphone; it could not be used.
+        if MacMicrophone.shared.ownRefused, let name = micName {
+            announceQueued(RecordingRules.macOwnMicrophoneRefused(name))
+        }
         watchEngine()
         return true
     }
@@ -1040,10 +1148,10 @@ final class MacCallRecorder: SessionAudioSource {
             guard state == .recording else { return }
             let waited = RecordingRules.microphoneRetryDelays.prefix(attempt).reduce(0, +)
             MacMicrophone.shared.refresh()
-            let name = MacMicrophone.shared.name
+            let name = MacMicrophone.shared.callName
             if let name, name != micName {
                 announceQueued((waited >= 2 ? RecordingRules.microphoneBack + " " : "")
-                               + RecordingRules.microphoneChangedMessage(name, bluetooth: MacMicrophone.shared.bluetooth))
+                               + RecordingRules.microphoneChangedMessage(name, bluetooth: MacMicrophone.shared.callBluetooth))
             } else if waited >= 2 {
                 announceQueued(RecordingRules.microphoneBack)
             }
@@ -1063,17 +1171,33 @@ final class MacCallRecorder: SessionAudioSource {
     /// Whether the microphone is there and, unless paused, running again. A later try uses a new
     /// engine: one made before the change can keep the old device's format.
     private func microphoneRestarted(newEngine: Bool) -> Bool {
-        if newEngine {
+        // 4.48.3: the microphone a call is taken from is found again (a headset connected during
+        // the call makes its microphone the default): the Mac's own is set again on this engine,
+        // and a new engine is made when that fails or when the default is wanted again.
+        MacMicrophone.shared.refresh()
+        let wanted = MacMicrophone.shared.callDevice
+        if newEngine || (wanted == nil && ownMicrophone) {
             guard replaceEngine() else { return false }
         } else {
             guard let engine else { return false }
             engine.inputNode.removeTap(onBus: 0)
             micTapped = false
+            if let wanted {
+                guard Self.use(wanted, for: engine) else { return replaceEngine() && (state != .recording || (try? self.engine?.start()) != nil) }
+                ownMicrophone = true
+            }
             guard Self.hasMicrophone(engine.inputNode) else { return false }
             installMicTap(engine.inputNode)
         }
         guard state == .recording else { return true }
         return (try? engine?.start()) != nil
+    }
+
+    /// The engine records from the microphone a call is taken from now (MacMicrophone.callDevice).
+    private func engineHasCallMicrophone(_ engine: AVAudioEngine) -> Bool {
+        MacMicrophone.shared.refresh()
+        guard let wanted = MacMicrophone.shared.callDevice else { return !ownMicrophone }
+        return ownMicrophone && Self.inputDevice(of: engine) == wanted
     }
 
     private func replaceEngine() -> Bool {
@@ -1212,12 +1336,32 @@ enum MacSoundOutput {
     }
 }
 
-/// The Mac's microphone: the default input in System Settings, Sound, which both ways of recording
-/// use. Only asks Core Audio; changes nothing and opens nothing.
+/// The Mac's microphone: the default input in System Settings, Sound, which a room recording uses.
+/// A call uses it too, except that when it is a Bluetooth headset's own microphone and the Mac has
+/// a microphone of its own, the call is recorded from the Mac's (4.48.3): opening the headset's
+/// microphone drops everything heard in it, the call and VoiceOver included, to phone-call quality,
+/// and the call's sound device made around a headset in that state was found to stop answering
+/// (2026-12-31, AirPods and Remote Incident Manager). Only asks Core Audio; changes nothing and opens nothing.
 @MainActor final class MacMicrophone: ObservableObject {
     static let shared = MacMicrophone()
     @Published private(set) var name: String?
     @Published private(set) var bluetooth = false
+    /// The Mac's own (built-in) microphone, when it has one.
+    @Published private(set) var builtInName: String?
+    private(set) var builtInDevice = AudioObjectID(kAudioObjectUnknown)
+
+    /// The Mac's own microphone could not be used for the call being recorded (said, and the
+    /// default one is used and warned of); a new recording tries it afresh.
+    @Published private(set) var ownRefused = false
+    func refuseOwn() { if !ownRefused { ownRefused = true } }
+    func allowOwn() { if ownRefused { ownRefused = false } }
+
+    /// The device a call's microphone is taken from instead of the default, or nil for the default.
+    var callDevice: AudioObjectID? { bluetooth && !ownRefused && builtInDevice != AudioObjectID(kAudioObjectUnknown) ? builtInDevice : nil }
+    /// The name of the microphone a call is recorded from.
+    var callName: String? { callDevice != nil ? builtInName : name }
+    /// A call's microphone is a Bluetooth headset's (the Mac has no microphone of its own).
+    var callBluetooth: Bool { bluetooth && callDevice == nil }
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
@@ -1237,6 +1381,27 @@ enum MacSoundOutput {
         let blue = Self.number(device, kAudioDevicePropertyTransportType).map { RecordingRules.isBluetooth(transport: $0) } ?? false
         if name != found { name = found }
         if bluetooth != blue { bluetooth = blue }
+        let own = Self.builtInMicrophone()
+        builtInDevice = own?.id ?? AudioObjectID(kAudioObjectUnknown)
+        if builtInName != own?.name { builtInName = own?.name }
+    }
+
+    /// The first input device whose transport is built-in (a MacBook's or an iMac's microphone).
+    private static func builtInMicrophone() -> (id: AudioObjectID, name: String)? {
+        var where_ = address(kAudioHardwarePropertyDevices)
+        var size: UInt32 = 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &where_, 0, nil, &size) == noErr, size > 0 else { return nil }
+        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &where_, 0, nil, &size, &devices) == noErr else { return nil }
+        for device in devices where number(device, kAudioDevicePropertyTransportType) == kAudioDeviceTransportTypeBuiltIn {
+            var streams = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+            var streamSize: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &streamSize) == noErr, streamSize > 0,
+                  let found = text(device, kAudioObjectPropertyName) else { continue }
+            return (device, found)
+        }
+        return nil
     }
 
     private static func number(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
@@ -1244,6 +1409,14 @@ enum MacSoundOutput {
         var found: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
         return AudioObjectGetPropertyData(object, &where_, 0, nil, &size, &found) == noErr ? found : nil
+    }
+
+    /// A device's sample rate, or 0 when it cannot be asked.
+    static func sampleRate(_ device: AudioObjectID) -> Double {
+        var where_ = address(kAudioDevicePropertyNominalSampleRate)
+        var rate: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
+        return AudioObjectGetPropertyData(device, &where_, 0, nil, &size, &rate) == noErr ? rate : 0
     }
 
     private static func text(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {

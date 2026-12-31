@@ -21,6 +21,41 @@ function curriculum_ai_system(): string {
         . ' Keep every objective on one line, and use only those four labels.';
 }
 
+/** 4.49.0: a lesson plan never says he or she (the owner's rule for AI drafts, in a plan's own words: it is about any learner, not one client). */
+function curriculum_ai_neutral_rule(): string {
+    return ' Never use gendered pronouns for anyone: not he, him, his, himself, she, her, hers or herself. '
+        . 'Write "the learner" and "the instructor", or "you" in the steps, and repeat those words instead of a pronoun.';
+}
+
+/**
+ * 4.49.0: the lesson plan, drafted and logged as before, for the website and the app alike. A plan
+ * that still uses he, she or another gendered pronoun is asked for once more, naming the words,
+ * when there is time and an AI call to spare (as ai_run_neutral() does); the one with fewer is
+ * kept. The caller has checked the AI usage limit. Returns ai_generate()'s result with
+ * 'gender_warning': what staff are told when some are left, or null.
+ */
+function curriculum_ai_draft(string $tech, string $level, string $focus, int $userId): array {
+    $system = curriculum_ai_system() . curriculum_ai_neutral_rule();
+    $prompt = curriculum_ai_prompt($tech, $level, $focus);
+    $ask = function (string $sys) use ($prompt, $tech, $focus, $userId): array {
+        $started = microtime(true);
+        $res = ai_generate($sys, $prompt, CURRICULUM_AI_TOKENS);
+        // Outcome, provider time and cut-off are logged as ai_run() logs them.
+        ai_log_usage('curriculum', mb_strlen($tech) + mb_strlen($focus), $res['ok'] ? mb_strlen($res['text']) : 0, false, $userId,
+            (bool)$res['ok'], (int)round((microtime(true) - $started) * 1000), !empty($res['truncated']));
+        return $res;
+    };
+    $began = microtime(true);
+    $res = $ask($system);
+    if (!$res['ok'] || !empty($res['truncated'])) return $res + ['gender_warning' => null];
+    $found = ai_gendered_words((string)$res['text']);
+    if ($found && microtime(true) - $began < AI_NEUTRAL_RETRY_WITHIN && ai_rate_limit($userId)) {
+        $again = $ask($system . ' Your last draft used ' . implode(', ', $found) . '. This draft must use none of them.');
+        if (!empty($again['ok']) && empty($again['truncated']) && count($left = ai_gendered_words((string)$again['text'])) < count($found)) { $res = $again; $found = $left; }
+    }
+    return $res + ['gender_warning' => $found ? 'The draft still uses ' . implode(', ', $found) . ': change it to "the learner" or "the instructor" before you create the curriculum.' : null];
+}
+
 function curriculum_ai_prompt(string $tech, string $level, string $focus): string {
     return "Technology: {$tech}\nLevel: {$level}\nFocus / notes: " . (trim($focus) ?: '[none]');
 }

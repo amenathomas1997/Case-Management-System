@@ -552,8 +552,9 @@ function client_records_copy_html(int $clientId): string {
     return $out;
 }
 
-/** Save the copy as a Resource document on the client's portal. Returns the document id, or 0. */
-function client_records_copy_publish(int $clientId, int $actor): int {
+/** Save the copy as a Resource document on the client's portal. Returns the document id, or 0.
+ *  $via (4.49.0): what the apps add to the audit line (api_via_suffix()); '' from the website. */
+function client_records_copy_publish(int $clientId, int $actor, string $via = ''): int {
     $html = client_records_copy_html($clientId);
     if ($html === '') return 0;
     $dir = cfg('upload_dir');
@@ -568,7 +569,7 @@ function client_records_copy_publish(int $clientId, int $actor): int {
         @unlink($dir . '/' . $stored);
         throw $e;
     }
-    audit($actor, 'client.export', 'client', $clientId, 'copy of records published to the portal (doc #' . $docId . ')');
+    audit($actor, 'client.export', 'client', $clientId, 'copy of records published to the portal (doc #' . $docId . ')' . $via);
     return $docId;
 }
 

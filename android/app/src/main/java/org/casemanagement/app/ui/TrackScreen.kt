@@ -57,6 +57,8 @@ private class TrackData(
     val logs: List<WorkLog>?, val notes: TrackNotes?, val logsTotal: Int = logs?.size ?: 0,
     /** 4.45.0: the track as the client's record lists it (service, authorization number, status, rate); null when it could not be read. */
     val row: JSONObject? = null,
+    /** 4.49.0: whether the server has more hours entries than this first page ("Show more hours"). */
+    val logsMore: Boolean = false,
 )
 
 /**
@@ -81,7 +83,8 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
         // 4.45.0: the header's service, authorization number, status and rate, from the client's record (as the iPhone app).
         val row = try { api.call("client", mapOf("id" to clientId.toString())).optJSONArray("tracks").objects().firstOrNull { it.optInt("id") == trackId } }
             catch (e: ApiException) { if (e.status == 401) throw e; null }
-        TrackData(goals, expenses, amend, active, logs, notes, listTotal(logsReply, logs?.size ?: 0), row)
+        TrackData(goals, expenses, amend, active, logs, notes, listTotal(logsReply, logs?.size ?: 0), row,
+            logsMore = logsReply != null && org.casemanagement.app.Paging.info(logsReply, logs?.size ?: 0).more)
     }
     // 4.45.0: a goal's status changed in one step, asked about first (it rewrites the recorded percent).
     var statusGoalId by rememberSaveable { mutableIntStateOf(0) }
@@ -100,9 +103,18 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
     val data = state.data
     val goalFor = data?.goals?.firstOrNull { it.id == goalForId }
     val progressFor = data?.goals?.firstOrNull { it.id == progressForId }
-    val logFor = data?.logs?.firstOrNull { it.id == logForId }
-    val correcting = data?.logs?.firstOrNull { it.id == correctingId }
-    val deletingLog = data?.logs?.firstOrNull { it.id == deletingLogId }
+    // 4.49.0: the hours and the notes are read a page at a time ("Show more hours", "Show more notes"); an entry or a
+    // note that "Show more" added is found here too.
+    val paged = caseworkOffered(api)
+    val logRows = remember(data) { data?.logs?.let { MoreRows(it, pagedOn(api, org.casemanagement.app.PageInfo(data.logsTotal, data.logsMore))) { l -> l.id } } }
+    val noteRows = remember(data) { data?.notes?.let { MoreRows(it.notes, pagedOn(api, org.casemanagement.app.PageInfo(it.total, it.total > it.notes.size))) { n -> n.id } } }
+    val logFor = logRows?.rows?.firstOrNull { it.id == logForId }
+    val correcting = logRows?.rows?.firstOrNull { it.id == correctingId }
+    val deletingLog = logRows?.rows?.firstOrNull { it.id == deletingLogId }
+    // 4.49.0: a work entry's signature on screen (its id), the note a homework draft is being made from, and the draft.
+    var signatureFor by rememberSaveable { mutableIntStateOf(0) }
+    var draftingFrom by remember { mutableIntStateOf(0) }
+    var homeworkDraft by remember { mutableStateOf<org.casemanagement.app.HomeworkDraft?>(null) }
     val deletingExpense = data?.expenses?.firstOrNull { it.optInt("id") == deletingExpenseId }
     var openNotes by remember { mutableStateOf(setOf<Int>()) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -140,6 +152,8 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
             else Text("This track is not active, so hours cannot be logged on it.")
             // Sending the report needs the reports permission, as on the website.
             if (api.can("reports")) SecondaryButton("Email the progress report to the VR counselor") { nav.navigate("report/$clientId/$trackId") }
+            // 4.49.0: the website's progress report page for this track (edit, download, email), in the app.
+            if (pagesOffered(api) && api.can("reports")) PageOpenButton(nav, org.casemanagement.app.PageRules.TRACK_REPORT, "report", mapOf("track" to trackId.toString()))
             SecondaryButton("Edit the track") { nav.navigate("trackEdit/$clientId/$trackId") }
             // 4.45.0: the voice assistant opened from a track knows the client and the track ("log an hour on this track").
             if (api.aiHas("voice") && api.can("clients")) SecondaryButton("Voice assistant") {
@@ -156,37 +170,80 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
             SecondaryButton("Add a goal") { addingGoal = true }
 
             val notes = t.notes
-            Heading(if (notes == null) "Case notes for this track" else if (notes.total > notes.notes.size) "Case notes for this track (latest ${notes.notes.size} of ${notes.total})" else "Case notes for this track (${notes.notes.size})")
+            val noteList = noteRows?.rows
+            // 4.49.0: with "Show more notes" the heading says how many are listed of how many there are.
+            Heading(when {
+                notes == null || noteRows == null || noteList == null -> org.casemanagement.app.CaseworkWords.TRACK_NOTES
+                paged -> org.casemanagement.app.CaseworkWords.counted(org.casemanagement.app.CaseworkWords.TRACK_NOTES, noteList.size, noteRows.total)
+                notes.total > notes.notes.size -> "Case notes for this track (latest ${notes.notes.size} of ${notes.total})"
+                else -> "Case notes for this track (${notes.notes.size})"
+            })
             when {
                 notes == null -> Text("The notes could not be loaded. Choose Refresh at the end of the page to try again.")
                 notes.notes.isEmpty() -> Text("No notes on this track yet.")
             }
-            notes?.notes?.forEach { n ->
+            val noteAt = noteRows?.let { newRowModifier(it) }
+            // 4.49.0: a homework draft from a note, with the clients permission, when the AI feature is on and the track takes work.
+            val canDraftHomework = paged && api.can("clients") && api.aiHas("homework_draft") && t.active
+            Announce(if (draftingFrom != 0) org.casemanagement.app.CaseworkWords.DRAFTING_HOMEWORK else null, key = draftingFrom)
+            noteList?.forEachIndexed { i, n ->
                 val open = n.id in openNotes
                 ListRow(listOf(n.subject, n.noteType + ", " + whenText(n.createdAt) + (n.author?.let { ", by $it" } ?: "")),
                     action = if (open) "close the note" else "read the note", state = if (open) "expanded" else "collapsed",
+                    modifier = noteAt?.invoke(i, clickable = true) ?: Modifier,
                     onClick = { openNotes = if (open) openNotes - n.id else openNotes + n.id })
                 if (open) {
                     Text(n.body)
                     // 4.45.0: as on the client's record and the iPhone app: an editable note can be edited here, a locked one takes an addendum.
                     if (n.canEdit) SecondaryButton("Edit note: ${n.subject}") { nav.navigate("note/$clientId/edit/${n.id}") }
                     else if (n.locked) SecondaryButton("Add addendum to ${n.subject}") { nav.navigate("note/$clientId/addendum/${n.id}") }
+                    // 4.49.0: the note as it was before each edit.
+                    if (paged && n.versions > 0) SecondaryButton(org.casemanagement.app.CaseworkWords.versionsButton(n.versions, n.subject)) { nav.navigate("noteVersions/${n.id}") }
+                    // 4.49.0: the Assign homework form, filled from an AI draft of this note; nothing is saved until Assign.
+                    if (canDraftHomework) SecondaryButton(if (draftingFrom == n.id) BUSY_WAIT else org.casemanagement.app.CaseworkWords.draftHomework(n.subject)) {
+                        if (draftingFrom != 0) return@SecondaryButton
+                        draftingFrom = n.id; error = null; notice = null
+                        scope.launch {
+                            try { homeworkDraft = org.casemanagement.app.Casework.homeworkDraft(api.call("ai_homework_draft", body = org.casemanagement.app.Casework.homeworkDraftBody(trackId, n.id))) }
+                            catch (e: ApiException) { error = e.message } finally { draftingFrom = 0 }
+                        }
+                    }
                 }
             }
-            if (notes != null && notes.total > notes.notes.size) Text("The older notes are on the website's track page.")
+            if (noteRows != null && paged) ShowMore(noteRows, org.casemanagement.app.CaseworkWords.NOUN_NOTES) { shown ->
+                // track_notes pages with notes_offset, 50 at a time; its count of all notes is notes_total.
+                parseTrackNotes(api.call("track_notes", org.casemanagement.app.Paging.next(mapOf("track_id" to trackId.toString()), shown, offsetKey = "notes_offset")))
+                    .let { it.notes to org.casemanagement.app.PageInfo(it.total, it.total > shown + it.notes.size) }
+            }
+            else if (notes != null && notes.total > notes.notes.size) Text("The older notes are on the website's track page.")
             SecondaryButton("Add a note on this track") { nav.navigate("trackNote/$clientId/$trackId") }
 
-            val logs = t.logs
-            Heading(if (logs == null) "Hours logged" else countLabel("Hours logged", logs.size, t.logsTotal))
+            val logs = logRows?.rows
+            Heading(when {
+                logRows == null -> org.casemanagement.app.CaseworkWords.HOURS_LOGGED
+                paged -> org.casemanagement.app.CaseworkWords.counted(org.casemanagement.app.CaseworkWords.HOURS_LOGGED, logRows.rows.size, logRows.total)
+                else -> countLabel("Hours logged", logRows.rows.size, t.logsTotal)
+            })
             when {
                 logs == null -> Text("The hours logged could not be loaded.")
                 logs.isEmpty() -> Text("No hours logged on this track.")
-                t.logsTotal > logs.size -> Text("The older entries are on the website's track page.")
+                !paged && t.logsTotal > logs.size -> Text("The older entries are on the website's track page.")
             }
-            logs?.forEach { l ->
+            val logAt = logRows?.let { newRowModifier(it) }
+            logs?.forEachIndexed { i, l ->
                 ListRow(listOf(workLogSummary(l), l.description), action = if (l.isBilled) null else "correct or delete it",
+                    modifier = logAt?.invoke(i, clickable = !l.isBilled) ?: Modifier,
                     onClick = if (l.isBilled) null else ({ logForId = l.id }))
+                // 4.49.0: the signature drawn when the entry was signed.
+                if (paged && l.hasSignature && api.can("clients")) SecondaryButton(org.casemanagement.app.CaseworkWords.viewSignature(workLogSummary(l))) { signatureFor = l.id }
             }
+            if (logRows != null) ShowMore(logRows, org.casemanagement.app.CaseworkWords.NOUN_HOURS) { shown ->
+                api.call("work_logs", org.casemanagement.app.Paging.next(mapOf("track_id" to trackId.toString()), shown)).let { r ->
+                    parseWorkLogs(r).let { page -> page to org.casemanagement.app.Paging.info(r, shown + page.size) }
+                }
+            }
+            // 4.49.0: what is unbilled on the track, and a draft invoice from it for those who may bill.
+            if (paged && api.can("clients")) TrackInvoiceSection(api, nav, trackId, state.key, onMessage = { notice = it; error = null }, onError = { notice = null; error = it })
 
             Heading("Billable expenses (${t.expenses.size})")
             if (t.expenses.isEmpty()) Text("No expenses logged on this track.")
@@ -270,6 +327,11 @@ fun TrackScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int) {
             }
         }, { deletingExpenseId = 0 })
     }
+    // 4.49.0: the Assign homework form, opened for this track with the draft in it.
+    homeworkDraft?.let { d ->
+        AssignHomeworkDialog(api, clientId, onDone = { m -> homeworkDraft = null; notice = m }, onCancel = { homeworkDraft = null }, draft = d, draftTrack = trackId)
+    }
+    if (signatureFor != 0) SignatureDialog(api, signatureFor) { signatureFor = 0 }
     // Keyed by the item (4.29.0): fields kept across rotation belong to that item only.
     correcting?.let { l -> key(dialogKey("correct", l.id)) { CorrectLogDialog(api, l, onDone = { m -> correctingId = 0; notice = m; state.reload() }, onCancel = { correctingId = 0 }) } }
     progressFor?.let { g -> key(dialogKey("progress", g.id)) { ProgressDialog(api, g, onDone = { m -> progressForId = 0; notice = m; state.reload() }, onCancel = { progressForId = 0 }) } }
@@ -285,16 +347,25 @@ fun workLogSummary(l: WorkLog): String =
 /** A goal's progress, newest first (goal_progress). */
 @Composable
 fun GoalHistoryScreen(api: Api, goalId: Int, goalText: String) {
-    val state = rememberLoaded(goalId) { api.call("goal_progress", mapOf("goal" to goalId.toString())).let { r -> parseGoalProgress(r).let { it to listTotal(r, it.size) } } }
+    val query = mapOf("goal" to goalId.toString())
+    val state = rememberLoaded(goalId) { api.call("goal_progress", query).let { r -> parseGoalProgress(r).let { Triple(it, listTotal(r, it.size), org.casemanagement.app.Paging.info(r, it.size)) } } }
+    val paged = caseworkOffered(api)
     Page {
         Heading("Goal: $goalText", large = true)
-        Show(state, "the history") { (list, total) ->
+        Show(state, "the history") { (list, total, info) ->
+            // 4.49.0: the history is read a page at a time ("Show more history"); the entries carry no id, so one is told from another by what it says.
+            val more = remember(list) { MoreRows(list, pagedOn(api, info)) { it.hashCode() } }
+            val rowAt = newRowModifier(more)
             // 4.29.0: a cut list says so ("latest N of M").
             Announce(if (total > list.size) "Latest ${list.size} of $total progress entries." else "${list.size} progress ${if (list.size == 1) "entry" else "entries"}.", key = list.size)
+            if (paged) Heading(org.casemanagement.app.CaseworkWords.counted(org.casemanagement.app.CaseworkWords.PROGRESS_HISTORY, more.rows.size, more.total))
             if (list.isEmpty()) Text("No progress recorded yet.")
-            if (total > list.size) Text("Showing the latest ${list.size} of $total entries. The older ones are on the website.")
-            list.forEach { h ->
-                ListRow(listOfNotNull("${h.progressPct}%, ${h.status}", whenText(h.createdAt) + (h.byName?.let { ", by $it" } ?: ""), h.note))
+            if (!paged && total > list.size) Text("Showing the latest ${list.size} of $total entries. The older ones are on the website.")
+            more.rows.forEachIndexed { i, h ->
+                ListRow(listOfNotNull("${h.progressPct}%, ${h.status}", whenText(h.createdAt) + (h.byName?.let { ", by $it" } ?: ""), h.note), modifier = rowAt(i))
+            }
+            ShowMore(more, org.casemanagement.app.CaseworkWords.NOUN_HISTORY) { shown ->
+                api.call("goal_progress", org.casemanagement.app.Paging.next(query, shown)).let { r -> parseGoalProgress(r).let { it to org.casemanagement.app.Paging.info(r, shown + it.size) } }
             }
         }
     }
@@ -669,10 +740,12 @@ private fun ExpenseDialog(api: Api, trackId: Int, onDone: (String) -> Unit, onCa
             val dates = LocalTypedEntries.current
             TextButton(enabled = !busy, onClick = {
                 presses++
-                val a = amount.trim().removePrefix("$")
+                // 4.49.0: a comma only groups thousands ("1,250.00"), taken out before it is sent; "12,50" is refused (TypedNumber).
+                val typed = amount.trim().removePrefix("$").trim()
+                val a = plainNumber(typed) ?: typed
                 descriptionError = if (description.isBlank()) "Say what the expense was for." else null
                 dateError = if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date.trim())) "Date: enter a date such as ${showDate(today())}." else null
-                amountError = if (!Regex("^\\d{1,7}(\\.\\d{1,2})?$").matches(a) || (a.toDoubleOrNull() ?: 0.0) <= 0) "Enter the amount in dollars, such as 24.50." else null
+                amountError = commaProblem(typed, "Amount in dollars") ?: if (!Regex("^\\d{1,7}(\\.\\d{1,2})?$").matches(a) || (a.toDoubleOrNull() ?: 0.0) <= 0) "Enter the amount in dollars, such as 24.50." else null
                 // 4.43.0: a date box holding text it could not read is named first.
                 errorSummary(listOf(dates.summary(), dateError, descriptionError, amountError))?.let { dates.showAll(); error = it; return@TextButton }
                 scope.launchSave({ busy = it }, { error = it }) {

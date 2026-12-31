@@ -201,12 +201,13 @@ fun Page(content: @Composable ColumnScope.() -> Unit) {
  * double tap opens it.
  */
 @Composable
-fun ListRow(lines: List<String>, spoken: String? = null, action: String? = null, state: String? = null, onClick: (() -> Unit)? = null) {
+fun ListRow(lines: List<String>, spoken: String? = null, action: String? = null, state: String? = null, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     // Read as sentences: a line that already ends a sentence ("Sent a file.") gets no second full stop.
     val shown = lines.filter { it.isNotBlank() }
     val text = spoken ?: shown.mapIndexed { i, l -> if (i < shown.size - 1 && l.trimEnd().lastOrNull() !in listOf('.', '!', '?', ':')) "$l." else l }.joinToString(" ")
     Column(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        // 4.49.0: [modifier] lets a screen hand a row the focus (the first of the rows a long table has just built).
+        modifier.fillMaxWidth().heightIn(min = 48.dp)
             // 4.45.0: the ring's sides are in the page's margin, not on the first letters (Aaa.kt, focusRingRow).
             .let { if (onClick != null) it.focusRingRow() else it }
             // TalkBack says "double tap to <action>" itself; the label never repeats it.
@@ -415,26 +416,82 @@ fun Confirm(title: String, text: String, yes: String, onYes: () -> Unit, onDismi
     )
 }
 
-/* ---------- Dates and times (the server's "2026-10-16 14:30:00", shown as it is meant) ---------- */
+/* ---------- Dates and times ----------
+ * 4.49.0: the server's "2026-10-16 14:30:00" is the site's clock time ([serverZoneId]). It is shown in this phone's
+ * own time zone, and a time typed here is this phone's and is sent as the site's, as the iPhone and Mac apps do
+ * (APIDate.parseDateTimeCentral, dayCentral and timeCentral), so one session reads the same on every device held
+ * in one place. With the phone in the site's zone nothing changes. A date alone ("2026-10-16") is a calendar day
+ * and is never moved.
+ */
 
-private val serverFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-private val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+private fun stampFormat(pattern: String, zone: java.util.TimeZone) = SimpleDateFormat(pattern, Locale.US).apply { timeZone = zone }
 
-fun parseServer(s: String?): Date? = s?.let { try { serverFormat.parse(it) } catch (e: Exception) { try { dayFormat.parse(it) } catch (e: Exception) { null } } }
+/** A server date-time (the site's clock) as a moment; a date alone as that day on this phone. */
+fun parseServer(s: String?, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): Date? = s?.let {
+    try { stampFormat("yyyy-MM-dd HH:mm:ss", java.util.TimeZone.getTimeZone(siteZone)).parse(it) } catch (e: Exception) {
+        try { stampFormat("yyyy-MM-dd", phoneZone).parse(it) } catch (e: Exception) { null }
+    }
+}
 
 /** 4.45.0 (3.1.4): the day and month in full ("Monday, October 20, 2:30 PM"), never "Mon, Oct 20", seen and heard. */
 const val WHEN_FORMAT = "EEEE, MMMM d, h:mm a"
 
-fun whenText(s: String?): String = parseServer(s)?.let { SimpleDateFormat(WHEN_FORMAT, Locale.US).format(it) } ?: (s ?: "")
-fun timeText(s: String?): String = parseServer(s)?.let { SimpleDateFormat("h:mm a", Locale.US).format(it) } ?: ""
-fun dayText(s: String?): String = parseServer(s)?.let { SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US).format(it) } ?: (s ?: "")
+fun whenText(s: String?, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): String =
+    parseServer(s, phoneZone, siteZone)?.let { stampFormat(WHEN_FORMAT, phoneZone).format(it) } ?: (s ?: "")
+fun timeText(s: String?, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): String =
+    parseServer(s, phoneZone, siteZone)?.let { stampFormat("h:mm a", phoneZone).format(it) } ?: ""
+fun dayText(s: String?, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): String =
+    parseServer(s, phoneZone, siteZone)?.let { stampFormat("EEEE, MMMM d, yyyy", phoneZone).format(it) } ?: (s ?: "")
+
+/**
+ * 4.49.0: a server date-time as this phone's date and 24-hour time ("2026-10-16" and "14:30"), for a form's date
+ * and time boxes and for grouping by day; null when it is not a date-time.
+ */
+fun phoneDateTime(s: String?, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): Pair<String, String>? {
+    val at = try { stampFormat("yyyy-MM-dd HH:mm:ss", java.util.TimeZone.getTimeZone(siteZone)).parse(s ?: return null) } catch (e: Exception) { null } ?: return null
+    return stampFormat("yyyy-MM-dd", phoneZone).format(at) to stampFormat("HH:mm", phoneZone).format(at)
+}
+
+/** The phone's calendar day a server date-time falls on ("2026-10-16"); a value that is not a date-time gives its own first ten characters. */
+fun phoneDay(s: String?, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): String =
+    phoneDateTime(s, phoneZone, siteZone)?.first ?: (s ?: "").take(10)
+
+/**
+ * 4.49.0: a date ("2026-10-16") and a 24-hour time ("14:30") typed on this phone, as the site's date and time (what
+ * the server stores and reads); null when they are not a real date and time. In the site's own zone they go as typed.
+ * A time the phone's clock skips on the day the clocks go forward is read as the hour after, as the phone shows it.
+ */
+fun siteDateTime(date: String, time24: String, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): Pair<String, String>? {
+    val d = date.trim(); val t = time24.trim()
+    if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(d) || !Regex("^([01]\\d|2[0-3]):[0-5]\\d$").matches(t)) return null
+    try { java.time.LocalDate.parse(d) } catch (e: Exception) { return null }
+    val site = java.util.TimeZone.getTimeZone(siteZone)
+    if (phoneZone.hasSameRules(site)) return d to t
+    val at = try { stampFormat("yyyy-MM-dd HH:mm", phoneZone).parse("$d $t") } catch (e: Exception) { null } ?: return null
+    return stampFormat("yyyy-MM-dd", site).format(at) to stampFormat("HH:mm", site).format(at)
+}
+
+/** 4.49.0: a plan's date lines ("2026-11-03" or "2026-11-03 14:30"): a line with a time is this phone's, sent as the site's ([siteDateTime]); a date alone goes as typed. */
+fun siteDateLines(lines: List<String>, phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), siteZone: String = serverZoneId): List<String> = lines.map { line ->
+    val time = line.substringAfter(' ', "")
+    if (time.isEmpty()) line else siteDateTime(line.substringBefore(' '), time, phoneZone, siteZone)?.let { "${it.first} ${it.second}" } ?: line
+}
+
+/** 4.49.0: today on this phone ("2026-10-16"): what a box for a session's date starts with, the time beside it being this phone's. */
+fun phoneToday(phoneZone: java.util.TimeZone = java.util.TimeZone.getDefault(), now: Long = System.currentTimeMillis()): String = stampFormat("yyyy-MM-dd", phoneZone).format(Date(now))
+
 /** The server's time zone (Api.refreshMe sets it from me.timezone), so "today" is the server's today. */
 var serverZoneId: String = "America/Chicago"
 
 fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone(serverZoneId) }.format(Date())
 
 /** A number typed in a form, or null (NaN and infinity are not numbers here). */
-fun number(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+fun number(s: String): Double? = plainNumber(s)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+
+/** 4.49.0: the typed number without its thousands separators, or null when a comma in it is anything else ([org.casemanagement.app.TypedNumber]). */
+fun plainNumber(raw: String): String? = org.casemanagement.app.TypedNumber.plain(raw)
+/** 4.49.0: "[field]: Use a period for decimals, for example 12.50." for a comma that is not a thousands separator, or null. */
+fun commaProblem(raw: String, field: String): String? = org.casemanagement.app.TypedNumber.commaProblem(raw, field)
 
 /** Opens a link in another app; false when no app on the phone can open it. */
 fun openLink(context: android.content.Context, intent: android.content.Intent): Boolean = try {

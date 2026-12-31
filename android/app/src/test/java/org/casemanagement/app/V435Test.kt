@@ -113,7 +113,7 @@ class V435Test {
     @Test fun groupAttendanceInputs() {
         assertEquals("Synthetic Client attended (hours logged to Braille basics)", groupAttendLabel("Synthetic Client", "Braille basics", true))
         assertEquals("Synthetic Client attended (no training track, so no hours are logged)", groupAttendLabel("Synthetic Client", null, false))
-        assertNull(groupHoursRule("")); assertNull(groupHoursRule("1,5")); assertTrue(groupHoursRule("30") != null); assertTrue(groupHoursRule("abc") != null)
+        assertNull(groupHoursRule("")); assertNull(groupHoursRule("1.5")); assertEquals("Hours for each client who attended: Use a period for decimals, for example 12.50.", groupHoursRule("1,5")); assertTrue(groupHoursRule("30") != null); assertTrue(groupHoursRule("abc") != null)
         val b = groupCompleteBody("g-1", listOf(10, 11, 12), setOf(12, 10), " 1.5 ")
         assertEquals("[10,11,12]", b.getJSONArray("listed").toString()); assertEquals("[10,12]", b.getJSONArray("attended").toString()); assertEquals("1.5", b.getString("hours"))
     }
@@ -192,8 +192,8 @@ class V435Test {
     @Test fun logHoursMessages() {
         assertEquals("Session note saved. No hours were logged.", logHoursMessage(0.0, true, true))
         assertEquals("Travel logged with no hours, and the session note saved.", logHoursMessage(0.0, true, false))
-        assertEquals("1.5 hours logged and the session note saved.", logHoursMessage(1.5, true, false))
-        assertEquals("2 hours logged.", logHoursMessage(2.0, false, false))
+        assertEquals("1.5 hours logged and the session note saved. The entry is on the track's page, under Hours logged.", logHoursMessage(1.5, true, false))
+        assertEquals("2 hours logged. The entry is on the track's page, under Hours logged.", logHoursMessage(2.0, false, false))
     }
 
     @Test fun logHoursPayloadShapes() {

@@ -56,7 +56,8 @@ fun GroupSessionScreen(api: Api, nav: NavHostController) {
         var picksText by rememberSaveable { mutableStateOf("") }
         val picks = ratingsFromText(picksText)
         var who by rememberSaveable { mutableStateOf((r.optInt("default_staff_id").takeIf { it > 0 } ?: api.userId).toString()) }
-        var date by rememberSaveable { mutableStateOf(today()) }
+        // 4.49.0: the date and time are this phone's, sent as the site's (siteDateTime), as the iPhone app.
+        var date by rememberSaveable { mutableStateOf(phoneToday()) }
         // The website's group form starts at 10:00.
         var time by rememberSaveable { mutableStateOf("10:00") }
         var duration by rememberSaveable { mutableStateOf("1.5") }
@@ -119,19 +120,20 @@ fun GroupSessionScreen(api: Api, nav: NavHostController) {
                 presses++
                 info = null
                 val t = time24(time); val d = number(duration)
+                val site = t?.let { siteDateTime(date, it) }
                 val chosenIds = clients.map { it.optInt("id") }.filter { it in ticked }
                 fieldErrors = listOfNotNull(
                     groupClientsRule(chosenIds.size)?.let { "clients" to it },
-                    if (!realDate(date)) "date" to "Group session date: enter a date such as ${showDate(today())}." else null,
+                    if (!realDate(date) || (t != null && site == null)) "date" to "Group session date: enter a date such as ${showDate(today())}." else null,
                     if (t == null) "time" to "Group session start time: enter a time such as 2:30 PM." else null,
-                    if (d == null || d < 0.25 || d > 12) "duration" to "Enter a length from 0.25 to 12 hours." else null,
+                    if (d == null || d < 0.25 || d > 12) "duration" to (commaProblem(duration, "Group session duration (hours)") ?: "Enter a length from 0.25 to 12 hours.") else null,
                     if (remote && link.isNotBlank() && !link.trim().startsWith("https://")) "meeting_url" to "The meeting link must start with https://." else null,
                 ).toMap()
                 error = errorSummary(listOf("clients", "date", "time", "duration", "meeting_url").map { fieldErrors[it] })
-                if (error != null || t == null || d == null) return@PrimaryButton
+                if (error != null || t == null || d == null || site == null) return@PrimaryButton
                 scope.launchSave({ busy = it }, { }) {
                     try {
-                        val b = groupBody(chosenIds, picks, who.toIntOrNull() ?: api.userId, date, t, d, location, notes, remote, link,
+                        val b = groupBody(chosenIds, picks, who.toIntOrNull() ?: api.userId, site.first, site.second, d, location, notes, remote, link,
                             if (approved) warningsHash else null)
                         val res = api.callOnce("schedule_group", b, idem, { idem = it }, "the group booking")
                         val n = res.optInt("sessions_created", chosenIds.size)

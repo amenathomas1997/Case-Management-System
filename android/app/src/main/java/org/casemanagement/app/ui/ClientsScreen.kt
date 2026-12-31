@@ -265,6 +265,15 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
             SecondaryButton("Tech assessments") { nav.navigate("assessments/$id") }
             SecondaryButton("Scored assessments") { nav.navigate("scoredList/$id") }
             SecondaryButton("Curriculum competencies") { nav.navigate("competency/$id") }
+            // 4.49.0: the client's whole file as a ZIP (the website's Client file download), and for an administrator
+            // the record-keeping part of the website's client page (legal hold, purge), each with its page's permission.
+            // Not offered for the copy kept on this phone with no signal: both need the server.
+            if (savedAt == null && pagesOffered(api) && api.can("clients")) {
+                Heading(org.casemanagement.app.PageRules.CLIENT_RECORDS_HEADING)
+                PageDownloadButton(api, org.casemanagement.app.PageRules.CLIENT_ZIP, "client_export", mapOf("id" to id.toString()), nav)
+                if (org.casemanagement.app.AdminRules.entryShown(api.permsLoaded, api.perms))
+                    PageOpenButton(nav, org.casemanagement.app.PageRules.CLIENT_ADMIN_STEPS, "client", mapOf("id" to id.toString()), org.casemanagement.app.PageRules.CLIENT_RECORDS_PART)
+            }
 
             val tracks = detail.tracks
             Heading("Training tracks (${tracks.size})")
@@ -274,7 +283,8 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
                 val worked = t.hoursWorked
                 ListRow(
                     listOf(t.title, t.status + (t.authNumber?.let { ", authorization $it" } ?: ""),
-                        if (auth > 0) "${hoursText(worked)} of ${hoursText(auth)} hours used" + (t.expirationDate?.let { ", ends " + dayText(it) } ?: "") else "${hoursText(worked)} hours logged"),
+                        // 4.48.3: "Hours logged" by name, as the track's own list is headed.
+                        if (auth > 0) "Hours logged: ${hoursText(worked)} of ${hoursText(auth)} authorized" + (t.expirationDate?.let { ", ends " + dayText(it) } ?: "") else "Hours logged: ${hoursText(worked)}. No authorization entered."),
                     action = "open it",
                     onClick = { nav.navigate("track/$id/${t.id}") },
                 )
@@ -333,7 +343,10 @@ fun ClientScreen(api: Api, nav: NavHostController, id: Int) {
 
             val notes = mergeNotePages(detail.notes, olderNotes)
             Heading(org.casemanagement.app.notesHeading(notes.size, detail.notesTotal))
-            notes.forEach { n -> NoteRow(n, onEdit = { nav.navigate("note/$id/edit/${n.id}") }, onAddendum = { nav.navigate("note/$id/addendum/${n.id}") }, flagged = flaggedNote > 0 && n.id == flaggedNote) }
+            // 4.49.0: a note that was edited offers the note as it was before each edit ("Earlier versions (2): SUBJECT").
+            val versionsOffered = caseworkOffered(api) && savedAt == null
+            notes.forEach { n -> NoteRow(n, onEdit = { nav.navigate("note/$id/edit/${n.id}") }, onAddendum = { nav.navigate("note/$id/addendum/${n.id}") }, flagged = flaggedNote > 0 && n.id == flaggedNote,
+                onVersions = if (versionsOffered && n.versions > 0) ({ nav.navigate("noteVersions/${n.id}") }) else null) }
             // The flagged note is not among the notes shown: said once, with where to find it.
             androidx.compose.runtime.LaunchedEffect(flaggedNote, detail.id) {
                 if (flaggedNote > 0 && !flaggedSaid && detail.notes.none { it.id == flaggedNote }) { flaggedSaid = true; kotlinx.coroutines.delay(600); announce(view, FLAGGED_NOTE_OLDER) }
@@ -469,7 +482,7 @@ fun StatusHistoryScreen(api: Api, clientId: Int) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun NoteRow(n: NoteItem, onEdit: () -> Unit = {}, onAddendum: () -> Unit = {}, flagged: Boolean = false) {
+private fun NoteRow(n: NoteItem, onEdit: () -> Unit = {}, onAddendum: () -> Unit = {}, flagged: Boolean = false, onVersions: (() -> Unit)? = null) {
     // 4.45.0: the note flagged in Documentation review opens by itself, is marked, scrolls into view, and (with
     // TalkBack on) takes focus, as the iPhone app moves VoiceOver to it.
     var open by remember { mutableStateOf(flagged) }
@@ -492,6 +505,7 @@ private fun NoteRow(n: NoteItem, onEdit: () -> Unit = {}, onAddendum: () -> Unit
         // 4.34.0: as on the website, an editable note can be edited; a locked one takes an addendum.
         if (n.canEdit) SecondaryButton("Edit note: ${n.subject}", onClick = onEdit)
         if (n.locked) SecondaryButton("Add addendum to ${n.subject}", onClick = onAddendum)
+        if (onVersions != null) SecondaryButton(org.casemanagement.app.CaseworkWords.versionsButton(n.versions, n.subject), onClick = onVersions)
     }
 }
 
@@ -554,12 +568,15 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     // 4.45.0: or the recording the kept draft was being written from, while it is still on this phone and has no note.
     // Looked up off the main thread (the recording's details are opened with the phone's Keystore), once.
     var draftRecordingAsked by rememberSaveable { mutableStateOf(false) }
+    // 4.49.0: the draft's recording is gone (deleted, or its note saved): the hours put back with the draft go too (below).
+    var draftRecordingGone by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         if (draftRecordingAsked) return@LaunchedEffect
         draftRecordingAsked = true
         val id = draft.initial["recording_id"]?.takeIf { it.isNotEmpty() && recordingId == null && editNoteId == 0 && addendumTo == 0 } ?: return@LaunchedEffect
         val usable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { try { api.recordings.load(id)?.let { !it.noteSaved } == true } catch (e: Exception) { false } }
         if (usable && recordingId == null) recordingId = id
+        if (!usable) draftRecordingGone = true
     }
     var rough by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<String, String>(
         // Written at once, where the system asks for the screen's state (it may end the app right after): not moved off the main thread.
@@ -583,17 +600,31 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     // the client's goals, follow-up tasks, and a recording's hours. Kept across rotation and process death, as the homework.
     val rowsSaver = androidx.compose.runtime.saveable.Saver<List<org.json.JSONObject>, String>(
         save = { org.casemanagement.app.SessionUpdateRules.toText(it) }, restore = { org.casemanagement.app.SessionUpdateRules.fromText(it) })
-    var goalUpdates by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(emptyList()) }
-    var noteTasks by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(emptyList()) }
+    // 4.49.0: they are kept with the note's draft too (noteDraftWithUpdates), and come back with it after the app
+    // closed: a new note only, and the hours only for the recording the draft was written from.
+    val keptRows = if (editNoteId == 0 && addendumTo == 0) kept else emptyMap()
+    val keptHours = noteDraftHoursApply(keptRows, recordingId)
+    var goalUpdates by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(noteDraftRows(keptRows, DRAFT_GOALS)) }
+    var noteTasks by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(noteDraftRows(keptRows, DRAFT_TASKS)) }
     // The hours as a list of none or one, so the same saver keeps them.
-    var hoursRows by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(emptyList()) }
-    var hoursNote by rememberSaveable { mutableStateOf<String?>(null) }
+    var hoursRows by rememberSaveable(stateSaver = rowsSaver) { mutableStateOf(if (keptHours) noteDraftRows(keptRows, DRAFT_HOURS).take(1) else emptyList()) }
+    var hoursNote by rememberSaveable { mutableStateOf<String?>(if (keptHours) keptRows[DRAFT_HOURS_NOTE] else null) }
+    // 4.48.3: a recording's note was drafted, and with which track (0 none): choosing a track afterwards asks the
+    // server for the recording's hours (session_hours_suggest), as the iPhone and Mac apps.
+    var draftedRecording by rememberSaveable { mutableStateOf(keptHours && keptRows[DRAFT_DRAFTED_RECORDING] == "1") }
+    var hoursTrackAsked by rememberSaveable { mutableStateOf(if (keptHours) keptRows[DRAFT_HOURS_TRACK_ASKED]?.toIntOrNull() ?: 0 else 0) }
+    // What came back with the draft, for its notice (said once, with "restored").
+    val rowsRestored = remember { noteUpdatesRestored(goalUpdates.size, noteTasks.size, hoursRows.isNotEmpty()).takeIf { keptRows.isNotEmpty() } }
+    androidx.compose.runtime.LaunchedEffect(draftRecordingGone) {
+        if (draftRecordingGone) { hoursRows = emptyList(); hoursNote = null; draftedRecording = false }
+    }
     var updateErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     // 4.34.0: "new", "edit" or "addendum"; the note edited or added to, and the track it is filed on.
     var mode by rememberSaveable { mutableStateOf(when { editNoteId > 0 -> "edit"; addendumTo > 0 -> "addendum"; else -> "new" }) }
     var parentId by rememberSaveable { mutableStateOf(if (addendumTo > 0) addendumTo else editNoteId) }
     var parentSubject by rememberSaveable { mutableStateOf("") }
-    var noteTrack by rememberSaveable { mutableStateOf(trackId) }
+    // 4.49.0: a note opened with no track takes the track kept with its draft (its hours are for that track).
+    var noteTrack by rememberSaveable { mutableStateOf(if (trackId == 0) keptRows[DRAFT_TRACK]?.toIntOrNull() ?: 0 else trackId) }
     var noteVersion by rememberSaveable { mutableStateOf("") }
     var prefilled by rememberSaveable { mutableStateOf(editNoteId == 0 && addendumTo == 0) }
     // 4.34.0: a 409 conflict on an edit: Reload, and what was typed here kept below to copy.
@@ -623,6 +654,14 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     }
     val types = if (type.isNotEmpty() && type !in baseTypes) baseTypes + type else baseTypes
     val tracks = rememberLoaded(clientId) { if (api.can("clients")) api.call("tracks").optJSONArray("tracks").objects().filter { it.optInt("client_id") == clientId } else emptyList() }
+    // 4.49.0: the track kept with a draft comes back only while it can still be chosen (as the iPhone app): one that
+    // has since closed is taken off again once the client's tracks are read, so the note is not filed on it unseen.
+    var trackFromDraft by rememberSaveable { mutableStateOf(trackId == 0 && noteTrack > 0) }
+    androidx.compose.runtime.LaunchedEffect(tracks.data) {
+        val active = tracks.data ?: return@LaunchedEffect
+        if (trackFromDraft && !noteDraftTrackUsable(noteTrack, active.map { it.optInt("id") })) noteTrack = 0
+        trackFromDraft = false
+    }
     val idem = rememberSaveable { java.util.UUID.randomUUID().toString() }
     // 4.45.0: the key the note last went with and the fingerprint of what it went with (FormDraft.idemFor), kept with the form too.
     var lastTry by rememberSaveable { mutableStateOf("") }
@@ -639,7 +678,9 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     HoldBackWhileSaving(busy)
     if (editNoteId == 0) {
         val autoSubject = if (addendumTo > 0) org.casemanagement.app.addendumSubject(parentSubject) else presetSubject
-        draft.Keep(noteDraftFields(subject, autoSubject, body, sections, type, format, recordingId), changed = mode != "edit")
+        // 4.49.0: with the reviewed goal progress, tasks and hours (a new note only).
+        val draftFields = noteDraftFields(subject, autoSubject, body, sections, type, format, recordingId)
+        draft.Keep(if (mode == "new") noteDraftWithUpdates(draftFields, goalUpdates, noteTasks, hoursRows, hoursNote, noteTrack, draftedRecording, hoursTrackAsked) else draftFields, changed = mode != "edit")
         // Back with a note typed asks first; Discard removes the kept draft too.
         DiscardDraftOnBack(draft, if (addendumTo > 0) "this addendum" else "this case note", busy)
     }
@@ -667,7 +708,7 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
         // Oct 20") is followed by the first thing to write; the type, format and the subject already
         // filled in come after it. Otherwise as before: type, format and subject first.
         if (!forSession) about()
-        if (kept.isNotEmpty()) DraftRestoredNotice(draft, NOTE_RESTORED)
+        if (kept.isNotEmpty()) DraftRestoredNotice(draft, listOfNotNull(NOTE_RESTORED, rowsRestored).joinToString(" "))
         NoticeText(notice)
         // 4.34.0: the summary (an edit that became an addendum says so here) takes focus.
         ErrorText(error, focusKey = presses)
@@ -739,6 +780,39 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
             Field(if (mode == "edit") "Narrative (optional; left blank keeps the narrative already saved)" else "Narrative", body, { body = it },
                 hint = if (mode == "edit") null else "optional", singleLine = false, minLines = 3)
         }
+        // 4.48.3: the track was chosen (or changed) after a recording's note was drafted: the server suggests the
+        // recording's hours for this track by the same rule as the draft. Hours already there are kept (they may have
+        // been edited) unless this track cannot take them, which is said. Said once.
+        androidx.compose.runtime.LaunchedEffect(noteTrack) {
+            val track = noteTrack
+            val id = recordingId
+            if (!draftedRecording || track <= 0 || track == hoursTrackAsked || forSession || id == null) return@LaunchedEffect
+            if ((tracks.data ?: emptyList()).none { it.optInt("id") == track }) return@LaunchedEffect
+            val recorded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { api.recordings.load(id) }?.takeIf { it.finished } ?: return@LaunchedEffect
+            try {
+                val r = api.call("session_hours_suggest", mapOf("track_id" to track.toString(), "duration_seconds" to recorded.durationSeconds.toString(), "recorded_at" to recorded.recordedAt))
+                if (noteTrack != track) return@LaunchedEffect
+                // Marked only once answered: a request cut off (the screen turned) is asked again.
+                hoursTrackAsked = track
+                val row = org.casemanagement.app.SessionUpdateRules.hoursRow(r)
+                if (row != null) {
+                    if (hoursRows.isNotEmpty()) return@LaunchedEffect
+                    // 4.49.0: the server's note with the hours (hours are already logged that day) is kept, shown under them and said.
+                    hoursRows = listOf(row); hoursNote = r.str("hours_note")
+                    notice = "${row.optString("hours")} ${if (row.optString("hours") == "1") "hour" else "hours"} suggested for this track, under the note. Review before saving." + (hoursNote?.let { " $it" } ?: "")
+                } else {
+                    hoursRows = emptyList(); hoursNote = r.str("hours_note")
+                    updateErrors = updateErrors - setOf("hours", "hours_description")
+                    hoursNote?.let { notice = it }
+                }
+            } catch (e: ApiException) {
+                // An older server, or no connection: asked again when the track is chosen again.
+                if (noteTrack == track && hoursRows.isEmpty()) {
+                    hoursNote = org.casemanagement.app.SessionUpdateRules.HOURS_NOT_SUGGESTED
+                    notice = org.casemanagement.app.SessionUpdateRules.HOURS_NOT_SUGGESTED
+                }
+            }
+        }
         // 4.46.0: goal progress, follow-up tasks and the session's hours, drafted with the note (a new note only).
         if (mode == "new") {
             val hoursTrack = (tracks.data ?: emptyList()).firstOrNull { it.optInt("id") == noteTrack }?.optString("title")
@@ -774,6 +848,10 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                     if (aiBusy) return@launch
                     if (from?.transcriptPartial == true && !partIsFine) { partAsked = from; return@launch }
                     aiBusy = true; error = null
+                    // 4.48.3: the track chosen below for the hours is given back when no draft arrives.
+                    var autoTrack = 0
+                    var draftApplied = false
+                    val askedBefore = hoursTrackAsked
                     try {
                         val fromRecording = from?.takeIf { !it.transcript.isNullOrBlank() }?.id
                         val condensed = fromRecording?.let { id -> condensedForNote(api, clientId, id, source) { notice = it } }
@@ -782,6 +860,12 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         if (fromRecording != null) request.put("source", "recording")
                         // 4.46.0: a new note also asks for the drafts of what the session changes (goal progress and
                         // follow-up tasks; hours too for a recording, from its length and day). An older server sends none.
+                        // 4.48.3: a recording's note with no track chosen, for a client with one active track: that
+                        // track is chosen, so the recording's hours can be suggested (said in the summary).
+                        val onlyTrack = (tracks.data ?: emptyList()).singleOrNull()
+                        val trackChosen = if (mode == "new" && fromRecording != null && !forSession && noteTrack == 0 && onlyTrack != null) {
+                            autoTrack = onlyTrack.optInt("id"); hoursTrackAsked = autoTrack; noteTrack = autoTrack; onlyTrack.optString("title")
+                        } else null
                         if (mode == "new") {
                             request.put("updates", true)
                             if (noteTrack > 0) request.put("track_id", noteTrack)
@@ -806,14 +890,21 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         noteTasks = org.casemanagement.app.SessionUpdateRules.taskRows(r)
                         hoursRows = listOfNotNull(org.casemanagement.app.SessionUpdateRules.hoursRow(r))
                         hoursNote = r.str("hours_note")
+                        draftApplied = true
+                        draftedRecording = mode == "new" && fromRecording != null && !forSession
+                        hoursTrackAsked = noteTrack
                         updateErrors = emptyMap()
                         var summary = "$got sections drafted."
+                        if (trackChosen != null) summary += " Attached to the training track $trackChosen, the client's only active track, for the session's hours."
                         if (wasFree && body.isNotBlank()) summary += " The text you typed in Note is kept as the narrative, saved after the sections."
                         if (questions.isNotEmpty()) summary += " ${questions.size} ${if (questions.size == 1) "thing" else "things"} to double-check."
                         if (homework.isNotEmpty()) summary += " ${homework.size} homework ${if (homework.size == 1) "item" else "items"} found."
                         summary += org.casemanagement.app.SessionUpdateRules.drafted(goalUpdates.size, noteTasks.size, hoursRows.firstOrNull(), hoursNote, r.str("updates_note"))
                         notice = "$summary Review before saving." + if (condensed?.shortened == true) " " + org.casemanagement.app.RecordingRules.SHORTENED else ""
-                    } catch (e: ApiException) { error = e.message } finally { aiBusy = false }
+                    } catch (e: ApiException) { error = e.message } finally {
+                        if (autoTrack > 0 && !draftApplied && noteTrack == autoTrack) { noteTrack = 0; hoursTrackAsked = askedBefore }
+                        aiBusy = false
+                    }
                 }
             }
             SecondaryButton(if (aiBusy) "Generating… this can take up to a minute" else "Generate structured note") { generate(false) }
@@ -1055,6 +1146,8 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
     var serviceType by rememberSaveable { mutableStateOf<String?>(null) }
     var goal by rememberSaveable { mutableStateOf("0") }
     var sessionNote by rememberSaveable { mutableStateOf("") }
+    // 4.49.0: the session note's subject, sent only when a session note is written.
+    var sessionSubject by rememberSaveable { mutableStateOf("") }
     // The drawn signature too is kept across rotation and process death (4.28.0).
     val signature = rememberSignatureState()
     var signedName by rememberSaveable { mutableStateOf("") }
@@ -1086,6 +1179,7 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
         authIssue = null; authAck = false
     }
     fun draftFields() = hoursDraftFields(description, miles, sessionNote, hours, date, serviceType.orEmpty(), category, goal)
+        .let { if (sessionSubject.isNotBlank()) it + ("session_subject" to sessionSubject) else it }
     val back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     HoldBackWhileSaving(busy)
     DiscardDraftOnBack(draft, HOURS_DISCARD_WHAT, busy)
@@ -1106,6 +1200,7 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
         val d = draft.initial
         if (hasEntry || !hoursDraftUsable(d)) return@LaunchedEffect
         description = d["description"].orEmpty(); miles = d["mileage"].orEmpty(); sessionNote = d["session_note"].orEmpty()
+        sessionSubject = d["session_subject"].orEmpty().take(org.casemanagement.app.Casework.SUBJECT_MAX)
         d["hours"]?.let { hours = it }
         val checks = mutableListOf<String>()
         restoredHoursDate(d["date"])?.let { date = it } ?: checks.add(HOURS_DATE_NOT_RESTORED)
@@ -1174,6 +1269,8 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
         Field("Hours", hours, { hours = it }, hint = "0 with miles for travel only; blank to save only the session note", keyboard = KeyboardType.Decimal, error = fieldErrors["hours"])
         Field("Miles driven", miles, { miles = it }, hint = "0 if none", keyboard = KeyboardType.Decimal, error = fieldErrors["miles"])
         Field("What did you work on?", description, { description = it }, hint = "required with hours", singleLine = false, minLines = 4, error = fieldErrors["description"])
+        // 4.49.0: the note's subject, above the note; the box takes no more than the server does.
+        Field(org.casemanagement.app.CaseworkWords.SESSION_SUBJECT, sessionSubject, { sessionSubject = it.take(org.casemanagement.app.Casework.SUBJECT_MAX) }, hint = "optional", error = fieldErrors["session_subject"])
         Field("Session note", sessionNote, { sessionNote = it }, hint = "optional", singleLine = false, minLines = 4, error = fieldErrors["session_note"])
         SignaturePad(signature)
         Field("Client's typed name", signedName, { signedName = it }, hint = "optional; counts as their acknowledgement")
@@ -1189,7 +1286,7 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
                 else if (date.trim() > today()) "date" to "Work date: ${dayText(date.trim())} is in the future. Hours are logged once a session has taken place: enter the session date, today or earlier."
                 else null,
                 hoursRule(hours, m, sessionNote)?.let { "hours" to it },
-                if (m == null || m < 0 || m > 1000) "miles" to "Enter the miles as a number from 0 to 1000." else null,
+                commaProblem(miles, "Miles driven")?.let { "miles" to it } ?: if (m == null || m < 0 || m > 1000) "miles" to "Enter the miles as a number from 0 to 1000." else null,
                 if (!noteOnly && description.isBlank()) "description" to "Describe the activity, for the hours on the invoice." else null,
             ).toMap()
             when {
@@ -1203,6 +1300,7 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
                             if (cats.size > 1) category.takeIf { it in cats } ?: cats.first() else "", goal.toIntOrNull() ?: 0, sessionNote, idem)
                         signature.png(density)?.let { payload.put("signature_b64", it) }
                         if (signedName.isNotBlank()) payload.put("signed_name", signedName.trim().take(120))
+                        org.casemanagement.app.Casework.sessionSubject(sessionNote, sessionSubject)?.let { payload.put("session_subject", it) }
                         // Only once the person ticked it, in answer to the server's authorization problem.
                         withAuthorizationAck(payload, authIssue, authAck)
                         val who = t?.client ?: "track $track"
@@ -1230,7 +1328,8 @@ fun LogHoursScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int
                         // 4.45.0: the form stays open for the next entry, with what was logged said above it.
                         notice = listOfNotNull(said, r?.str("reminder")).joinToString(" ")
                         entry.reopen()
-                        description = ""; miles = ""; sessionNote = ""; signature.clear(); signedName = ""
+                        // 4.49.0: the hours box is empty again too, as on the iPhone (the next entry's hours are typed, not inherited).
+                        hours = ""; description = ""; miles = ""; sessionNote = ""; signature.clear(); signedName = ""; sessionSubject = ""
                         idem = java.util.UUID.randomUUID().toString(); lastTry = ""
                         authIssue = null; authAck = false; fieldErrors = emptyMap()
                         edits?.dirty = false

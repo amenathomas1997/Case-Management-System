@@ -83,8 +83,8 @@ schemes:
 # The version is still written in three places: the iPhone app, its widget, and here.
 settingGroups:
   macVersion:
-    MARKETING_VERSION: "4.48.2"
-    CURRENT_PROJECT_VERSION: "85"
+    MARKETING_VERSION: "4.49.0"
+    CURRENT_PROJECT_VERSION: "86"
 targets:
   CaseManagement:
     type: application
@@ -104,8 +104,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID)
-        MARKETING_VERSION: "4.48.2"
-        CURRENT_PROJECT_VERSION: "85"
+        MARKETING_VERSION: "4.49.0"
+        CURRENT_PROJECT_VERSION: "86"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)
@@ -126,7 +126,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSFaceIDUsageDescription: Face ID keeps your client records locked to you.
-        NSCameraUsageDescription: The camera scans documents (releases, authorizations) straight to a client's file.
+        # 4.49.0: also the Equipment screen's label scanner.
+        NSCameraUsageDescription: The camera scans documents (releases, authorizations) straight to a client's file. The camera reads equipment labels.
         NSMicrophoneUsageDescription: The microphone is used to record sessions you choose to record and for the hands-free voice assistant. Recordings stay on this iPhone.
         NSSpeechRecognitionUsageDescription: Speech recognition turns session recordings into text on this iPhone; recordings never leave it. Spoken commands for the voice assistant are recognized on this iPhone when it supports that; otherwise they are sent to Apple to be recognized.
         # 4.40.0: a session recording carries on with the phone locked or the app lock showing.
@@ -232,8 +233,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMS_BUNDLE_ID).widget
-        MARKETING_VERSION: "4.48.2"
-        CURRENT_PROJECT_VERSION: "85"
+        MARKETING_VERSION: "4.49.0"
+        CURRENT_PROJECT_VERSION: "86"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(CMS_TEAM)

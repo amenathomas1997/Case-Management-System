@@ -13,6 +13,13 @@ object QueueRules {
     const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
     const val MAX_AGE_DAYS = 30
 
+    /**
+     * 4.49.0: what the server said about an offline entry it saved when it was sent later ("saved, but the hours
+     * were not logged", "not linked to the session"): its warning and hours_error as one text, or null.
+     */
+    fun replyWarning(reply: JSONObject): String? =
+        listOfNotNull(reply.str("warning")?.trim(), reply.str("hours_error")?.trim()).filter { it.isNotEmpty() }.distinct().joinToString(" ").ifEmpty { null }
+
     /** What [expire] found: the queue to keep, whether it changed, this account's removed labels, and how many went for each other account. */
     class Expiry(val kept: List<JSONObject>, val changed: Boolean, val ownLabels: List<String>, val others: Map<Int, Int>)
 

@@ -287,33 +287,39 @@ function session_update_hours_for(int $seconds): ?float {
     return $h > 0 ? min(24.0, $h) : null;
 }
 
-/** The sentence when the track already has hours logged for that day ("... (1.5 hours and 1 hour)"), or null. */
-function session_update_logged_that_day(int $trackId, string $date): ?string {
-    // A locking read, so it sees what was committed while its caller waited for the track.
-    $q = db()->prepare('SELECT hours FROM work_logs WHERE track_id = ? AND work_date = ? ORDER BY id LIMIT 5' . (db()->inTransaction() ? ' LOCK IN SHARE MODE' : ''));
+/**
+ * 4.49.0: the note that goes with suggested hours when the track already has hours that day
+ * ("1.5 hours are already logged on this track for that day. These hours would be added to
+ * them."), or null. All of that day's hours on the track are counted, invoiced ones too.
+ */
+function session_update_added_note(int $trackId, string $date): ?string {
+    $q = db()->prepare('SELECT COUNT(*) AS n, COALESCE(SUM(hours), 0) AS total FROM work_logs WHERE track_id = ? AND work_date = ?');
     $q->execute([$trackId, $date]);
-    $rows = $q->fetchAll(PDO::FETCH_COLUMN);
-    if (!$rows) return null;
-    return 'Hours are already logged on this track for ' . fmt_date_words($date) . ' (' . implode(' and ', array_map(fn($h) => fmt_hours((float)$h), $rows)) . ')';
+    $row = $q->fetch();
+    if (!$row || (int)$row['n'] === 0) return null;
+    $words = fmt_hours((float)$row['total']);
+    return $words . (str_ends_with($words, ' hour') ? ' is' : ' are') . ' already logged on this track for that day. These hours would be added to them.';
 }
 
 /**
  * The hours the generator suggests for a recording: ['hours' => [hours, date, description] or
- * null, 'note' => a sentence saying why none are suggested, or null]. None for a note written for
- * a session on the schedule (its hours are logged when the session is completed), without a
- * track, for a recording under 8 minutes, or when the track already has hours for that day.
+ * null, 'note' => a sentence, or null]. None for a note written for a session on the schedule
+ * (its hours are logged when the session is completed), without a track, for a track that is not
+ * active, or for a recording under 8 minutes (the last two say why in 'note', 4.48.3).
+ * 4.49.0: hours already logged on the track that day no longer stop the suggestion (a session
+ * split over two recordings got hours for the first only): the hours are suggested, and 'note'
+ * says how many are already logged and that these would be added to them.
  */
 function session_update_hours_suggest(int $clientId, int $trackId, bool $forSession, int $seconds, string $date, string $description): array {
     $none = ['hours' => null, 'note' => null];
     if ($forSession || $trackId <= 0 || $seconds < 1) return $none;
     $t = db()->prepare("SELECT id FROM training_tracks WHERE id = ? AND client_id = ? AND status = 'Active'");
     $t->execute([$trackId, $clientId]);
-    if (!$t->fetchColumn()) return $none;
+    // 4.48.3: these two say why, so the apps are never silent about a recording's hours.
+    if (!$t->fetchColumn()) return ['hours' => null, 'note' => 'This track is not active, so no hours are suggested from the recording.'];
     $hours = session_update_hours_for($seconds);
-    if ($hours === null) return $none;
-    $logged = session_update_logged_that_day($trackId, $date);
-    if ($logged !== null) return ['hours' => null, 'note' => $logged . ', so none are suggested from the recording.'];
-    return ['hours' => ['hours' => $hours, 'date' => $date, 'description' => $description], 'note' => null];
+    if ($hours === null) return ['hours' => null, 'note' => 'The recording is under 8 minutes, so no hours are suggested from it.'];
+    return ['hours' => ['hours' => $hours, 'date' => $date, 'description' => $description], 'note' => session_update_added_note($trackId, $date)];
 }
 
 /**
@@ -348,10 +354,12 @@ function session_update_note_hours(int $noteId, array $hours, int $userId, ?stri
     $nq = db()->prepare('SELECT n.client_id, n.subject FROM client_notes n WHERE n.id = ?');
     $nq->execute([$noteId]);
     if ($n = $nq->fetch()) {
-        if (add_task(mb_substr('Log the hours for: ' . (string)$n['subject'], 0, 190), $why . ' The hours asked for: ' . fmt_hours((float)$hours['hours']) . '. Description: ' . (string)$hours['description'],
-                (int)$n['client_id'], null, date('Y-m-d'), $userId, $userId, 'note-hours-' . $noteId)) {
-            $why .= ' A task was added to your tasks so they are not forgotten.';
-        }
+        // 4.49.0: said only when a task was really added: a second send of the note finds the
+        // task it made the first time (open, or already done), and says nothing about a task.
+        $added = false;
+        add_task(mb_substr('Log the hours for: ' . (string)$n['subject'], 0, 190), $why . ' The hours asked for: ' . fmt_hours((float)$hours['hours']) . '. Description: ' . (string)$hours['description'],
+                (int)$n['client_id'], null, date('Y-m-d'), $userId, $userId, 'note-hours-' . $noteId, $added);
+        if ($added) $why .= ' A task was added to your tasks so they are not forgotten.';
     }
     return [null, $why];
 }
@@ -381,18 +389,14 @@ function session_update_note_hours_try(int $noteId, array $hours, int $userId, ?
         if ($lock->fetchColumn() === false) { db()->rollBack(); return [null, 'The hours were not logged, because the note\'s training track was not found.' . $where]; }
         // Another send of this same note may have logged them while this one waited for the track
         // (a retry, or the offline queue, racing the first send): those are these hours, logged once.
-        // Asked again under the lock, before the day is checked, or this send would call its own
-        // hours "already logged" and add a reminder to log them a second time.
+        // Asked again under the lock, or this send would log the same hours a second time.
         if ($idem !== null) {
             $seen = db()->prepare('SELECT hours FROM work_logs WHERE idem_key = ? AND created_by = ? LOCK IN SHARE MODE');
             $seen->execute([$idem, $userId]);
             if (($h = $seen->fetchColumn()) !== false) { db()->rollBack(); return [(float)$h, null]; }
         }
-        $logged = session_update_logged_that_day($trackId, $date);
-        if ($logged !== null) {
-            db()->rollBack();
-            return [null, $logged . ', so this session\'s hours were not logged a second time. If this was a separate visit, log its hours on the track.'];
-        }
+        // 4.49.0: hours already on the track for that day no longer refuse these: staff were told
+        // how many are there and that these are added to them (session_update_added_note()).
         $logId = auto_log_session($trackId, $date, (float)$hours['hours'], (string)$hours['description'], $userId);
         if ($idem !== null) db()->prepare('UPDATE work_logs SET idem_key = ? WHERE id = ?')->execute([$idem, $logId]);
         db()->commit();
@@ -423,8 +427,33 @@ function session_update_note_hours_try(int $noteId, array $hours, int $userId, ?
  * The goal and task rows of a posted note form, as the form shows them again: ['goals' => rows,
  * 'tasks' => rows]. A goal row is looked up again by its id (its text is never taken from the
  * form), and one that is not this client's is dropped. Each row has 'include'.
+ * 4.49.0: and 'hours', the session's hours suggested from a recording made on the website, when
+ * the form has them (session_update_hours_row()).
  */
 function session_update_posted(array $post, int $clientId): array {
+    $hours = session_update_posted_hours($post);
+    return session_update_posted_rows($post, $clientId) + ($hours !== null ? ['hours' => $hours] : []);
+}
+
+/**
+ * 4.49.0: the suggested hours as the note form's row, ticked: ['include', 'hours' (as typed),
+ * 'description', 'date' (the day of the recording), 'track_id' (the track the form showed them for)].
+ */
+function session_update_hours_row(array $suggested, int $trackId): array {
+    return ['include' => true, 'hours' => rtrim(rtrim(number_format((float)$suggested['hours'], 2, '.', ''), '0'), '.'),
+        'description' => (string)$suggested['description'], 'date' => (string)$suggested['date'], 'track_id' => $trackId];
+}
+
+/** 4.49.0: the hours row of a posted note form (sh_include, sh_hours, sh_description, sh_date, sh_track), or null when it has none. */
+function session_update_posted_hours(array $post): ?array {
+    if (!is_string($post['sh_hours'] ?? null) || !is_string($post['sh_description'] ?? null)) return null;
+    $date = is_string($post['sh_date'] ?? null) ? valid_date($post['sh_date'], 2000, (int)date('Y')) : null;
+    return ['include' => ($post['sh_include'] ?? '') === '1', 'hours' => trim($post['sh_hours']), 'description' => $post['sh_description'], 'date' => $date ?? '',
+        'track_id' => is_string($post['sh_track'] ?? null) && ctype_digit($post['sh_track']) ? (int)$post['sh_track'] : 0];
+}
+
+/** The goal and task rows of session_update_posted(). */
+function session_update_posted_rows(array $post, int $clientId): array {
     $text = fn($a, $k) => (is_array($a) && is_string($a[$k] ?? null)) ? $a[$k] : '';
     $goals = [];
     if (is_array($post['gu_goal'] ?? null)) {
@@ -456,7 +485,7 @@ function session_update_posted(array $post, int $clientId): array {
 /** Keep a posted form's goal and task rows for the next page (a refused save), under a session key, for one owner (the client or the track). */
 function session_update_hold(string $key, int $ownerId, array $post, int $clientId): void {
     $rows = session_update_posted($post, $clientId);
-    if ($rows['goals'] || $rows['tasks']) $_SESSION[$key] = ['owner' => $ownerId, 'rows' => $rows];
+    if ($rows['goals'] || $rows['tasks'] || isset($rows['hours'])) $_SESSION[$key] = ['owner' => $ownerId, 'rows' => $rows];
 }
 
 /** The rows session_update_hold() kept for this owner (once), or null. */
@@ -469,7 +498,7 @@ function session_update_held(string $key, int $ownerId): ?array {
 /** The rows a form posted with an AI button (it is shown again in the same request), or null when it had none. */
 function session_update_reposted(array $post, int $clientId): ?array {
     $rows = session_update_posted($post, $clientId);
-    return $rows['goals'] || $rows['tasks'] ? $rows : null;
+    return $rows['goals'] || $rows['tasks'] || isset($rows['hours']) ? $rows : null;
 }
 
 /** The generator's drafts as form rows, every one ticked; null when it drafted none. */
@@ -518,6 +547,18 @@ function session_update_checked(array $rows, string $prefix = ''): array {
         }
         $values['tasks'][] = ['title' => mb_substr(trim((string)$t['title']), 0, 190), 'due' => $due];
     }
+    // 4.49.0: the session's hours, when their box is checked: the same limits as the apps' (session_update_hours_input()).
+    $h = $rows['hours'] ?? null;
+    if (is_array($h) && !empty($h['include'])) {
+        $raw = trim((string)$h['hours']);
+        $n = preg_match('/^(?:\d{1,2}(?:\.\d{0,4})?|\.\d{1,4})$/', $raw) ? round((float)$raw, 2) : null;
+        if ($n === null || $n < 0.01 || $n > 24) $errs[$prefix . 'sh_hours'] = 'Hours worked: enter a number more than 0 and no more than 24, such as 1.5, or uncheck Log this session\'s hours.';
+        $d = trim((string)$h['description']);
+        if ($d === '') $errs[$prefix . 'sh_description'] = 'Hours description: describe the activity, for the hours on the invoice.';
+        elseif (strlen($d) > 65535) $errs[$prefix . 'sh_description'] = 'Hours description: it is too long to save. Shorten it.';
+        if (!isset($errs[$prefix . 'sh_hours']) && !isset($errs[$prefix . 'sh_description']))
+            $values['hours'] = ['hours' => $n, 'description' => $d, 'date' => (string)($h['date'] ?? ''), 'track_id' => (int)($h['track_id'] ?? 0)];
+    }
     return [$values, $errs];
 }
 
@@ -530,12 +571,17 @@ function session_update_summary_keys(array $rows, string $prefix, string $idPref
         $labels[$prefix . 'gu_note_' . $k] = 'Goal progress note'; $anchors[$prefix . 'gu_note_' . $k] = $idPrefix . 'gun' . (int)$k;
     }
     foreach (array_keys($rows['tasks'] ?? []) as $k) { $labels[$prefix . 'tk_due_' . $k] = 'Task due date'; $anchors[$prefix . 'tk_due_' . $k] = $idPrefix . 'tkd' . (int)$k; }
+    if (isset($rows['hours'])) {
+        $labels[$prefix . 'sh_include'] = 'Session hours'; $anchors[$prefix . 'sh_include'] = $idPrefix . 'shi';
+        $labels[$prefix . 'sh_hours'] = 'Hours worked'; $anchors[$prefix . 'sh_hours'] = $idPrefix . 'shh';
+        $labels[$prefix . 'sh_description'] = 'Hours description'; $anchors[$prefix . 'sh_description'] = $idPrefix . 'shd';
+    }
     return [$labels, $anchors];
 }
 
 /**
- * The two fieldsets of the note form: "Goal progress from this note" and "Follow-up tasks from
- * this note" (each only when it has rows). Every control's label says which row it belongs to,
+ * The fieldsets of the note form: "Goal progress from this note", "Follow-up tasks from this
+ * note" and, since 4.49.0, "Session hours" (each only when it has rows). Every control's label says which row it belongs to,
  * and the hint is in the legend, so nothing adds a stop. $idPrefix keeps the ids apart on a page
  * with more than one note form; $prefix is the error keys' (session_update_checked()).
  */
@@ -578,6 +624,24 @@ function session_update_fields_html(array $rows, string $idPrefix = '', string $
                 . '</div>';
         }
         $html .= '</fieldset>';
+    }
+    // 4.49.0: the session's hours suggested from a recording made on the website, as the apps
+    // offer them: reviewed here, changed or unchecked, and logged when the note is saved. The
+    // hints are in the labels; hours already on the track that day are said in the checkbox's.
+    $h = $rows['hours'] ?? null;
+    if (is_array($h)) {
+        $day = ($h['date'] ?? '') !== '' ? fmt_date_words((string)$h['date']) : 'the day of the recording';
+        $already = (int)($h['track_id'] ?? 0) > 0 && ($h['date'] ?? '') !== '' ? session_update_added_note((int)$h['track_id'], (string)$h['date']) : null;
+        $html .= '<fieldset id="' . h($idPrefix) . 'sh-fields"><legend class="legend-h">Session hours</legend>'
+            . '<div class="field">'
+            . '<input type="hidden" name="sh_date" value="' . h((string)($h['date'] ?? '')) . '"><input type="hidden" name="sh_track" value="' . (int)($h['track_id'] ?? 0) . '">'
+            . '<label><input type="checkbox" id="' . h($idPrefix) . 'shi" name="sh_include" value="1"' . (!empty($h['include']) ? ' checked' : '') . ' ' . field_aria($prefix . 'sh_include') . '> Log this session\'s hours '
+            . '<span class="hint">Logged on the note\'s training track for ' . h($day) . ' when you save the note.' . ($already !== null ? ' ' . h($already) : '') . '</span></label>' . field_error($prefix . 'sh_include')
+            . '<label for="' . h($idPrefix) . 'shh">Hours worked <span class="hint">From the recording\'s length, to the quarter hour.</span></label>'
+            . '<input type="text" inputmode="decimal" maxlength="7" id="' . h($idPrefix) . 'shh" name="sh_hours" value="' . h((string)$h['hours']) . '" ' . field_aria($prefix . 'sh_hours') . '>' . field_error($prefix . 'sh_hours')
+            . '<label for="' . h($idPrefix) . 'shd">Hours description <span class="hint">For the hours on the invoice.</span></label>'
+            . '<textarea id="' . h($idPrefix) . 'shd" name="sh_description" rows="2" ' . field_aria($prefix . 'sh_description') . '>' . h((string)$h['description']) . '</textarea>' . field_error($prefix . 'sh_description')
+            . '</div></fieldset>';
     }
     return $html;
 }

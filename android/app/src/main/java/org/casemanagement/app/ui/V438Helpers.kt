@@ -58,6 +58,8 @@ fun invoiceStatusChoices(): List<Pair<String, String>> =
     listOf("" to "All invoices", "Draft" to "Draft", "Submitted" to "Submitted", "Paid" to "Paid", "Denied" to "Denied", "Void" to "Void")
 
 const val INVOICE_PAYMENTS_NOTE = "A draft can be marked submitted here. Recording payments and write-offs, and closing denied invoices, are on the website."
+/** 4.49.0: with a server that has the website's Invoices page for the apps, the note points to it (the button under it). */
+const val INVOICE_PAYMENTS_NOTE_PAGES = "A draft can be marked submitted here. Recording payments and write-offs, voiding and memos are on the Invoices page, which opens in the app."
 const val INVOICE_ONE = "Showing one invoice."
 const val INVOICE_NOT_FOUND = "That invoice was not found, or it is not on your caseload."
 

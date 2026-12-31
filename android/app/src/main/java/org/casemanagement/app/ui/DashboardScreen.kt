@@ -10,6 +10,17 @@ import org.casemanagement.app.parseDashboard
 import org.casemanagement.app.parseReferralDeadlines
 import java.util.Locale
 
+/** 4.49.0: the heading of the authorizations section: the window in days when the server says it (the iPhone app's words), and how many when there are any. */
+fun authSoonHeading(days: Int?, total: Int): String =
+    (days?.let { "Expired or expiring within $it days" } ?: "Authorizations ending soon") + if (total > 0) " ($total)" else ""
+
+/** 4.49.0: said under that heading when there are none (the iPhone app's words). */
+fun authSoonNone(days: Int?): String =
+    days?.let { "No authorizations have expired or expire in the next $it days." } ?: "No authorizations have expired or are ending soon."
+
+/** 4.49.0: said under the list when it holds only the soonest (the iPhone app's words); null when all are shown. */
+fun authSoonCut(shown: Int, total: Int): String? = if (total > shown) "Showing the $shown soonest of $total. Compliance lists them all." else null
+
 /** The website's dashboard: counts, authorizations ending soon, the newest referrals and notes. */
 @Composable
 fun DashboardScreen(api: Api, nav: NavHostController) {
@@ -89,13 +100,20 @@ fun DashboardScreen(api: Api, nav: NavHostController) {
                 ListRow(listOf("Assessed on time: ${rd.assessedOnTime}, late: ${rd.assessedLate}."))
             }
 
+            // 4.49.0: the heading says how far ahead it looks, none is said, and a list cut short says so, as the
+            // iPhone app (which shows the section to those with the clients permission).
+            if (d.expiring.isEmpty() && api.can("clients")) {
+                Heading(authSoonHeading(d.authSoonDays, 0))
+                Text(authSoonNone(d.authSoonDays))
+            }
             if (d.expiring.isNotEmpty()) {
-                Heading("Authorizations ending soon (${d.expiringTotal})")
+                Heading(authSoonHeading(d.authSoonDays, d.expiringTotal))
                 d.expiring.forEach { t ->
                     // 4.36.0: each opens the client, as the website's row links them.
                     ListRow(listOf(t.client, t.title, (if (t.expired) "Ended " else "Ends ") + dayText(t.expirationDate)),
                         action = "open the client", onClick = if (t.clientId > 0 && api.can("clients")) ({ nav.navigate("client/${t.clientId}") }) else null)
                 }
+                authSoonCut(d.expiring.size, d.expiringTotal)?.let { Text(it) }
             }
             if (d.recentReferrals.isNotEmpty() && api.can("referrals")) {
                 Heading("Newest referrals")

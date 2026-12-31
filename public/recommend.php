@@ -35,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate'])) {
     else {
         $res = recommend_ai($client, $ctx, (int)$user['id']);
         audit($user['id'], 'ai.draft', 'client', $cid, 'AT recommendations');
-        if ($res['ok']) { $recommendations = $res['text']; flash('Recommendations drafted — review, then create a device request for any you want to pursue.'); }
+        if ($res['ok']) { $recommendations = $res['text']; flash('Recommendations drafted — review, then create a device request for any you want to pursue.' . (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : '')); }
         else flash($res['error'], 'error');
     }
     $context = $postedContext ?? $context;

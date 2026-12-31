@@ -139,7 +139,8 @@ async function main() {
     parts['label[for="ai-draft"]'] = label;
     const ownForm = {elements: {namedItem: name => own[name]}};
     const ownPanel = {dataset: {kind: 'homework', map: '{"instructions":"hw_instructions"}'}, closest: () => ownForm, querySelector: s => parts[s] ?? null, setAttribute() {}};
-    const replies = [{ok: true, text: 'Cut-off draft', truncated: true}, {ok: true, text: 'Whole draft'}];
+    const warning = 'The draft still uses he, his: change it to the client\'s name, "the client" or "the clinician" before you use it.';
+    const replies = [{ok: true, text: 'Cut-off draft', truncated: true}, {ok: true, text: 'Whole draft', warning: null}, {ok: true, text: 'He used his phone.', warning: warning}];
     vm.runInNewContext(fs.readFileSync(__dirname + '/../public/assets/at-ai.js','utf8'), {document: {querySelectorAll: () => [ownPanel], createElement: tag => ({tag, dataset: {}, hidden: false, textContent: ''})},
       Event: class {}, FormData: class {forEach() {}}, fetch: async () => { const body = replies.shift(); return {ok: true, status: 200, json: async () => body}; }});
     await parts['[data-ai-generate]'].events.click();
@@ -151,6 +152,13 @@ async function main() {
     assert.doesNotMatch(parts['[data-ai-status]'].textContent, /incomplete/);
     assert.equal(label.children.length, 1); assert.equal(mark.hidden, true);
     console.log('PASS: A truncated draft is reported as incomplete in the status and its label, and the mark is hidden for a complete draft');
+    // 4.49.0: a draft that still uses he or she says so with its result, once, in the same status.
+    assert.doesNotMatch(parts['[data-ai-status]'].textContent, /still uses/);
+    await parts['[data-ai-generate]'].events.click();
+    assert.ok(parts['[data-ai-status]'].textContent.startsWith('Draft for ') && parts['[data-ai-status]'].textContent.endsWith(' ready. Review it, then apply it if you want to use it. ' + warning));
+    assert.equal(parts['[data-ai-status]'].textContent.split('still uses').length, 2);
+    assert.equal(own.hw_instructions.value, 'Kept text');
+    console.log('PASS: 4.49.0: a draft that still uses he or she says which words to change in the status, after the result');
   }
   finished = true;
 }

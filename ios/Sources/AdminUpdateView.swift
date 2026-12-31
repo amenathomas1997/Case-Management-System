@@ -729,12 +729,19 @@ private extension View {
 private struct AdminUpdateLink: View {
     let title: String
     let section: String
+    /// 4.49.0: Software update was reached through a website page, in a stack that is not
+    /// Administration's own: on the Mac the link opens through the route every stack has.
+    @Environment(\.adminViaPages) private var viaPages
     var body: some View {
         let route = AdminRoute.section(id: section, query: [:], anchor: nil)
         #if os(macOS)
-        OpenButton(value: route) { Text(title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+        if viaPages {
+            OpenButton(value: WebsiteRoute(route: route)) { Text(title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+        } else {
+            OpenButton(value: route) { Text(title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+        }
         #else
-        NavigationLink { AdminRouteScreen(route: route) } label: { Text(title) }
+        NavigationLink { AdminRouteScreen(route: route).environment(\.adminViaPages, viaPages) } label: { Text(title) }
         #endif
     }
 }

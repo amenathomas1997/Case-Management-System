@@ -25,7 +25,8 @@ class V446Test {
         assertEquals(0, SessionUpdateRules.percent("0"))
         assertEquals(100, SessionUpdateRules.percent("100"))
         for (bad in listOf("", "101", "-1", "5.5", "50%", "1000", "ten")) assertNull(bad, SessionUpdateRules.percent(bad))
-        assertEquals(1.5, SessionUpdateRules.hours("1,5")!!, 0.0)
+        // 4.49.0: a comma is never the decimal mark (TypedNumber).
+        assertNull(SessionUpdateRules.hours("1,5")); assertEquals(1.5, SessionUpdateRules.hours("1.5")!!, 0.0)
         assertEquals(0.25, SessionUpdateRules.hours(".25")!!, 0.0)
         assertEquals(24.0, SessionUpdateRules.hours("24")!!, 0.0)
         for (bad in listOf("", "0", "24.01", "-1", "1h", "1.2.3", ".")) assertNull(bad, SessionUpdateRules.hours(bad))

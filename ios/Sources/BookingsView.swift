@@ -372,7 +372,10 @@ struct BookingEditSheet: View {
     private func submit() async {
         if typed.refuses(&error) { return }
         guard let cid = selectedClient else { showFormError("Client: choose who the booking is for.", in: &error); return }
-        guard let costText = bookingCostText(cost) else { showFormError(bookingCostHint, in: &error); return }
+        // 4.49.0: a comma that is not a thousands separator, in the one sentence for it (TypedNumber).
+        guard let costText = bookingCostText(cost) else {
+            showFormError(TypedNumber.commaProblem(moneyInput(cost), field: "Estimated cost") ?? bookingCostHint, in: &error); return
+        }
         busy = true; error = nil
         // Written in the server's timezone (America/Chicago) so the booking time isn't
         // skewed when the device is in another zone (read side renders in Central).

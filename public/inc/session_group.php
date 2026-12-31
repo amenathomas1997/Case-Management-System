@@ -10,13 +10,15 @@ function schedule_hours(array $sess): float {
     return round((strtotime($sess['end_at']) - strtotime($sess['start_at'])) / 3600 * 4) / 4;
 }
 
-/** Unbilled hours already logged on the session's track for the session's day that no
+/** Hours already logged on the session's track for the session's day that no
  *  session is linked to. Voice, the app and the track page log hours without closing
- *  the session, so these may be this session's hours: completing it would log them twice. */
+ *  the session, so these may be this session's hours: completing it would log them twice.
+ *  4.49.0: hours already on an invoice count too (they were left out, so once the day's
+ *  hours were invoiced a session completed late logged them a second time, unasked). */
 function schedule_logged_candidates(array $sess): array {
     if (empty($sess['track_id'])) return [];
     $q = db()->prepare('SELECT w.id, w.hours, w.description FROM work_logs w
-        WHERE w.track_id = ? AND w.work_date = ? AND w.is_billed = 0
+        WHERE w.track_id = ? AND w.work_date = ?
           AND NOT EXISTS (SELECT 1 FROM scheduled_sessions s2 WHERE s2.work_log_id = w.id) ORDER BY w.id LIMIT 5');
     $q->execute([(int)$sess['track_id'], date('Y-m-d', strtotime($sess['start_at']))]);
     return $q->fetchAll();

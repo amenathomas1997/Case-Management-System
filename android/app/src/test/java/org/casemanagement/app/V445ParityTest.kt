@@ -142,8 +142,10 @@ class V445ParityTest {
         assertEquals("1.5", typed["hours"]); assertEquals("", typed["goal_id"]); assertTrue(hoursDraftUsable(typed))
         assertEquals("2026-10-03", restoredHoursDate("2026-10-03", "2026-12-08")); assertNull(restoredHoursDate("2026-12-09", "2026-12-08"))
         assertNull(restoredHoursDate("1999-12-31", "2026-12-08")); assertNull(restoredHoursDate("2026-02-30", "2026-12-08")); assertNull(restoredHoursDate(null))
-        assertEquals(Triple(1.5, 0.0, emptyMap<String, String>()), correctLogCheck("1,5", ""))
-        assertEquals(setOf("hours", "miles"), correctLogCheck("25", "1,000").third.keys)
+        assertEquals(Triple(1.5, 0.0, emptyMap<String, String>()), correctLogCheck("1.5", ""))
+        // 4.49.0: a comma only groups thousands: "1,000" miles is 1000, and "1,5" hours is refused in the one sentence.
+        assertEquals(Triple(null, 1000.0, mapOf("hours" to "Hours: enter 0 to 24 hours in digits, like 1.5 or 2.75. Use a period for the decimal point.")), correctLogCheck("25", "1,000"))
+        assertEquals(mapOf("hours" to "Hours: Use a period for decimals, for example 12.50.", "miles" to "Miles: Use a period for decimals, for example 12.50."), correctLogCheck("1,5", "12,5").third)
     }
 
     /* ---------- tracks ---------- */
@@ -156,7 +158,10 @@ class V445ParityTest {
         assertTrue(goalStatusOpensProgress("Achieved", "In Progress")); assertFalse(goalStatusOpensProgress("Not Started", "In Progress"))
         assertEquals("{\"id\":7,\"status\":\"Achieved\"}", goalStatusBody(7, "Achieved").toString()); assertEquals("Goal marked achieved.", goalStatusSaved("Achieved"))
         assertTrue(shortGoal(1, 1, "x".repeat(80)).endsWith("…"))
-        val (ok, bad) = trackNumbers("40", "$1,250.00", "4500,5", "0.655")
+        assertEquals(mapOf("authorized_hours" to "Authorized hours: Use a period for decimals, for example 12.50.", "hourly_rate" to "Hourly billing rate: Use a period for decimals, for example 12.50.", "authorized_amount" to "Authorized dollar amount: Use a period for decimals, for example 12.50.", "mileage_rate" to "Mileage rate: Use a period for decimals, for example 12.50."),
+            trackNumbers("12,5", "85,5", "4500,5", "0,65").second)
+        assertEquals("1000", trackNumbers("1,000", "", "", "").first["authorized_hours"])
+        val (ok, bad) = trackNumbers("40", "$1,250.00", "4500.5", "0.655")
         assertTrue(bad.isEmpty()); assertEquals("1250.00", ok["hourly_rate"]); assertEquals("4500.5", ok["authorized_amount"]); assertEquals("0.655", ok["mileage_rate"])
         assertEquals(setOf("authorized_hours", "hourly_rate", "authorized_amount", "mileage_rate"), trackNumbers("forty", "-5", "1e3", "0.6555").second.keys)
         assertEquals("", numberText(" ", 5, 2)); assertNull(numberText("1,2,3", 5, 2))

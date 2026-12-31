@@ -71,6 +71,8 @@ fun MoreScreen(api: Api, nav: NavHostController) {
         if (api.can("billing")) ListRow(listOf("Invoices"), onClick = { nav.navigate("invoices") })
         if (api.can("billing")) ListRow(listOf("Grants and contracts"), onClick = { nav.navigate("contracts") })
         if (api.can("analytics")) ListRow(listOf("Staff utilization"), onClick = { nav.navigate("utilization") })
+        // 4.49.0: the website's other pages, in the app (for everyone: the server lists what this person may open). The hint is part of the row's one label.
+        if (pagesOffered(api)) ListRow(listOf(org.casemanagement.app.PageRules.MENU_TITLE, org.casemanagement.app.PageRules.MENU_HINT), onClick = { nav.navigate("pages") })
 
         Heading("Account and administration")
         if (org.casemanagement.app.AdminRules.entryShown(api.permsLoaded, api.perms)) ListRow(listOfNotNull("Administration", "Settings, users, offices, wording, connections and software update",
@@ -149,6 +151,7 @@ fun AccountScreen(api: Api, nav: NavHostController) {
     val ready = api.preparedSignatures.size
     if (confirm) Confirm("Sign out?", listOfNotNull(
         api.unsentSignaturesWarning,
+        recordingsSignOutWarning(api),
         if (ready > 0) "$ready ${if (ready == 1) "document" else "documents"} ready to sign on this phone will be removed from it." else null,
         "You will need your password and a code to sign in again.").joinToString(" "), "Sign out", { api.signOut() }, { confirm = false })
 }
@@ -299,6 +302,8 @@ private fun AccountSecurity(api: Api, a: JSONObject, reload: () -> Unit) {
             try { notice = block(); password = ""; code = ""; reload() } catch (e: org.casemanagement.app.ApiException) { error = fieldError(e) } finally { busy = false }
         }
     }
+    // 4.49.0: what signing out does to this phone's recordings, for the password change and Sign out everywhere.
+    val recordingsGo = recordingsSignOutWarning(api)
     Heading("Security")
     NoticeText(notice)
     ErrorText(error)
@@ -307,7 +312,8 @@ private fun AccountSecurity(api: Api, a: JSONObject, reload: () -> Unit) {
     when (open) {
         "password" -> {
             // Changing the password signs this phone out: said first when signatures are waiting to send.
-            api.unsentSignaturesWarning?.let { NoticeText(it) }
+            // 4.49.0: and when session recordings are on this phone (signing out deletes them), in the same notice.
+            listOfNotNull(api.unsentSignaturesWarning, recordingsGo?.let { "$PASSWORD_SIGNS_OUT $it" }).joinToString(" ").ifEmpty { null }?.let { NoticeText(it) }
             Field("Current password", current, { current = it }, password = true, required = true, autofill = Fill.Password, error = pwErrors["current"])
             Field("New password", new1, { new1 = it }, hint = "at least 10 characters", password = true, required = true, autofill = Fill.NewPassword, error = pwErrors["new"])
             Field("New password again", new2, { new2 = it }, password = true, required = true, autofill = Fill.NewPassword, error = pwErrors["again"])
@@ -399,7 +405,26 @@ private fun AccountSecurity(api: Api, a: JSONObject, reload: () -> Unit) {
     if (confirmReplace) Confirm("Replace the calendar address?", "The old address stops working everywhere it was added. Subscribe your calendar to the new one.", "Replace the address", {
         act { val r = api.call("cal_feed_regen", body = JSONObject().put("password", password)); calAddress = r.str("address"); r.optString("message").ifEmpty { "New calendar address made. The old one no longer works." } }
     }, { confirmReplace = false })
-    if (confirmEverywhere) Confirm("Sign out of the app on every device?", listOfNotNull(api.unsentSignaturesWarning, "Every phone signed in to the app, this one too, has to sign in again. Website sessions are not affected.").joinToString(" "), "Sign out everywhere", {
+    if (confirmEverywhere) Confirm("Sign out of the app on every device?", listOfNotNull(api.unsentSignaturesWarning, "Every phone signed in to the app, this one too, has to sign in again. Website sessions are not affected.", recordingsGo).joinToString(" "), "Sign out everywhere", {
         act { val r = api.call("logout_all", body = JSONObject().put("password", password)); api.signOut(); api.sessionNotice = r.optString("message"); "" }
     }, { confirmEverywhere = false })
+}
+
+/** 4.49.0: said before [RecordingRules.signOutWarning] where a password change is what signs this phone out. */
+const val PASSWORD_SIGNS_OUT = "Changing your password signs you out on this phone."
+
+/**
+ * 4.49.0: what signing out does to this phone's session recordings, for its confirmations (counted off the main
+ * thread; a recording still running counts, with no note).
+ */
+@Composable
+fun recordingsSignOutWarning(api: Api): String? {
+    val counts by androidx.compose.runtime.produceState(0 to 0, api.userId) {
+        val owner = api.userId; val server = api.base
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val all = api.recordings.all(owner, server)
+            all.size to all.count { !it.noteSaved }
+        }
+    }
+    return org.casemanagement.app.RecordingRules.signOutWarning(counts.first, counts.second)
 }

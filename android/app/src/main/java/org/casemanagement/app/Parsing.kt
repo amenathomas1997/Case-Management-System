@@ -2,6 +2,29 @@ package org.casemanagement.app
 
 import org.json.JSONObject
 
+/**
+ * 4.49.0: one rule for a comma in the hours, miles and money typed in the apps (they read them differently: "1,000"
+ * miles was 1 here and refused on the iPhone, and "12,50" dollars saved there and was refused here). A comma is a
+ * thousands separator only, between groups of exactly three digits ("1,000", "1,000.50"); a period is the decimal
+ * mark. Any other comma ("12,50", "1,00", "1,2,3") is refused with [COMMA_SENTENCE] on its field (TypedNumber in
+ * the iPhone app, word for word).
+ */
+object TypedNumber {
+    /** What the field's error says when a comma is not a thousands separator. */
+    const val COMMA_SENTENCE = "Use a period for decimals, for example 12.50."
+    private val GROUPED = Regex("^[0-9]{1,3}(,[0-9]{3})+(\\.[0-9]*)?$")
+
+    /** The typed text without its thousands separators ("1,000.50" is "1000.50"; text with no comma is only trimmed), or null when a comma is anything else. */
+    fun plain(raw: String): String? {
+        val text = raw.trim()
+        if (!text.contains(',')) return text
+        return if (GROUPED.matches(text)) text.replace(",", "") else null
+    }
+
+    /** The field's error for a comma that is not a thousands separator ("Hours: Use a period for decimals, for example 12.50."), or null. */
+    fun commaProblem(raw: String, field: String): String? = if (plain(raw) == null) "$field: $COMMA_SENTENCE" else null
+}
+
 /*
  * The server's replies read into plain values (4.26.0): each screen shows what these return, and
  * the unit tests run the same functions over real replies captured from the server
@@ -119,6 +142,8 @@ data class NoteItem(
     val updatedAt: String? = null,
     /** 4.45.0: the website's one line about the session recording the note was drafted from (recording.summary). */
     val recordingSummary: String? = null,
+    /** 4.49.0: how many earlier versions of the note are kept ("Earlier versions (N)"). */
+    val versions: Int = 0,
 )
 
 data class ReleaseItem(val id: Int, val recipientName: String, val recipientType: String?, val status: String, val expiresOn: String?, val infoScope: String?)
@@ -151,6 +176,7 @@ fun parseNote(n: JSONObject) = NoteItem(
     n.optJSONArray("sections").let { a -> if (a == null) emptyList() else List(a.length()) { a.optString(it) } },
     n.str("editor"), n.str("track_title"), n.str("updated_at"),
     n.optJSONObject("recording")?.str("summary"),
+    versions = n.optInt("versions").coerceAtLeast(0),
 )
 
 /** 4.34.0: an addendum's subject, "Addendum: Phone call", never "Addendum: Addendum: Phone call". */
@@ -271,10 +297,12 @@ fun parseGoalProgress(r: JSONObject): List<GoalProgressEntry> = r.optJSONArray("
     GoalProgressEntry(h.optString("progress_pct").toDoubleOrNull()?.toInt() ?: 0, h.text("status"), h.str("note"), h.str("created_at"), h.str("by_name"))
 }
 
-data class WorkLog(val id: Int, val workDate: String?, val hours: Double, val mileage: Double, val description: String, val isBilled: Boolean, val author: String?)
+data class WorkLog(val id: Int, val workDate: String?, val hours: Double, val mileage: Double, val description: String, val isBilled: Boolean, val author: String?,
+    /** 4.49.0: the entry was signed with a drawn signature ("View signature"), and the name typed with it. */
+    val hasSignature: Boolean = false, val signedName: String? = null)
 
 fun parseWorkLogs(r: JSONObject): List<WorkLog> = r.optJSONArray("logs").objects().mapNotNull { l ->
-    l.optInt("id").takeIf { it > 0 }?.let { WorkLog(it, l.str("work_date"), l.num("hours"), l.num("mileage"), l.text("description"), l.optBoolean("is_billed"), l.str("author")) }
+    l.optInt("id").takeIf { it > 0 }?.let { WorkLog(it, l.str("work_date"), l.num("hours"), l.num("mileage"), l.text("description"), l.optBoolean("is_billed"), l.str("author"), l.optBoolean("has_signature"), l.str("signed_name")) }
 }
 
 /** A track's case note (track_notes), with whether this account may still edit it. */
@@ -485,6 +513,8 @@ data class Dashboard(
     // 4.36.0 (null or empty from an older server): Today, My tasks, Your week and the banners' counts.
     val today: List<TodayItem>? = null, val todayHeading: String? = null, val tasks: DashTasks? = null, val weekText: String? = null,
     val agreementsNeeded: Int? = null, val trainingNeeded: Int? = null, val credentialsDue: List<Pair<String, String>>? = null,
+    // 4.49.0: how many days ahead "ending soon" looks (the organisation's setting); null from an older server.
+    val authSoonDays: Int? = null,
 )
 
 data class TodaySession(val id: Int, val text: String)
@@ -511,6 +541,7 @@ fun parseDashboard(r: JSONObject): Dashboard {
         today, r.str("today_heading"), tasks, r.str("week_text"),
         r.intOrNull("agreements_needed"), r.intOrNull("training_needed"),
         r.optJSONArray("credentials_due")?.objects()?.map { it.text("name") to it.text("words") },
+        r.intOrNull("auth_soon_days")?.takeIf { it > 0 },
     )
 }
 

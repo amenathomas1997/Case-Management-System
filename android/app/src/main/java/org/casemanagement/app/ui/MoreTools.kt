@@ -12,6 +12,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.navigation.NavHostController
@@ -204,6 +206,20 @@ fun PortalRequestsScreen(api: Api, nav: NavHostController) {
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // 4.49.0: a records copy published from a row, and several open requests closed at once.
+    val casework = caseworkOffered(api) && api.can("clients")
+    var publishing by remember { mutableIntStateOf(0) }
+    var closingSeveral by rememberSaveable { mutableStateOf(false) }
+    fun publish(q: JSONObject) {
+        if (publishing != 0) return
+        publishing = q.optInt("id"); error = null; notice = null
+        scope.launch {
+            try {
+                notice = api.call("portal_request_publish", body = JSONObject().put("id", q.optInt("id"))).str("message") ?: "A copy was published to the portal."
+                state.reload()
+            } catch (e: ApiException) { error = e.message } finally { publishing = 0 }
+        }
+    }
     fun set(r: JSONObject, to: String, outcome: String?) {
         error = null
         scope.launch {
@@ -223,9 +239,20 @@ fun PortalRequestsScreen(api: Api, nav: NavHostController) {
             val list = r.optJSONArray("requests").objects()
             Heading("Requests (${list.size})" + if (r.optInt("new_count") > 0) ", ${r.optInt("new_count")} new" else "")
             if (list.isEmpty()) Text("No requests.")
+            // 4.49.0: with more than one request that can be closed with the others.
+            if (casework && org.casemanagement.app.Casework.bulkClosable(list).size > 1)
+                ListRow(listOf(org.casemanagement.app.CaseworkWords.CLOSE_SEVERAL), action = "open it", onClick = { notice = null; error = null; closingSeveral = true })
             // 4.35.0: the linked session, the due date and the times offered, as on the iPhone.
-            list.forEach { q -> ListRow(requestRowLines(q), action = "change its status", onClick = { chosen = q }) }
+            list.forEach { q ->
+                ListRow(requestRowLines(q), action = "change its status", onClick = { chosen = q })
+                // 4.49.0: a copy of the records, into the client's portal; nothing is asked first, as on the website.
+                if (casework && q.optBoolean("can_publish")) SecondaryButton(
+                    if (publishing == q.optInt("id")) BUSY_WAIT else org.casemanagement.app.CaseworkWords.publishCopy(q.optString("client_name"), q.optString("type_label"))) { publish(q) }
+            }
         }
+    }
+    if (closingSeveral) state.data?.optJSONArray("requests").objects().let { list ->
+        CloseRequestsDialog(api, list, reload = { state.reload() }, onDone = { m -> closingSeveral = false; error = null; notice = m; state.reload() }, onCancel = { closingSeveral = false })
     }
     chosen?.let { q ->
         val needsOutcome = q.optString("type") in setOf("records", "correction")
@@ -331,16 +358,58 @@ fun UtilizationScreen(api: Api) {
 @Composable
 fun DocReviewScreen(api: Api, nav: NavHostController) {
     val state = rememberLoaded(api.userId) { api.call("doc_review").optJSONArray("items").objects() }
+    // 4.49.0: "Record why this note is acceptable": the note being reviewed (kept across rotation), what the server
+    // said, and the place in the list that takes focus once the reviewed note has left it.
+    val casework = caseworkOffered(api) && api.can("clients")
+    var reviewFor by rememberSaveable { mutableIntStateOf(0) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var errorKey by remember { mutableIntStateOf(0) }
+    var moveTo by remember { mutableIntStateOf(-1) }
+    var moves by remember { mutableIntStateOf(0) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(moves) {
+        if (moves == 0 || moveTo < 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(300)
+        try { focus.requestFocus(); ScreenFocus.claim() } catch (e: IllegalStateException) { /* not placed yet */ }
+    }
     Show(state, "the documentation review") { list ->
         Page {
+            NoticeText(notice)
+            ErrorText(error, focusKey = errorKey)
             Heading("Notes to look at (${list.size})")
-            if (list.isEmpty()) Text("Nothing to review.")
-            list.forEach { i -> ListRow(listOf(i.optString("client_name") + ": " + (i.str("subject") ?: "Case note"), i.optString("flagged_for"), whenText(i.str("created_at"))), action = "open the client at this note", onClick = {
-                // 4.45.0: the client's record opens at the flagged note (the record takes it from NoteFocus).
-                if (i.optInt("note_id") > 0) NoteFocus.open(i.optInt("client_id"), i.optInt("note_id"))
-                nav.navigate("client/${i.optInt("client_id")}")
-            }) }
+            val target = if (moveTo < 0) -1 else minOf(moveTo, list.lastIndex)
+            if (list.isEmpty()) Text("Nothing to review.", modifier = if (moveTo >= 0) Modifier.focusRequester(focus).focusRing().focusable() else Modifier)
+            list.forEachIndexed { at, i ->
+                ListRow(listOf(i.optString("client_name") + ": " + (i.str("subject") ?: "Case note"), i.optString("flagged_for"), whenText(i.str("created_at"))), action = "open the client at this note",
+                    modifier = if (at == target) Modifier.focusRequester(focus) else Modifier, onClick = {
+                    // 4.45.0: the client's record opens at the flagged note (the record takes it from NoteFocus).
+                    if (i.optInt("note_id") > 0) NoteFocus.open(i.optInt("client_id"), i.optInt("note_id"))
+                    nav.navigate("client/${i.optInt("client_id")}")
+                })
+                // 4.49.0: a flag that is acceptable is recorded as reviewed, with why.
+                if (casework && i.optInt("note_id") > 0) SecondaryButton(org.casemanagement.app.CaseworkWords.recordWhy(i.optString("client_name"), i.str("subject") ?: "Case note")) {
+                    notice = null; error = null; reviewFor = i.optInt("note_id")
+                }
+            }
             if (list.isNotEmpty()) Text("Opening a note goes to the client's record, at that note.")
+        }
+        val at = list.indexOfFirst { reviewFor != 0 && it.optInt("note_id") == reviewFor }
+        if (at >= 0) key(dialogKey("doc-review", reviewFor)) {
+            ReviewAckDialog(api, list[at],
+                onDone = { message, fresh ->
+                    // The reviewed note leaves the list: focus goes to the note that took its place (or to the empty text).
+                    reviewFor = 0; error = null; notice = message
+                    if (fresh != null) state.data = fresh else state.reload()
+                    moveTo = at; moves++
+                },
+                onStale = { message, fresh ->
+                    // The note was edited meanwhile: the list as it is now. Still listed: the dialog stays, with what was
+                    // typed and the note's new fingerprint. No longer listed: it closes and the sentence is said here.
+                    state.data = fresh
+                    if (fresh.none { it.optInt("note_id") == reviewFor }) { reviewFor = 0; notice = null; error = message; errorKey++ }
+                },
+                onCancel = { reviewFor = 0 })
         }
     }
 }

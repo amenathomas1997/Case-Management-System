@@ -37,7 +37,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_incident'])) {
         if (!$cOwner) $incErrs['client_id'] = 'That client record no longer exists (it may have been merged into another record or removed). Choose the client again, or choose None.';
         elseif ($scoped && (int)$cOwner['assigned_to'] !== (int)$user['id']) $incErrs['client_id'] = 'That client is no longer on your caseload. Choose a client on your caseload, or choose None.';
     }
-    $date = valid_date($in('incident_date'), 2000, (int)date('Y'));
+    // 4.49.0: next year passes the date check, so a date after today gets the "in the future" message below (on December 31 it got the format message).
+    $date = valid_date($in('incident_date'), 2000, (int)date('Y') + 1);
     if ($in('incident_date') === '') $incErrs['incident_date'] = 'Enter the date of the incident.';
     elseif ($date === null) $incErrs['incident_date'] = 'Enter the incident date as a valid date (YYYY-MM-DD) from the year 2000 onwards.';
     // An incident has already happened: a future date is a mistyped one.

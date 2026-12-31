@@ -42,6 +42,13 @@ struct GenHours: Decodable, Hashable {
     let description: String
 }
 
+/// 4.48.3: session_hours_suggest's reply: the recording's hours for a track chosen after the draft,
+/// or why none (hours already logged that day).
+struct SessionHoursSuggestion: Decodable {
+    let hours: GenHours?
+    let hoursNote: String?
+}
+
 /// The hours as the note form holds them: typed text, so a half-typed number is never lost.
 struct SessionHoursDraft: Hashable {
     var include = true
@@ -50,8 +57,99 @@ struct SessionHoursDraft: Hashable {
     let date: String
 }
 
+/// 4.49.0: the three drafts as they are kept with a new note's own draft on this device (the
+/// same DraftStore file, so the same 14 days and the same protection): the reviewed goal progress,
+/// the follow-up tasks and the suggested hours came back empty when the app closed, and nothing
+/// said so. `trackId` is the note's track (the hours are logged on it); `recordingId` the
+/// recording the hours belong to (they are put back only with that recording).
+struct KeptSessionUpdates: Codable, Equatable {
+    struct Goal: Codable, Equatable {
+        let goalId: Int
+        let goal: String
+        let track: String
+        let currentStatus: String
+        let currentPct: Int
+        let status: String
+        let progressPct: Int
+        let note: String
+        let include: Bool
+        let pctText: String
+    }
+    struct FollowUp: Codable, Equatable {
+        let title: String
+        let due: String
+        let include: Bool
+    }
+    struct Hours: Codable, Equatable {
+        let include: Bool
+        let hoursText: String
+        let description: String
+        let date: String
+    }
+    var goals: [Goal] = []
+    var tasks: [FollowUp] = []
+    var hours: Hours?
+    var hoursNote: String?
+    var trackId = 0
+    var hoursTrackAsked = 0
+    var draftedRecording = false
+    var recordingId: String?
+
+    var goalUpdates: [GenGoalUpdate] {
+        goals.map { GenGoalUpdate(goalId: $0.goalId, goal: $0.goal, track: $0.track, currentStatus: $0.currentStatus, currentPct: $0.currentPct,
+                                  status: $0.status, progressPct: $0.progressPct, note: $0.note, include: $0.include, pctText: $0.pctText) }
+    }
+    var genTasks: [GenTask] { tasks.map { GenTask(title: $0.title, due: $0.due, include: $0.include) } }
+    var hoursDraft: SessionHoursDraft? {
+        hours.map { SessionHoursDraft(include: $0.include, hoursText: $0.hoursText, description: $0.description, date: $0.date) }
+    }
+}
+
 /// The rules of the three drafts, kept apart from the form so they can be checked on their own.
 enum SessionUpdateRules {
+    /// 4.49.0: the note draft's field that holds the three drafts (KeptSessionUpdates, as JSON).
+    static let draftField = "session_updates"
+
+    /// 4.49.0: the three drafts as the note's draft keeps them: one JSON text, or "" when there
+    /// is nothing to keep (the field is then left out of the draft).
+    static func kept(goals: [GenGoalUpdate], tasks: [GenTask], hours: SessionHoursDraft?, hoursNote: String?,
+                     trackId: Int, hoursTrackAsked: Int, draftedRecording: Bool, recordingId: String?) -> String {
+        let note = hoursNote?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !goals.isEmpty || !tasks.isEmpty || hours != nil || !note.isEmpty else { return "" }
+        let keep = KeptSessionUpdates(
+            goals: goals.map { .init(goalId: $0.goalId, goal: $0.goal, track: $0.track, currentStatus: $0.currentStatus, currentPct: $0.currentPct,
+                                     status: $0.status, progressPct: $0.progressPct, note: $0.note, include: $0.include, pctText: $0.pctText) },
+            tasks: tasks.map { .init(title: $0.title, due: $0.due, include: $0.include) },
+            hours: hours.map { .init(include: $0.include, hoursText: $0.hoursText, description: $0.description, date: $0.date) },
+            hoursNote: note.isEmpty ? nil : note, trackId: trackId, hoursTrackAsked: hoursTrackAsked,
+            draftedRecording: draftedRecording, recordingId: recordingId)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(keep) else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    /// 4.49.0: the three drafts read back from the note's draft, or nil (none kept, or unreadable).
+    static func restored(_ text: String?) -> KeptSessionUpdates? {
+        guard let text, !text.isEmpty, let data = text.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(KeptSessionUpdates.self, from: data)
+    }
+
+    /// 4.49.0: what is added to "Your unsaved note for this client was restored." when the drafts
+    /// came back with it ("" when none did): " Also restored: goal progress, follow-up tasks and
+    /// suggested hours.", naming only those that came back.
+    static func restoredWords(goals: Int, tasks: Int, hours: Bool) -> String {
+        var parts: [String] = []
+        if goals > 0 { parts.append("goal progress") }
+        if tasks > 0 { parts.append("follow-up tasks") }
+        if hours { parts.append("suggested hours") }
+        guard let last = parts.last else { return "" }
+        let list = parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+        return " Also restored: \(list)."
+    }
+
+    /// 4.48.3: the hours for a track chosen after the draft could not be asked for.
+    static let hoursNotSuggested = "The session's hours could not be suggested for this track. Log them on the track after saving."
     /// A typed percent: a whole number from 0 to 100, or nil.
     static func percent(_ text: String) -> Int? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -59,9 +157,10 @@ enum SessionUpdateRules {
         return n
     }
 
-    /// Typed hours: more than 0 and at most 24, to two decimals ("1,5" is read as 1.5), or nil.
+    /// Typed hours: more than 0 and at most 24, to two decimals, or nil. 4.49.0: a period is the
+    /// decimal mark and a comma only a thousands separator (TypedNumber), so "1,5" is refused.
     static func hours(_ text: String) -> Double? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        guard let t = TypedNumber.plain(text) else { return nil }
         guard !t.isEmpty, t.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }), let h = Double(t) else { return nil }
         let rounded = (h * 100).rounded() / 100
         return rounded >= 0.01 && rounded <= 24 ? rounded : nil
@@ -94,6 +193,8 @@ enum SessionUpdateRules {
             return (field, "\(field): enter a whole number from 0 to 100, or switch this goal off.")
         }
         if let h = hours, h.include {
+            // 4.49.0: a comma that is not a thousands separator, in the one sentence for it.
+            if let comma = TypedNumber.commaProblem(h.hoursText, field: "Hours worked") { return ("Hours worked", comma) }
             if SessionUpdateRules.hours(h.hoursText) == nil {
                 return ("Hours worked", "Hours worked: enter a number more than 0 and no more than 24, such as 1.5, or switch the hours off.")
             }
@@ -161,7 +262,8 @@ enum SessionUpdateRules {
         if goals > 0 { s += " Progress drafted for \(goals) goal\(goals == 1 ? "" : "s")." }
         if tasks > 0 { s += " \(tasks) follow-up task\(tasks == 1 ? "" : "s") drafted." }
         if let hours { s += " \(hoursText(hours)) hour\(hours == 1 ? "" : "s") suggested." }
-        else if let note = hoursNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { s += " " + note }
+        // 4.49.0: a note can come with suggested hours (hours are already logged that day), and is said with them.
+        if let note = hoursNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { s += " " + note }
         return s
     }
 
@@ -228,6 +330,10 @@ struct SessionUpdateSections: View {
                         Text(hoursNote).font(.callout)
                     }
                     if hours != nil { hoursRows }
+                    // 4.49.0: a note that comes with suggested hours is shown under them.
+                    if let hoursNote, !hoursNote.isEmpty, hours != nil {
+                        Text(hoursNote).font(.callout)
+                    }
                 } header: { Text("Session hours").macSectionHeading().accessibilityAddTraits(.isHeader) }
             }
         }

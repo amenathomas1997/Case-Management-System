@@ -157,7 +157,8 @@ function equipment_input(array $in, array $unreadable = []): array {
     // A purchase date that cannot be read, has a mistyped year or is in the future is refused on
     // its field (it sets the current value), not dropped.
     $purchaseRaw = $str('purchase_date');
-    $purchase = valid_date($purchaseRaw, 1970, (int)date('Y'));
+    // 4.48.3: next year's number is read here, so that date is told it is in the future (below).
+    $purchase = valid_date($purchaseRaw, 1970, (int)date('Y') + 1);
     if (in_array('purchase_date', $unreadable, true) || ($purchaseRaw !== '' && $purchase === null)) $errors['purchase_date'] = 'Purchase date: enter the full date (month, day and year) with a year from 1970 to ' . date('Y') . ', or leave it blank.';
     elseif ($purchase !== null && $purchase > date('Y-m-d')) $errors['purchase_date'] = 'Purchase date cannot be in the future.';
     $iv = $ivRaw !== '' ? (int)$ivRaw : null;

@@ -273,6 +273,12 @@ struct DashboardView: View {
                             .background(.tileFill, in: RoundedRectangle(cornerRadius: 10))
                         }.buttonStyle(.plain)
                     }
+                    // 4.49.0: the rest of the website's pages (invoice bookkeeping, period reports,
+                    // libraries, downloads), for everyone, on a server that has them. The list
+                    // shows only the pages this account may open.
+                    if api.serverAtLeast(4, 49) {
+                        MoreToolLink(title: PageRules.menuTitle, subtitle: PageRules.menuHint, systemImage: "doc.richtext") { WebsitePagesView() }.onMac("websitePages")
+                    }
                     // 4.45.0: everything the website's administration pages change, for an account
                     // that `me` has said holds the Administration permission (never shown before then).
                     if api.showsAdministration {
@@ -976,11 +982,15 @@ private struct BriefResponse: Decodable {
     let items: [BriefItem]
     /// 4.45.0: how many records were left out of the briefing to fit (0 from an older server).
     let omitted: Int
-    private enum CodingKeys: String, CodingKey { case items, omitted }
+    /// 4.49.0: the server's sentence when the briefing still says he or she after one more try.
+    let warning: String?
+    private enum CodingKeys: String, CodingKey { case items, omitted, warning }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         items = try c.decode([BriefItem].self, forKey: .items)
         omitted = (try? c.decode(Int.self, forKey: .omitted)) ?? 0
+        warning = ((try? c.decodeIfPresent(String.self, forKey: .warning)) ?? nil)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 /// "3 older or lower-priority records were left out to fit, so the evidence is incomplete."
@@ -996,6 +1006,8 @@ struct WorkflowBriefingView: View {
     @State private var items: [BriefItem] = []
     /// 4.45.0: records left out of the briefing, said with "Briefing ready" and shown above it.
     @State private var omitted = 0
+    /// 4.49.0: the server's warning about the briefing's wording.
+    @State private var briefWarning: String?
     @State private var webPage: WebPage?
     /// What the last copy said, shown under its button (4.45.0, IP12).
     @State private var copied: (what: String, message: String)?
@@ -1013,6 +1025,10 @@ struct WorkflowBriefingView: View {
                 .font(.callout)
             if !items.isEmpty, let left = briefingOmittedText(omitted) {
                 Label(left, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
+            }
+            // 4.49.0: the server's warning about the briefing's wording (said once with "Briefing ready").
+            if !items.isEmpty, let briefWarning {
+                Label(briefWarning, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
             }
             ForEach(items.enumerated().map { (id: "brief-\($0.offset)", index: $0.offset, item: $0.element) }, id: \.id) { entry in
                 let index = entry.index
@@ -1039,19 +1055,20 @@ struct WorkflowBriefingView: View {
         }
         .macScrollingForm()
         .navigationTitle("AI case briefing")
-        .onValueChange(of: selected) { _ in items = []; omitted = 0 }
+        .onValueChange(of: selected) { _ in items = []; omitted = 0; briefWarning = nil }
         .sheet(item: $webPage) { page in
             InAppWebView(url: page.url) { webPage = nil }.ignoresSafeArea()
         }
     }
     private func generate() async {
         guard !busy, let selected else { return }
-        busy = true; error = nil; items = []; omitted = 0
+        busy = true; error = nil; items = []; omitted = 0; briefWarning = nil
         defer { busy = false }
         do {
             let r: BriefResponse = try await api.call("workflow_briefing", body: ["client_id": selected, "adapt": adapt])
-            items = r.items; omitted = r.omitted
-            announce("Briefing ready. Verify its claims against the linked records." + (briefingOmittedText(r.omitted).map { " " + $0 } ?? ""))
+            items = r.items; omitted = r.omitted; briefWarning = r.warning
+            announce("Briefing ready. Verify its claims against the linked records." + (briefingOmittedText(r.omitted).map { " " + $0 } ?? "")
+                     + CaseworkNotes.added(r.warning))
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }
     /// The copy stays on this phone (not Handoff) and is cleared from the clipboard after

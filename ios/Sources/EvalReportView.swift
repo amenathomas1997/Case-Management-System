@@ -122,8 +122,17 @@ struct EvalReportView: View {
                         Button(sharing ? "Preparing…" : "Share accessible HTML") { Task { await shareHTML() } }
                             .disabled(sharing)
                     }
+                    // 4.49.0: the website's evaluation report page (its download and its email), in the app.
+                    if api.offersPage("reports") {
+                        Section {
+                            WebsitePageLink(title: "Download or email the evaluation report", systemImage: "arrow.down.doc",
+                                            page: "eval_report", query: ["assessment": String(assessmentId)])
+                        }
+                    }
                 }
             }
+            // 4.49.0: that page and its file open from this screen.
+            .websitePages()
             .navigationTitle("Evaluation report for the assessment of \(assessmentDate)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

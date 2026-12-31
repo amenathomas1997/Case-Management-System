@@ -360,6 +360,19 @@ class RecordingService : Service() {
         else if (lastAlert == RecordingRules.MIC_SILENT) try { getSystemService(NotificationManager::class.java)?.cancel(ALERT_ID) } catch (e: Exception) { }
     }
 
+    /**
+     * 4.49.0: the microphone changed while recording ([name]: the one used now): said once in the app, by name. When the
+     * app is not in front the notification says only that it changed (it can show on a locked phone, and a headset's
+     * name may be a person's), and the name is said when the app is next in front. Run on the main thread.
+     */
+    private fun microphoneChanged(id: String, name: String) {
+        if (SessionRecorder.meta?.id != id || stopping) return
+        if (!inFront()) alert(RecordingAlerts.text(RecordingRules.MIC_CHANGED))
+        // 4.49.0: the sentence said next is the app's own: remembered (in memory) so it is kept out of the transcript.
+        MicRules.noteSaid(name)
+        SessionRecorder.tell(id, "microphone", MicRules.changedMessage(name), done = false, byPanel = false)
+    }
+
     private fun finish(why: StopReason) {
         if (worker == null) { stopSelf(); return }
         if (!stopping) { reason = why; stopping = true }
@@ -391,6 +404,12 @@ class RecordingService : Service() {
         var why = StopReason.COULD_NOT_START
         var recorder: AudioRecord? = null
         var silenced: AudioManager.AudioRecordingCallback? = null
+        // 4.49.0: which microphone is used: the phone's own is asked for when a Bluetooth headset's could be chosen
+        // ([MicRules.preferred], again whenever a device comes or goes), and a change of microphone is said once.
+        val audio = getSystemService(AudioManager::class.java)
+        val onMain = android.os.Handler(android.os.Looper.getMainLooper())
+        var devices: android.media.AudioDeviceCallback? = null
+        var routing: android.media.AudioRouting.OnRoutingChangedListener? = null
         try {
             val rate = RecordingRules.SAMPLE_RATE
             val least = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -409,8 +428,31 @@ class RecordingService : Service() {
                 // Before it starts, so an interruption in its first moment is not missed.
                 rec.registerAudioRecordingCallback(mainExecutor, silenced)
             }
+            // What the consent question named; a different one in use is said once, by name.
+            var named: String? = try { MicRules.expected(microphones(audio))?.let { MicRules.name(it) } } catch (e: Exception) { null }
+            val prefer = Runnable {
+                try {
+                    val inputs = audio?.getDevices(AudioManager.GET_DEVICES_INPUTS) ?: emptyArray()
+                    val want = MicRules.preferred(inputs.map { mic(it) })
+                    rec.setPreferredDevice(want?.let { w -> inputs.firstOrNull { it.id == w.id } })
+                } catch (e: Exception) { }
+            }
+            val nameNow = Runnable {
+                val now = try { rec.routedDevice?.let { MicRules.name(mic(it)) } } catch (e: Exception) { null }
+                if (!stopping && !wantPaused.get() && MicRules.changed(named, now)) { named = now; microphoneChanged(meta.id, now ?: return@Runnable) }
+            }
+            prefer.run()
+            devices = object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>?) { prefer.run() }
+                override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>?) { prefer.run() }
+            }
+            try { audio?.registerAudioDeviceCallback(devices, onMain) } catch (e: Exception) { devices = null }
+            routing = android.media.AudioRouting.OnRoutingChangedListener { nameNow.run() }
+            try { rec.addOnRoutingChangedListener(routing, onMain) } catch (e: Exception) { routing = null }
             rec.startRecording()
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
+            // Once it runs the phone says which microphone it gave: looked at a moment after the start too.
+            onMain.postDelayed(nameNow, 1500)
             val interrupted = Runnable { pause(RecordingRules.INTERRUPTED) }
             if (silencedNow(rec)) mainExecutor().execute(interrupted)
             why = StopReason.STAFF
@@ -434,6 +476,8 @@ class RecordingService : Service() {
                             continue
                         }
                         if (silencedNow(rec)) mainExecutor().execute(interrupted)
+                        // 4.49.0: the microphone may be another one after a pause.
+                        onMain.postDelayed(nameNow, 1500)
                     }
                     val n = rec.read(chunk, filled, minOf(chunk.size - filled, 3200))
                     if (n < 0) { why = StopReason.FAILED; break }
@@ -470,6 +514,9 @@ class RecordingService : Service() {
             bytes = written
         } finally {
             try { if (silenced != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) recorder?.unregisterAudioRecordingCallback(silenced) } catch (e: Exception) { }
+            onMain.removeCallbacksAndMessages(null)
+            try { devices?.let { audio?.unregisterAudioDeviceCallback(it) } } catch (e: Exception) { }
+            try { routing?.let { recorder?.removeOnRoutingChangedListener(it) } } catch (e: Exception) { }
             try { recorder?.stop() } catch (e: Exception) { }
             try { recorder?.release() } catch (e: Exception) { }
             val seconds = RecordingRules.durationFromBytes(bytes)
@@ -577,6 +624,31 @@ class RecordingService : Service() {
         fun microphoneAllowed(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+        /** 4.49.0: one of the phone's sound devices as [MicRules] sees it. */
+        internal fun mic(d: android.media.AudioDeviceInfo): MicRules.Mic = MicRules.Mic(d.id, when (d.type) {
+            android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC -> MicRules.Kind.OWN
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> MicRules.Kind.WIRED
+            android.media.AudioDeviceInfo.TYPE_USB_DEVICE, android.media.AudioDeviceInfo.TYPE_USB_HEADSET, android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY -> MicRules.Kind.USB
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, BLE_HEADSET, BLE_SPEAKER, android.media.AudioDeviceInfo.TYPE_HEARING_AID -> MicRules.Kind.BLUETOOTH
+            else -> MicRules.Kind.OTHER
+        }, d.productName?.toString().orEmpty())
+        /** AudioDeviceInfo.TYPE_BLE_HEADSET and TYPE_BLE_SPEAKER (Android 12), by number so older phones compare them too. */
+        private const val BLE_HEADSET = 26
+        private const val BLE_SPEAKER = 27
+
+        /** The microphones the phone has now (the telephone line and the like are not microphones). */
+        internal fun microphones(audio: AudioManager?): List<MicRules.Mic> =
+            (audio?.getDevices(AudioManager.GET_DEVICES_INPUTS) ?: emptyArray()).filter { it.type != android.media.AudioDeviceInfo.TYPE_TELEPHONY && it.type != REMOTE_SUBMIX && it.type != android.media.AudioDeviceInfo.TYPE_FM_TUNER && it.type != android.media.AudioDeviceInfo.TYPE_TV_TUNER && it.type != ECHO_REFERENCE }.map { mic(it) }
+        private const val REMOTE_SUBMIX = 25
+        private const val ECHO_REFERENCE = 28
+
+        /** 4.49.0: the end of the consent question: the microphone a recording started now would use ("" when the phone does not say). Nothing is switched on. */
+        fun consentMicrophone(context: Context): String = try {
+            val audio = context.getSystemService(AudioManager::class.java)
+            val headset = audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.map { mic(it) }?.firstOrNull { it.kind == MicRules.Kind.BLUETOOTH }?.let { MicRules.name(it) }
+            MicRules.consentLine(microphones(audio), headset)
+        } catch (e: Exception) { "" }
+
         /**
          * Starts recording [meta]. Refused (false) without the consent confirmation on it, without the
          * microphone permission, or while another recording is being made.
@@ -624,7 +696,7 @@ object RecordingAlerts {
 
     /** Whether [text] is one of the app's own sentences about a recording ([seconds]: its length, which a stop says in words). */
     fun isOwn(text: String, seconds: Int): Boolean =
-        text in setOf(RecordingRules.PAUSED, RecordingRules.INTERRUPTED, SessionRecorder.LIMIT_WARNING, SessionRecorder.RESUMED, RecordingRules.NOTICE_NOT_SPOKEN, RecordingRules.MIC_OFF, RecordingRules.MIC_SILENT, NO_ROOM_TO_START) ||
+        text in setOf(RecordingRules.PAUSED, RecordingRules.INTERRUPTED, SessionRecorder.LIMIT_WARNING, SessionRecorder.RESUMED, RecordingRules.NOTICE_NOT_SPOKEN, RecordingRules.MIC_OFF, RecordingRules.MIC_SILENT, RecordingRules.MIC_CHANGED, NO_ROOM_TO_START) ||
             StopReason.values().any { r -> SessionRecorder.stopMessage(r, seconds).let { it == text || it + " " + RecordingRules.DETAILS_NOT_SAVED == text } }
 
     /** What the notification says for [text]. */
