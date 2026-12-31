@@ -66,3 +66,9 @@ Web 4.49.0. iPhone and Mac 4.49.0 (build 86), Android 4.49.0 (version code 38). 
 - The apps show the "these words need changing" warning on the AI drafts added or changed in 4.49.0. On the drafts that carried it since 4.48.1 and 4.48.2 (note format, case summary, report cover note, barriers and recommendations, device justification) the apps still do not show it; the website does.
 - Two people using one single-use proof at the same instant are not told apart. Large exports count against the same limit as page reads (600 in ten minutes per app session).
 - See `AUDIT-2026-12-31.md` section 6 for what is still open.
+
+**Release record (2026-12-31)**
+- Commit 4556dd8, tag v4.49.0. GitHub checks: the website (PHP 8.1 + MariaDB), Android and, this time, the iPhone and Mac job all passed, the last including both app builds, the compiled app checks and the Mac keyboard probe.
+- Local runs before the commit: `tests/full_schema.php` 4,597 checks, the audit regression, security and staging suites, `tests/ios_api_regression.py` 1,201 checks, 563 Android unit tests with lint at 0 errors, and unsigned Mac, iPhone and Android release builds.
+- Published as the latest GitHub release. Installed on the live site at 15:30 Central with the site's own updater over SSH, after a verified backup (database dump of 108 tables, docroot and cron) in the private folder's deploy-4.49.0 folder of that minute. The updater replaced 53 files and removed none; its own backup is backup-4.48.2-to-4.49.0-20261231-153041.zip. Afterwards every file equals the tag except the five the site owns, every PHP file passes a syntax check, health.php reports 4.49.0 with the database and every scheduled job ok, and neither error log has a new line.
+- Not tried on the live site: the page family and the new app actions were not called with a signed-in app there (an unsigned request is answered "Sign in required." as before). The first real use will be from the 4.49.0 apps.
