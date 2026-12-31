@@ -70,9 +70,11 @@ class V445ParityTest {
         assertEquals("photo_20261003_140509.jpg", photoFileName(java.util.GregorianCalendar(2026, 9, 3, 14, 5, 9).time))
         assertEquals("photo_20261003_140509.jpg attached. Ready to upload.", attachedWords("photo_20261003_140509.jpg"))
         assertEquals("Take a photo (scan)", TAKE_PHOTO_SCAN_LABEL); assertEquals("Choose from photo library", PHOTO_LIBRARY_LABEL)
-        // The phone's camera app takes the photo, so the app asks for no camera permission; a taken photo is removed once sent or cancelled.
+        // The phone's camera app takes the photo; a taken photo is removed once sent or cancelled.
+        // 4.49.1: the app has the camera permission now (the label scanner), so Android opens the camera app only once
+        // it is allowed: "Take a photo" asks for it then, and a refusal is said in words (V4491Test).
         val pick = src("ui/PhotoPick.kt")
-        assertTrue(pick.contains("TakePicture")); assertFalse(pick.contains("Manifest.permission.CAMERA"))
+        assertTrue(pick.contains("TakePicture")); assertTrue(pick.contains("if (cameraAllowed(context)) open()"))
         val upload = src("ui/SignatureAndUpload.kt")
         assertTrue(upload.contains("rememberPhotoSource(")); assertTrue(Regex("deleteTakenPhotos?\\(api").findAll(upload).count() >= 3)
     }

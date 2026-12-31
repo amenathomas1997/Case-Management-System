@@ -2016,6 +2016,10 @@ struct SendReportSheet: View {
     @State private var preview: ReportPreview?
     /// A placeholder the AI draft still holds, as the server words it.
     @State private var placeholderWarning: String?
+    /// 4.49.1: the server's warning about the wording of the drafted message (it still says he
+    /// or she), and of the drafted barriers and recommendations: each shown above its boxes.
+    @State private var introWarning: String?
+    @State private var sectionsWarning: String?
     @State private var error: String?
     @State private var askingDiscard = false
     /// Sent as idem_key (4.28.0), so a retry after a lost reply does not email the report twice.
@@ -2105,6 +2109,8 @@ struct SendReportSheet: View {
             }
         }
         HeadedSection("Message") {
+            // 4.49.1: said once with "Draft added below your message".
+            DraftWarningLabel(warning: introWarning)
             CaptionedField(label: "Personal message (optional)", text: $intro, lines: 2...6, hint: placeholderWarning, errorName: "Personal message")
             if api.aiHas("draft") {
                 Button { Task { await draftIntro() } } label: {
@@ -2114,6 +2120,8 @@ struct SendReportSheet: View {
             }
         }
         HeadedSection("Barriers and recommendations") {
+            // 4.49.1: said once with "Barriers and recommendations drafted".
+            DraftWarningLabel(warning: sectionsWarning)
             CaptionedField(label: "Barriers (optional)", text: $barriers, lines: 2...6, errorName: "Barriers")
             CaptionedField(label: "Recommendations (optional)", text: $recommendations, lines: 2...6, errorName: "Recommendations")
             if api.aiHas("draft") {
@@ -2170,7 +2178,8 @@ struct SendReportSheet: View {
             var said = "Draft added below your message. Review it before sending."
             if r.truncated == true { said += " The draft stopped before the end." }
             if let warning = placeholderWarning { said += " " + warning }
-            announce(said)
+            introWarning = CaseworkNotes.notice(nil, warning: r.warning)
+            announce(said + CaseworkNotes.added(r.warning))
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }
 
@@ -2186,7 +2195,8 @@ struct SendReportSheet: View {
             recommendations = appendDraftBelow(recommendations, r.recommendations ?? "")
             var said = "Barriers and recommendations drafted below what you typed. Review them before sending."
             if r.truncated == true { said += " The draft stopped before the end." }
-            announce(said)
+            sectionsWarning = CaseworkNotes.notice(nil, warning: r.warning)
+            announce(said + CaseworkNotes.added(r.warning))
         } catch { showFormError(error.localizedDescription, in: &self.error) }
     }
 
@@ -2257,12 +2267,16 @@ struct ReportIntroDraft: Decodable {
     let text: String
     let truncated: Bool?
     let placeholderWarning: String?
+    /// 4.49.1: the server's sentence when the draft still says he or she after one more try.
+    var warning: String? = nil
 }
 
 struct ReportSectionsDraft: Decodable {
     let barriers: String?
     let recommendations: String?
     let truncated: Bool?
+    /// 4.49.1: the server's sentence when the draft still says he or she after one more try.
+    var warning: String? = nil
 }
 
 /// send_report's reply. Tolerant: the report has gone out once the server says ok; a missing

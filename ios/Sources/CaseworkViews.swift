@@ -115,6 +115,20 @@ struct CaseworkFormButton: View {
     }
 }
 
+// MARK: - An AI draft's warning
+
+/// 4.49.1: the server's warning about an AI draft's wording (it still says he or she after one
+/// more try), shown with the draft as the 4.49.0 drafts show theirs: in words with an icon,
+/// just above the box the draft went into. It is said once, with the draft's result.
+struct DraftWarningLabel: View {
+    let warning: String?
+    var body: some View {
+        if let warning {
+            Label(warning, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))
+        }
+    }
+}
+
 // MARK: - Opening a casework screen from another screen
 
 /// The opener of the screen a casework button is drawn on (`.caseworkScreens()`), as

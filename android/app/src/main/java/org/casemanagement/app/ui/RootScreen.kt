@@ -468,7 +468,7 @@ private val titles = mapOf(
     "signatures" to "Documents to sign", "release" to "Release of information", "history" to "Status history",
     "closedSessions" to org.casemanagement.app.CaseworkWords.CLOSED, "practice" to org.casemanagement.app.CaseworkWords.PRACTICE,
     "noteVersions" to "Earlier versions", "aiQuality" to org.casemanagement.app.CaseworkWords.AI_QUALITY,
-    "trackNote" to "Add a case note", "goal" to "Progress history", "equipmentItem" to "Equipment item", "reservations" to "Reservations",
+    "trackNote" to "Add a case note", "goal" to "Progress history", "equipmentItem" to "Equipment item", "reservations" to "Reservations", org.casemanagement.app.LabelScan.ROUTE to org.casemanagement.app.PageRules.SCAN_TITLE,
     "actions" to "Action center", "briefing" to "AI case briefing", "help" to "Help and glossary",
     "evalReport" to "Evaluation report", "deviceLetter" to "Justification letter", "worksiteReport" to "Recommendation report",
     "amendment" to "Burn-down", "letters" to "Write a letter", "timeline" to "Timeline", "atMatches" to "Find instructor matches",
@@ -553,6 +553,8 @@ private fun Graph(api: Api, nav: NavHostController) {
         composable("timeline/{clientId}") { ClientTimelineScreen(api, n0(it, "clientId")) }
         composable("atMatches") { AtMatchesScreen(api) }
         composable("equipment") { EquipmentScreen(api, nav) }
+        // 4.49.1: the equipment label scanner (asked for the camera on the Equipment screen, before it opens).
+        composable(org.casemanagement.app.LabelScan.ROUTE) { LabelScanScreen(nav) }
         composable("equipmentItem/{id}") { EquipmentDetailScreen(api, it.arguments?.getString("id")?.toIntOrNull() ?: 0, nav) }
         composable("reservations") { ReservationsScreen(api) }
         composable(org.casemanagement.app.TRACK_NOTE_ROUTE, arguments = noteArgs) {

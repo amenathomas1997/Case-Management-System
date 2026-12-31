@@ -59,8 +59,10 @@ fun EquipmentScreen(api: Api, nav: NavHostController) {
             ErrorText(error)
             SecondaryButton("Add equipment") { adding = true }
             SecondaryButton("Reservations and waitlist") { nav.navigate("reservations") }
-            // 4.49.0: the website's equipment pages, in the app. (No label scanner here: the Equipment page is the way to a loan from a label.)
+            // 4.49.0: the website's equipment pages, in the app.
+            // 4.49.1: and the label scanner, first, as on the iPhone: a label's QR code is read with the camera and its item opens.
             if (pagesOffered(api) && api.can("equipment")) {
+                ScanLabelButton(nav)
                 PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_IMPORT, "equipment_import")
                 PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_LABELS, "equipment_labels")
                 PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_PAGE, "equipment")

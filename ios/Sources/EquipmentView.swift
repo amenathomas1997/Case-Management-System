@@ -78,7 +78,7 @@ struct EquipmentView: View {
     @State private var detailItem: EquipmentItem?
     /// 4.49.0: this screen's opener for the equipment website pages and their files.
     @StateObject private var pages = WebsitePages()
-    /// 4.49.0: the label scanner is open, and the item number it read (iPhone only).
+    /// 4.49.0: the label scanner is open, and the item number it read (the iPhone; Android has its own scanner since 4.49.1).
     @State private var scanning = false
     @State private var readLabel: Int?
 

@@ -493,6 +493,10 @@ private fun SendReportForm(api: Api, nav: NavHostController, trackId: Int, f: JS
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var busy by remember { mutableStateOf(false) }
     var aiBusy by remember { mutableStateOf(false) }
+    // 4.49.1: the server's warning with a drafted message, or with drafted barriers and recommendations (the draft
+    // still uses he or she): shown just above the box the draft went into, and said once with the result.
+    var introWarning by rememberSaveable { mutableStateOf<String?>(null) }
+    var sectionsWarning by rememberSaveable { mutableStateOf<String?>(null) }
     var previewing by remember { mutableStateOf(false) }
     var presses by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -516,22 +520,27 @@ private fun SendReportForm(api: Api, nav: NavHostController, trackId: Int, f: JS
         if (f.has("counselor_verified") && !f.optBoolean("counselor_verified")) Text("The counselor's email address has not been confirmed yet. Check it before sending.")
         Choice("Report", kind, listOf("progress" to "Progress report", "final" to "Final report (closing: adds skill levels, devices and the closure)")) { kind = it }
         if (lastReport != null) Tick("Cover only the period since the last report (${dayText(lastReport)}); totals stay for the whole authorization", period) { period = it }
+        introWarning?.let { Text(it) }
         Field("Personal message", intro, { intro = it }, hint = "optional", singleLine = false, minLines = 3)
         if (api.aiHas("draft")) SecondaryButton(if (aiBusy) "Drafting… this can take up to a minute" else "Draft the personal message with AI") {
             draft(JSONObject().put("type", "report_intro").put("text", intro)) { r ->
                 intro = appendDraftBelow(intro, r.optString("text"))
+                introWarning = org.casemanagement.app.Casework.warning(r)
                 notice = listOfNotNull("Message drafted below what you wrote. Review it before sending.",
-                    if (r.optBoolean("truncated")) "Incomplete: the AI stopped before finishing, so check the end of the draft." else null, r.str("placeholder_warning")).joinToString(" ")
+                    if (r.optBoolean("truncated")) "Incomplete: the AI stopped before finishing, so check the end of the draft." else null, r.str("placeholder_warning"),
+                    introWarning).joinToString(" ")
             }
         }
+        sectionsWarning?.let { Text(it) }
         Field("Barriers", barriers, { barriers = it }, hint = "optional", singleLine = false, minLines = 3)
         Field("Recommendations", recommendations, { recommendations = it }, hint = "optional", singleLine = false, minLines = 3)
         if (api.aiHas("draft")) SecondaryButton(if (aiBusy) "Drafting… this can take up to a minute" else "Draft barriers and recommendations with AI") {
             draft(JSONObject().put("type", "report_sections").put("barriers", barriers).put("recommendations", recommendations)) { r ->
                 barriers = appendDraftBelow(barriers, r.optString("barriers"))
                 recommendations = appendDraftBelow(recommendations, r.optString("recommendations"))
-                notice = "Barriers and recommendations drafted below what you wrote. Review them before sending." +
-                    if (r.optBoolean("truncated")) " Incomplete: the AI stopped before finishing, so check the end of the draft." else ""
+                sectionsWarning = org.casemanagement.app.Casework.warning(r)
+                notice = org.casemanagement.app.Casework.withWarning("Barriers and recommendations drafted below what you wrote. Review them before sending." +
+                    if (r.optBoolean("truncated")) " Incomplete: the AI stopped before finishing, so check the end of the draft." else "", r)
             }
         }
         Announce(if (aiBusy) "Working… This can take up to a minute." else null, key = aiBusy)

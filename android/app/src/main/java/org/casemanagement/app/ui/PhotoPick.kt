@@ -28,7 +28,11 @@ import java.util.Locale
  * camera app, or chosen from the photo library, beside "Choose a file".
  *
  * The camera is the phone's own camera app, opened only when the person chooses "Take a photo":
- * this app holds no camera permission and never asks for one, and never sees the camera itself.
+ * this screen never sees the camera itself.
+ * 4.49.1: the app now has the camera permission (for the equipment label scanner), and Android
+ * refuses to open the camera app for an app that has the permission in its manifest and has not
+ * been allowed it. So "Take a photo" asks for the camera the first time, and a refusal is said in
+ * words, with the photo library and the file picker still there.
  * The photo is written to the app's own temporary folder (not the gallery), sent, and then
  * removed: it is not kept on the phone. The photo library is the system photo picker, which hands
  * over the one photo chosen and needs no permission either.
@@ -39,6 +43,8 @@ const val TAKE_PHOTO_SCAN_LABEL = "Take a photo (scan)"
 const val PHOTO_LIBRARY_LABEL = "Choose from photo library"
 const val CHOOSE_FILE_LABEL = "Choose a file (PDF, Word…)"
 const val NO_CAMERA_APP = "No camera app on this phone could be opened. Choose from the photo library or choose a file instead."
+/** 4.49.1: the person answered "no" to the camera (or refused it for good in the phone's Settings). */
+const val CAMERA_NOT_ALLOWED = "The app may not use the camera, so it cannot take a photo. Allow the camera for this app in the phone's Settings, or choose from the photo library or choose a file instead."
 const val NO_PHOTO_PICKER = "The photo library could not be opened. Choose a file instead."
 const val PHOTO_NOT_SAVED = "The photo was not saved. Take it again, or choose one from the photo library."
 
@@ -73,6 +79,10 @@ fun removeReplacedPhoto(folder: File, oldPath: String?, newPath: String?): Boole
 /** Removes the one photo taken at [uri] (it was replaced, or refused); other photos stay. */
 fun deleteTakenPhoto(api: Api, uri: Uri?, replacedBy: Uri? = null) { removeReplacedPhoto(cameraFolder(api), uri?.path, replacedBy?.path) }
 
+/** 4.49.1: whether the person has allowed this app the camera. */
+fun cameraAllowed(context: android.content.Context): Boolean =
+    androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
 class PhotoSource(val hasCamera: Boolean, val take: () -> Unit, val library: () -> Unit)
 
 /**
@@ -103,18 +113,26 @@ fun rememberPhotoSource(api: Api, onPicked: (Uri, String) -> Unit, onError: (Str
         }
     }
     val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    val open = {
+        try {
+            val name = photoFileName()
+            val f = File(cameraFolder(api), name)
+            f.parentFile?.mkdirs()
+            pending = name
+            camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", f))
+        } catch (e: ActivityNotFoundException) { pending = ""; onError(NO_CAMERA_APP) }
+        catch (e: SecurityException) { pending = ""; onError(NO_CAMERA_APP) }
+        catch (e: IllegalArgumentException) { pending = ""; onError(NO_CAMERA_APP) }
+    }
+    // 4.49.1: asked only when "Take a photo" is chosen and the camera is not allowed yet.
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) open() else onError(CAMERA_NOT_ALLOWED)
+    }
     return PhotoSource(
         hasCamera = hasCamera,
         take = {
-            try {
-                val name = photoFileName()
-                val f = File(cameraFolder(api), name)
-                f.parentFile?.mkdirs()
-                pending = name
-                camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", f))
-            } catch (e: ActivityNotFoundException) { pending = ""; onError(NO_CAMERA_APP) }
-            catch (e: SecurityException) { pending = ""; onError(NO_CAMERA_APP) }
-            catch (e: IllegalArgumentException) { pending = ""; onError(NO_CAMERA_APP) }
+            if (cameraAllowed(context)) open()
+            else try { askCamera.launch(android.Manifest.permission.CAMERA) } catch (e: ActivityNotFoundException) { onError(CAMERA_NOT_ALLOWED) }
         },
         library = {
             try { library.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

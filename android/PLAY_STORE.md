@@ -72,10 +72,12 @@ Prepare these yourself, from your own build:
     - Messages: in-app messages
     - Files and docs: documents uploaded from the phone
     - Audio: only if you count the voice assistant. Speech is turned into text by the phone, and only the text is sent.
+    - Photos and videos: only a photo staff take or choose to upload as a document (it is the document under Files and docs). The equipment label scanner (4.49.1) uses the camera to read a label's QR code on the phone: no picture is kept or sent.
     - App info and performance: none.
   - Nothing is shared with third parties for their own use. The optional AI features send text to the AI provider as a service provider, which Play does not count as sharing.
 
 ## Notes
 
 - The release bundle is shrunk with R8. The encryption library needs two "don't warn" rules, already in `app/proguard-rules.pro`.
+- The app asks for the camera (4.49.1) only when staff choose "Scan an equipment label" or "Take a photo". The manifest marks every camera feature as not required, so Play still offers the app to devices without a camera. The scanner is built from open libraries (AndroidX CameraX and ZXing core, both Apache 2.0), with no Google Play services; they need no rules of their own in `app/proguard-rules.pro`.
 - Try the release APK on an emulator or phone before uploading: it should start on the sign-in screen for your server (or ask for the server, when the build names none).

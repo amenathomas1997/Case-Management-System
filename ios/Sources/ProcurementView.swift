@@ -33,7 +33,8 @@ struct DeviceUpdateReply: Decodable { let status: String?; let message: String?;
 
 /// ai_draft type justification's reply (4.37.0, S5): the text merged as the website does (at
 /// most 4,000 characters), the draft alone, and whether it stopped early or was shortened.
-struct JustificationDraftReply: Decodable { let text: String; let draft: String?; let truncated: Bool?; let shortened: Bool? }
+/// 4.49.1: `warning`: the server's sentence when the draft still says he or she after one more try.
+struct JustificationDraftReply: Decodable { let text: String; let draft: String?; let truncated: Bool?; let shortened: Bool?; var warning: String? = nil }
 struct DeviceRequestResponse: Decodable { let request: DeviceRequest; let quotes: [DeviceQuote] }
 
 var deviceCategories: [String] { FormOptions.list("device_request_categories", ["Braille Display", "Screen Reader", "Magnifier / CCTV", "AAC Device", "Tablet / Phone", "Computer", "Hearing / Amplification", "Switch / Access", "Software License", "Other"]) }
@@ -726,6 +727,9 @@ struct DeviceNewSheet: View {
                 draftNotice = [draftNotice, over].compactMap { $0 }.joined(separator: " ")
                 said += " " + over
             }
+            // 4.49.1: the warning about the draft's wording joins the notice under the box and is said once here.
+            draftNotice = CaseworkNotes.notice(draftNotice, warning: r.warning)
+            said += CaseworkNotes.added(r.warning)
             if let left = placeholderNotice(justification) { said += " " + left }
             announce(said)
         } catch APIError.server(let message) {

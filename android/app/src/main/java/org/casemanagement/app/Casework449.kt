@@ -284,6 +284,29 @@ object Casework {
 
     /** A draft's own words with the reply's warning after them. */
     fun withWarning(said: String?, r: JSONObject?): String? = listOfNotNull(said?.ifBlank { null }, warning(r)).joinToString(" ").ifEmpty { null }
+
+    /** 4.49.1: how the server's warning about a draft's wording begins (ai_gendered_warning). */
+    const val WARNING_START = "The draft still uses "
+
+    /**
+     * 4.49.1: the warning of "Format with AI". Its reply has no `warning` of its own: the server puts
+     * the warning at the end of its one sentence (`message`), so it is taken from there (from
+     * [WARNING_START] to the end) to be shown with the sections. A server that sends `warning` is believed first.
+     */
+    fun formatWarning(message: String?, r: JSONObject?): String? {
+        warning(r)?.let { return it }
+        val at = message?.indexOf(WARNING_START) ?: -1
+        return if (at < 0) null else message!!.substring(at).trim().ifEmpty { null }
+    }
+
+    /**
+     * 4.49.1: what is said for a result whose sentence may already end with the warning: the warning
+     * is added only when the sentence does not hold it, so it is heard once.
+     */
+    fun said(sentence: String, r: JSONObject?): String {
+        val w = warning(r) ?: return sentence
+        return if (sentence.contains(w)) sentence else "$sentence $w"
+    }
 }
 
 /**

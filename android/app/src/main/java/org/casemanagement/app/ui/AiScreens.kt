@@ -380,8 +380,10 @@ fun ClientAiScreen(api: Api, nav: NavHostController, clientId: Int) {
             }
             else -> {
                 Heading("Case summary: review and edit before saving")
-                Announce("Result ready. The AI never saves on its own.", key = resultText)
+                // 4.49.1: the server's warning with the summary (it still uses he or she): shown just above the box, after the "incomplete" line, and said once with the result.
+                Announce(org.casemanagement.app.Casework.withWarning("Result ready. The AI never saves on its own.", r), key = resultText)
                 if (r.optBoolean("truncated")) ErrorText("This summary is incomplete: the AI stopped before the end. Review it closely and add what is missing, or draft it again.")
+                org.casemanagement.app.Casework.warning(r)?.let { Text(it) }
                 Field("Summary", draft, { draft = it }, singleLine = false, minLines = 8, required = true)
                 PrimaryButton("Save as a case note", busy = busy, missing = if (draft.isBlank()) stillNeeded(listOf("Summary")) else null) {
                     scope.launchSave({ busy = it }, { error = it }) {

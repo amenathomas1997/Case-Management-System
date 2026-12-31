@@ -87,6 +87,66 @@ object PageRules {
     const val TRACK_ON_WEBSITE = "Open the track on the website"
     fun trackPath(id: Int): String = "track.php?id=$id"
 
+    /* 4.49.1: the equipment label scanner (the iPhone's words; "the phone's Settings" as this app says it elsewhere). */
+    const val SCAN_BUTTON = "Scan an equipment label"
+    const val SCAN_TITLE = "Scan an equipment label"
+    const val SCAN_HELP = "Point the camera at the QR code on the item's label. The item opens as soon as the label is read."
+    const val SCAN_READ = "Label read: opening the item."
+    const val SCAN_NOT_A_LABEL = "That code is not one of this system's equipment labels. Point the camera at the QR code printed on the item's label."
+    const val SCAN_NO_CAMERA = "The app may not use the camera, so it cannot read a label. Allow the camera for this app in the phone's Settings, or open the Equipment page and choose the item there."
+    const val SCAN_NOT_SUPPORTED = "This device cannot read a label with its camera. Open the Equipment page and choose the item there."
+    const val EQUIPMENT_PAGE_INSTEAD = "Open the Equipment page instead"
+    /** What a screen reader hears for the camera's picture: one plain stop. */
+    const val SCAN_CAMERA = "Camera, looking for a label"
+
+    /**
+     * The item an equipment label names: the label's code is the address of the website's equipment
+     * page with `scan=<number>`. Only that number is taken from the code: the address is never opened
+     * and nothing else of it is used (labels are printed by the organisation's own site, whatever its
+     * address was then). The iPhone's rule: an http or https address whose path ends `/equipment.php`
+     * with exactly one `scan` value, of 1 to 9 digits, more than zero.
+     */
+    fun scanId(code: String): Int? {
+        val text = code.trim()
+        val colon = text.indexOf(':')
+        if (colon <= 0) return null
+        val scheme = text.substring(0, colon).lowercase()
+        if (scheme != "https" && scheme != "http") return null
+        val rest = text.substring(colon + 1).substringBefore('#')
+        val mark = rest.indexOf('?')
+        if (mark < 0) return null
+        var path = rest.substring(0, mark)
+        // "//host/path": the host is left out of the path.
+        if (path.startsWith("//")) path = path.indexOf('/', 2).let { if (it < 0) "" else path.substring(it) }
+        if (percentDecoded(path)?.endsWith("/equipment.php") != true) return null
+        val values = rest.substring(mark + 1).split('&').mapNotNull { item ->
+            val eq = item.indexOf('=')
+            // A name with no "=" has no value: it does not count.
+            if (eq < 0 || percentDecoded(item.substring(0, eq)) != "scan") null else percentDecoded(item.substring(eq + 1)) ?: ""
+        }
+        val value = values.singleOrNull() ?: return null
+        if (value.isEmpty() || value.length > 9 || !value.all { it in '0'..'9' }) return null
+        return value.toInt().takeIf { it > 0 }
+    }
+
+    /** [s] with its %XX parts read as UTF-8; null when one of them is not two hex digits. "+" stays "+". */
+    private fun percentDecoded(s: String): String? {
+        if ('%' !in s) return s
+        val bytes = s.toByteArray(Charsets.UTF_8)
+        val out = java.io.ByteArrayOutputStream(bytes.size)
+        fun hex(b: Byte): Int = Character.digit(b.toInt().toChar(), 16)
+        var i = 0
+        while (i < bytes.size) {
+            if (bytes[i] == '%'.code.toByte()) {
+                if (i + 2 >= bytes.size) return null
+                val high = hex(bytes[i + 1]); val low = hex(bytes[i + 2])
+                if (high < 0 || low < 0) return null
+                out.write(high * 16 + low); i += 3
+            } else { out.write(bytes[i].toInt()); i++ }
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+
     /** The one button shown when a page has more for an administrator who has not just proved who they are. */
     const val ADMIN_PARTS = "Confirm it is you to see the administrator parts of this page"
 

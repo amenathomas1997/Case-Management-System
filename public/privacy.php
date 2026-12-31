@@ -41,7 +41,7 @@ if (page_lang() === 'es') {
 }
 ?>
 <h1>Privacy notice</h1>
-<p>This notice explains what information <?= h($org) ?> keeps about you, why, who it is shared with, and the choices you have. It covers this website (including the referral form, the client portal and the counselor portal) and the staff iPhone and Mac apps.</p>
+<p>This notice explains what information <?= h($org) ?> keeps about you, why, who it is shared with, and the choices you have. It covers this website (including the referral form, the client portal and the counselor portal) and the staff iPhone, Mac and Android apps.</p>
 <p>Last updated <?= h(fmt_date(PRIVACY_UPDATED)) ?>.</p>
 <?php if ($operator !== '' || $address !== '' || $law !== ''): ?>
 <p><?php if ($operator !== '' || $address !== ''): ?><?= h($org) ?><?= $operator !== '' ? ' is run by ' . h($operator) : '' ?><?= $address !== '' ? ', ' . h($address) : '' ?>.<?php endif; ?><?php if ($law !== ''): ?> We follow <?= h($law) ?>.<?php endif; ?></p>
@@ -58,7 +58,7 @@ if (page_lang() === 'es') {
   <li><a href="#keep">How long we keep it</a></li>
   <li><a href="#choices">Your choices</a></li>
 <?php if ($hipaa): ?>  <li><a href="#hipaa">Your rights under HIPAA</a></li><?php endif; ?>
-  <li><a href="#iphone">The staff iPhone and Mac apps</a></li>
+  <li><a href="#iphone">The staff iPhone, Mac and Android apps</a></li>
 <?php if ($extraHeading !== ''): ?>  <li><a href="#extra"><?= wording_html('privacy_extra_heading') ?></a></li>
 <?php endif; ?>  <li><a href="#contact">Questions and requests</a></li>
 </ul></nav>
@@ -174,12 +174,13 @@ if (page_lang() === 'es') {
 </section>
 <?php endif; ?>
 
-<section aria-labelledby="iphone"><h2 id="iphone">The staff iPhone and Mac apps</h2>
+<section aria-labelledby="iphone"><h2 id="iphone">The staff iPhone, Mac and Android apps</h2>
 <p>The iPhone app is for <?= h($org) ?> staff. It connects only to this website over an encrypted connection.</p>
 <ul>
   <li>Your sign-in is kept in the iPhone's Keychain. Unsent notes, hours and drafts are kept in protected app storage and are not included in iPhone backups. Drafts are removed after 14 days or when you sign out. Unsent entries are kept until they are sent, for up to 30 days, and are removed when the phone is wiped or the server is changed. On an iPhone without a passcode the app keeps none of them.</li>
   <li>If a phone is lost, staff can report it lost from the website: the next time it connects, the app removes everything it keeps and signs out.</li>
   <li>On the iPhone, the app asks to use Face ID (to lock the app), the camera (to scan documents), the microphone and speech recognition (for the voice assistant<?= $recordingOn ? ' and session recording' : '' ?>), and Photos (only to save a document image you choose).</li>
+  <li>On an Android phone or tablet, the app asks to use the camera (only when you choose to take a photo of a document or to scan an equipment label; a label is read on the device, and no picture of it is kept or sent), the microphone (for the voice assistant<?= $recordingOn ? ' and session recording' : '' ?>), and notifications (for reminders<?= $recordingOn ? ' and to show that a recording is being made' : '' ?>).</li>
   <?php if ($recordingOn): ?>
   <li>Staff can record a session in the iPhone or Mac app, only after confirming each time that everyone on the session agreed to be recorded. The recording is made and kept only on the staff member's phone or Mac, for <?= RECORDING_KEEP_DAYS ?> days, and then deleted; it is never uploaded and is not included in iPhone backups. The phone or Mac turns the speech into text itself. Only that text goes to <?= $aiOn ? h($aiProvider) : 'the AI service' ?>, and only when the staff member chooses Generate to draft the case note, which they review and edit before saving. The note says it was drafted from a recording.</li>
   <li>On a Mac, staff can also record a call, for example in Zoom, FaceTime, Microsoft Teams or Remote Incident Manager. They first confirm that everyone on the call agreed to be recorded. The recording holds their microphone and the sound of the call app they choose. If they choose All sound on this Mac, it holds all sound on the Mac except the app itself, VoiceOver and the system's speech. Choosing a web browser can also take sound from other apps that show web pages, such as Mail or Messages. The audio stays on the Mac for <?= RECORDING_KEEP_DAYS ?> days; only the text goes to <?= $aiOn ? h($aiProvider) : 'the AI service' ?>, as above. The note names the app the call's sound came from.</li>

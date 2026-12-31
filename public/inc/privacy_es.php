@@ -6,7 +6,7 @@
 $mailEs = $contact !== '' ? $mail : 'nosotros';
 ?>
 <h1>Aviso de privacidad</h1>
-<p>Este aviso explica qué información guarda <?= h($org) ?> sobre usted, por qué, con quién se comparte y qué opciones tiene. Cubre este sitio web (incluidos el formulario de referidos, el portal del cliente y el portal del consejero) y las aplicaciones de iPhone y Mac del personal.</p>
+<p>Este aviso explica qué información guarda <?= h($org) ?> sobre usted, por qué, con quién se comparte y qué opciones tiene. Cubre este sitio web (incluidos el formulario de referidos, el portal del cliente y el portal del consejero) y las aplicaciones de iPhone, Mac y Android del personal.</p>
 <p>Última actualización: <?= en(fmt_date(PRIVACY_UPDATED)) ?>.</p>
 <?php if ($operator !== '' || $address !== '' || $law !== ''): ?>
 <p><?php if ($operator !== '' || $address !== ''): ?><?= h($org) ?><?= $operator !== '' ? ' está a cargo de ' . h($operator) : '' ?><?= $address !== '' ? ', ' . h($address) : '' ?>.<?php endif; ?><?php if ($law !== ''): ?> Cumplimos <?= brand('privacy_law_es') !== '' ? h(brand('privacy_law_es')) : en($law) ?>.<?php endif; ?></p>
@@ -23,7 +23,7 @@ $mailEs = $contact !== '' ? $mail : 'nosotros';
   <li><a href="#keep">Cuánto tiempo la guardamos</a></li>
   <li><a href="#choices">Sus opciones</a></li>
 <?php if ($hipaa): ?>  <li><a href="#hipaa">Sus derechos bajo HIPAA</a></li><?php endif; ?>
-  <li><a href="#iphone">Las aplicaciones de iPhone y Mac del personal</a></li>
+  <li><a href="#iphone">Las aplicaciones de iPhone, Mac y Android del personal</a></li>
 <?php if ($extraHeading !== ''): ?>  <li><a href="#extra"><?= wording_html('privacy_extra_heading') ?></a></li>
 <?php endif; ?>  <li><a href="#contact">Preguntas y solicitudes</a></li>
 </ul></nav>
@@ -139,12 +139,13 @@ $mailEs = $contact !== '' ? $mail : 'nosotros';
 </section>
 <?php endif; ?>
 
-<section aria-labelledby="iphone"><h2 id="iphone">Las aplicaciones de iPhone y Mac del personal</h2>
+<section aria-labelledby="iphone"><h2 id="iphone">Las aplicaciones de iPhone, Mac y Android del personal</h2>
 <p>La aplicación de iPhone es para el personal de <?= h($org) ?>. Se conecta solo a este sitio web, por una conexión cifrada.</p>
 <ul>
   <li>La sesión se guarda en el Llavero del iPhone. Las notas, horas y borradores sin enviar se guardan en un almacenamiento protegido de la aplicación y no se incluyen en las copias de respaldo del iPhone. Los borradores se borran después de 14 días o al cerrar la sesión. Las entradas sin enviar se guardan hasta que se envían, durante un máximo de 30 días, y se borran cuando se borra el teléfono a distancia o se cambia de servidor. En un iPhone sin código de acceso, la aplicación no guarda ninguno de ellos.</li>
   <li>Si se pierde un teléfono, el personal puede reportarlo como perdido desde el sitio web: la próxima vez que se conecte, la aplicación borra todo lo que guarda y cierra la sesión.</li>
   <li>En el iPhone, la aplicación pide usar Face ID (para bloquear la aplicación), la cámara (para escanear documentos), el micrófono y el reconocimiento de voz (para el asistente de voz<?= $recordingOn ? ' y la grabación de sesiones' : '' ?>), y Fotos (solo para guardar la imagen de un documento que usted elija).</li>
+  <li>En un teléfono o una tableta Android, la aplicación pide usar la cámara (solo cuando usted elige tomar una foto de un documento o escanear la etiqueta de un equipo; la etiqueta se lee en el dispositivo y no se guarda ni se envía ninguna imagen de ella), el micrófono (para el asistente de voz<?= $recordingOn ? ' y la grabación de sesiones' : '' ?>) y las notificaciones (para los recordatorios<?= $recordingOn ? ' y para mostrar que se está grabando' : '' ?>).</li>
   <?php if ($recordingOn): ?>
   <li>El personal puede grabar una sesión en la aplicación de iPhone o de Mac solo después de confirmar, cada vez, que todas las personas de la sesión aceptaron ser grabadas. La grabación se hace y se guarda solo en el teléfono o la Mac del miembro del personal, durante <?= RECORDING_KEEP_DAYS ?> días, y luego se borra; nunca se sube y no se incluye en las copias de respaldo del iPhone. El teléfono o la Mac misma convierte la voz en texto. Solo ese texto va a <?= $aiOn ? h($aiProvider) : 'el servicio de IA' ?>, y solo cuando el miembro del personal elige Generar para redactar la nota del caso, que revisa y corrige antes de guardarla. La nota indica que se redactó a partir de una grabación.</li>
   <li>En una Mac, el personal también puede grabar una llamada, por ejemplo en Zoom, FaceTime, Microsoft Teams o Remote Incident Manager. Primero confirma que todas las personas de la llamada aceptaron ser grabadas. La grabación contiene su micrófono y el sonido de la aplicación de llamada que elija. Si elige Todo el sonido de esta Mac, contiene todo el sonido de la Mac excepto la propia aplicación, VoiceOver y la voz del sistema. Elegir un navegador web también puede tomar el sonido de otras aplicaciones que muestran páginas web, como Mail o Mensajes. El audio se queda en la Mac durante <?= RECORDING_KEEP_DAYS ?> días; solo el texto va a <?= $aiOn ? h($aiProvider) : 'el servicio de IA' ?>, como se indica arriba. La nota indica de qué aplicación vino el sonido de la llamada.</li>

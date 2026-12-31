@@ -565,6 +565,10 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
     var original by rememberSaveable { mutableStateOf<String?>(null) }
     var sections by rememberSaveable { mutableStateOf(List(4) { kept["sec${it + 1}"].orEmpty() }) }
     var sectionsBefore by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    // 4.49.1: the server's warning with a clean-up or a Format with AI draft that still uses he or she: shown
+    // just above the box the draft went into, and said once with the result. It goes when the person's own text is put back.
+    var cleanupWarning by rememberSaveable { mutableStateOf<String?>(null) }
+    var formatWarning by rememberSaveable { mutableStateOf<String?>(null) }
     // 4.45.0: or the recording the kept draft was being written from, while it is still on this phone and has no note.
     // Looked up off the main thread (the recording's details are opened with the phone's Keystore), once.
     var draftRecordingAsked by rememberSaveable { mutableStateOf(false) }
@@ -724,6 +728,7 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                     subject = n.subject; type = n.noteType.ifEmpty { type }; format = n.noteFormat.takeIf { it in listOf("free", "BIRP", "PAIP", "SOAP") } ?: "free"
                     if (format == "free") { body = n.body; sections = listOf("", "", "", "") } else { body = ""; sections = List(4) { n.sections.getOrNull(it) ?: "" } }
                     noteTrack = n.trackId ?: 0; noteVersion = n.noteVersion ?: ""
+                    cleanupWarning = null; formatWarning = null
                     conflictNote = false; error = null
                     notice = "The note is read again with the other changes. Your text is below to copy; make your changes again, then save."
                 } catch (e: ApiException) { error = e.message } finally { reloading = false }
@@ -736,6 +741,7 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
             SecondaryButton("Hide my text") { keptText = null }
         }
         if (!structured) {
+            cleanupWarning?.let { Text(it) }
             Field("Note", body, { body = it; bodyError = null }, singleLine = false, minLines = 6, required = true, error = bodyError)
             if (api.aiHas("draft") && body.isNotBlank()) SecondaryButton(if (aiBusy) "Cleaning up… this can take up to a minute" else "Clean up with AI") {
                 if (aiBusy) return@SecondaryButton
@@ -747,15 +753,20 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         when {
                             r.optBoolean("truncated") -> notice = "This note is too long to clean up in one go. Your text was kept. Split it into parts and try again."
                             body != sent -> notice = "The note changed while the AI was working, so the clean-up was not applied. Choose Clean up with AI again to use it."
-                            else -> { if (original == null) original = sent; body = r.optString("text"); notice = "Note cleaned up. Review it before saving. Restore my original text puts back what you wrote." }
+                            else -> {
+                                if (original == null) original = sent; body = r.optString("text")
+                                cleanupWarning = org.casemanagement.app.Casework.warning(r)
+                                notice = org.casemanagement.app.Casework.withWarning("Note cleaned up. Review it before saving. Restore my original text puts back what you wrote.", r)
+                            }
                         }
                     } catch (e: ApiException) { error = e.message } finally { aiBusy = false }
                 }
             }
-            original?.let { o -> SecondaryButton("Restore my original text") { body = o; original = null; notice = "Your original text is back." } }
+            original?.let { o -> SecondaryButton("Restore my original text") { body = o; original = null; cleanupWarning = null; notice = "Your original text is back." } }
         } else {
             val labels = NOTE_LABELS[format] ?: NOTE_LABELS.getValue("BIRP")
-            sectionsBefore?.let { old -> SecondaryButton("Restore my sections") { sections = old; sectionsBefore = null; notice = "Your sections are back." } }
+            formatWarning?.let { Text(it) }
+            sectionsBefore?.let { old -> SecondaryButton("Restore my sections") { sections = old; sectionsBefore = null; formatWarning = null; notice = "Your sections are back." } }
             labels.forEachIndexed { i, l -> Field(l, sections[i], { v -> sections = sections.toMutableList().also { it[i] = v } }, singleLine = false, minLines = 3) }
             if (questions.isNotEmpty()) { Heading("Before you save, double-check"); questions.forEach { Text("• $it") } }
             if (homework.isNotEmpty() && mode != "edit") {
@@ -876,6 +887,8 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         val r = api.call("ai_generate_note", body = request)
                         if (sections != before) { error = "The $fmt sections changed while the draft was being generated, so it was not applied. Choose Generate structured note again to replace them."; return@launch }
                         val a = r.optJSONArray("sections")
+                        // 4.49.1: the sections are the generator's now (its own questions say what to check).
+                        formatWarning = null
                         if (before.any { it.isNotBlank() }) sectionsBefore = before
                         val got = r.str("format")?.takeIf { it in NOTE_LABELS } ?: fmt
                         format = got
@@ -929,7 +942,11 @@ fun AddNoteScreen(api: Api, nav: NavHostController, clientId: Int, trackId: Int 
                         val got = r.optJSONArray("sections").let { a -> List(a?.length() ?: 0) { a!!.optString(it) } }
                         if (before.any { it.isNotBlank() }) sectionsBefore = before
                         sections = applyFormatted(before, got)
-                        notice = r.str("message") ?: formattedMessage(fmt)
+                        // 4.49.1: this reply has no `warning` of its own: the server ends its sentence with it. It is
+                        // taken from there to be shown above the sections, and is said once, in the sentence.
+                        val sentence = r.str("message") ?: formattedMessage(fmt)
+                        formatWarning = org.casemanagement.app.Casework.formatWarning(sentence, r)
+                        notice = org.casemanagement.app.Casework.said(sentence, r)
                     } catch (e: ApiException) { error = replyErrors(e.reply)["body"] ?: e.message } finally { aiBusy = false }
                 }
             }

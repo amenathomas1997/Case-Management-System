@@ -146,8 +146,8 @@ dashboard_swift = swift_sources['DashboardView.swift']
 static_check('notesToWrite = await loadNotesToWrite(api)' in dashboard_swift and 'NoteToWriteRow(item: item)' in dashboard_swift,
              'the Dashboard shows Notes to write with Write it now')
 project_yml = (root / 'ios/project.yml').read_text()
-static_check(project_yml.count('MARKETING_VERSION: "4.49.0"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "86"') == 3,
-             'the app, widget and Mac app are version 4.49.0 (86)')
+static_check(project_yml.count('MARKETING_VERSION: "4.49.1"') == 3 and project_yml.count('CURRENT_PROJECT_VERSION: "87"') == 3,
+             'the app, widget and Mac app are version 4.49.1 (87)')
 
 # 4.34.0: the iPhone app behaves as the website does (PARITY-AUDIT-2026-11-19, plan P1-P43; static).
 api_swift = swift_sources['API.swift']
@@ -3957,7 +3957,7 @@ static_check(_pgscanner.startswith('// MARK: - The equipment label scanner (iPho
              and 'WebsitePageLink(title: PageRules.equipmentPageInstead, systemImage: "shippingbox", page: "equipment")' in _pgscanner
              and 'The camera reads equipment labels.' in (root / 'ios/project.yml').read_text() and 'The camera reads equipment labels.' in (root / 'ios/Info.plist').read_text()
              and 'NSCameraUsageDescription' not in (root / 'ios/Mac/Info.plist').read_text(),
-             '4.49.0 scanner: on the iPhone only, "Scan an equipment label" reads a QR code with the camera, takes nothing from it but the item number of an equipment label, never opens its address, says once that the label was read, and says in words when the camera cannot be used, offering the Equipment page')
+             '4.49.0 scanner: on the iPhone (Android has its own since 4.49.1), "Scan an equipment label" reads a QR code with the camera, takes nothing from it but the item number of an equipment label, never opens its address, says once that the label was read, and says in words when the camera cannot be used, offering the Equipment page')
 _pgrec = _pg['SessionRecording.swift']
 static_check('sentenceStart + "Now recording from [^.!?\\\\n]{1,60}[.!?]"' in _pgrec and 'sentenceStart + "The microphone is [^.!?\\\\n]{1,60},? a Bluetooth device[.!?]"' in _pgrec
              and 'private static let sentenceStart = "(?:^|(?<=[.!?]\\\\s{1,3})|(?<=\\\\n))"' in _pgrec
@@ -4712,6 +4712,118 @@ with tempfile.TemporaryDirectory(prefix='cms-449casework-') as _cwtmp:
     print(_cwran.stdout, end='')
     static_check(_cwran.returncode == 0 and _cwran.stdout.count('PASS: ') == 6,
                  '4.49.0 (casework): paging, closed sessions, several sessions at once, practice and homework drafts, a referral, an invoice, requests, versions, AI quality, a signature and an AI warning, compiled and run as the apps run them')
+# 4.49.1: the warning about an AI draft's wording (the draft still says he or she after one more try) is shown and said once
+# on the older drafts too, as the 4.49.0 drafts show theirs: note clean-up, Format with AI, the case summary, a report's
+# cover message, its barriers and recommendations, and the device justification. iPhone and Mac (the same screens).
+_dw = {n: (root / 'ios/Sources' / n).read_text() for n in ('ClientsView.swift', 'TrackDetailView.swift', 'ProcurementView.swift', 'Parity437.swift', 'CaseworkViews.swift', 'CaseworkRules.swift')}
+_dwnote = _dw['ClientsView.swift']
+_dwcleanup = swift_func(_dwnote, 'private func cleanup() async {')
+_dwformat = swift_func(_dwnote, 'private func formatWithAI() async {')
+_dwcase = swift_decl(_dwnote, 'struct AICaseSummarySheet: View')
+_dwreport = _dw['TrackDetailView.swift']
+_dwintro = swift_func(_dwreport, 'private func draftIntro() async {')
+_dwsections = swift_func(_dwreport, 'private func draftSections() async {')
+_dwjust = swift_func(_dw['ProcurementView.swift'], 'private func draftJustification() async {')
+_dwlabel = swift_decl(_dw['CaseworkViews.swift'], 'struct DraftWarningLabel: View')
+_dwai = php('inc/ai.php')
+static_check('Label(warning, systemImage: "exclamationmark.triangle").font(.callout.weight(.semibold))' in _dwlabel and 'accessibilityHidden' not in _dwlabel
+             # Clean up with AI: above the Note box; said once with the result; gone with the original restored.
+             and 'cleanupWarning = CaseworkNotes.notice(nil, warning: r.warning)' in _dwcleanup
+             and 'Restore my original text puts back what you wrote." + CaseworkNotes.added(r.warning))' in _dwcleanup and announced_once(_dwcleanup)
+             and _dwnote.index('DraftWarningLabel(warning: cleanupWarning)') < _dwnote.index('ParagraphField("Note (required)", text: $body_, lines: 5...12, caption: false)')
+             and 'beforeCleanup = nil\n                                cleanupWarning = nil' in _dwnote
+             # Format with AI: the warning ends the server's sentence (said once with it) and is shown above the sections.
+             and 'formatWarning = CaseworkNotes.formatWarning(message: r.message, warning: r.warning)' in _dwformat
+             and 'announce(CaseworkNotes.said(r.message ?? "Formatted as \\(noteFormat) — review each section, then save.' in _dwformat and ', warning: formatWarning))' in _dwformat
+             and _dwnote.index('if structured { DraftWarningLabel(warning: formatWarning) }') < _dwnote.index('ParagraphField(i < labels.count ? labels[i] : "Section \\(i + 1)", text: $sections[i]')
+             and 'sectionsBefore = nil\n                                formatWarning = nil' in _dwnote and 'noteFormat = r.format\n            // 4.49.1' in _dwnote
+             and 'sectionsBefore = nil\n            cleanupWarning = nil\n            formatWarning = nil' in _dwnote
+             and 'var warning: String? = nil }' in _dw['Parity437.swift']
+             and "'message' => 'Formatted as ' . $fmt" in php('inc/client_ai.php') and ". (!empty($res['gender_warning']) ? ' ' . $res['gender_warning'] : '')];" in php('inc/client_ai.php')
+             and "return 'The draft still uses ' . implode(', ', $words)" in _dwai and 'static let warningStart = "The draft still uses "' in _dw['CaseworkRules.swift']
+             # The case summary: above the summary, said with "Summary drafted".
+             and 'warning = CaseworkNotes.notice(nil, warning: r.warning)' in _dwcase
+             and ': "Summary drafted. Review and edit before saving.") + CaseworkNotes.added(r.warning))' in _dwcase
+             and _dwcase.index('DraftWarningLabel(warning: warning)') < _dwcase.index('ParagraphField("Case summary", text: $draft, lines: 8...30)')
+             # A report's cover message, and its barriers and recommendations: each above its boxes, said with its result.
+             and 'introWarning = CaseworkNotes.notice(nil, warning: r.warning)\n            announce(said + CaseworkNotes.added(r.warning))' in _dwintro and announced_once(_dwintro)
+             and 'sectionsWarning = CaseworkNotes.notice(nil, warning: r.warning)\n            announce(said + CaseworkNotes.added(r.warning))' in _dwsections and announced_once(_dwsections)
+             and _dwreport.index('DraftWarningLabel(warning: introWarning)') < _dwreport.index('CaptionedField(label: "Personal message (optional)", text: $intro, lines: 2...6, hint: placeholderWarning')
+             and _dwreport.index('DraftWarningLabel(warning: sectionsWarning)') < _dwreport.index('CaptionedField(label: "Barriers (optional)", text: $barriers')
+             and all('var warning: String? = nil' in swift_decl(_dwreport, 'struct %s: Decodable' % s) for s in ('ReportIntroDraft', 'ReportSectionsDraft'))
+             # The device justification: one notice under the box (with "incomplete" and "shorten it"), said once.
+             and 'draftNotice = CaseworkNotes.notice(draftNotice, warning: r.warning)\n            said += CaseworkNotes.added(r.warning)' in _dwjust
+             and _dwjust.index('said += CaseworkNotes.added(r.warning)') < _dwjust.index('announce(said)') and _dwjust.count('announce(said)') == 1
+             and 'let shortened: Bool?; var warning: String? = nil }' in _dw['ProcurementView.swift']
+             # The server sends it with each of them.
+             and api_case('ai_draft').count("'warning' => ") >= 5 and "'warning' => $jr['gender_warning'] ?? null" in api_case('ai_draft')
+             and "'warning' => $sec['gender_warning'] ?? null" in api_case('ai_draft')
+             # The structured note generator (also for a recording): the server puts its warning first among the things to double-check, which the note form lists.
+             and "if (!empty($res['gender_warning'])) array_unshift($questions, $res['gender_warning']);" in _dwai
+             and 'questions = r.questions' in _dwnote and 'ForEach(questions, id: \\.self) { q in\n                            Label(q, systemImage: "questionmark.circle").font(.callout)' in _dwnote,
+             '4.49.1: an AI draft\'s warning about its wording is shown just above the draft and said once with its result on the older drafts too: note clean-up, Format with AI, the case summary, a report\'s cover message, its barriers and recommendations, and the device justification (in its one notice); the note generator\'s is first among the things to double-check')
+_dwrun = r'''
+func check(_ ok: Bool, _ label: String) { if !ok { print("FAIL: " + label); exit(1) }; print("PASS: " + label) }
+func read<T: Decodable>(_ type: T.Type, _ json: String) -> T? {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    return try? decoder.decode(type, from: Data(json.utf8))
+}
+// The server's two sentences (inc/ai.php, ai_gendered_warning): for a note, and for a report or letter.
+let noteWarning = "The draft still uses he, her: change it to \"the client\" or \"the clinician\" before saving."
+let docWarning = "The draft still uses his: change it to the client's name, \"the client\" or \"the clinician\" before you use it."
+func quoted(_ s: String) -> String { String(data: try! JSONSerialization.data(withJSONObject: [s]), encoding: .utf8)!.dropFirst().dropLast().description }
+let w = quoted(docWarning)
+// Each reply as public/api.php sends it for ai_draft: with the warning, with null (nothing to change), and from a server before it sent one.
+let cleaned = read(AIDraftResponse.self, #"{"ok":true,"text":"The client opened mail.","truncated":false,"warning":\#(quoted(noteWarning))}"#)
+let intro = read(ReportIntroDraft.self, #"{"ok":true,"text":"Dear counselor","truncated":false,"placeholder_warning":null,"warning":\#(w)}"#)
+let sections = read(ReportSectionsDraft.self, #"{"ok":true,"barriers":"B","recommendations":"R","truncated":false,"warning":\#(w)}"#)
+let just = read(JustificationDraftReply.self, #"{"ok":true,"text":"Typed\n\nDraft","draft":"Draft","truncated":false,"shortened":false,"warning":\#(w)}"#)
+check(cleaned?.warning == noteWarning && cleaned?.text == "The client opened mail."
+      && intro?.warning == docWarning && intro?.placeholderWarning == nil && sections?.warning == docWarning && sections?.barriers == "B"
+      && just?.warning == docWarning && just?.draft == "Draft"
+      && read(AIDraftResponse.self, #"{"ok":true,"text":"T","truncated":false,"warning":null}"#).map { $0.warning == nil && $0.text == "T" } == true
+      && read(AIDraftResponse.self, #"{"ok":true,"text":"T","truncated":false}"#).map { $0.warning == nil } == true
+      && read(ReportIntroDraft.self, #"{"ok":true,"text":"T","truncated":false,"placeholder_warning":"P","warning":null}"#).map { $0.warning == nil && $0.placeholderWarning == "P" } == true
+      && read(ReportIntroDraft.self, #"{"ok":true,"text":"T","truncated":false}"#).map { $0.warning == nil } == true
+      && read(ReportSectionsDraft.self, #"{"ok":true,"barriers":"B","recommendations":"R","truncated":false,"warning":null}"#).map { $0.warning == nil } == true
+      && read(ReportSectionsDraft.self, #"{"ok":true,"barriers":"B","recommendations":"R"}"#).map { $0.warning == nil } == true
+      && read(JustificationDraftReply.self, #"{"ok":true,"text":"T","draft":"D","truncated":false,"shortened":false,"warning":null}"#).map { $0.warning == nil } == true
+      && read(JustificationDraftReply.self, #"{"ok":true,"text":"T"}"#).map { $0.warning == nil && $0.draft == nil } == true,
+      "the warning is read from each older draft's reply, and a reply with null or without it (an older server) is read as before")
+// What is shown and what is said, built as the screens build them.
+let formatted = "Formatted as BIRP — review each section, then save. Text left in the narrative box is saved after the sections under \"Narrative\" — clear that box if the sections already cover it."
+let format = read(NoteFormatReply.self, #"{"ok":true,"format":"BIRP","sections":["a","b","c","d"],"message":\#(quoted(formatted + " " + noteWarning)),"truncated":false}"#)
+let plainFormat = read(NoteFormatReply.self, #"{"ok":true,"format":"BIRP","sections":["a","b","c","d"],"message":\#(quoted(formatted)),"truncated":false}"#)
+let laterFormat = read(NoteFormatReply.self, #"{"ok":true,"format":"BIRP","sections":["a","b","c","d"],"message":\#(quoted(formatted)),"warning":\#(quoted(noteWarning))}"#)
+let shown = CaseworkNotes.formatWarning(message: format?.message, warning: format?.warning)
+let laterShown = CaseworkNotes.formatWarning(message: laterFormat?.message, warning: laterFormat?.warning)
+check(format?.sections.count == 4 && format?.warning == nil && shown == noteWarning
+      && CaseworkNotes.said(format?.message ?? "", warning: shown) == formatted + " " + noteWarning
+      && CaseworkNotes.formatWarning(message: plainFormat?.message, warning: plainFormat?.warning) == nil
+      && CaseworkNotes.said(plainFormat?.message ?? "", warning: nil) == formatted
+      && laterShown == noteWarning && CaseworkNotes.said(laterFormat?.message ?? "", warning: laterShown) == formatted + " " + noteWarning
+      && CaseworkNotes.formatWarning(message: nil, warning: nil) == nil && CaseworkNotes.formatWarning(message: nil, warning: " ") == nil
+      && noteWarning.hasPrefix(CaseworkNotes.warningStart) && docWarning.hasPrefix(CaseworkNotes.warningStart)
+      && "Note cleaned up. Review it before saving." + CaseworkNotes.added(cleaned?.warning) == "Note cleaned up. Review it before saving. " + noteWarning
+      && CaseworkNotes.notice(nil, warning: intro?.warning) == docWarning && CaseworkNotes.notice(nil, warning: nil) == nil
+      && CaseworkNotes.notice("Incomplete: the AI stopped before the end. Review it closely.", warning: just?.warning) == "Incomplete: the AI stopped before the end. Review it closely. " + docWarning
+      && "Justification drafted." + CaseworkNotes.added(nil) == "Justification drafted.",
+      "Format with AI's warning is taken from the end of the server's sentence to be shown, and said once with it; the other drafts show the warning alone, or after the notice it joins, and add it once to what is said")
+'''
+_dwmodels = '\n'.join([between(_dwnote, 'struct AIDraftResponse: Decodable {', '\n}\n'),
+                       next(l for l in _dw['Parity437.swift'].splitlines() if l.startswith('struct NoteFormatReply: Decodable {')),
+                       next(l for l in _dw['ProcurementView.swift'].splitlines() if l.startswith('struct JustificationDraftReply: Decodable {')),
+                       swift_decl(_dwreport, 'struct ReportIntroDraft: Decodable'), swift_decl(_dwreport, 'struct ReportSectionsDraft: Decodable')])
+with tempfile.TemporaryDirectory(prefix='cms-4491warning-') as _dwtmp:
+    (Path(_dwtmp) / 'main.swift').write_text('import Foundation\n' + _dwmodels + '\n' + _dwrun)
+    (Path(_dwtmp) / 'CaseworkRules.swift').write_text(_dw['CaseworkRules.swift'])
+    subprocess.run(['swiftc', '-module-cache-path', str(Path(_dwtmp) / 'm'), str(Path(_dwtmp) / 'main.swift'), str(Path(_dwtmp) / 'CaseworkRules.swift'),
+                    '-o', str(Path(_dwtmp) / 't')], check=True)
+    _dwran = subprocess.run([str(Path(_dwtmp) / 't')], capture_output=True, text=True)
+    print(_dwran.stdout, end='')
+    static_check(_dwran.returncode == 0 and _dwran.stdout.count('PASS: ') == 2,
+                 '4.49.1: the older drafts\' replies and the words shown and said for their warning, compiled and run as the apps run them')
 # 4.49.0 (the 2026-12-31 audit), Android: the same rules and the same words as the iPhone and Mac apps.
 _adir449 = root / 'android/app/src/main/java/org/casemanagement/app'
 _a449 = {str(p.relative_to(_adir449)): p.read_text() for p in sorted(_adir449.rglob('*.kt'))}
@@ -4923,9 +5035,78 @@ static_check(_aentrybad449 == []
              and 'if (chosen.isEmpty()) q.remove(f.name) else q[f.name] = chosen.joinToString("") { it + LIST_SEPARATOR }' in _a449['AdminModel.kt'] and 'const val LIST_SEPARATOR = "\\u001F"' in _a449['AdminModel.kt']
              and 'const val CLIENT_RECORDS_PART = "records-h"' in _apm449 and '<h2 id="records-h">' in (root / 'public/client.php').read_text(),
              '4.49.0 (pages), Android: the app\'s own screens offer their pages in the contract\'s words, each with the page\'s own permission and the website\'s query names (%s)' % _aentrybad449)
+# 4.49.1: the label scanner on Android, as the iPhone's (the checks above): the same words, the same rule, the same place.
 _agradle449 = (root / 'android/app/build.gradle.kts').read_text().lower()
-static_check(not any(w in _agradle449 for w in ('mlkit', 'zxing', 'barcode')) and 'Barcode' not in _aall449,
-             '4.49.0 (pages), Android: no label scanner and no barcode library (the Equipment page is the way to a loan from a label)')
+_amanifest4491 = (root / 'android/app/src/main/AndroidManifest.xml').read_text()
+_ascan4491 = _a449['ui/LabelScanScreen.kt']
+_ascanrules4491 = _a449['LabelScan.kt']
+_iosscan4491 = (root / 'ios/Sources/AdminModel.swift').read_text()
+_ascanwords4491 = [('SCAN_BUTTON', 'scanButton', 'Scan an equipment label'), ('SCAN_TITLE', 'scanTitle', 'Scan an equipment label'),
+                   ('SCAN_HELP', 'scanHelp', "Point the camera at the QR code on the item's label. The item opens as soon as the label is read."),
+                   ('SCAN_READ', 'scanRead', 'Label read: opening the item.'),
+                   ('SCAN_NOT_A_LABEL', 'scanNotALabel', "That code is not one of this system's equipment labels. Point the camera at the QR code printed on the item's label."),
+                   ('SCAN_NOT_SUPPORTED', 'scanNotSupported', 'This device cannot read a label with its camera. Open the Equipment page and choose the item there.'),
+                   ('EQUIPMENT_PAGE_INSTEAD', 'equipmentPageInstead', 'Open the Equipment page instead')]
+static_check(all('const val %s = "%s"' % (k, w) in _apm449 and 'static let %s = "%s"' % (i, w) in _iosscan4491 for k, i, w in _ascanwords4491)
+             # The one sentence that differs says "the phone's Settings", as the Android app says it everywhere.
+             and 'const val SCAN_NO_CAMERA = "The app may not use the camera, so it cannot read a label. Allow the camera for this app in the phone\'s Settings, or open the Equipment page and choose the item there."' in _apm449
+             and 'static let scanNoCamera = "The app may not use the camera, so it cannot read a label. Allow the camera for this app in Settings, or open the Equipment page and choose the item there."' in _iosscan4491
+             and 'const val SCAN_CAMERA = "Camera, looking for a label"' in _apm449 and '.accessibilityLabel("Camera, looking for a label")' in _pgscanner,
+             '4.49.1 scanner, Android: the scanner\'s words are the iPhone\'s, letter for letter, but for "the phone\'s Settings"')
+static_check('if (pagesOffered(api) && api.can("equipment")) {\n                ScanLabelButton(nav)\n                PageOpenButton(nav, org.casemanagement.app.PageRules.EQUIPMENT_IMPORT, "equipment_import")' in _a449['ui/EquipmentScreen.kt']
+             and 'composable(org.casemanagement.app.LabelScan.ROUTE) { LabelScanScreen(nav) }' in _a449['ui/RootScreen.kt']
+             and 'org.casemanagement.app.LabelScan.ROUTE to org.casemanagement.app.PageRules.SCAN_TITLE' in _a449['ui/RootScreen.kt']
+             # The camera is asked for only when the button is pressed; a refusal is said once and stays under the button, with the Equipment page.
+             and _ascan4491.count('permission.launch(Manifest.permission.CAMERA)') == 1 and 'take(LabelScan.pressed(hasCamera, cameraAllowed(context))) {' in _ascan4491
+             and 'take(LabelScan.answered(granted)) { }' in _ascan4491 and 'is ScanStep.Refuse -> { problem = step.why; announce(view, step.why) }' in _ascan4491
+             and 'Text(why, modifier = Modifier.oneStopWith(why))\n        PageOpenButton(nav, PageRules.EQUIPMENT_PAGE_INSTEAD, "equipment")' in _ascan4491
+             and 'if (!hasCamera) ScanStep.Refuse(PageRules.SCAN_NOT_SUPPORTED) else if (allowed) ScanStep.Open else ScanStep.Ask' in _ascanrules4491
+             and 'fun answered(granted: Boolean): ScanStep = if (granted) ScanStep.Open else ScanStep.Refuse(PageRules.SCAN_NO_CAMERA)' in _ascanrules4491,
+             '4.49.1 scanner, Android: "Scan an equipment label" is first of the equipment pages on the Equipment screen, under the same conditions as the iPhone; the camera is asked for only when it is pressed, and a refusal is said once in words with the Equipment page offered')
+static_check('PageRules.scanId(code)?.let { done = true; return LabelRead.Item(it) }' in _ascanrules4491 and 'if (code == lastRefused) return LabelRead.Nothing' in _ascanrules4491
+             and 'if (done) return LabelRead.Nothing' in _ascanrules4491
+             and _ascan4491.count('announce(view, PageRules.SCAN_READ)') == 1 and 'leaveFor(pageRoute("equipment", mapOf("scan" to read.id.toString())))' in _ascan4491
+             and 'fun leaveFor(route: String) = nav.navigate(route) { popUpTo(LabelScan.ROUTE) { inclusive = true } }' in _ascan4491
+             and 'LabelRead.NotALabel -> { refused = PageRules.SCAN_NOT_A_LABEL; announce(view, PageRules.SCAN_NOT_A_LABEL) }' in _ascan4491
+             # The rule is the iPhone's: http or https, a path that ends /equipment.php, one scan value of 1 to 9 digits above zero.
+             and 'if (scheme != "https" && scheme != "http") return null' in _apm449 and 'if (percentDecoded(path)?.endsWith("/equipment.php") != true) return null' in _apm449
+             and 'val value = values.singleOrNull() ?: return null' in _apm449 and "if (value.isEmpty() || value.length > 9 || !value.all { it in '0'..'9' }) return null" in _apm449
+             and 'return value.toInt().takeIf { it > 0 }' in _apm449,
+             '4.49.1 scanner, Android: only the item number of an equipment label is taken from a code (the iPhone\'s rule); a label is said once, the scanner leaves and the item opens as the website shows a scanned item; any other code is said once, not once a picture')
+static_check('if (!locked && !opening) LabelCamera(' in _ascan4491 and 'cameras.bindToLifecycle(owner, which, shown, looked)' in _ascan4491
+             and 'try { provider?.unbind(*bound) } catch (e: Exception) { }' in _ascan4491 and 'finally { image.close() }' in _ascan4491
+             and '.semantics { contentDescription = PageRules.SCAN_CAMERA }' in _ascan4491 and 'importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS' in _ascan4491
+             and 'QRCodeReader().decode(' in _ascanrules4491 and 'MultiFormatReader' not in _aall449
+             and not any(w in _ascan4491 + _ascanrules4491 for w in ('Log.', 'println(', 'api.call', 'api.page', 'Intent(', 'Uri.parse', 'openUri', 'SharedPreferences', 'DraftStore', 'SecureStore', 'ImageCapture', 'VideoCapture', 'toBitmap')),
+             '4.49.1 scanner, Android: the camera runs only while the scanner is in front and the app is unlocked, its picture is one plain stop for a screen reader, only QR codes are read (on the phone), and nothing of a picture or a code is kept, logged, sent or opened')
+static_check(all(re.search(r'implementation\("%s:[0-9.]+"\)' % re.escape(lib), _agradle449) for lib in ('androidx.camera:camera-camera2', 'androidx.camera:camera-lifecycle', 'androidx.camera:camera-view', 'com.google.zxing:core'))
+             and not any(w in _agradle449 for w in ('mlkit', 'play-services', 'com.google.android.gms', 'zxing-android-embedded', 'com.journeyapps'))
+             and '<uses-permission android:name="android.permission.CAMERA" />' in _amanifest4491
+             and all('<uses-feature android:name="%s" android:required="false" />' % f in _amanifest4491 for f in ('android.hardware.camera.any', 'android.hardware.camera', 'android.hardware.camera.autofocus'))
+             # "Take a photo" opens the phone's camera app, which Android allows an app that names the camera permission only once it has it.
+             and 'if (cameraAllowed(context)) open()' in _a449['ui/PhotoPick.kt'] and 'if (granted) open() else onError(CAMERA_NOT_ALLOWED)' in _a449['ui/PhotoPick.kt'],
+             '4.49.1 scanner, Android: the camera is CameraX and the code reader ZXing\'s core (open libraries; no ML Kit, no Google Play services), no device is left out of the store for the camera, and "Take a photo" asks for the camera too')
+# 4.49.1: the server's warning with the five older AI drafts, on Android as on the iPhone (the checks above).
+_acw4491 = _a449['Casework449.kt']
+_anote4491 = _a449['ui/ClientsScreen.kt']
+_areport4491 = _a449['ui/TrackScreen.kt']
+static_check('const val WARNING_START = "The draft still uses "' in _acw4491 and 'static let warningStart = "The draft still uses "' in _swift449
+             and 'fun formatWarning(message: String?, r: JSONObject?): String? {\n        warning(r)?.let { return it }' in _acw4491
+             and 'return if (sentence.contains(w)) sentence else "$sentence $w"' in _acw4491
+             and 'cleanupWarning?.let { Text(it) }\n            Field("Note", body,' in _anote4491
+             and 'cleanupWarning = org.casemanagement.app.Casework.warning(r)\n                                notice = org.casemanagement.app.Casework.withWarning("Note cleaned up. Review it before saving. Restore my original text puts back what you wrote.", r)' in _anote4491
+             and 'SecondaryButton("Restore my original text") { body = o; original = null; cleanupWarning = null; notice = "Your original text is back." }' in _anote4491
+             and 'formatWarning?.let { Text(it) }\n            sectionsBefore?.let { old -> SecondaryButton("Restore my sections") { sections = old; sectionsBefore = null; formatWarning = null;' in _anote4491
+             and 'formatWarning = org.casemanagement.app.Casework.formatWarning(sentence, r)\n                        notice = org.casemanagement.app.Casework.said(sentence, r)' in _anote4491
+             and _anote4491.count('formatWarning = null') == 3 and _anote4491.count('cleanupWarning = null') == 2,
+             '4.49.1 warning, Android: Clean up with AI shows the server\'s warning above the Note box and Format with AI at the top of the sections (taken from the end of the server\'s sentence, which has no warning field), each said once with the result and gone when the person\'s own text is put back')
+static_check('Announce(org.casemanagement.app.Casework.withWarning("Result ready. The AI never saves on its own.", r), key = resultText)' in _a449['ui/AiScreens.kt']
+             and re.search(r'ErrorText\("This summary is incomplete[^\n]*\n\s*org\.casemanagement\.app\.Casework\.warning\(r\)\?\.let \{ Text\(it\) \}\n\s*Field\("Summary", draft,', _a449['ui/AiScreens.kt'])
+             and 'introWarning?.let { Text(it) }\n        Field("Personal message", intro,' in _areport4491 and 'sectionsWarning?.let { Text(it) }\n        Field("Barriers", barriers,' in _areport4491
+             and 'introWarning = org.casemanagement.app.Casework.warning(r)' in _areport4491 and re.search(r'r\.str\("placeholder_warning"\),\s*introWarning\)\.joinToString\(" "\)', _areport4491)
+             and 'sectionsWarning = org.casemanagement.app.Casework.warning(r)\n                notice = org.casemanagement.app.Casework.withWarning("Barriers and recommendations drafted below what you wrote. Review them before sending."' in _areport4491
+             and 'notice = listOfNotNull(justificationNotice(r), placeholderNote(why), org.casemanagement.app.Casework.warning(r)).joinToString(" ")' in _a449['ui/ProcurementScreens.kt'],
+             '4.49.1 warning, Android: the case summary shows the warning above its box after the incomplete line, the report above Personal message and above Barriers, and the device justification inside its one notice; each is said once with the result')
 static_check('var built by remember(t) { mutableIntStateOf(PageRules.TABLE_ROWS) }' in _aps449 and 't.rows.take(built).forEachIndexed { i, row ->' in _aps449
              and 'if (t.rows.size > built) SecondaryButton(PageRules.moreRows(t.rows.size - built)) { moveTo = built; built += PageRules.TABLE_ROWS }' in _aps449
              and 'const val TABLE_ROWS = 100' in _apm449,
@@ -8221,19 +8402,19 @@ def _r2target(name):
 _r2macapp, _r2macwidget = _r2target('CaseManagementMac'), _r2target('CaseManagementMacWidget')
 _r2pbx = (root / 'ios/CaseManagement.xcodeproj/project.pbxproj').read_text()
 _r2widgetplist = plistlib.loads((root / 'ios/MacWidget/Info.plist').read_bytes())
-static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.49\.0"\n    CURRENT_PROJECT_VERSION: "86"\n', _r2yml)
+static_check(re.search(r'\nsettingGroups:\n  macVersion:\n    MARKETING_VERSION: "4\.49\.1"\n    CURRENT_PROJECT_VERSION: "87"\n', _r2yml)
              and 'groups: [macVersion]' in _r2macapp and 'groups: [macVersion]' in _r2macwidget
              and 'MARKETING_VERSION:' not in _r2macapp and 'MARKETING_VERSION:' not in _r2macwidget
              and 'CFBundleShortVersionString: $(MARKETING_VERSION)' in _r2macwidget and 'CFBundleVersion: $(CURRENT_PROJECT_VERSION)' in _r2macwidget
              and 'postBuildScripts' not in _r2macwidget and 'PlistBuddy' not in _r2yml
-             and _r2yml.count('MARKETING_VERSION: "4.49.0"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "86"') == 3,
+             and _r2yml.count('MARKETING_VERSION: "4.49.1"') == 3 and _r2yml.count('CURRENT_PROJECT_VERSION: "87"') == 3,
              '4.45.0 round 2 IOS2-2: the Mac app and its widget take one version setting group, the widget\'s Info.plist is filled from build settings (no script writes into the built widget), and the version is still written in three places')
-static_check(_r2pbx.count('MARKETING_VERSION = 4.49.0;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 86;') == 8
-             and not re.search(r'MARKETING_VERSION = (?!4\.49\.0;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!86;)', _r2pbx)
+static_check(_r2pbx.count('MARKETING_VERSION = 4.49.1;') == 8 and _r2pbx.count('CURRENT_PROJECT_VERSION = 87;') == 8
+             and not re.search(r'MARKETING_VERSION = (?!4\.49\.1;)', _r2pbx) and not re.search(r'CURRENT_PROJECT_VERSION = (?!87;)', _r2pbx)
              and _r2widgetplist.get('CFBundleShortVersionString') == '$(MARKETING_VERSION)' and _r2widgetplist.get('CFBundleVersion') == '$(CURRENT_PROJECT_VERSION)'
              and 'Version as the Mac app' not in _r2pbx
              and all(name in _r2pbx for name in list(_r2) + list(_r2mac)),
-             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.49.0 (86) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
+             '4.45.0 round 2 IOS2-2, IOS2-7: the generated Xcode project gives all four targets (the two apps and their widgets) version 4.49.1 (87) in both configurations, has no script that stamps the widget, and lists every Swift file of ios/Sources and ios/Mac')
 _r2check = _r2rel[_r2rel.index('plist_value() {'):_r2rel.index('# Asks a yes/no question')]
 with tempfile.TemporaryDirectory(prefix='cms-r2widget-') as _r2tmp:
     def _r2bundle(name, app, widget):

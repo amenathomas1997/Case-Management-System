@@ -112,6 +112,13 @@ dependencies {
     // 4.39.0: Sign in with Microsoft opens in a Custom Tab.
     implementation("androidx.browser:browser:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // 4.49.1: the equipment label scanner. The camera is AndroidX CameraX and the QR code is read by
+    // ZXing's core, on the phone (both Apache 2.0): no Google Play services and no ML Kit, so another
+    // organisation can build the app from open libraries alone.
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
+    implementation("com.google.zxing:core:3.5.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

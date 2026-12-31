@@ -1457,6 +1457,11 @@ struct AddNoteSheet: View {
     @State private var hoursTrackAsked = 0
     /// The person's own note text from before the AI clean-up, so it can be put back.
     @State private var beforeCleanup: String?
+    /// 4.49.1: the server's warning about the wording of the cleaned-up note (it still says he
+    /// or she), shown above the Note box until the original is restored or it is cleaned up again.
+    @State private var cleanupWarning: String?
+    /// 4.49.1: the same for the sections "Format with AI" filled in, shown above them.
+    @State private var formatWarning: String?
     @State private var askingDiscard = false
     /// A new note's text was put back from this phone's draft when the sheet opened.
     @State private var restoredDraft = false
@@ -1668,7 +1673,9 @@ struct AddNoteSheet: View {
                 // The first original is kept: a second clean-up must not make a draft "the original".
                 if beforeCleanup == nil { beforeCleanup = sent }
                 body_ = r.text
-                announce("Note cleaned up. Review it before saving. Restore my original text puts back what you wrote.")
+                // 4.49.1: the warning is shown above the note and said once, with the result.
+                cleanupWarning = CaseworkNotes.notice(nil, warning: r.warning)
+                announce("Note cleaned up. Review it before saving. Restore my original text puts back what you wrote." + CaseworkNotes.added(r.warning))
             } else {
                 showFormError(Platform.pointerWords("Note: it changed while the AI was working, so the clean-up was not applied. Tap Clean up with AI again to use it."), in: &error)
             }
@@ -1711,7 +1718,10 @@ struct AddNoteSheet: View {
             // What was typed in the sections can be put back (Restore my sections).
             if sentSections.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { sectionsBefore = sentSections }
             sections = applyFormatted(sentSections, r.sections)
-            announce(r.message ?? "Formatted as \(noteFormat) — review each section, then save. Text left in the narrative box is saved after the sections under \"Narrative\" — clear that box if the sections already cover it.")
+            // 4.49.1: the warning ends the server's sentence, so it is said once with it; it is
+            // also shown above the sections (CaseworkNotes.formatWarning).
+            formatWarning = CaseworkNotes.formatWarning(message: r.message, warning: r.warning)
+            announce(CaseworkNotes.said(r.message ?? "Formatted as \(noteFormat) — review each section, then save. Text left in the narrative box is saved after the sections under \"Narrative\" — clear that box if the sections already cover it.", warning: formatWarning))
         } catch {
             showFormError(error.localizedDescription, in: &self.error)
         }
@@ -1819,6 +1829,8 @@ struct AddNoteSheet: View {
                 return
             }
             noteFormat = r.format
+            // 4.49.1: the sections are the generator's now; its own warning is first under "double-check".
+            formatWarning = nil
             if sentSections.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { sectionsBefore = sentSections }
             for i in 0..<4 {
                 let drafted = i < r.sections.count ? r.sections[i] : ""
@@ -1964,6 +1976,8 @@ struct AddNoteSheet: View {
                 // they can be moved into the note and cleared, as the website refuses to drop them.
                 if structured || sectionsHoldText {
                     HeadedSection(structured ? "\(noteFormat) sections (fill in at least one)" : "Structured sections (not kept with free text: clear them)") {
+                        // 4.49.1: "Format with AI" left he or she in the sections: the server's warning, above them.
+                        if structured { DraftWarningLabel(warning: formatWarning) }
                         ForEach(0..<4, id: \.self) { i in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(i < labels.count ? labels[i] : "Section \(i + 1)")
@@ -1978,6 +1992,7 @@ struct AddNoteSheet: View {
                             Button {
                                 sections = before
                                 sectionsBefore = nil
+                                formatWarning = nil
                                 announce(ClientParity.sectionsRestored)
                             } label: {
                                 Label("Restore my sections", systemImage: "arrow.uturn.backward")
@@ -2008,6 +2023,8 @@ struct AddNoteSheet: View {
                 }
                 if !structured {
                     HeadedSection("Note (required)") {
+                        // 4.49.1: "Clean up with AI" left he or she in the note: the server's warning, above it.
+                        DraftWarningLabel(warning: cleanupWarning)
                         // Named with "(required)", as its heading is (round 1; the Mac's box said only "Note").
                         ParagraphField("Note (required)", text: $body_, lines: 5...12, caption: false)
                             .errorField("Note")
@@ -2022,6 +2039,7 @@ struct AddNoteSheet: View {
                             Button {
                                 body_ = original
                                 beforeCleanup = nil
+                                cleanupWarning = nil
                                 announce("Your original text is back in the note.")
                             } label: {
                                 Label("Restore my original text", systemImage: "arrow.uturn.backward")
@@ -2872,6 +2890,8 @@ struct AddNoteSheet: View {
                 + (editNarrative.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\nNarrative: \(editNarrative)")
             editNarrative = ""
             sectionsBefore = nil
+            cleanupWarning = nil
+            formatWarning = nil
             noteType = now.noteType
             noteFormat = now.noteFormat ?? "free"
             subject = now.subject
@@ -3055,6 +3075,8 @@ struct AICaseSummarySheet: View {
     @State private var error: String?
     /// The provider stopped before the end of the summary.
     @State private var truncated = false
+    /// 4.49.1: the server's warning about the summary's wording (it still says he or she).
+    @State private var warning: String?
     /// One key for this summary note, sent on every try, so a retry after a lost reply is
     /// recognised by the server instead of saving the note twice.
     @State private var idemKey = UUID().uuidString
@@ -3077,6 +3099,8 @@ struct AICaseSummarySheet: View {
                         Label(Self.truncatedMessage, systemImage: "exclamationmark.triangle")
                             .font(.callout)
                     }
+                    // 4.49.1: shown above the summary, and said once with "Summary drafted".
+                    DraftWarningLabel(warning: warning)
                     ParagraphField("Case summary", text: $draft, lines: 8...30)
                 }
             }
@@ -3106,7 +3130,8 @@ struct AICaseSummarySheet: View {
             draft = r.text
             generated = r.text
             truncated = r.truncated == true
-            announce(truncated ? "Summary drafted. " + Self.truncatedMessage : "Summary drafted. Review and edit before saving.")
+            warning = CaseworkNotes.notice(nil, warning: r.warning)
+            announce((truncated ? "Summary drafted. " + Self.truncatedMessage : "Summary drafted. Review and edit before saving.") + CaseworkNotes.added(r.warning))
         }
         catch { showFormError(error.localizedDescription, in: &self.error) }
         busy = false

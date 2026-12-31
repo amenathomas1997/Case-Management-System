@@ -105,7 +105,8 @@ internal fun AddDeviceRequestDialog(api: Api, onDone: (Int) -> Unit, onCancel: (
                         val r = api.call("ai_draft", body = justificationBody(client.toInt(), device, cat, sent))
                         // Text typed while the AI worked is kept, with the draft below it.
                         why = mergeAfterDraft(sent, why, r.str("text") ?: mergeDraft(sent, r.optString("draft")), r.optString("draft"))
-                        notice = listOfNotNull(justificationNotice(r), placeholderNote(why)).joinToString(" ")
+                        // 4.49.1: the server's warning (the draft still uses he or she) ends the one notice under the box: no stop of its own, said once.
+                        notice = listOfNotNull(justificationNotice(r), placeholderNote(why), org.casemanagement.app.Casework.warning(r)).joinToString(" ")
                     } catch (e: ApiException) {
                         errors = replyErrors(e.reply)
                         error = errorSummary(errors.values) ?: e.message

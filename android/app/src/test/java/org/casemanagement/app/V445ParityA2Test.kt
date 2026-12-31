@@ -133,8 +133,10 @@ class V445ParityA2Test {
         // outlives the screen), then kept again for what is typed next.
         assertTrue(t.contains("val sentDraft = if (sentOn == \"counselor\") draftCounselor else draftClient"))
         assertTrue(t.contains("settled = { sentDraft.clear() }")); assertTrue(t.contains("sentDraft.reopen()"))
-        // The app holds no camera permission: the phone's camera app takes the photo.
-        assertFalse(File("src/main/AndroidManifest.xml").readText().contains("android.permission.CAMERA"))
+        // The phone's camera app takes the photo. 4.49.1: the app holds the camera permission for the label scanner
+        // (V4491Test), and no device is left out of the store for it.
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("<uses-feature android:name=\"android.hardware.camera.any\" android:required=\"false\" />"))
     }
 
     @Test fun oneAlertIsMarkedRead() {

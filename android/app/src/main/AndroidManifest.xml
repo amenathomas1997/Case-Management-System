@@ -12,6 +12,15 @@
     <!-- The notification that says a recording is being made, with Stop on it (asked for with the microphone). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- 4.49.1: the equipment label scanner, and "Take a photo". The camera is asked for only when staff
+         choose "Scan an equipment label" or "Take a photo". The scanner reads the text of a label's QR code
+         on this phone and takes only the item's number from it: no picture is kept or sent. A phone or
+         tablet without a camera can still install the app: the store takes the camera permission to mean
+         a back camera with autofocus is required unless each is said here not to be. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <!-- 4.45.0: reminders on this phone are set again after the phone restarts (alarms do not survive one).
          No exact-alarm permission is asked for. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

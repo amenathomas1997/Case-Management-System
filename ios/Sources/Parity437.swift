@@ -163,7 +163,8 @@ func websiteCount(_ n: Int) -> String {
 }
 
 /// ai_draft type format's reply (4.37.0, S9): the four sections and client.php's sentence.
-struct NoteFormatReply: Decodable { let sections: [String]; let message: String? }
+/// 4.49.1: `warning` is read when a server sends one by itself; today the warning ends `message`.
+struct NoteFormatReply: Decodable { let sections: [String]; let message: String?; var warning: String? = nil }
 
 /// ai_draft type format's body (4.37.0, S9).
 func noteFormatBody(clientId: Int, format: String, body: String, sections: [String]) -> [String: Any] {

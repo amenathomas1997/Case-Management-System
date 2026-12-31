@@ -411,10 +411,10 @@ class V449PagesTest {
         assertTrue(equipment.contains("if (pagesOffered(api) && api.can(\"equipment\")) {"))
         for ((label, page) in listOf("EQUIPMENT_IMPORT" to "equipment_import", "EQUIPMENT_LABELS" to "equipment_labels", "EQUIPMENT_PAGE" to "equipment"))
             assertTrue(page, equipment.contains("PageOpenButton(nav, org.casemanagement.app.PageRules.$label, \"$page\")"))
-        // No label scanner in this release: no barcode library, and no camera scanning code.
+        // 4.49.1: the label scanner is there (V4491Test): ZXing's core and CameraX, never ML Kit or Google Play services.
         val gradle = File("build.gradle.kts").readText().lowercase()
-        for (lib in listOf("mlkit", "zxing", "barcode")) assertFalse(lib, gradle.contains(lib))
-        assertFalse(equipment.contains("Barcode"))
+        for (lib in listOf("mlkit", "play-services", "gms")) assertFalse(lib, gradle.contains(lib))
+        assertTrue(equipment.contains("ScanLabelButton(nav)"))
         // A record's link opens the app's own screens; where the person may not, a client as the page and a track on the website.
         val open = code("ui/PageScreens.kt")
         assertTrue(open.contains("nav.navigate(if (api.can(\"clients\")) \"client/\$id\" else pageRoute(\"client\", mapOf(\"id\" to id.toString())))"))

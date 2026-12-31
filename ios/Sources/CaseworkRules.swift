@@ -775,6 +775,23 @@ enum CaseworkNotes {
         let s = sentence?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return s.isEmpty ? "" : " " + s
     }
+
+    /// 4.49.1: how the server's warning about a draft's wording begins (ai_gendered_warning).
+    static let warningStart = "The draft still uses "
+    /// 4.49.1: the warning of "Format with AI". Its reply has no `warning` of its own: the
+    /// server puts the warning at the end of its one sentence (`message`), so it is taken from
+    /// there to be shown with the sections. A server that sends `warning` is believed first.
+    static func formatWarning(message: String?, warning: String?) -> String? {
+        if let sent = notice(nil, warning: warning) { return sent }
+        guard let message, let at = message.range(of: warningStart) else { return nil }
+        return notice(nil, warning: String(message[at.lowerBound...]))
+    }
+    /// 4.49.1: what is said for a result whose sentence may already end with the warning: the
+    /// warning is added only when the sentence does not hold it, so it is heard once.
+    static func said(_ sentence: String, warning: String?) -> String {
+        guard let w = notice(nil, warning: warning), !sentence.contains(w) else { return sentence }
+        return sentence + " " + w
+    }
 }
 
 // MARK: - Decoding
