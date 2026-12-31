@@ -27,3 +27,10 @@
 - Nothing was run on a device. The camera preview, reading a real label, the permission question (also for "Take a photo") and what TalkBack says are unproven until a tester tries them.
 - Letters, the AT evaluation report and worksite recommendations say their warning once in the apps but do not show it on screen.
 - The Play Console's data safety form should now mention the camera; `android/PLAY_STORE.md` has the wording.
+
+**Release record (2026-12-31)**
+- Commit f76e729, tag v4.49.1. GitHub checks: the website, Android, and the iPhone and Mac job all passed.
+- Local runs before the commit: `tests/full_schema.php` 4,597 checks and the other website suites, `tests/ios_api_regression.py` 1,211 checks, 574 Android unit tests with lint at 0 errors, and Mac, iPhone and Android release builds.
+- Published as the latest GitHub release. Installed on the live site at 16:53 Central with the site's own updater over SSH, after a verified backup (database dump of 108 tables, docroot and cron) in the private folder's deploy-4.49.1 folder of that minute. The updater replaced 5 files and removed none; its own backup is backup-4.49.0-to-4.49.1-20261231-165357.zip. Afterwards every file equals the tag except the five the site owns, every PHP file passes a syntax check, health.php reports 4.49.1 with the database and every scheduled job ok, neither error log has a new line, and the public privacy notice shows the Android sentence.
+- Apps: the Mac app and the iPhone app, 4.49.1 build 87, were uploaded to TestFlight (16:59 and 17:01 Central; the iPhone upload was refused twice because Xcode could not read the account from the keychain, and went through on the third try). The Android bundle, 4.49.1 code 39, was published to the internal testing track in the Play Console at 17:01; the Play Console reports no device dropped from the supported list, and it was not sent to Google for review. None of the three was run on a device before it was uploaded.
+- Store status the same day: in App Store Connect the app is "Prepare for Submission" for both iOS and macOS (never submitted for App Review); in the Play Console it is "Not reviewed".
